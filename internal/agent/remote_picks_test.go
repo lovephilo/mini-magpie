@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// remotePicksFake is a remote magpie that tells its agents' picks.
 type remotePicksFake struct {
 	mu    sync.Mutex
 	picks map[string]map[string]string
@@ -51,15 +49,14 @@ func resetRemoteCache() {
 	remoteCache.Unlock()
 }
 
-// A client of a remote magpie (KoiLx0 on X) connects Claude Code on the
-// model the remote's Claude Code is on, follows the remote's change, and
-// keeps a model the user picks here as theirs.
+// A client of a remote magpie connects Pi on the model the remote's Pi is
+// on, follows the remote's change, and keeps a model the user picks here.
 func TestConnectFollowsTheRemoteMagpiesPicks(t *testing.T) {
-	home, _ := codexHome(t, "", "")
+	home := syncHome(t)
 	resetRemoteCache()
 	t.Cleanup(resetRemoteCache)
 	fake := &remotePicksFake{picks: map[string]map[string]string{}}
-	fake.set("claude", "model", "group/fast")
+	fake.set("pi", "model", "group/fast")
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
 	if err := provider.Save(provider.Provider{ID: "aaa", Name: "AAA", Chat: "https://a.example/v1", Key: "k", Models: []string{"claude-opus-5-5"}}); err != nil {
@@ -69,96 +66,91 @@ func TestConnectFollowsTheRemoteMagpiesPicks(t *testing.T) {
 		Models: []string{"group/smart", "group/fast", "fake/claude-opus-9"}}); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "settings.json")
-	writeFile(t, path, `{"model": "opus"}`)
+	a := pi(home)
+	writeFile(t, a.Path, `{"defaultProvider":"anthropic","defaultModel":"claude-opus-5-5"}`)
 
-	c := claude(home)
-	conn, err := c.ConnectHow()
+	conn, err := a.ConnectHow()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := writtenModel(path); m != "office/group/fast" || conn.How != "remote" {
-		t.Fatalf("connected on %q (%s), not the remote's group/fast:\n%s", m, conn.How, readFile(path))
+	if m := a.Values()["model"]; m != "magpie/office/group/fast" || conn.How != "remote" {
+		t.Fatalf("connected on %q (%s), not the remote's group/fast:\n%s", m, conn.How, readFile(a.Path))
 	}
 
-	// the remote's user moves its Claude Code to group/smart: followed here
-	fake.set("claude", "model", "group/smart")
+	// the remote's user moves its Pi to group/smart: followed here
+	fake.set("pi", "model", "group/smart")
 	ctx := context.Background()
-	c.followRemote(remotePicks(ctx, 0))
-	if m := writtenModel(path); m != "office/group/smart" {
+	a.followRemote(remotePicks(ctx, 0))
+	if m := a.Values()["model"]; m != "magpie/office/group/smart" {
 		t.Fatalf("the remote's change isn't followed: on %q", m)
 	}
 
 	// the user picks a model here: theirs, whatever the remote does after
-	if err := c.Pick("model", "aaa/claude-opus-5-5"); err != nil {
+	if err := a.Pick("model", "magpie/aaa/claude-opus-5-5"); err != nil {
 		t.Fatal(err)
 	}
-	c.followRemote(remotePicks(ctx, 0))
-	fake.set("claude", "model", "group/fast")
-	c.followRemote(remotePicks(ctx, 0))
-	if m := writtenModel(path); m != "aaa/claude-opus-5-5" {
+	a.followRemote(remotePicks(ctx, 0))
+	fake.set("pi", "model", "group/fast")
+	a.followRemote(remotePicks(ctx, 0))
+	if m := a.Values()["model"]; m != "magpie/aaa/claude-opus-5-5" {
 		t.Fatalf("the user's pick was written over: on %q", m)
 	}
-	if rec := stashShared()[remoteKey("claude", "model")]; rec != "" {
+	if rec := stashShared()[remoteKey("pi", "model")]; rec != "" {
 		t.Fatalf("still followed after the user's pick: %q", rec)
 	}
 
 	// a pick the remote doesn't serve this computer is left alone
-	if err := c.Pick("model", "office/group/smart"); err != nil {
+	if err := a.Pick("model", "magpie/office/group/smart"); err != nil {
 		t.Fatal(err)
 	}
-	fake.set("claude", "model", "group/smart")
-	c.followRemote(remotePicks(ctx, 0)) // on the remote's pick again: followed
-	fake.set("claude", "model", "group/not-listed-here")
-	c.followRemote(remotePicks(ctx, 0))
-	if m := writtenModel(path); m != "office/group/smart" {
+	fake.set("pi", "model", "group/smart")
+	a.followRemote(remotePicks(ctx, 0))
+	fake.set("pi", "model", "group/not-listed-here")
+	a.followRemote(remotePicks(ctx, 0))
+	if m := a.Values()["model"]; m != "magpie/office/group/smart" {
 		t.Fatalf("moved to a model this magpie doesn't list: on %q", m)
 	}
-	fake.set("claude", "model", "fake/claude-opus-9")
-	c.followRemote(remotePicks(ctx, 0))
-	if m := writtenModel(path); m != "office/fake/claude-opus-9" {
+	fake.set("pi", "model", "fake/claude-opus-9")
+	a.followRemote(remotePicks(ctx, 0))
+	if m := a.Values()["model"]; m != "magpie/office/fake/claude-opus-9" {
 		t.Fatalf("followed no more after a pick this magpie didn't list: on %q", m)
 	}
 }
 
-// With no Remote magpie, connect asks no one and picks as before.
 func TestConnectWithoutRemoteAsksNoOne(t *testing.T) {
-	home, _ := codexHome(t, "", "")
+	home := syncHome(t)
 	resetRemoteCache()
 	t.Cleanup(resetRemoteCache)
 	if err := provider.Save(provider.Provider{ID: "aaa", Name: "AAA", Chat: "https://a.example/v1", Key: "k", Models: []string{"first", "claude-opus-5-5"}}); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "settings.json")
-	writeFile(t, path, `{"model": "opus"}`)
-	conn, err := claude(home).ConnectHow()
+	a := pi(home)
+	writeFile(t, a.Path, `{"defaultProvider":"anthropic","defaultModel":"claude-opus-5-5"}`)
+	conn, err := a.ConnectHow()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := writtenModel(path); m != "aaa/claude-opus-5-5" || conn.How == "remote" {
+	if m := a.Values()["model"]; m != "magpie/aaa/claude-opus-5-5" || conn.How == "remote" {
 		t.Fatalf("connected on %q (%s)", m, conn.How)
 	}
 }
 
-// The remote side: a connected agent tells the catalog ref of its model,
-// one not connected tells nothing.
 func TestSharedModelsTellsTheRefs(t *testing.T) {
-	home, _ := codexHome(t, "", "")
+	home := syncHome(t)
 	resetRemoteCache()
 	t.Cleanup(resetRemoteCache)
 	if err := provider.Save(provider.Provider{ID: "aaa", Name: "AAA", Chat: "https://a.example/v1", Key: "k", Models: []string{"m1", "claude-opus-5-5"}}); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "settings.json")
-	writeFile(t, path, `{"model": "opus"}`)
-	c := claude(home)
-	if m := c.sharedModels(); len(m) != 0 {
+	a := pi(home)
+	writeFile(t, a.Path, `{"defaultProvider":"anthropic","defaultModel":"claude-opus-5-5"}`)
+	if m := a.sharedModels(); len(m) != 0 {
 		t.Fatalf("not connected, told %v", m)
 	}
-	if err := c.Connect(); err != nil {
+	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	if m := c.sharedModels(); m["model"] != "aaa/claude-opus-5-5" {
+	if m := a.sharedModels(); m["model"] != "aaa/claude-opus-5-5" {
 		t.Fatalf("told %v", m)
 	}
 }

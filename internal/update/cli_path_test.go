@@ -61,6 +61,9 @@ func TestCLIOnPath(t *testing.T) {
 	if l, err := os.Readlink(filepath.Join(bin, "magpie")); err != nil || l != exe {
 		t.Fatalf("link = %q, %v", l, err)
 	}
+	if files, err := os.ReadDir(bin); err != nil || len(files) != 1 || files[0].Name() != "magpie" {
+		t.Fatalf("the command directory should contain only magpie: %v, %v", files, err)
+	}
 	if _, err := os.Stat(filepath.Join(h, ".zshrc")); !os.IsNotExist(err) {
 		t.Fatal("a profile was written though the folder was on PATH")
 	}

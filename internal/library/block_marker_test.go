@@ -49,7 +49,7 @@ func TestBlockLinesInTextDontEndMagpiesPart(t *testing.T) {
 // inside magpie's part, the page doesn't call that part the user's edit,
 // and once the memory is forgotten nothing of it is left in the file.
 func TestMemoryWithEndLineStaysInMagpiesPart(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	shared := "Be brief."
 	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex"}}))
 	codex := filepath.Join(h, ".codex/AGENTS.md")

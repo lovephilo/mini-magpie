@@ -36,63 +36,55 @@ func geminiKinds(t *testing.T) {
 	t.Cleanup(catalog.Reset)
 }
 
-// A Gemini model a list gives bare — Vertex AI's, which magpie names
-// itself, or a relay's — is said to take what models.dev says it takes
-// wherever it is served: audio, video and pdf beside text and image. It
-// was said to take text and image alone, as agents guess for a model they
-// are told nothing of (Parlevent_ on X, Gemini on Vertex AI). A text-only
-// model stays text-only, and one whose list said what it takes keeps that.
+// A relay's bare model entry gets its input modalities from models.dev
+// when its list says nothing. A text-only model keeps its modalities,
+// and an explicit list entry keeps the inputs it reports.
 func TestGeminiTakesAudioWhereverServed(t *testing.T) {
-	vertexHome(t)
+	providerTestHome(t)
 	geminiKinds(t)
-	if err := Save(Provider{ID: "vx", Name: "vx", Preset: VertexPreset, Vertex: &Vertex{Project: "acme"}}); err != nil {
-		t.Fatal(err)
-	}
 	if err := Save(Provider{ID: "relay", Name: "Relay", Gemini: "https://relay.example/v1beta", Key: "k"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := catalog.SaveLive("relay", "https://relay.example/v1beta", []catalog.Model{
 		{ID: "gemini-3.5-flash", Name: "gemini-3.5-flash"},
+		{ID: "openai/gpt-oss-120b-maas"},
 		{ID: "said", InputModalities: []string{"text", "image"}, ImageInput: ptrBool(true)},
 	}); err != nil {
 		t.Fatal(err)
 	}
+	p, err := Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := settings.Load()
-	entry := func(pid, model string) Entry {
+	entry := func(model string) Entry {
 		t.Helper()
-		p, err := Find(pid)
-		if err != nil {
-			t.Fatal(err)
-		}
 		for _, m := range p.Exposed() {
 			if m.ID == model {
 				return entryFor(*p, m, s)
 			}
 		}
-		t.Fatalf("%s doesn't list %s", pid, model)
+		t.Fatalf("relay doesn't list %s", model)
 		return Entry{}
 	}
-	all := []string{"text", "image", "audio", "video", "pdf"}
 	for _, c := range []struct {
-		pid, model string
-		in         []string
+		model string
+		in    []string
 	}{
-		{"vx", "gemini-3.5-flash", all},
-		{"vx", "openai/gpt-oss-120b-maas", []string{"text"}},
-		{"relay", "gemini-3.5-flash", all},
-		{"relay", "said", []string{"text", "image"}},
+		{"gemini-3.5-flash", []string{"text", "image", "audio", "video", "pdf"}},
+		{"openai/gpt-oss-120b-maas", []string{"text"}},
+		{"said", []string{"text", "image"}},
 	} {
-		e := entry(c.pid, c.model)
-		if in, _ := e.Modalities(); !slices.Equal(in, c.in) {
-			t.Errorf("%s/%s takes %v, want %v", c.pid, c.model, in, c.in)
+		if in, _ := entry(c.model).Modalities(); !slices.Equal(in, c.in) {
+			t.Errorf("relay/%s takes %v, want %v", c.model, in, c.in)
 		}
 	}
 	// the user's word on images still decides image, and the rest stays
-	if err := SetModelImage("vx/gemini-3.5-flash", ptrBool(false)); err != nil {
+	if err := SetModelImage("relay/gemini-3.5-flash", ptrBool(false)); err != nil {
 		t.Fatal(err)
 	}
 	s = settings.Load()
-	if in, _ := entry("vx", "gemini-3.5-flash").Modalities(); !slices.Equal(in, []string{"text", "audio", "video", "pdf"}) {
+	if in, _ := entry("gemini-3.5-flash").Modalities(); !slices.Equal(in, []string{"text", "audio", "video", "pdf"}) {
 		t.Errorf("images turned off: %v", in)
 	}
 }

@@ -373,21 +373,6 @@ func TestPluginAccountModels(t *testing.T) {
 	}
 }
 
-// A built-in moved onto its plugin keeps the name, icon and site its
-// provider had, whatever the plugin calls itself.
-func TestMovedProviderName(t *testing.T) {
-	claudeHome(t)
-	for id, want := range map[string]string{CommandCodePlanID: "Command Code Plan", "grok": "Grok", "kiro": "Kiro"} {
-		if err := setMigration(id, func(m *Migration) { m.State = MovePlugin }); err != nil {
-			t.Fatal(err)
-		}
-		p := pluginProvider(plugin.Provider{ID: id, Name: "Plugin's own " + id}, pluginLogin{})
-		if p.Name != want || p.Icon != movedCards[id].icon || p.Website != movedCards[id].site {
-			t.Fatalf("%s: %q %q %q, want %q", id, p.Name, p.Icon, p.Website, want)
-		}
-	}
-}
-
 // A models hook that finds the sign-in refused and says so marks the
 // account, as a built-in whose model list the vendor refused marked it.
 func TestPluginModelsSayExpired(t *testing.T) {

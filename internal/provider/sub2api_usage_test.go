@@ -130,9 +130,6 @@ func keyLimitsHome(t *testing.T) {
 				busy = busy || e.loading
 			}
 			keyAllowances.Unlock()
-			devinStatus.Lock()
-			busy = busy || devinStatus.refreshing
-			devinStatus.Unlock()
 		}
 		restart()
 	})

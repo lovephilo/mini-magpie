@@ -1,31 +1,8 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// #2283 (chuanchinatest): Subagents, a Library tab beside Hooks. A subagent
-// (a name, a description, a prompt, the skills and MCP servers it binds)
-// is kept once and given to agents with the chips every other tab has.
-// Its row says what it is for, wrapped, and what it binds. Asides say
-// which agents it is given to can't bind its skills or servers (only
-// Claude Code binds skills; Claude Code and Droid bind servers), that
-// Cursor's cursor-agent command reads only a project's .cursor/agents,
-// and which agents magpie can't write one for (an agent in WSL), whose
-// chip is greyed, says why, and posts nothing. A row's chip posts
-// subagents/agents. Add opens the editor: the prompt's Enter is a new
-// line, not a save; an input method's Enter saves nothing; the skills and
-// servers are app menus (never a <select>), with a hint naming the agents
-// picked that won't bind them; Save posts subagents/save. A row opens it
-// again, and Remove asks first, then posts subagents/remove.
-// A subagent's model (luckymanjc on Discord) is an app menu of the agent's
-// pick and the models and routing groups Codex lists; only Codex takes
-// one, so the hint and an aside name the agents that run it on their own
-// pick, and the hint says when Codex's subagent model on the Agents page
-// takes its place.
-// Each is kept in a file of its own on this computer (JonahFu on X): the
-// editor shows where, a click shows it in the file manager, and Copy puts
-// the path on the clipboard; an edit there magpie couldn't read says why.
-// A file of the user's own, in a git repository say, is under Advanced,
-// folded until one is set, and Save posts it.
-// At 420 and 1100 wide in en, zh, zh-TW, ja and de: no sideways scroll,
-// and what each click pressed stays where it was on the screen.
-// No backend: the API is faked here.
+// The Subagents tab lists definitions, their skills and MCP servers, and
+// the files they are kept in. The editor preserves prompt line breaks and
+// IME composition and asks before removing a definition. In five languages
+// and at two widths. No backend: the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -36,25 +13,14 @@ const { strings } = require("./strings.cjs");
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/chuan";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, ...more });
-const LONG = "审阅改动过的代码，只报告真正的 bug：逻辑错误、边界条件、并发问题和资源泄漏；不评论代码风格，也不提出与本次改动无关的重构建议。改完代码后使用。";
+const LONG = "审阅改动过的代码，只报告真正的 bug：逻辑错误、边界条件、并发问题和资源泄漏；不评论代码风格，也不提出与本次改动无关的重构建议。改完代码后使用。每条问题需要指出触发条件、受影响的调用路径、相关文件和预期行为。";
 const sa = (name, description, prompt, skills, mcp, agents) => ({ name, description, prompt, skills, mcp, agents });
-const WSL = "claude@wsl:Ubuntu";
-const SUB_AGENTS = [
-  { id: "claude", dir: `${HOME}/.claude/agents`, skills: true, mcp: true },
-  { id: "codex", dir: `${HOME}/.codex/agents`, model: true },
-  { id: "cursor", dir: `${HOME}/.cursor/agents` },
-  { id: "droid", dir: `${HOME}/.factory/droids`, mcp: true },
-  { id: "opencode", dir: `${HOME}/.config/opencode/agents` },
-  { id: WSL, wsl: true, no: "magpie gives no subagents to an agent in WSL yet" },
-];
-const MODELS = [{ id: "openai/gpt-6-sol", name: "GPT-6 Sol", note: "OpenAI" }, { id: "group/review", name: "review", group: true }];
-const lib = (subagents, held = "") => ({
+const lib = (subagents) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("cursor", "Cursor"), agent("droid", "Droid"), agent("opencode", "OpenCode"), agent(WSL, "Claude Code (Ubuntu)")],
-  instructions: { agents: [] }, servers: [{ name: "github", transport: "stdio", command: "npx", agents: ["claude"] }],
-  skills: [{ name: "tdd", agents: ["claude"] }], foundServers: [], projects: [], foundSkills: [], problems: [],
-  hooks: [], hookAgents: [], subagents, subagentAgents: SUB_AGENTS,
-  subagentModels: MODELS, ...(held ? { codexSubagentModel: held } : {}),
+  agents: [agent("pi", "Pi")],
+  instructions: { agents: [] }, servers: [{ name: "github", transport: "stdio", command: "npx", agents: ["pi"] }],
+  skills: [{ name: "tdd", agents: ["pi"] }], foundServers: [], projects: [], foundSkills: [], problems: [],
+  hooks: [], hookAgents: [], subagents, subagentAgents: [],
 });
 
 let I18N;
@@ -78,15 +44,14 @@ function server(lang, state, posts, reveals = []) {
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-    if (url.pathname === "/api/library") return json(lib(state.subagents, state.held));
+    if (url.pathname === "/api/library") return json(lib(state.subagents));
     if (url.pathname === "/api/library/reveal") { reveals.push(req.postDataJSON().path); return json({}); }
     if (url.pathname.startsWith("/api/library/") && req.method() === "POST") {
       const body = req.postDataJSON(), what = url.pathname.replace("/api/library/", "");
       posts.push({ what, body });
-      if (what === "subagents/agents") state.subagents = state.subagents.map((x) => (x.name === body.name ? { ...x, agents: body.agents.filter((a) => a !== WSL) } : x));
       if (what === "subagents/save") state.subagents = [...state.subagents.filter((x) => x.name !== body.old), { ...body.subagent, path: body.subagent.file || `${HOME}/.magpie/library/subagents/${body.subagent.name}.md` }];
       if (what === "subagents/remove") state.subagents = state.subagents.filter((x) => x.name !== body.name);
-      return json({ ...lib(state.subagents, state.held), result: { changed: ["claude"] } });
+      return json({ ...lib(state.subagents), result: { changed: [] } });
     }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
@@ -137,7 +102,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
       await t.test(lang, async () => {
         const w = (key, vars) => tr(lang, key, vars);
-        const state = { subagents: [{ ...sa("reviewer", LONG, "You review code.\n\nReport bugs only.", ["tdd"], ["github"], ["claude", "codex"]), path: FILE, fileError: BAD }] };
+        const state = { subagents: [{ ...sa("reviewer", LONG, "You review code.\n\nReport bugs only.", ["tdd"], ["github"], []), path: FILE, fileError: BAD }] };
         const posts = [], errors = [], reveals = [];
         const open = async (width) => {
           const ctx = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
@@ -177,43 +142,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const { ctx, page } = await open(420);
         const v = page.locator("#view-library");
         const row = (name) => v.locator(".lib-subagent").filter({ has: page.locator(".name", { hasText: new RegExp("^" + name + "$") }) });
-        const agentsOf = (name) => state.subagents.find((s) => s.name === name)?.agents;
-
         // the tab, with its count, between Hooks and RTK
         const tabs = (await v.locator(".lib-tabs button").allTextContents()).map((x) => x.trim());
-        assert.deepEqual(tabs.slice(4, 11), [w("Hooks"), w("Environment variables"), w("Subagents") + " · 1", w("Slash commands"), w("Rules"), w("Claude plugins"), "RTK"]);
+        assert.deepEqual(tabs.slice(4, 11), [w("Hooks"), w("Environment variables"), w("Subagents") + " · 1", w("Slash commands"), w("Rules"), w("Library plugins"), "RTK"]);
         // the row: what it is for, and what it binds
         assert.equal((await row("reviewer").locator(".lib-subagentdesc").textContent()).trim(), LONG);
         assert.equal((await row("reviewer").locator(".lib-subagentuses").textContent()).trim(), w("Skills: {names}", { names: "tdd" }) + " · " + w("MCP servers: {names}", { names: "github" }));
         await wrapped(page, 420);
-        // what the agents it is given to do with what it binds: Codex binds
-        // neither; Claude Code both, so it isn't named
-        await v.locator(".lib-subagents-noskills").filter({ hasText: w("{agents} can't bind skills to a subagent: theirs gets its prompt, and every skill the agent has.", { agents: "Codex" }) }).waitFor();
-        await v.locator(".lib-subagents-nomcp").filter({ hasText: w("{agents} can't bind MCP servers to a subagent: theirs gets its prompt, and every server the agent has.", { agents: "Codex" }) }).waitFor();
-        await v.locator(".lib-subagents-no").filter({ hasText: w("magpie can't give subagents to {agents} yet: their chips are greyed, and say why.", { agents: "Claude Code (Ubuntu)" }) }).waitFor();
-        assert.equal(await v.locator(".lib-subagents-cursor").count(), 0, "the Cursor aside with no subagent given to Cursor");
 
-        // the agent in WSL: greyed, says why, and a click posts nothing
-        const wsl = row("reviewer").locator(`.lib-ag[data-agent="${WSL}"]`);
-        assert.equal(await wsl.getAttribute("aria-disabled"), "true");
-        assert.equal(await wsl.getAttribute("title"), w("magpie gives subagents only to agents on this computer, not yet to {agent} in WSL", { agent: "Claude Code (Ubuntu)" }));
-        await press(page, wsl);
-        await page.waitForTimeout(150);
-        assert.deepEqual(posts, [], "a greyed chip posted");
-
-        // a row's chip gives it to Cursor, which then has its aside, and
-        // is named among those that bind neither
-        await press(page, row("reviewer").locator('.lib-ag[data-agent="cursor"]'));
-        await page.waitForFunction(() => document.querySelector('#view-library .lib-subagent .lib-ag[data-agent="cursor"][aria-pressed="true"]'));
-        await page.waitForTimeout(200);
-        assert.deepEqual(posts.shift(), { what: "subagents/agents", body: { name: "reviewer", agents: ["claude", "codex", "cursor"] } });
-        assert.deepEqual(agentsOf("reviewer"), ["claude", "codex", "cursor"]);
-        await press(page, v.locator(".lib-tabs button").nth(5));
-        await press(page, v.locator(".lib-tabs button").nth(6));
-        await v.locator(".lib-subagents-cursor").filter({ hasText: w("The Cursor app has these subagents; its cursor-agent command reads only a project's own .cursor/agents.") }).waitFor();
-        await v.locator(".lib-subagents-noskills").filter({ hasText: w("{agents} can't bind skills to a subagent: theirs gets its prompt, and every skill the agent has.", { agents: "Codex, Cursor" }) }).waitFor();
-
-        // Add: the editor, every agent that can take it picked
+        // Add opens the editor.
         await press(page, v.locator(".after-list button"));
         const ed = page.locator("#modal .lib-subagentedit");
         await ed.waitFor();
@@ -226,9 +163,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const more = ed.locator(".lib-subagentmore");
         assert.equal(await more.evaluate((d) => d.open), false, "Advanced open at first");
         assert.equal((await more.locator("summary").textContent()).trim(), w("Advanced"));
-        const edChip = (id) => ed.locator(`.lib-ag[data-agent="${id}"]`);
-        for (const id of ["claude", "codex", "cursor", "droid", "opencode"]) assert.equal(await edChip(id).getAttribute("aria-pressed"), "true", id);
-        assert.equal(await edChip(WSL).getAttribute("aria-pressed"), "false");
         await ed.locator("input").first().fill("test-writer");
         const desc = ed.locator(".lib-subagentdescin");
         assert.equal(await desc.getAttribute("placeholder"), w("e.g. Reviews a diff for bugs. Use after code changes."));
@@ -246,26 +180,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForTimeout(150);
         assert.deepEqual(posts, [], "the prompt's Enter saved");
         assert.equal(await prompt.inputValue(), "Write tests first.\nThen run them.");
-        // the hints name the agents picked that won't bind them
-        const hint = (kind) => ed.locator(".lib-subagenthint-" + kind);
-        assert.equal((await hint("skills").textContent()).trim(), w("Not bound for {agents}: theirs uses every skill the agent has", { agents: "Codex, Cursor, Droid, OpenCode" }));
-        assert.equal((await hint("mcp").textContent()).trim(), w("Not bound for {agents}: theirs uses every server the agent has", { agents: "Codex, Cursor, OpenCode" }));
-        await edChip("opencode").click();
-        assert.equal((await hint("mcp").textContent()).trim(), w("Not bound for {agents}: theirs uses every server the agent has", { agents: "Codex, Cursor" }));
-        // the model from an app menu: the agent's pick at first, then a
-        // routing group, which only Codex is given
-        assert.equal((await ed.locator(".lib-subagentmodel").textContent()).trim(), w("Picked by the agent"));
-        assert.equal((await hint("model").textContent()).trim(), w("Each agent runs it on the model it picks for a subagent"));
-        await ed.locator(".lib-subagentmodel").click();
-        const mmenu = page.locator(".proto-menu");
-        await mmenu.waitFor();
-        assert.equal((await mmenu.locator(".pm-head").textContent()).trim(), w("Model"));
-        assert.deepEqual((await mmenu.locator(".pm-name").allTextContents()).map((x) => x.trim()), [w("Picked by the agent"), "GPT-6 Sol", "review"]);
-        assert.equal((await mmenu.locator(".pm-item", { hasText: "review" }).locator(".pm-note").textContent()).trim(), w("routing group"));
-        await mmenu.locator(".pm-item", { hasText: "review" }).click();
-        await mmenu.waitFor({ state: "detached" });
-        assert.equal((await ed.locator(".lib-subagentmodel").textContent()).trim(), "review");
-        assert.equal((await hint("model").textContent()).trim(), w("Not set for {agents}: theirs runs on the model the agent picks", { agents: "Claude Code, Cursor, Droid" }));
         // the skills from an app menu
         assert.equal((await ed.locator(".lib-subagentskills").textContent()).trim(), w("None"));
         await ed.locator(".lib-subagentskills").click();
@@ -286,13 +200,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(await sideways(page), [], "sideways scroll in the editor");
         await ed.locator(".bar button.primary").click();
         await ed.waitFor({ state: "detached" });
-        assert.deepEqual(posts.shift(), { what: "subagents/save", body: { old: "", subagent: { name: "test-writer", description: "写测试", prompt: "Write tests first.\nThen run them.", model: "group/review", skills: ["tdd"], mcp: [], agents: ["claude", "codex", "cursor", "droid"], file: OWN } } });
+        assert.deepEqual(posts.shift(), { what: "subagents/save", body: { old: "", subagent: { name: "test-writer", description: "写测试", prompt: "Write tests first.\nThen run them.", skills: ["tdd"], mcp: [], agents: [], file: OWN } } });
         await row("test-writer").waitFor();
-        assert.equal((await row("test-writer").locator(".lib-subagentuses").textContent()).trim(), w("Model: {name}", { name: "review" }) + " · " + w("Skills: {names}", { names: "tdd" }));
-        await v.locator(".lib-subagents-nomodel").filter({ hasText: w("{agents} can't be given a subagent's model: theirs runs on the model the agent picks.", { agents: "Claude Code, Cursor, Droid" }) }).waitFor();
-        // Codex's subagent model set on the Agents page from here on
-        state.held = "lead";
-
+        assert.equal((await row("test-writer").locator(".lib-subagentuses").textContent()).trim(), w("Skills: {names}", { names: "tdd" }));
         // a row opens it again; Remove asks first, Cancel posts nothing
         await press(page, row("reviewer"));
         await ed.waitFor();
@@ -325,17 +235,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(posts.shift(), { what: "subagents/remove", body: { name: "reviewer" } });
         assert.equal(await row("reviewer").count(), 0);
         await row("test-writer").waitFor();
-        // opened again: its model, and that Codex's Agents page one takes its place
         await press(page, row("test-writer"));
         await ed.waitFor();
         await settled(page);
-        assert.equal((await ed.locator(".lib-subagentmodel").textContent()).trim(), "review");
         // kept in the user's file: shown, and Advanced open with it
         assert.equal((await ed.locator(".lib-subagentfile .lib-path").textContent()).trim(), "~/code/agents/test-writer.md");
         assert.equal(await ed.locator(".lib-subagentmore").evaluate((d) => d.open), true, "Advanced folded over the user's file");
         assert.equal(await ed.locator(".lib-subagentownfile").inputValue(), OWN);
         assert.equal(await ed.locator(".lib-subagentfile-err").count(), 0);
-        assert.equal((await hint("model").textContent()).trim(), w("Not set for {agents}: theirs runs on the model the agent picks", { agents: "Claude Code, Cursor, Droid" }) + " · " + w("Codex's subagent model on the Agents page is set, and takes the place of this one"));
         await ed.locator(".bar button", { hasText: w("Cancel") }).click();
         await ed.waitFor({ state: "detached" });
 

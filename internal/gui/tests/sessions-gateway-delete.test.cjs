@@ -24,8 +24,8 @@ const gw = (id, size, min) => ({
 });
 const DIR = "~/Library/Application Support/magpie/trash/sessions";
 
-function serve(lang, calls) {
-  const store = { sessions: [gw(A, 2048, 90), gw(B, 0, 120)], trash: [] };
+function serve(lang, calls, trash = []) {
+  const store = { sessions: [gw(A, 2048, 90), gw(B, 0, 120)], trash };
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
@@ -159,4 +159,23 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
   }
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: Pi trash with recorded gateway conversations shows the expiry note`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const trashed = [{
+      key: `pi/20261010-${A}`, agent: "pi", id: A, title: "Pi session", name: "Pi", icon: "generic",
+      deleted: at(0), size: 2048, items: [], gateway_sessions: [{ id: A, agents: ["pi"], items: [] }],
+    }];
+    await page.route("**/*", serve("en", [], trashed));
+    await page.goto("http://magpie.test/?view=providers");
+    await page.locator('#nav button[data-view="sessions"]').click();
+    const view = page.locator("#view-sessions");
+    await view.locator(".sm-trash-btn").click();
+    await view.locator(".sm-trash .row").filter({ hasText: "Pi session" }).waitFor();
+    assert.equal((await view.locator(".sm-gw-trash-note").textContent()).trim(), KEYS.expire);
+  });
 }

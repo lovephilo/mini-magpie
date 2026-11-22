@@ -3,35 +3,31 @@ package cli
 import (
 	"strings"
 	"testing"
-
-	"github.com/yetone/magpie/internal/agent"
 )
 
-// `magpie claude --help` names the form that gives a tier a model of its
-// own, which only the field list hinted at (KoiLx0 on X: "magpie claude
-// opus xxxx" was tried as if it did not exist). A tier takes a model, a
-// flag is refused, and so is a model magpie does not serve.
-func TestAgentHelpNamesTheTierForm(t *testing.T) {
+// An installed Agent plugin gets field syntax in help and uses it for picks.
+func TestPluginAgentHelpNamesExplicitFieldForm(t *testing.T) {
 	groupsHome(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	a, err := agent.Find("claude")
-	if err != nil {
+	source := strings.Replace(goneAgentSrc, `id: "kilo", name: "Kilo"`, `id: "claude", name: "Local Agent"`, 1)
+	path, _ := installKiloAgent(t, source)
+	out, err := runOut(t, "claude", "--help")
+	if err != nil || !strings.Contains(out, "magpie claude <field> <value>") || !strings.Contains(out, "fields: model") || strings.Contains(out, "launcher") || strings.Contains(out, " run [args") {
+		t.Fatalf("claude --help for the local plugin: %v\n%s", err, out)
+	}
+	if err := run([]string{"claude", "model", "a/only-a"}); err != nil {
 		t.Fatal(err)
 	}
-	h := agentHelp(a)
-	if !strings.Contains(h, "magpie claude opus <model>") || !strings.Contains(h, "opus, sonnet, haiku, fable") {
-		t.Fatalf("help lacks the tier form:\n%s", h)
+	if out, err := runOut(t, "claude", "model"); err != nil || !strings.Contains(out, "magpie/a/only-a") {
+		t.Fatalf("claude model: %v %q", err, out)
 	}
-	if err := run([]string{"claude", "a/m"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := run([]string{"claude", "haiku", "a/only-a"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := run([]string{"claude", "--haiku", "a/only-a"}); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+	if err := run([]string{"claude", "--model", "a/only-a"}); err == nil || !strings.Contains(err.Error(), "unknown flag") {
 		t.Fatalf("a flag: %v", err)
 	}
-	if err := run([]string{"claude", "haiku", "nope/zzz"}); err == nil || !strings.Contains(err.Error(), "not a model magpie serves") {
-		t.Fatalf("an unknown model: %v", err)
+	if err := run([]string{"claude", "model", "magpie/nope/zzz"}); err == nil || !strings.Contains(err.Error(), "isn't a model in magpie's catalog") {
+		t.Errorf("unknown gateway model: %v", err)
 	}
+	if err := run([]string{"claude", "default"}); err != nil {
+		t.Fatal(err)
+	}
+	fileIs(t, path, goneAgentMine)
 }

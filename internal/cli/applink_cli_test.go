@@ -1,37 +1,22 @@
 package cli
 
 import (
-	"errors"
+	"strings"
 	"testing"
-
-	"github.com/yetone/magpie/internal/agent"
 )
 
-// sungt (10-29): with nothing here to open Cindy's links, `magpie cindy
-// add` said "✓ Cindy opened" while nothing opened. It says why, and hands
-// nothing to the browser.
-func TestImportAddSaysNothingOpensIt(t *testing.T) {
+func TestUnregisteredDesktopAgentDoesNotOpenAnything(t *testing.T) {
 	groupsHome(t)
-	var handed []string
-	old := openInBrowser
-	openInBrowser = func(u string) { handed = append(handed, u) }
-	t.Cleanup(func() { openInBrowser = old })
-	oldLink := appLink
-	t.Cleanup(func() { appLink = oldLink })
+	oldOpen, oldLink := openInBrowser, appLink
+	t.Cleanup(func() { openInBrowser, appLink = oldOpen, oldLink })
+	openInBrowser = func(u string) { t.Errorf("opened %s", u) }
+	appLink = func(u string, _ func(string) error) error {
+		t.Errorf("handed over %s", u)
+		return nil
+	}
 	for _, id := range []string{"cindy", "aionui", "cherrystudio"} {
-		appLink = func(string, func(string) error) error {
-			return &agent.NoLinkHandlerError{App: id, Scheme: id}
-		}
-		var nh *agent.NoLinkHandlerError
-		if err := run([]string{id, "add"}); !errors.As(err, &nh) {
+		if err := run([]string{id, "add"}); err == nil || !strings.Contains(err.Error(), "unknown agent") {
 			t.Errorf("%s add: %v", id, err)
 		}
-		appLink = func(link string, open func(string) error) error { return open(link) }
-		if err := run([]string{id, "add"}); err != nil {
-			t.Errorf("%s add with a handler: %v", id, err)
-		}
-	}
-	if len(handed) != 3 {
-		t.Fatalf("handed to the browser: %q", handed)
 	}
 }

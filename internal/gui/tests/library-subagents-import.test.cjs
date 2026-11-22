@@ -7,7 +7,7 @@
 // (left alone, not pickable) and one whose name the user's own subagent
 // has (it goes in beside it). The files left out say why. Import posts
 // subagents/import with the paths picked and the agents ticked, never
-// one magpie can't write for (WSL), and says what it did.
+// and says what it imported.
 // At 420 and 1100 wide in en, zh, zh-TW, ja and de: no sideways scroll,
 // and what each click pressed stays where it was on the screen.
 // No backend: the API is faked here.
@@ -22,15 +22,13 @@ const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/cheng";
 const SRC = "https://github.com/msitarzewski/agency-agents";
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
-const WSL = "claude@wsl:Ubuntu";
 const SUB_AGENTS = [
   { id: "claude", dir: `${HOME}/.claude/agents`, skills: true, mcp: true },
   { id: "codex", dir: `${HOME}/.codex/agents`, model: true },
-  { id: WSL, wsl: true, no: "magpie gives no subagents to an agent in WSL yet" },
 ];
 const lib = (subagents) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent(WSL, "Claude Code (Ubuntu)")],
+  agents: [agent("claude", "Claude Code"), agent("codex", "Codex")],
   instructions: { agents: [] }, servers: [], skills: [], foundServers: [], projects: [], foundSkills: [], problems: [],
   hooks: [], hookAgents: [], subagents, subagentAgents: SUB_AGENTS, subagentModels: [],
 });
@@ -185,8 +183,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.deepEqual(await card.locator(".lib-sapick .name").allTextContents(), ["ai-data-remediation-engineer"]);
           await filter.fill("");
 
-          // the WSL agent's chip: greyed, and never posted
-          assert.equal(await card.locator(`.lib-ag[data-agent="${WSL}"]`).getAttribute("aria-disabled"), "true");
           await press(page, go);
           await page.waitForFunction(() => !document.querySelector("#view-library .lib-safind .lib-probe"));
           const imp = posts.shift();

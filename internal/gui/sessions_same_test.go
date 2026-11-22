@@ -4,33 +4,18 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/magpie/internal/sessions"
 )
 
-// The Sessions tab asks for its list and stats every 15 s, and over a long
-// history the list is ~8 MB the page parsed and compared to find it the
-// same. An ask that says the tag of the answer it has gets no body while
-// the answer is the same, and the whole answer once it isn't.
 func TestSessionsSentOnceWhileTheSame(t *testing.T) {
 	h := sandboxHome(t)
-	proj := filepath.Join(h, ".claude", "projects", "-work")
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write := func(id, at string) {
-		b := `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"hi"},"uuid":"u","timestamp":"` + at + `","cwd":"/work","sessionId":"` + id + `"}` + "\n" +
-			`{"parentUuid":"u","isSidechain":false,"message":{"model":"claude-sonnet-5","id":"msg_` + id + `","type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":2}},"requestId":"req_1","type":"assistant","uuid":"a","timestamp":"` + at + `","cwd":"/work","sessionId":"` + id + `"}` + "\n"
-		if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(b), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("00000001-1111-2222-3333-444444444444", "2026-09-20T10:00:00.000Z")
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(h, ".claude"))
+	at1, _ := time.Parse(time.RFC3339, "2026-09-20T10:00:00Z")
+	at2, _ := time.Parse(time.RFC3339, "2026-09-21T10:00:00Z")
+	writePiSession(t, h, "00000001-1111-2222-3333-444444444444", "/work", "claude-sonnet-5", "hi", "done", "", at1, 10, 2)
 	sessions.Reset()
 	forgetStats()
 	t.Cleanup(func() { sessions.Reset(); forgetStats() })
@@ -64,14 +49,13 @@ func TestSessionsSentOnceWhileTheSame(t *testing.T) {
 		}
 	}
 
-	// a session more: the tag the page has is of an answer gone
 	tags := map[string]string{}
 	bodies := map[string]string{}
 	for _, path := range []string{"/api/sessions", "/api/sessions/stats?days=0"} {
 		w := get(path, "")
 		tags[path], bodies[path] = w.Header().Get("X-Magpie-Tag"), w.Body.String()
 	}
-	write("00000002-1111-2222-3333-444444444444", "2026-09-21T10:00:00.000Z")
+	writePiSession(t, h, "00000002-1111-2222-3333-444444444444", "/work", "claude-sonnet-5", "hi", "done", "", at2, 10, 2)
 	sessions.Reset()
 	forgetStats()
 	for path, had := range tags {
@@ -86,7 +70,6 @@ func TestSessionsSentOnceWhileTheSame(t *testing.T) {
 			}
 			continue
 		}
-		// the list sends the new session's row, and the old one as a run
 		if w.Header().Get("X-Magpie-Delta") != "sessions" {
 			t.Fatalf("the list after a new session: delta %q, want sessions", w.Header().Get("X-Magpie-Delta"))
 		}

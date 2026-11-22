@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // axelburks on Discord asked why /v1/models lists no image or video models.
@@ -16,10 +19,18 @@ import (
 // Cursor's, OpenCode's or the ids of ?format=text, gains an image or a
 // video model. Cherry Studio's does (TestModelsListMediaForCherryStudio).
 func TestModelsListMediaOnlyWhenAsked(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
+	fresh(t)
+	const id, base = "custom-media", "https://media.example/v1"
+	if err := provider.Save(provider.Provider{ID: id, Name: "Custom media", Chat: base, Key: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.SaveLive(id, base, []catalog.Model{
+		{ID: "text-model"}, {ID: "image-model", Draws: true}, {ID: "video-model", Films: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h := New().Handler()
-	const image, video = "grok/grok-imagine-image", "grok/grok-imagine-video"
+	const image, video = id + "/image-model", id + "/video-model"
 	get := func(path string, header map[string]string) (int, string) {
 		r := httptest.NewRequest("GET", path, nil)
 		for k, v := range header {
@@ -61,11 +72,11 @@ func TestModelsListMediaOnlyWhenAsked(t *testing.T) {
 			t.Fatalf("plain list is empty")
 		}
 		for _, m := range rows {
-			if m.Kind == "image" || m.Kind == "video" || strings.Contains(m.ID, "imagine") {
+			if m.Kind == "image" || m.Kind == "video" || m.ID == image || m.ID == video {
 				t.Errorf("%s's chat list offers %s (%s)", name, m.ID, m.Kind)
 			}
 		}
-		if _, body := get("/v1/models?format=text", header); strings.Contains(body, "imagine") {
+		if _, body := get("/v1/models?format=text", header); strings.Contains(body, image) || strings.Contains(body, video) {
 			t.Errorf("%s's text list offers a media model:\n%s", name, body)
 		}
 	}
@@ -116,8 +127,7 @@ const cherryUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/53
 // Cherry link gives it, has the image and video models, each with the
 // endpoints a new-api provider of Cherry's reads; its chat models stay.
 func TestModelsListMediaForCherryStudio(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
+	newMediaUpstream(t)
 	h := New().Handler()
 	type row struct {
 		ID, Kind  string
@@ -149,10 +159,10 @@ func TestModelsListMediaForCherryStudio(t *testing.T) {
 		if chat == 0 {
 			t.Errorf("%s: no chat models", name)
 		}
-		if m := got["grok/grok-imagine-image"]; m.Kind != "image" || len(m.Endpoints) == 0 || m.Endpoints[0] != "image-generation" {
+		if m := got[mediaImageRef]; m.Kind != "image" || len(m.Endpoints) == 0 || m.Endpoints[0] != "image-generation" {
 			t.Errorf("%s: image model %+v", name, m)
 		}
-		if m := got["grok/grok-imagine-video"]; m.Kind != "video" || !slices.Equal(m.Endpoints, []string{"openai-video"}) {
+		if m := got[mediaVideoRef]; m.Kind != "video" || !slices.Equal(m.Endpoints, []string{"openai-video"}) {
 			t.Errorf("%s: video model %+v", name, m)
 		}
 	}

@@ -85,9 +85,6 @@ func TestAllowancesReadOnlyWhenAsked(t *testing.T) {
 		subscriptionUsageCache.Lock()
 		subscriptionUsageCache.data, subscriptionUsageCache.at, subscriptionUsageCache.asked = nil, time.Time{}, false
 		subscriptionUsageCache.Unlock()
-		planQuotaCache.Lock()
-		planQuotaCache.data, planQuotaCache.at = nil, time.Time{}
-		planQuotaCache.Unlock()
 		keyBalanceCache.Lock()
 		keyBalanceCache.data, keyBalanceCache.at = nil, time.Time{}
 		keyBalanceCache.Unlock()
@@ -185,7 +182,7 @@ func TestAllowancesReadByThemselvesByDefault(t *testing.T) {
 }
 
 // The same for a key's windows and balance: routing (KeyAllowance) and
-// the cards' timed reads (KeyBalances, PlanQuotas) ask nothing while
+// timed balance reads ask nothing while
 // allowances are read only when asked; a key that said it is out
 // (StaleKeyAllowance) is read, and so is one the user asks for.
 func TestKeyReadsOnlyWhenAsked(t *testing.T) {
@@ -200,7 +197,6 @@ func TestKeyReadsOnlyWhenAsked(t *testing.T) {
 	dialsOut(t) // magpie's own transport, which holds what nobody asked for
 	bg := context.Background()
 	KeyBalances(bg)
-	PlanQuotas(bg)
 	KeyAllowance(p)
 	time.Sleep(100 * time.Millisecond)
 	if n := asked.Load(); n != 0 {

@@ -69,7 +69,7 @@ const search1api = "@magpie-community/tools-search1api@0.1.1"
 // and off per agent and per tool like any server's. With the hub off an
 // agent is given the gateway's address of that plugin's tools.
 func TestPluginToolsInHub(t *testing.T) {
-	h := hubSandbox(t)
+	h := hubSandbox(t, "claude", "codex")
 	f := fakePluginTools(t, search1api)
 	fake := fakeStdio(t, "ok", nil)
 	fake.Agents = []string{"claude"}
@@ -223,7 +223,7 @@ func TestPluginToolsServerThroughAnotherAddress(t *testing.T) {
 // off and on, and the server edited; shown again, the agents that had
 // them get them back. An agent ticked in the Library shows them too.
 func TestPluginToolsHidden(t *testing.T) {
-	hubSandbox(t)
+	hubSandbox(t, "claude", "codex")
 	f := fakePluginTools(t, search1api)
 	fake := fakeStdio(t, "ok", nil)
 	fake.Agents = []string{"claude"}

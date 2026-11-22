@@ -75,8 +75,7 @@ const pricedLinger = 30 * time.Second
 // at a cold start with the app open, three such queries held 105 MB of
 // rows between them and the app grew to 737 MB where it was 388 MB unasked
 // (#2278). A block is frozen once written (freeze), and its priced copy is
-// only read after: a query that changes a row's thread clones the chunk
-// first (cloneCodexChunks).
+// only read after publication.
 var sharedPriced = struct {
 	sync.Mutex
 	blocks map[pricedKey]*pricedBlock
@@ -167,7 +166,7 @@ func (b *blockPricer) as(prov, model, served, effort string) pricedAs {
 	}
 	a := pricedAs{provider: prov, flags: swapKnown}
 	sent := provider.SentNameIn(b.wires, prov, model, effort)
-	if served != "" && Swapped(sent, served) && !(SameSpelled(model, served) || ServingName(model, served) || RelayRenamed(model, served) || VendorAlias(model, served) || ListedAs(prov, model, served)) {
+	if served != "" && Swapped(sent, served) && !(SameSpelled(model, served) || RelayRenamed(model, served) || VendorAlias(model, served) || ListedAs(prov, model, served)) {
 		a.flags |= 2
 	}
 	if GroupRouted(sent, served) {
@@ -336,7 +335,7 @@ func (b *blockPricer) priceBlock(packed *rowChunk) (*rowChunk, *[]packedRow) {
 		p.Cost = 0
 		if got.price != nil && p.Tokens[0]+p.Tokens[1] > 0 {
 			p.Flags |= 1
-			p.Cost = atWindow(got.price, got.windows, p.Time()).In(p.Time()).CostSplit(int(p.Tokens[0]), int(p.Tokens[1]), int(p.Tokens[2]), int(p.Tokens[3]), int(p.Tokens[5]))
+			p.Cost = atWindow(got.price, got.windows, p.Time()).CostSplit(int(p.Tokens[0]), int(p.Tokens[1]), int(p.Tokens[2]), int(p.Tokens[3]), int(p.Tokens[5]))
 		}
 	}
 	return &c, pooled

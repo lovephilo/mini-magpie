@@ -20,7 +20,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -100,11 +99,9 @@ func RunIn(m *testing.M, setup func(home string)) int {
 		setup(home)
 	}
 	code := m.Run()
-	for _, check := range []func() error{eagerHere, docsIndexHere} {
-		if err := check(); err != nil {
-			fmt.Fprintln(os.Stderr, "testenv:", err)
-			return 1
-		}
+	if err := eagerHere(); err != nil {
+		fmt.Fprintln(os.Stderr, "testenv:", err)
+		return 1
 	}
 	return code
 }
@@ -116,6 +113,24 @@ func RunIn(m *testing.M, setup func(home string)) int {
 // system's config folders ($XDG_CONFIG_DIRS, /etc/xdg when unset), where
 // a package keeps its autostart entry (#3372), are one in it too.
 func Isolate() (string, error) {
+	// Preserve Go's toolchain caches before repointing HOME/XDG_CACHE_HOME so
+	// tests that invoke `go list` reuse the host build/module caches instead of
+	// downloading dependencies into an empty temp directory.
+	if origHome, err := os.UserHomeDir(); err == nil && origHome != "" {
+		gopath := os.Getenv("GOPATH")
+		if gopath == "" {
+			gopath = filepath.Join(origHome, "go")
+			_ = os.Setenv("GOPATH", gopath)
+		}
+		if os.Getenv("GOMODCACHE") == "" {
+			_ = os.Setenv("GOMODCACHE", filepath.Join(gopath, "pkg", "mod"))
+		}
+	}
+	if os.Getenv("GOCACHE") == "" {
+		if origCache, err := os.UserCacheDir(); err == nil && origCache != "" {
+			_ = os.Setenv("GOCACHE", filepath.Join(origCache, "go-build"))
+		}
+	}
 	home, err := os.MkdirTemp("", prefix)
 	if err != nil {
 		return "", err
@@ -135,15 +150,12 @@ func Isolate() (string, error) {
 			return "", err
 		}
 	}
-	for _, k := range append(slices.Clone(agentenv.Vars), agentenv.ClaudeProviders...) {
+	for _, k := range agentenv.Vars {
 		if err := os.Unsetenv(k); err != nil {
 			return "", err
 		}
 	}
 	ClearProxy()
-	if err := dropWindowsPath(); err != nil {
-		return "", err
-	}
 	if err := inertTools(home); err != nil {
 		return "", err
 	}
@@ -198,14 +210,9 @@ func SetHome(t testing.TB, dir string) {
 	t.Setenv("USERPROFILE", dir)
 }
 
-// tools are the programs a test must never reach for real: the system
-// keychains (macOS' security, Linux's secret-tool), which hold the user's
-// sign-ins outside any home, the agents' CLIs, and wsl.exe, which opens
-// the WSL distros' homes: a home of its own doesn't cover those, and a
-// test on Windows listed the real distro's Codex sessions beside its
-// fixtures (#4177). A test of the real WSL puts System32 before the
-// stand-in itself.
-var tools = []string{"security", "secret-tool", "claude", "codex", "cursor-agent", "devin", "grok", "kiro-cli", "wsl.exe"}
+// tools are programs that tests substitute to avoid using live accounts
+// and installed agents outside the sandbox.
+var tools = []string{"security", "secret-tool", "claude", "codex", "cursor-agent", "devin", "grok", "kiro-cli"}
 
 // inertTools puts a failing stand-in for each of tools first on PATH, in
 // home/bin. Tests can still put their own fakes before it.
@@ -218,47 +225,6 @@ func inertTools(home string) error {
 		return err
 	}
 	return os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
-// dropWindowsPath takes Windows' folders off PATH in WSL. WSL's interop
-// appends them (/mnt/c/Windows/System32, …\VS Code\bin and the rest)
-// over 9P, where a stat takes milliseconds, and a test binary takes the
-// PATH folders' stamp again at every look (proc's lookFreshInTests): a
-// `magpie <agent> <field>` run looked for each agent's command through
-// them, and internal/cli's TestEveryAgentFieldNameWritesNothing ran past
-// 40 minutes in the magpie-desktop distro (0.3s without them). They
-// also hold the machine's own Windows programs, such as VS Code's `code`
-// script, which no Linux test is to find.
-func dropWindowsPath() error {
-	if runtime.GOOS != "linux" || !inWSL() {
-		return nil
-	}
-	dirs := filepath.SplitList(os.Getenv("PATH"))
-	kept := slices.DeleteFunc(slices.Clone(dirs), windowsDrive)
-	if len(kept) == len(dirs) {
-		return nil
-	}
-	return os.Setenv("PATH", strings.Join(kept, string(os.PathListSeparator)))
-}
-
-// inWSL is whether this Linux runs in WSL, with Windows' interop on.
-func inWSL() bool {
-	if os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "" {
-		return true
-	}
-	_, err := os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop")
-	return err == nil
-}
-
-// windowsDrive is whether dir is on a Windows drive WSL mounts:
-// /mnt/<letter> or below it.
-func windowsDrive(dir string) bool {
-	rest, ok := strings.CutPrefix(dir, "/mnt/")
-	if !ok || rest == "" {
-		return false
-	}
-	c := rest[0] | 0x20
-	return c >= 'a' && c <= 'z' && (len(rest) == 1 || rest[1] == '/')
 }
 
 // StandIns writes a failing program for each name in bin. On macOS each

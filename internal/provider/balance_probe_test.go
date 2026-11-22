@@ -129,12 +129,14 @@ func TestHandAddedRelayWithNoBalance(t *testing.T) {
 	}
 }
 
-// What is never looked at: a provider with its own Balance URL or a
-// preset, a host magpie knows, a model vendor's own API, this computer.
+// Balance discovery leaves explicit balance URLs, disabled probes, Remote
+// magpie, subscriptions, keyless providers, and vendor and local hosts alone.
 func TestBalanceProbeLeavesOthersAlone(t *testing.T) {
 	for _, p := range []Provider{
 		{Chat: "https://relay.example.com/v1", Key: "k", BalanceURL: "https://relay.example.com/x"},
-		{Chat: "https://relay.example.com/v1", Key: "k", Preset: "deepseek"},
+		{Chat: "https://relay.example.com/v1", Key: "k", NoBalanceProbe: true},
+		{Chat: "https://magpie.example.com/v1", Key: "k", Preset: RemoteMagpiePreset},
+		{Chat: "https://relay.example.com/v1", Key: "k", Account: &Account{Agent: "codex"}},
 		{Chat: "https://opencode.ai/inference/custom/acme/v1", Key: "k"},
 		{Chat: "https://opencode.ai/zen/go/v1", Key: "k", Preset: "opencode-go"},
 		{Chat: "https://relay.example.com/v1"},
@@ -153,6 +155,9 @@ func TestBalanceProbeLeavesOthersAlone(t *testing.T) {
 	}
 	if !probesBalance(Provider{Chat: "https://app.yylx.io/v1", Key: "k", Preset: "yylx"}) {
 		t.Error("a relay's preset is not looked at")
+	}
+	if !probesBalance(Provider{Chat: "https://relay.example.com/v1", Key: "k", Preset: "deepseek"}) {
+		t.Error("a saved preset at a relay is not looked at")
 	}
 	if got := strings.Join(probeOrigins(Provider{Chat: "https://R.example.com/v1", Responses: "https://r.example.com/v1", Anthropic: "https://r.example.com"}), ","); got != "https://r.example.com" {
 		t.Errorf("origins = %q", got)

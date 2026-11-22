@@ -19,7 +19,7 @@ import (
 // account every few minutes while GET /v1/magpie/quotas/history stayed
 // empty (#1313; yetone on #1317).
 func TestBackgroundLoginReadNotesQuotaHistory(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	writeFile(t, filepath.Join(os.Getenv("HOME"), ".codex", "auth.json"), map[string]any{
 		"auth_mode": "chatgpt",
 		"tokens": map[string]any{
@@ -107,7 +107,7 @@ func TestBackgroundReadsNoteHistoryOnce(t *testing.T) {
 // second caller on the same account answers while the note is still
 // being written (#1318 review).
 func TestHistoryWriteHoldsNoWaiter(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	writeFile(t, filepath.Join(os.Getenv("HOME"), ".codex", "auth.json"), map[string]any{
 		"auth_mode": "chatgpt",
 		"tokens": map[string]any{

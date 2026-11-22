@@ -55,11 +55,11 @@ func TestMinuteLimitRestsAMinute(t *testing.T) {
 	old := allowances
 	defer func() { allowances = old }()
 	allowances = func(string) map[string]provider.Allowance { return nil }
-	clineRestsCleared(t)
+	clearTestRests(t)
 	s := &Server{}
 	body := []byte(`{"error":{"code":429,"message":"Quota exceeded for aiplatform.googleapis.com/generate_content_requests_per_minute_per_project_per_base_model with base model: gemini-2.5-pro. Please submit a quota increase request.","status":"RESOURCE_EXHAUSTED"}}`)
 	for i, h := range []http.Header{{}, {"Retry-After": {"20"}}, {"X-Ratelimit-Reset-Tokens": {"45s"}}} {
-		clineRestsCleared(t)
+		clearTestRests(t)
 		p := provider.Provider{ID: "vertex", Chat: "https://aiplatform.example/v1", Key: "k"}
 		c := candidate{p: p, model: "gemini-2.5-pro", rest: p.ID}
 		r := s.restAfter(c, 429, h, body)
@@ -70,34 +70,10 @@ func TestMinuteLimitRestsAMinute(t *testing.T) {
 	}
 }
 
-// DashScope words its tokens-per-minute limit as a quota, in OpenAI's
-// shape insufficient_quota too (help.aliyun.com/zh/model-studio/
-// error-code: Throttling.AllocationQuota / insufficient_quota, "超出
-// TPM/TPS限制"): from DashScope it is a rate limit. Its free allowance used
-// up stays out of quota, and OpenAI's insufficient_quota out of credit.
-func TestDashScopeAllocationQuotaIsRate(t *testing.T) {
-	dash := candidate{p: provider.Provider{ID: "bailian", Chat: "https://dashscope.aliyuncs.com/compatible-mode/v1", Key: "k"}, model: "qwen3-max"}
-	oai := candidate{p: provider.Provider{ID: "oai", Chat: "https://api.openai.com/v1", Key: "k"}, model: "gpt-5"}
-	alloc := `{"error":{"message":"Allocated quota exceeded, please increase your quota limit.","type":"limit_requests","param":null,"code":"limit_requests"},"request_id":"x"}`
-	native := `{"code":"Throttling.AllocationQuota","message":"Allocated quota exceeded, please increase your quota limit.","request_id":"x"}`
-	insufficient := `{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}}`
-	free := `{"code":"Throttling.AllocationQuota","message":"Free allocated quota exceeded.","request_id":"x"}`
-	hour := `{"code":"Throttling.AllocationQuota","message":"hour allocated quota exceeded.","request_id":"x"}`
-	for _, tc := range []struct {
-		c    candidate
-		body string
-		want string
-	}{
-		{dash, alloc, failRate},
-		{dash, native, failRate},
-		{dash, insufficient, failRate},
-		{dash, free, failQuota},
-		{dash, hour, failQuota},
-		{oai, insufficient, failCredit},
-		{oai, alloc, failQuota},
-	} {
-		if got := failureOf(tc.c, 429, []byte(tc.body)); got != tc.want {
-			t.Errorf("%s %s: %s, want %s", tc.c.p.ID, tc.body, got, tc.want)
-		}
+func TestInsufficientQuotaIsCredit(t *testing.T) {
+	p := provider.Provider{ID: "oai", Chat: "https://api.openai.com/v1", Key: "k"}
+	body := []byte(`{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}`)
+	if got := failureOf(candidate{p: p, model: "gpt-5"}, 429, body); got != failCredit {
+		t.Fatalf("insufficient_quota classified as %s, want %s", got, failCredit)
 	}
 }

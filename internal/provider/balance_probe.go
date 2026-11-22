@@ -130,41 +130,19 @@ func balanceProbeKey(origins []string, key string) string {
 	return strings.Join(origins, " ") + " " + keyTag("probe", key)
 }
 
-// probesBalance is a provider whose balance is looked for: added by hand
-// (no preset, no account, a key), with no Balance URL and no host magpie
-// knows the query of, and at a relay's address, never a model vendor's own
-// or this computer's.
+// probesBalance reports whether a key can use automatic relay balance discovery.
 func probesBalance(p Provider) bool {
-	if p.NoBalanceProbe || p.Account != nil || p.Key == "" || strings.TrimSpace(p.BalanceURL) != "" || !relayPreset(p.Preset) {
+	if p.NoBalanceProbe || p.Account != nil || p.IsRemoteMagpie() || p.Key == "" || strings.TrimSpace(p.BalanceURL) != "" {
 		return false
 	}
-	if _, ok := balanceSourceOf(p); ok || clineKeyCard(p) || openCodeZen(p) {
+	if hasBalanceSource(p) {
 		return false
-	}
-	if _, ok := planQuotaSourceOf(p); ok {
-		return false // a plan's windows are its card
 	}
 	return len(probeOrigins(p)) > 0
 }
 
-// relayPreset is a provider added by hand, or from a relay's preset,
-// which names no balance query of its own (鱼鱼连线's, the same relay
-// as 小鱼's).
-func relayPreset(id string) bool {
-	if id == "" {
-		return true
-	}
-	for _, d := range presets {
-		if d.ID == id {
-			return d.Kind == KindRelay || d.Kind == KindPartner
-		}
-	}
-	return false
-}
-
-// noProbeHosts are relays whose keys are told their balance some other
-// way, or not at all: OpenCode's Zen and Go (openCodeZen, its plan) and
-// the Cline API (clineKeyCard).
+// noProbeHosts are hosted gateways that do not expose a relay's balance
+// or group-rate API.
 var noProbeHosts = []string{"opencode.ai", "api.cline.bot"}
 
 // probeOrigins are the scheme and host of each base the provider names,
@@ -225,6 +203,7 @@ var presetHosts = sync.OnceValue(func() map[string]bool {
 	return out
 })
 
+func hostOf(raw string) string     { return hostParts(raw).host }
 func hostnameOf(raw string) string { return hostParts(raw).name }
 
 // hostParts are raw's host (port kept, lowered: hostOf) and hostname,

@@ -95,12 +95,6 @@ func TestModelListsKeepOutputWithinTheWindow(t *testing.T) {
 		}
 	}
 
-	// Cursor Private Inference's capabilities
-	c, _ := list("/v1/models", TokenFor("cursor-local"), "")["gx/grok-4.7"]["capabilities"].(map[string]any)
-	if num(c["context_length"]) != 256000 || num(c["max_output_tokens"]) != 256000 {
-		t.Errorf("Cursor's capabilities: %v", c)
-	}
-
 	// Muse Code's limit
 	muse := list("/muse-code/models", "", "muse-build/1.4.2 (non-interactive; macos-aarch64; build 0)")
 	if meta, _ := muse["gx/grok-4.7"]["metadata"].(map[string]any)["muse-code"].(map[string]any); meta == nil {

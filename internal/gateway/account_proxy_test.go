@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -210,30 +209,6 @@ func TestAccountProxy(t *testing.T) {
 }
 
 func sorted(s ...string) []string { slices.Sort(s); return s }
-
-// A Claude Code run for one of its accounts (the bridge's, a warm-up's)
-// gets that account's own proxy in its *_PROXY, or else Claude's.
-func TestClaudeAccountProxyEnv(t *testing.T) {
-	fresh(t)
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		t.Setenv(k, "")
-	}
-	os.MkdirAll(filepath.Dir(provider.Path()), 0o755)
-	os.WriteFile(provider.Path(), []byte(`{"providers":[{"id":"claude","key":"","proxy":"http://10.0.0.9:7890","accountProxies":{"a@example.com":"socks5://10.0.0.8:1080","b@example.com":"direct"}}]}`), 0o600)
-	env := func(user string) string {
-		for _, kv := range netproxy.EnvWith(claudeProxy(provider.ViaLogin(context.Background(), "claude", user)), []string{"PATH=/bin"}) {
-			if v, ok := strings.CutPrefix(kv, "HTTPS_PROXY="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	for user, want := range map[string]string{"A@example.com": "socks5://10.0.0.8:1080", "b@example.com": "", "c@example.com": "http://10.0.0.9:7890"} {
-		if got := env(user); got != want {
-			t.Errorf("%s: HTTPS_PROXY %q, want %q", user, got, want)
-		}
-	}
-}
 
 // Each of a provider's keys goes through its own proxy (Beyfish_Wang on
 // X: 不同 key 走不同的代理): of three keys, the first through the proxy it

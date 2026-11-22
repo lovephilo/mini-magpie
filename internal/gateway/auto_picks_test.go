@@ -187,16 +187,11 @@ func TestAutoPicksSeededFromTheLedger(t *testing.T) {
 	})
 }
 
-// The reporter's case: a Claude account, which ranks first for Image
-// recognition, signed in after a key's model that sees served it.
-func TestClaudeAccountAddedTakesNoImages(t *testing.T) {
-	claudeMadeFirst(t, false)
+// A saved Claude login does not displace an existing vision provider.
+func TestLegacyClaudeAccountDoesNotBecomeAutoVision(t *testing.T) {
+	fresh(t)
 	logins := filepath.Join(filepath.Dir(provider.Path()), "logins.json")
-	raw, err := os.ReadFile(logins)
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Remove(logins)
+	raw := []byte(`[{"agent":"claude","user":"legacy@example.com","on":true,"auth":{"claudeAiOauth":{"accessToken":"fixture-token","subscriptionType":"max"}}}]`)
 	provider.ForgetAccounts()
 	t.Cleanup(provider.ForgetAccounts)
 	seeing(t, provider.Provider{ID: "keyed", Chat: "http://keyed.invalid/v1"}, 1)
@@ -205,19 +200,17 @@ func TestClaudeAccountAddedTakesNoImages(t *testing.T) {
 		t.Fatalf("AutoVision = %q before the Claude account", m)
 	}
 
+	if err := os.MkdirAll(filepath.Dir(logins), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(logins, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	provider.ForgetAccounts()
-	if err := provider.Save(provider.Provider{ID: "claude", Models: []string{"claude-haiku-5-5"}}); err != nil {
-		t.Fatal(err)
-	}
-	yes := true
-	if err := provider.SetModelImage("claude/claude-haiku-5-5", &yes); err != nil {
-		t.Fatal(err)
-	}
-	if r := seersRankedHeld(nil, ""); len(r) == 0 || !strings.HasPrefix(r[0].model, "claude/") {
-		t.Fatalf("unheld, the Claude account isn't first: %v", r)
+	for _, seer := range seersRankedHeld(nil, "") {
+		if strings.HasPrefix(seer.model, "claude/") {
+			t.Fatalf("legacy Claude account is a vision candidate: %s", seer.model)
+		}
 	}
 	if m := AutoVision(); m != "keyed/eye" {
 		t.Fatalf("AutoVision = %q after the Claude account was added, want keyed/eye", m)

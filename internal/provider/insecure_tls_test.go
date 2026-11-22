@@ -36,7 +36,7 @@ func certError(err error) bool {
 // when asked not to check its certificate; another provider of the user's
 // on the same machine, through the same transport, is still checked.
 func TestInsecureTLSOwnProviderOnly(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	srv := selfSignedVendor(t)
 	ctx := context.Background()
@@ -85,7 +85,7 @@ func TestInsecureTLSOwnProviderOnly(t *testing.T) {
 // the check: Save refuses it, and one written into providers.json by hand
 // is checked all the same.
 func TestInsecureTLSNotForPresetsOrSubscriptions(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	srv := selfSignedVendor(t)
 	ctx := context.Background()

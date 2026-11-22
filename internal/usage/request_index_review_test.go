@@ -57,7 +57,7 @@ func TestRequestMatchIndexEquivalent(t *testing.T) {
 
 func TestQueryPageIOOutsideCacheLock(t *testing.T) {
 	pageHome(t)
-	path := filepath.Join(sessions.ClaudeDir(), "projects", "p", "yesterday.jsonl")
+	path := piSessionPath("2026-09-28T12-00-00_yesterday")
 	os.MkdirAll(filepath.Dir(path), 0700)
 	os.WriteFile(path, []byte("{}\n"), 0600)
 	at := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local)).Add(-48 * time.Hour)

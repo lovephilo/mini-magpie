@@ -69,10 +69,8 @@
 // each member is written on its own beside the user's, and taken out
 // again when magpie steps out (agy's customModelsConfig.customModels).
 // effort: true gives its row a field for how hard magpie's models reason,
-// which the gateway asks its requests for (an agent with no setting of
-// its own for it). wsl: true, for an agent that takes a built-in's place
-// (magpie's agentMovers), has it wired in WSL distros too where the
-// built-in was; aliases are other names it is typed as.
+// which the gateway asks its requests for. Aliases are other names the
+// agent is typed as.
 //
 // An agent that reads a settings file of magpie's own only when it is so
 // started (agy's --settings) names it as config, the flag that hands it
@@ -169,8 +167,6 @@ type Desc struct {
 	Merge []string `json:"merge"`
 	// Effort gives the agent's row magpie's effort field
 	Effort bool `json:"effort"`
-	// WSL has the agent in WSL distros too
-	WSL bool `json:"wsl"`
 	// Aliases are other names the agent is typed as
 	Aliases []string `json:"aliases"`
 }

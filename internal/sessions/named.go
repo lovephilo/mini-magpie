@@ -54,17 +54,6 @@ func (n *named[V]) at(name string) *V {
 	return &(*n)[i].v
 }
 
-// del takes name out, leaving nil when nothing is left, as a map's delete
-// and the nil the code set after it did.
-func (n *named[V]) del(name string) {
-	if i, ok := n.find(name); ok {
-		*n = slices.Delete(*n, i, i+1)
-	}
-	if len(*n) == 0 {
-		*n = nil
-	}
-}
-
 // all is each name and its value, in the names' order.
 func (n named[V]) all() iter.Seq2[string, V] {
 	return func(yield func(string, V) bool) {

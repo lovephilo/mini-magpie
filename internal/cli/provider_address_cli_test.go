@@ -10,9 +10,8 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// An LM Studio on another computer (mengxiangziyou on X: "baseUrl 不能改"):
-// address= puts the preset's provider there, its models listed from that
-// server, and address= alone puts it back at the preset's port.
+// An LM Studio entry from an older configuration still moves to another
+// address, can fetch its models there, and can reset to the preset address.
 func TestProviderAddressMovesALocalServer(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -34,7 +33,13 @@ func TestProviderAddressMovesALocalServer(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := addProvider([]string{"lmstudio", "address=" + strings.TrimPrefix(srv.URL, "http://")}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "lmstudio", Name: "LM Studio", Preset: "lmstudio", Chat: "http://127.0.0.1:1/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := providerCmd([]string{"provider", "set", "lmstudio", "address=" + strings.TrimPrefix(srv.URL, "http://")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := providerCmd([]string{"provider", "fetch", "lmstudio"}); err != nil {
 		t.Fatal(err)
 	}
 	p, err := provider.Find("lmstudio")

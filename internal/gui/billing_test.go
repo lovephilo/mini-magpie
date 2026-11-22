@@ -13,9 +13,7 @@ import (
 // EV_John_Liu on X: whether a provider is on a plan or pay as you go is
 // marked on Providers and on a routing group's members. /api/providers
 // gives magpie's reading (billingKind) and the user's word (billing),
-// the editor's save keeps the word on a preset and on a typed-in
-// provider, refuses a value that is neither, and a group's member says
-// its provider's billing.
+// the editor saves explicit billing and a group's member shows it.
 func TestProviderBilling(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
@@ -32,30 +30,24 @@ func TestProviderBilling(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	do("POST", "/api/provider/save", `{"id":"openrouter","name":"OpenRouter","preset":"openrouter","key":"k","new":true}`, 200)
-	if !strings.Contains(do("GET", "/api/providers", "", 200), `"billingKind":"payg"`) {
-		t.Fatal("/api/providers doesn't say OpenRouter is pay as you go")
-	}
-	do("POST", "/api/provider/save", `{"id":"openrouter","from":"openrouter","name":"OpenRouter","preset":"openrouter","key":"","billing":"plan"}`, 200)
-	if p, err := provider.Find("openrouter"); err != nil || p.Billing != provider.BillingPlan || p.BillingKind() != provider.BillingPlan {
-		t.Fatalf("the preset's word wasn't kept: %+v %v", p.Billing, err)
+	const endpoint = "http://127.0.0.1:9/v1"
+	do("POST", "/api/provider/save", `{"id":"box","name":"Box","chat":"`+endpoint+`","key":"k","models":["m"],"billing":"plan","new":true}`, 200)
+	if p, err := provider.Find("box"); err != nil || p.Billing != provider.BillingPlan || p.Chat != endpoint {
+		t.Fatalf("saved provider's billing or endpoint changed: %+v %v", p, err)
 	}
 	if out := do("GET", "/api/providers", "", 200); !strings.Contains(out, `"billing":"plan"`) || !strings.Contains(out, `"billingKind":"plan"`) {
 		t.Fatal("/api/providers doesn't give the word back")
 	}
-	do("POST", "/api/provider/save", `{"id":"openrouter","from":"openrouter","name":"OpenRouter","preset":"openrouter","key":"","billing":"mixed"}`, 400)
-	if p, _ := provider.Find("openrouter"); p.Billing != provider.BillingPlan {
-		t.Fatalf("a refused value changed it: %q", p.Billing)
+	const edit = `{"id":"box","from":"box","name":"Box","chat":"` + endpoint + `","models":["m"],"billing":`
+	do("POST", "/api/provider/save", edit+`"unknown"}`, 400)
+	if p, err := provider.Find("box"); err != nil || p.Billing != provider.BillingPlan {
+		t.Fatalf("a refused value changed it: %+v %v", p, err)
 	}
-	do("POST", "/api/provider/save", `{"id":"openrouter","from":"openrouter","name":"OpenRouter","preset":"openrouter","key":"","billing":""}`, 200)
-	if p, _ := provider.Find("openrouter"); p.Billing != "" {
-		t.Fatalf("Auto left the word: %q", p.Billing)
+	do("POST", "/api/provider/save", edit+`""}`, 200)
+	if p, err := provider.Find("box"); err != nil || p.BillingKind() != "" {
+		t.Fatalf("Auto left the word: %+v %v", p, err)
 	}
-
-	do("POST", "/api/provider/save", `{"id":"box","name":"Box","chat":"http://127.0.0.1:9/v1","key":"k","models":["m"],"billing":"payg","new":true}`, 200)
-	if p, err := provider.Find("box"); err != nil || p.Billing != provider.BillingPAYG {
-		t.Fatalf("a typed-in provider's word wasn't kept: %+v %v", p.Billing, err)
-	}
+	do("POST", "/api/provider/save", edit+`"payg"}`, 200)
 	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "G", Members: []string{"box/m"}}); err != nil {
 		t.Fatal(err)
 	}

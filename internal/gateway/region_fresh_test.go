@@ -5,9 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"github.com/yetone/magpie/internal/provider"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // edgeVendor is #5182's Google edge: the connection the first request
@@ -36,14 +36,6 @@ func newEdgeVendor(t *testing.T, h2 bool, refuse string) *edgeVendor {
 	v := &edgeVendor{refuse: refuse}
 	v.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
-		switch {
-		case strings.Contains(r.URL.Path, ":loadCodeAssist"):
-			io.WriteString(w, `{"currentTier":{"id":"standard-tier"},"cloudaicompanionProject":"p1"}`)
-			return
-		case strings.Contains(r.URL.Path, ":fetchAvailableModels"):
-			io.WriteString(w, `{"models":{"m":{}}}`)
-			return
-		}
 		who := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		v.mu.Lock()
 		if v.bad == "" {
@@ -60,7 +52,9 @@ func newEdgeVendor(t *testing.T, h2 bool, refuse string) *edgeVendor {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, sse(`data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"from `+who+`"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3}}}`))
+		fmt.Fprint(w, sse(
+			fmt.Sprintf(`data: {"id":"c","choices":[{"delta":{"content":%q}}]}`, "from "+who),
+			`data: {"id":"c","choices":[{"delta":{},"finish_reason":"stop"}]}`, `data: [DONE]`))
 	}))
 	v.srv.EnableHTTP2 = h2
 	v.srv.StartTLS()
@@ -102,7 +96,7 @@ func TestRegionRefusalDropsItsConnection(t *testing.T) {
 				v := newEdgeVendor(t, h2, tc.refuse)
 				trustVendor(t, v.srv)
 				s := New()
-				u := "https://" + v.srv.Listener.Addr().String() + "/v1internal:streamGenerateContent"
+				u := "https://" + v.srv.Listener.Addr().String() + "/chat/completions"
 				ask := func() (int, string) {
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
@@ -142,182 +136,84 @@ func TestRegionRefusalDropsItsConnection(t *testing.T) {
 	}
 }
 
-// antigravityOnEdge is antigravityGroupFor's Antigravity accounts, their
-// upstream v reached through the gateway's region watch (regionFresh) over
-// a transport that dials v for Google's hosts.
-func antigravityOnEdge(t *testing.T, users []string, v *edgeVendor) *Server {
-	s, _ := antigravityGroupFor(t, users, "m", func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("asked through the fake transport: %s", r.URL)
-	})
-	pool := x509.NewCertPool()
-	pool.AddCert(v.srv.Certificate())
-	addr := v.srv.Listener.Addr().String()
-	tr := &http.Transport{
-		ForceAttemptHTTP2: true,
-		TLSClientConfig:   &tls.Config{RootCAs: pool, ServerName: "127.0.0.1"},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, network, addr)
-		},
+func regionProvider(t *testing.T, base string, keys ...string) {
+	t.Helper()
+	p := provider.Provider{ID: "region", Name: "Region test", Chat: base, Key: keys[0], Models: []string{"m"}, Routing: provider.Ordered}
+	for _, key := range keys[1:] {
+		p.Keys = append(p.Keys, provider.KeyAccount{Key: key})
 	}
-	t.Cleanup(tr.CloseIdleConnections)
-	s.client = &http.Client{Transport: rpmTransport{freshAfterRegion(tr)}}
-	return s
-}
-
-// #5182 (ggdayup): Antigravity refused a request for where it came from,
-// and every account after it was sent the same request on the same
-// kept-alive connection, refused the same, and rested, the agent told a
-// 400, while a new connection was answered. The next account now goes out
-// on a new connection and answers, and the account refused rests not.
-func TestAntigravityRegionRefusalAsksTheNextOnANewConnection(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	v := newEdgeVendor(t, true, googleRegion400)
-	s := antigravityOnEdge(t, []string{"u1@example.com", "u2@example.com"}, v)
-	code, out := turnOn(t, s, directTurn("You are a helpful assistant.", false))
-	conns, who := v.asked()
-	if code != 200 || !strings.Contains(out, "from u") {
-		t.Fatalf("the turn: %d %s (asked %v on %v)", code, out, who, conns)
-	}
-	if len(conns) != 2 || conns[0] == conns[1] {
-		t.Fatalf("asked %v on %v; want the second on a new connection", who, conns)
-	}
-	if who[0] == who[1] {
-		t.Fatalf("the refused account was asked first again: %v", who)
-	}
-	if !strings.Contains(out, "from "+who[1]) {
-		t.Fatalf("answered by someone else than %s: %s", who[1], out)
-	}
-	for _, u := range []string{"u1@example.com", "u2@example.com"} {
-		if r, ok := restOf("antigravity@" + u); ok {
-			t.Fatalf("%s rests for a refusal of where the request came from: %+v", u, r)
-		}
-	}
-	r := lastRoute(s)
-	if len(r.Tries) != 2 || r.Tries[0].Status != 400 || r.Tries[0].Rest == nil || r.Tries[0].Rest.By != "off" {
-		t.Fatalf("tries %+v", r.Tries)
+	if err := provider.Save(p); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// #5182: the only account, refused for where the request came from, is
-// asked again a moment later, on a new connection, and answers.
-func TestAntigravityRegionRefusalAsksTheLastAgain(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	pause := retryPause
-	retryPause = time.Millisecond
-	t.Cleanup(func() { retryPause = pause })
-	v := newEdgeVendor(t, true, googleRegion400)
-	s := antigravityOnEdge(t, []string{"u@example.com"}, v)
-	code, out := turnOn(t, s, directTurn("You are a helpful assistant.", false))
-	conns, who := v.asked()
-	if code != 200 || !strings.Contains(out, "from u@example.com") {
-		t.Fatalf("the turn: %d %s (asked %v on %v)", code, out, who, conns)
-	}
-	if len(conns) != 2 || conns[0] == conns[1] {
-		t.Fatalf("asked on %v; want the second on a new connection", conns)
-	}
-	if r, ok := restOf("antigravity@u@example.com"); ok {
-		t.Fatalf("the account rests: %+v", r)
-	}
-}
-
-// #5182: a region refusal rests no account, every route's rest alike
-// (restAfter), and counts no failure: the account is asked first again.
-// A 500 on the same account still rests it as before.
-func TestRegionRefusalRestsNoAccount(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	for _, body := range []string{googleRegion400, antigravityRegion400} {
-		s, askedUsage := antigravityTurnedAwayGroup(t, []string{"u1@example.com", "u2@example.com"}, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			io.WriteString(w, body)
+// A connection can be the cause of a regional refusal. The gateway tries
+// another key, or retries its only key, on a fresh connection.
+func TestRegionRefusalRetriesOnANewConnection(t *testing.T) {
+	for _, keys := range [][]string{{"key-a"}, {"key-a", "key-b"}} {
+		t.Run(fmt.Sprintf("%d keys", len(keys)), func(t *testing.T) {
+			fresh(t)
+			v := newEdgeVendor(t, true, googleRegion400)
+			trustVendor(t, v.srv)
+			regionProvider(t, v.srv.URL, keys...)
+			s := New()
+			code, out := postAs(t, s, "", regionRequest(false))
+			conns, who := v.asked()
+			want := []string{keys[0], keys[len(keys)-1]}
+			if code != 200 || !strings.Contains(out, "from "+want[1]) || !slices.Equal(who, want) || conns[0] == conns[1] {
+				t.Fatalf("status %d, reply %s, tried %v on %v; want %v on separate connections", code, out, who, conns, want)
+			}
+			tries := lastRoute(s).Tries
+			if len(tries) != 2 || tries[0].Status != http.StatusBadRequest || tries[1].Status != http.StatusOK {
+				t.Fatalf("tries: %+v", tries)
+			}
+			if rest, ok := restOf(tries[0].ID); ok {
+				t.Fatalf("the refused key rests: %+v", rest)
+			}
 		})
-		for turn := range 2 {
-			code, out := turnOn(t, s, claudeTurn("You are a helpful assistant."))
-			if code != 200 || !strings.Contains(out, "from the other") {
-				t.Fatalf("turn %d: %d %s", turn, code, out)
-			}
-			r := lastRoute(s)
-			if len(r.Tries) != 3 || !strings.HasPrefix(r.Tries[0].ID, "antigravity") || !strings.HasPrefix(r.Tries[1].ID, "antigravity") || r.Tries[0].ID == r.Tries[1].ID || r.Tries[2].ID != "other" {
-				t.Fatalf("turn %d asked %+v; want both accounts, then the other", turn, r.Tries)
-			}
-			for _, try := range r.Tries[:2] {
-				if try.Rest == nil || try.Rest.By != "off" || try.Rest.Failures != 0 {
-					t.Fatalf("turn %d: a try rested %+v", turn, try.Rest)
-				}
-			}
-		}
-		for _, u := range []string{"u1@example.com", "u2@example.com"} {
-			if r, ok := restOf("antigravity@" + u); ok {
-				t.Fatalf("%s rests for %s: %+v (%v)", u, body, r, rests())
-			}
-		}
-		if *askedUsage != 0 {
-			t.Fatalf("usage asked again %d times", *askedUsage)
-		}
-	}
-	// the boundary: Google's own failure still rests the account
-	s, _ := antigravityTurnedAwayGroup(t, []string{"u@example.com"}, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		io.WriteString(w, `{"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}`)
-	})
-	turnOn(t, s, claudeTurn("You are a helpful assistant."))
-	if _, ok := restOf("antigravity@u@example.com"); !ok {
-		t.Fatalf("a 500 no longer rests the account: %+v", lastRoute(s).Tries)
 	}
 }
 
-// #5182 (taoxiaoxin): Google refuses gemini-3.8-flash from where the
-// user is, on every account and every connection, while the same
-// accounts' Claude models answer. One refusal may be a connection's
-// edge, so one more ask goes out on a new connection; refused again, it
-// is the place: the provider's other accounts aren't asked the model,
-// nobody rests, and the agent is told Google's regional restriction on
-// the model, at the 400 it doesn't retry.
+func regionRequest(stream bool) string {
+	return fmt.Sprintf(`{"model":"region/m","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
+}
+
+// Repeated regional refusals describe the model, so a third key is left
+// alone and the first two stay available for other requests.
 func TestRegionRefusalOfTheModelEndsAfterOneMoreAsk(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	pause := retryPause
-	retryPause = time.Millisecond
-	t.Cleanup(func() { retryPause = pause })
-	for _, users := range [][]string{{"u@example.com"}, {"u1@example.com", "u2@example.com", "u3@example.com"}} {
-		for _, stream := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d accounts/stream=%v", len(users), stream), func(t *testing.T) {
-				var mu sync.Mutex
-				var who []string
-				s, askedUsage := antigravityTurnedAwayGroup(t, users, func(w http.ResponseWriter, r *http.Request) {
-					mu.Lock()
-					who = append(who, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-					mu.Unlock()
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusBadRequest)
-					io.WriteString(w, googleRegion400)
-				})
-				code, out := turnOn(t, s, directTurn("You are a helpful assistant.", stream))
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			fresh(t)
+			var mu sync.Mutex
+			var who []string
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
 				mu.Lock()
-				asked := slices.Clone(who)
+				who = append(who, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 				mu.Unlock()
-				if len(asked) != 2 {
-					t.Fatalf("asked %v; want one more ask after the first refusal, then none", asked)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, googleRegion400)
+			}))
+			t.Cleanup(up.Close)
+			regionProvider(t, up.URL, "key-a", "key-b", "key-c")
+			s := New()
+			code, out := postAs(t, s, "", regionRequest(stream))
+			if code != http.StatusBadRequest || !strings.Contains(out, "User location is not supported") {
+				t.Fatalf("status %d: %s", code, out)
+			}
+			mu.Lock()
+			asked := slices.Clone(who)
+			mu.Unlock()
+			if !slices.Equal(asked, []string{"key-a", "key-b"}) {
+				t.Fatalf("asked %v, want the first two keys", asked)
+			}
+			for _, tried := range lastRoute(s).Tries {
+				if rest, ok := restOf(tried.ID); ok {
+					t.Fatalf("%s rests: %+v", tried.ID, rest)
 				}
-				if code != http.StatusBadRequest {
-					t.Fatalf("the agent got %d: %s", code, out)
-				}
-				for _, want := range []string{"User location is not supported", "Google doesn't serve m to requests from the region", "not on the account"} {
-					if !strings.Contains(out, want) {
-						t.Fatalf("the agent isn't told %q: %s", want, out)
-					}
-				}
-				for _, u := range users {
-					if r, ok := restOf("antigravity@" + u); ok {
-						t.Fatalf("%s rests: %+v", u, r)
-					}
-				}
-				if *askedUsage != 0 {
-					t.Fatalf("usage asked again %d times", *askedUsage)
-				}
-			})
-		}
+			}
+		})
 	}
 }
 

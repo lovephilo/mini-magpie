@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
@@ -49,12 +48,12 @@ var tcRegions = []struct {
 // models.dev's tencent-tokenhub and no models given.
 func TestTencentCloud(t *testing.T) {
 	var tc []PresetDef
-	for _, pr := range Presets() {
+	for _, pr := range presets {
 		if pr.Icon == "tencentcloud-color" {
 			tc = append(tc, pr)
 		}
 	}
-	if len(tc) != 1 || tc[0].ID != "tencent-cloud" || tc[0].Name != "Tencent Cloud" || tc[0].Kind != KindVendor || !tc[0].Hosts || tc[0].NoList || tc[0].NoKey {
+	if len(tc) != 1 || tc[0].ID != "tencent-cloud" || tc[0].Name != "Tencent Cloud" || tc[0].Kind != KindVendor || !tc[0].Hosts || tc[0].NoKey {
 		t.Fatalf("Tencent Cloud's presets: %+v", tc)
 	}
 	pr := &tc[0]
@@ -89,64 +88,21 @@ func TestTencentCloud(t *testing.T) {
 	if p.Chat != tcPlanChat || p.Anthropic != tcPlanMsgs || p.Responses != tcPlanChat || p.Catalog != "" || p.KeysURL != tcPlanKeys {
 		t.Fatalf("default: %+v", p)
 	}
-	for _, id := range pr.Regions[0].Models {
-		if id != strings.ToLower(id) {
-			t.Fatalf("model ids are lowercase on the plan: %q", id)
-		}
-	}
-	// before its list is fetched: the plan's models; a list it gave is
-	// kept whole
-	if got := p.planModels(nil); len(got) != len(pr.Regions[0].Models) || got[0].ID != "tc-code-latest" {
-		t.Fatalf("plan's: %+v", got)
-	}
-	if got := p.planModels([]catalog.Model{{ID: "glm-5.3"}, {ID: "hy3"}}); len(got) != 2 || got[0].ID != "glm-5.3" {
-		t.Fatalf("listed: %+v", got)
-	}
-	// pay as you go gives none of the plan's: its list is its own
-	for _, old := range []string{"tencent-tokenhub", "tencent-tokenhub-cn"} {
-		p, _ := FromPreset(old)
-		if got := p.planModels(nil); got != nil {
-			t.Fatalf("%s given the plan's models: %+v", old, got)
-		}
-	}
 	// models.dev's tencent-tokenhub is still Tencent Cloud's logo
 	if IconForCatalog("tencent-tokenhub") != "tencentcloud-color" {
 		t.Fatal("tencent-tokenhub has no icon")
 	}
-	// an entry imported from another app is the preset at the region its
-	// endpoints are, whichever API it was set up on
+	// The canonical preset and its aliases still resolve their regions.
 	for _, c := range tcRegions {
-		var es []endpoints
-		if c.region == "plan" {
-			es = []endpoints{{anthropic: c.anthropic}, {chat: c.chat}}
-		} else {
-			es = []endpoints{{chat: c.chat + "/"}, {responses: c.responses}, {anthropic: c.anthropic}}
-		}
-		for _, e := range es {
-			im, _ := imported("Tencent", "sk-x", e, nil)
-			if im.Preset != "tencent-cloud" || im.Icon != "tencentcloud-color" || im.Catalog != c.catalog || im.KeysURL != c.keys {
-				t.Fatalf("imported from %+v: %+v", e, im)
-			}
-			if got := slices.DeleteFunc([]string{im.Chat, im.Responses, im.Anthropic}, func(s string) bool { return s == "" }); !slices.Contains([]string{c.chat, c.responses, c.anthropic}, got[0]) {
-				t.Fatalf("imported from %+v at %+v", e, im)
-			}
-		}
-	}
-	// a magpie://import link: Tencent Cloud at a region, an old link by
-	// its old id, and an old id at another region, each where it says
-	for _, c := range tcRegions {
-		for _, link := range []string{
-			"magpie://import?preset=tencent-cloud&region=" + c.region,
-			"magpie://import?preset=" + c.old,
-			"magpie://import?preset=tencent-tokenhub&region=" + c.region,
+		for _, preset := range []struct{ id, region string }{
+			{"tencent-cloud", c.region},
+			{c.old, ""},
+			{"tencent-tokenhub", c.region},
 		} {
-			p, err := ParseImport(link)
-			if err != nil {
-				t.Fatalf("%s: %v", link, err)
-			}
+			p := presetInRegion(t, preset.id, preset.region)
 			if p.Preset != "tencent-cloud" || p.Chat != c.chat || p.Responses != c.responses || p.Anthropic != c.anthropic ||
 				p.Catalog != c.catalog || p.KeysURL != c.keys || p.Website != c.website {
-				t.Fatalf("%s: %+v", link, p)
+				t.Fatalf("%+v: %+v", preset, p)
 			}
 		}
 	}
@@ -156,14 +112,14 @@ func TestTencentCloud(t *testing.T) {
 // completions, Responses and Anthropic messages: in China at the plan's
 // region, which 个人版 is at too since Tencent moved it there (ysm119), in
 // Singapore at a region of its own, each with its own models before a
-// list: an entry imported at its endpoints, a link and a provider moved
-// there in the editor each land on it, and TokenHub's pay as you go at
+// list. Both an entry imported at its endpoints and a provider moved
+// there in the editor land on it, and TokenHub's pay as you go at
 // the same hosts stays where it was.
 func TestTencentCloudEnterprisePlan(t *testing.T) {
 	pr := Preset("tencent-cloud")
-	for _, c := range []struct{ region, host, keys, docs, first string }{
-		{"plan", tcCNHost, tcPlanKeys, tcPlanDocs, "tc-code-latest"},
-		{"enterprise-intl", tcIntlHost, "https://console.tencentcloud.com/tokenhub/tokenplan", "https://cloud.tencent.com/document/product/1823/130659", "auto"},
+	for _, c := range []struct{ region, host, keys, docs string }{
+		{"plan", tcCNHost, tcPlanKeys, tcPlanDocs},
+		{"enterprise-intl", tcIntlHost, "https://console.tencentcloud.com/tokenhub/tokenplan", "https://cloud.tencent.com/document/product/1823/130659"},
 	} {
 		var r *Region
 		for i := range pr.Regions {
@@ -172,30 +128,12 @@ func TestTencentCloudEnterprisePlan(t *testing.T) {
 			}
 		}
 		if r == nil || r.Chat != c.host+"/plan/v3" || r.Responses != c.host+"/plan/v3" || r.Anthropic != c.host+"/plan/anthropic" ||
-			r.Catalog != "" || r.KeysURL != c.keys || r.Website != c.docs ||
-			len(r.Models) == 0 || r.Models[0] != c.first {
+			r.Catalog != "" || r.KeysURL != c.keys || r.Website != c.docs {
 			t.Fatalf("%s: %+v", c.region, r)
 		}
-		for _, id := range r.Models {
-			if id != strings.ToLower(id) {
-				t.Fatalf("%s: model ids are lowercase: %q", c.region, id)
-			}
-		}
-		for _, e := range []endpoints{{chat: r.Chat}, {responses: r.Responses}, {anthropic: r.Anthropic}} {
-			im, _ := imported("Tencent", "sk-x", e, nil)
-			if im.Preset != "tencent-cloud" || im.KeysURL != c.keys || im.Catalog != "" {
-				t.Fatalf("imported from %+v: %+v", e, im)
-			}
-			if got := im.regionOf(pr); got == nil || got.ID != c.region {
-				t.Fatalf("imported from %+v at %+v", e, got)
-			}
-		}
-		p, err := ParseImport("magpie://import?preset=tencent-cloud&region=" + c.region)
-		if err != nil || p.Chat != r.Chat || p.Responses != r.Responses || p.Anthropic != r.Anthropic || p.KeysURL != c.keys {
-			t.Fatalf("link: %v %+v", err, p)
-		}
-		if got := p.planModels(nil); len(got) != len(r.Models) || got[0].ID != c.first {
-			t.Fatalf("%s's models: %+v", c.region, got)
+		p := presetInRegion(t, "tencent-cloud", c.region)
+		if p.Chat != r.Chat || p.Responses != r.Responses || p.Anthropic != r.Anthropic || p.KeysURL != c.keys {
+			t.Fatalf("preset region %s: %+v", c.region, p)
 		}
 		// pay as you go at the same host moved here takes the plan's key
 		// page and docs, and no catalog
@@ -225,7 +163,7 @@ func TestTencentCloudOldPresetsKeepWorking(t *testing.T) {
 	// providers.json as an older magpie wrote it
 	old := `{"providers":[
 {"id":"tencent-token-plan","name":"Tencent Cloud Token Plan","icon":"tencentcloud-color","preset":"tencent-token-plan","key":"sk-tp-plan",
- "chat":"` + tcOldPlanChat + `","anthropic":"` + tcOldPlanMsgs + `","models":["glm-5.3","hy3"],"website":"` + tcPlanDocs + `","keysUrl":"` + tcPlanKeys + `"},
+ "chat":"` + tcPlanChat + `","responses":"` + tcPlanChat + `","anthropic":"` + tcPlanMsgs + `","models":["glm-5.3","hy3"],"website":"` + tcPlanDocs + `","keysUrl":"` + tcPlanKeys + `"},
 {"id":"tencent-tokenhub-cn","name":"Tencent Cloud TokenHub (China)","icon":"tencentcloud-color","preset":"tencent-tokenhub-cn","key":"sk-cn",
  "chat":"` + tcCNHost + `/v1","responses":"` + tcCNHost + `/v1","anthropic":"` + tcCNHost + `","models":["hy3","deepseek-v4-pro"],"catalog":"tencent-tokenhub","website":"` + tcCNDocs + `","keysUrl":"` + tcCNKeys + `"},
 {"id":"tencent-tokenhub","name":"Tencent Cloud TokenHub","icon":"tencentcloud-color","preset":"tencent-tokenhub","key":"sk-intl",
@@ -250,10 +188,6 @@ func TestTencentCloudOldPresetsKeepWorking(t *testing.T) {
 				p.Chat != c.chat || p.Responses != c.responses || p.Anthropic != c.anthropic ||
 				p.Catalog != c.catalog || p.KeysURL != c.keys || p.Website != c.website || p.Icon != "tencentcloud-color" {
 				t.Fatalf("%s: %s: %+v", when, c.old, p)
-			}
-			// the plan's own models before its list, TokenHub none of them
-			if got := p.planModels(nil); (c.region == "plan") != (len(got) > 0) {
-				t.Fatalf("%s: %s's models: %+v", when, c.old, got)
 			}
 			// its region, as the editor shows it
 			if r := p.regionOf(Preset(p.Preset)); r == nil || r.ID != c.region {
@@ -286,12 +220,12 @@ func TestTencentCloudOldPresetsKeepWorking(t *testing.T) {
 	// page, docs and catalog, and back again the plan's
 	p, _ := Find("tencent-token-plan")
 	p.Chat, p.Responses, p.Anthropic, p.Website, p.KeysURL = tcIntlHost+"/v1", tcIntlHost+"/v1", tcIntlHost, "", ""
-	if n := normalize(*p); n.Catalog != "tencent-tokenhub" || n.KeysURL != tcIntlKeys || n.Website != tcIntlDocs {
+	if n := normalize(*p); n.KeysURL != tcIntlKeys || n.Website != tcIntlDocs {
 		t.Fatalf("to pay as you go: %+v", n)
 	}
 	p, _ = Find("tencent-tokenhub-cn")
 	p.Chat, p.Responses, p.Anthropic, p.Website, p.KeysURL = tcPlanChat, "", tcPlanMsgs, "", ""
-	if n := normalize(*p); n.Catalog != "" || n.KeysURL != tcPlanKeys || n.Website != tcPlanDocs {
+	if n := normalize(*p); n.KeysURL != tcPlanKeys || n.Website != tcPlanDocs {
 		t.Fatalf("to the plan: %+v", n)
 	}
 	// a catalog the user gave stays wherever it is
@@ -328,35 +262,8 @@ func TestTencentTokenHubList(t *testing.T) {
 	}
 }
 
-// Tencent moved Token Plan 个人版 from api.lkeap.cloud.tencent.com to
-// TokenHub's host (ysm119 on Discord, 11-02; product/1823/130060): a
-// Tencent Cloud provider saved at the old endpoints is at the new ones,
-// with the Responses API served there beside them, and at the plan's
-// region; an endpoint the user gave a provider of no preset, or another
-// API's they set, is left as it is. A key on 企业版 in China, a region
-// now the plan's, is on the plan. An app still set up at the old host
-// (Tencent's OpenClaw page gives it) is imported at the new one.
-func TestTencentPlanMovedFromLkeap(t *testing.T) {
-	pr := Preset("tencent-cloud")
-	n := normalize(Provider{ID: "tc", Preset: "tencent-cloud", Chat: tcOldPlanChat, Anthropic: tcOldPlanMsgs, Key: "sk-tp-1"})
-	if n.Chat != tcPlanChat || n.Responses != tcPlanChat || n.Anthropic != tcPlanMsgs {
-		t.Fatalf("moved: %+v", n)
-	}
-	if r := n.regionOf(pr); r == nil || r.ID != "plan" {
-		t.Fatalf("at %+v", r)
-	}
-	// as a hand-edited file may have it
-	if n := normalize(Provider{ID: "tc", Preset: "tencent-token-plan", Chat: "HTTPS://api.lkeap.cloud.tencent.com/plan/v3/ "}); n.Chat != tcPlanChat || n.Responses != tcPlanChat || n.Anthropic != "" {
-		t.Fatalf("written another way: %+v", n)
-	}
-	// Anthropic's alone: no other API is added
-	if n := normalize(Provider{ID: "tc", Preset: "tencent-cloud", Anthropic: tcOldPlanMsgs}); n.Anthropic != tcPlanMsgs || n.Chat != "" || n.Responses != "" {
-		t.Fatalf("messages alone: %+v", n)
-	}
-	// a Responses endpoint the user set stays theirs
-	if n := normalize(Provider{ID: "tc", Preset: "tencent-cloud", Chat: tcOldPlanChat, Responses: "https://relay.example.com/v1"}); n.Chat != tcPlanChat || n.Responses != "https://relay.example.com/v1" {
-		t.Fatalf("own Responses: %+v", n)
-	}
+// An explicit custom endpoint and legacy region names remain usable.
+func TestTencentLegacyRegionAndCustomEndpoints(t *testing.T) {
 	// a provider of no preset is asked where the user said
 	if n := normalize(Provider{ID: "mine", Chat: tcOldPlanChat, Anthropic: tcOldPlanMsgs}); n.Chat != tcOldPlanChat || n.Responses != "" || n.Anthropic != tcOldPlanMsgs {
 		t.Fatalf("own endpoints: %+v", n)
@@ -367,26 +274,13 @@ func TestTencentPlanMovedFromLkeap(t *testing.T) {
 	if k.KeyPlan != "plan" || k.Keys[0].Plan != "plan" || k.Keys[1].Plan != "cn" {
 		t.Fatalf("key plans: %q %+v", k.KeyPlan, k.Keys)
 	}
-	if got := k.atKeyPlan(k.KeyPlan); got.Chat != tcCNHost+"/plan/v3" {
-		t.Fatalf("a China 企业版 key asked at %s", got.Chat)
-	}
 	// another preset's key plan named so is its own
 	if v := normalize(Provider{ID: "v", Preset: "volcengine", Chat: "https://ark.cn-beijing.volces.com/api/coding/v3", KeyPlan: "enterprise"}); v.KeyPlan != "enterprise" {
 		t.Fatalf("volcengine: %q", v.KeyPlan)
 	}
-	// an import link made when 企业版 China was a region of its own
-	l, err := ParseImport("magpie://import?preset=tencent-cloud&region=enterprise")
-	if err != nil || l.Chat != tcPlanChat || l.Anthropic != tcPlanMsgs {
-		t.Fatalf("link to the old region: %+v %v", l, err)
-	}
-	// Tencent's OpenClaw page's baseUrl, imported from the app
-	for _, e := range []endpoints{{chat: tcOldPlanChat}, {anthropic: tcOldPlanMsgs + "/"}} {
-		im, _ := imported("TencentCloud_Token_Plan", "sk-tp-x", e, nil)
-		if im.Preset != "tencent-cloud" || strings.Contains(im.Chat+im.Responses+im.Anthropic, "lkeap") || im.KeysURL != tcPlanKeys {
-			t.Fatalf("imported from %+v: %+v", e, im)
-		}
-		if r := im.regionOf(pr); r == nil || r.ID != "plan" {
-			t.Fatalf("imported from %+v at %+v", e, r)
-		}
+	// The old name for the China enterprise region still resolves.
+	l := presetInRegion(t, "tencent-cloud", "enterprise")
+	if l.Chat != tcPlanChat || l.Anthropic != tcPlanMsgs {
+		t.Fatalf("old region: %+v", l)
 	}
 }

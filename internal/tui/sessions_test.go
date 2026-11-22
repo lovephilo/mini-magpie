@@ -13,20 +13,28 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// sessionsHome puts the sessions package's fixtures where Claude Code and
-// Codex keep their sessions, in a sandbox HOME, their models priced. Their
-// days are counted in UTC, which TestMain sets for the package.
+// sessionsHome puts Pi session fixtures in a sandbox HOME, their models priced.
+// Their days are counted in UTC, which TestMain sets for the package.
 func sessionsHome(t *testing.T) {
 	t.Helper()
 	h := home(t)
-	t.Setenv("HERMES_HOME", filepath.Join(h, ".hermes"))
-	for from, env := range map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"} {
-		dir := filepath.Join(h, "sessions", from)
-		if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "sessions", "testdata", from))); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv(env, dir)
+	piDir := filepath.Join(h, ".pi", "agent")
+	if err := os.CopyFS(piDir, os.DirFS(filepath.Join("..", "sessions", "testdata", "pi"))); err != nil {
+		t.Fatal(err)
 	}
+	otherDir := filepath.Join(piDir, "sessions", "--work-other--")
+	if err := os.MkdirAll(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Join([]string{
+		`{"type":"session","version":3,"id":"0199cccc-1111-7222-8333-444455556666","timestamp":"2026-09-20T10:00:00.000Z","cwd":"/work/other"}`,
+		`{"type":"message","id":"e1","parentId":null,"timestamp":"2026-09-20T10:00:01.000Z","message":{"role":"user","content":"Add a README","timestamp":1789898401000}}`,
+		`{"type":"message","id":"e2","parentId":"e1","timestamp":"2026-09-20T10:05:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"provider":"openai","model":"gpt-6-astra","usage":{"input":1000,"output":200,"cacheRead":6000,"cacheWrite":0,"totalTokens":7200},"stopReason":"stop","timestamp":1789898700000}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(otherDir, "2026-09-20T10-00-00-000Z_0199cccc-1111-7222-8333-444455556666.jsonl"), []byte(other), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
 	oldPrice := sessions.PriceOf
 	sessions.PriceOf = func(_ settings.Settings, m string) (catalog.Price, bool) {
 		switch m {
@@ -38,8 +46,6 @@ func sessionsHome(t *testing.T) {
 		return catalog.Price{}, false
 	}
 	t.Cleanup(func() {
-		// the page's index is written behind it: let that write finish before
-		// the prices it reads go back
 		sessions.Reset()
 		sessions.PriceOf = oldPrice
 	})
@@ -55,8 +61,8 @@ func TestSessionsPage(t *testing.T) {
 		t.Fatalf("page %d, range %d", m.page, m.srange)
 	}
 	v := m.View()
-	for _, want := range []string{"5 sessions", " all ", "all models", "all folders", "11.9K tokens", "cache read 25.2K (68% hit)", "active 7m on 2 days",
-		"█", "Sep 20", "tokens · a day", "models", "gpt-6-astra", "claude-opus-5-5", "folders", "/work/app", "/work/it's", "M model", "f folder"} {
+	for _, want := range []string{"sessions · stats", " all ", "all models", "all folders", "1.5K tokens", "cache read 7.8K (85% hit)", "active 9m on 3 days",
+		"█", "Sep 20", "tokens · a day", "models", "gpt-6-astra", "claude-opus-5-5", "folders", "/work/pi", "/work/other", "M model", "f folder"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("missing %q in\n%s", want, v)
 		}
@@ -73,13 +79,13 @@ func TestSessionsPage(t *testing.T) {
 		t.Fatalf("model %q, mode %d", m.smodel, m.mode)
 	}
 	v = m.View()
-	for _, want := range []string{"claude-opus-5-5 · all folders", "active — not kept by model", "folders", "/work/app"} {
+	for _, want := range []string{"claude-opus-5-5 · all folders", "active — not kept by model", "folders", "/work/pi"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("opus: missing %q in\n%s", want, v)
 		}
 	}
 	if strings.Contains(v, "gpt-6-astra") {
-		t.Errorf("opus: Codex's model still counted\n%s", v)
+		t.Errorf("opus: gpt-6-astra still counted\n%s", v)
 	}
 	// x clears the filters, c charts cost
 	m = press(t, m, "x", "c")
@@ -88,7 +94,7 @@ func TestSessionsPage(t *testing.T) {
 	}
 	// today has nothing in the fixtures, and no chart of one day
 	m = press(t, m, "t")
-	if v := m.View(); !strings.Contains(v, "nothing in this range") || strings.Contains(v, "a day") {
+	if v := m.View(); !strings.Contains(v, "no sessions in this range") || strings.Contains(v, "a day") {
 		t.Errorf("today:\n%s", v)
 	}
 }
@@ -98,7 +104,7 @@ func TestSessionsPage(t *testing.T) {
 // resume command is shown.
 func TestSessionsList(t *testing.T) {
 	sessionsHome(t)
-	m := press(t, model{w: 160, h: 40, srange: 1}, "5", "A")
+	m := press(t, model{w: 260, h: 40, srange: 1}, "5", "A")
 	if m.sstat {
 		t.Fatal("opened on the stats")
 	}
@@ -108,7 +114,7 @@ func TestSessionsList(t *testing.T) {
 	if len(shown) == 0 {
 		t.Fatalf("no sessions:\n%s", v)
 	}
-	for _, want := range []string{"sessions · stats", "▸ ", "↑↓ session", "↵ resume", "s stats", "↵ runs " + shown[0].Resume} {
+	for _, want := range []string{"sessions · stats", "Pi", "▸ ", "↑↓ session", "↵ resume", "s stats", "↵ runs " + shown[0].Resume} {
 		if !strings.Contains(v, want) {
 			t.Errorf("missing %q in\n%s", want, v)
 		}
@@ -123,14 +129,12 @@ func TestSessionsList(t *testing.T) {
 	}
 	// a model picked lists only the sessions that used it
 	m.smodel = "gpt-6-astra"
-	for _, s := range m.sessShown() {
-		if s.Agent != "codex" {
-			t.Errorf("gpt-6-astra: %s %s listed", s.Agent, s.ID)
-		}
+	if got := m.sessShown(); len(got) != 1 || got[0].Cwd != "/work/other" {
+		t.Errorf("gpt-6-astra: %+v", got)
 	}
 	// today has nothing in the fixtures
 	m = press(t, m, "x", "t")
-	if v := m.View(); !strings.Contains(v, "nothing in this range") {
+	if v := m.View(); !strings.Contains(v, "no sessions in this range") {
 		t.Errorf("today:\n%s", v)
 	}
 	// s goes to the stats and back
@@ -174,7 +178,7 @@ func TestSessListWindow(t *testing.T) {
 	now := time.Date(2026, 9, 28, 15, 0, 0, 0, time.Local)
 	var list []sessions.Session
 	for i := range 30 {
-		list = append(list, sessions.Session{Agent: "claude", ID: fmt.Sprint("s", i), Title: fmt.Sprint("task ", i), Last: now.Add(-time.Duration(i) * time.Hour)})
+		list = append(list, sessions.Session{Agent: "pi", ID: fmt.Sprint("s", i), Title: fmt.Sprint("task ", i), Last: now.Add(-time.Duration(i) * time.Hour)})
 	}
 	for _, c := range []struct {
 		sel        int
@@ -232,39 +236,33 @@ func TestSessChart(t *testing.T) {
 	}
 }
 
-// The page's list is the whole set, not sessions.Limit: the head says how
-// many sessions there are, and the list has to be as long as that. It read
-// List(sessions.Limit+1) — 201 — which kept the bug the GUI had, only past a
-// different number (yetone, #1019).
+// The page's list is the whole set, not sessions.Limit.
 func TestSessionsListIsNotCutAtTheLimit(t *testing.T) {
 	sessionsHome(t)
-	claude := os.Getenv("CLAUDE_CONFIG_DIR")
-	proj := filepath.Join(claude, "projects", "-work-many")
+	piDir := os.Getenv("PI_CODING_AGENT_DIR")
+	proj := filepath.Join(piDir, "sessions", "--work-many--")
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// past sessions.Limit and past a page of the GUI's list, as Claude Code
-	// keeps them: one <id>.jsonl per session in its project's folder
 	const n = sessions.Limit + 10
 	for i := range n {
-		id := fmt.Sprintf("%08d-1111-2222-3333-444444444444", i)
-		line := fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"hi %d"},"uuid":"u","timestamp":"2026-09-20T10:00:00.000Z","cwd":"/work/many","sessionId":"%s"}`+"\n"+
-			`{"parentUuid":"u","isSidechain":false,"message":{"model":"claude-opus-5-5","id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":2}},"requestId":"req_1","type":"assistant","uuid":"a","timestamp":"2026-09-20T10:00:05.000Z","cwd":"/work/many","sessionId":"%s"}`+"\n", i, id, id)
-		if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(line), 0o644); err != nil {
+		id := fmt.Sprintf("%08d-1111-2222-3333-444455556666", i)
+		line := fmt.Sprintf(`{"type":"session","version":3,"id":"%s","timestamp":"2026-09-20T10:00:00.000Z","cwd":"/work/many"}`+"\n"+
+			`{"type":"message","id":"u","parentId":null,"timestamp":"2026-09-20T10:00:01.000Z","message":{"role":"user","content":"hi %d","timestamp":1789898401000}}`+"\n"+
+			`{"type":"message","id":"a","parentId":"u","timestamp":"2026-09-20T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"provider":"anthropic","model":"claude-opus-5-5","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12},"stopReason":"stop","timestamp":1789898405000}}`+"\n", id, i)
+		if err := os.WriteFile(filepath.Join(proj, "2026-09-20T10-00-00-000Z_"+id+".jsonl"), []byte(line), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sessions.Reset()
-	m := model{w: 160, h: 40, srange: len(sessRanges) - 1} // every range
+	m := model{w: 160, h: 40, srange: len(sessRanges) - 1}
 	m.reloadSessions()
-	// the fixtures' own sessions are here too: what matters is that the ten
-	// past sessions.Limit are, which a list cut at the limit would drop
 	seen := map[string]bool{}
 	for _, s := range m.slist {
 		seen[s.ID] = true
 	}
 	for i := range n {
-		id := fmt.Sprintf("%08d-1111-2222-3333-444444444444", i)
+		id := fmt.Sprintf("%08d-1111-2222-3333-444455556666", i)
 		if !seen[id] {
 			t.Fatalf("the list of %d is missing %s: it was cut at the limit", len(m.slist), id)
 		}

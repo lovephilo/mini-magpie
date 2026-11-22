@@ -5,8 +5,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/yetone/magpie/internal/dirent"
 )
 
 // cacheIdle is how long the parses of every session file stay in memory
@@ -98,16 +96,6 @@ func dropCache(idle time.Duration) bool {
 	cacheGeneration++ // a refresh still holding the old generation drops its parses
 	forgetKeptStats()
 	forgetKeptList()
-	// what is made again from the parses or the folders on the next read:
-	// Codex's thread identities (~3.5 MB), and each Codex day folder's
-	// rollouts and every folder's listing as last read (~5.5 MB)
-	codexIdentityMemo.Lock()
-	codexIdentityMemo.kept = nil
-	codexIdentityMemo.Unlock()
-	rolloutsSeen.Clear()
-	forgetListsKept() // each lister's last list (~5 MB)
-	ccListed.Clear()  // every Claude Code file's path and key (~2 MB)
-	dirent.Forget()
 	cacheDrops.Add(1)
 	return true
 }

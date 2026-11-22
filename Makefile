@@ -10,42 +10,54 @@ endif
 # A tag may hold $, ( or `, which the shell lines below would run: the
 # version keeps only what a version is spelled with.
 VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._+-'),dev)
-LDFLAGS  = -s -w -X main.version=$(VERSION)
+# The updater treats the mini- prefix as a source build, including at a version tag.
+LDFLAGS  = -s -w -X main.version=mini-$(VERSION)
 TAGS     = production
-TARGETS  = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 android/arm64
+BUILD_OS := $(or $(GOOS),$(shell go env GOOS))
+BUILD_ARCH = $(or $(GOARCH),$(shell go env GOARCH))
+RELEASE_TARGETS = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
+TARGETS ?= $(RELEASE_TARGETS)
+
+ifneq ($(filter build build-release cli install test app release release-linux dev dev-once,$(MAKECMDGOALS)),)
+  ifeq ($(filter darwin linux,$(BUILD_OS)),)
+    $(error mini-magpie builds for macOS and Linux, got GOOS=$(BUILD_OS))
+  endif
+endif
+ifneq ($(filter app,$(MAKECMDGOALS)),)
+  ifneq ($(BUILD_OS),darwin)
+    $(error make app requires GOOS=darwin)
+  endif
+endif
+ifneq ($(filter release-linux,$(MAKECMDGOALS)),)
+  ifneq ($(BUILD_OS),linux)
+    $(error make release-linux requires GOOS=linux)
+  endif
+endif
+ifneq ($(filter release release-cli,$(MAKECMDGOALS)),)
+  ifneq ($(filter-out $(RELEASE_TARGETS),$(TARGETS)),)
+    $(error unsupported CLI release target: $(filter-out $(RELEASE_TARGETS),$(TARGETS)))
+  endif
+endif
 
 # The GUI links the platform webview through cgo, so it is built natively.
-# `nogui` builds the terminal-only magpie, which cross-compiles anywhere.
+# `nogui` builds the terminal binary, including the web interface.
 # macOS 12 is the oldest Go (1.25 and later) runs on; Info.plist says so too.
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(BUILD_OS),darwin)
   export CGO_CFLAGS  = -mmacosx-version-min=12.0
   export CGO_LDFLAGS = -mmacosx-version-min=12.0
 endif
 # On Linux, GTK 3 and WebKitGTK 4.1: older distributions have them, where
 # Wails' default GTK 4 and WebKitGTK 6 would leave them out.
-ifeq ($(shell uname -s),Linux)
+ifeq ($(BUILD_OS),linux)
   TAGS += gtk3
 endif
-# Termux uses Android's libc and has no desktop webview. Keep the web UI
-# and terminal commands, without linking GTK or Wails.
-ifeq ($(shell go env GOOS),android)
-  TAGS = nogui
-endif
 
-.PHONY: assets-pack conpty-pair build-release build cli install test test-ui app icons release release-cli release-windows release-linux clean dev dev-once
+.PHONY: assets-pack build-release build cli install test test-ui app icons release release-cli release-linux clean dev dev-once
 
-# A release build embeds the UI's files as one zip instead of the tree
-# (internal/gui/assets_packed.go): a Windows or Linux download is the raw
-# binary, and the scripts, styles and svgs are a quarter of their size packed.
-# The zip is not kept in git; every release target makes it first.
+# Release builds embed a compressed zip of the UI assets. Every release
+# target generates it before building (internal/gui/assets_packed.go).
 assets-pack:
 	@go run ./build/assetpack internal/gui/assets internal/gui/assets.zip
-
-# The ConPTY a Windows release carries for Windows 10 (internal/conptypair,
-# #5205): Microsoft's, from nuget.org, checked against its pinned hashes and
-# embedded with -tags conptypair.
-conpty-pair:
-	@go run ./build/conpty
 
 # Every build but the test runs takes Go's runtime with the macOS page
 # release of build/darwin/footprint-overlay.sh: with Go's own, heap Go
@@ -92,12 +104,6 @@ app: build-release
 icons:
 	@go run build/icon/gen.go tray internal/gui/tray.png
 	@go run build/icon/gen.go tray-flap internal/gui/trayflap
-	@# Windows draws an app's icon to the edges of its square: the exe's
-	@# icon group (build/windows/winres.json) and the tray's .ico
-	@for s in 16 20 24 32 40 48 64 128 256; do \
-		go run build/icon/gen.go win $$s build/windows/icon-$$s.png; \
-	done
-	@go run build/icon/gen.go win-ico internal/gui/icon-windows.ico
 	@go run build/icon/gen.go app 1024 internal/gui/icon-1024.png
 	@go run build/icon/gen.go app 256 internal/gui/icon-256.png
 	@rm -rf build/darwin/magpie.iconset && mkdir -p build/darwin/magpie.iconset
@@ -115,48 +121,29 @@ icons:
 		--minimum-deployment-target 11.0 --app-icon AppIcon --output-partial-info-plist build/darwin/actool/partial.plist >/dev/null
 	@mv build/darwin/actool/Assets.car build/darwin/Assets.car && rm -rf build/darwin/actool
 
-release: clean build-release
+release: clean
+	@$(MAKE) --no-print-directory build-release
 	@mkdir -p dist
-	@cp magpie dist/magpie-$(shell go env GOOS)-$(shell go env GOARCH)
+	@cp magpie dist/magpie-$(BUILD_OS)-$(BUILD_ARCH)
 	@$(MAKE) --no-print-directory release-cli
 
-release-cli: assets-pack conpty-pair
+release-cli: assets-pack
 	@mkdir -p dist
 	@$(OVERLAY) for t in $(TARGETS); do \
-		os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; \
+		os=$${t%/*}; arch=$${t#*/}; \
 		echo "  $$os/$$arch (cli)"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui packedassets conptypair" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui packedassets" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-cli-$$os-$$arch . || exit 1; \
 	done
-
-# The desktop app for Windows: the system WebView2 needs no cgo, so both
-# arches cross-compile. Linked as a GUI program (no console window), with
-# the icon, version and a DPI-aware manifest from build/windows. It carries
-# magpie.com, the console program a terminal runs for `magpie` and waits
-# for, which it writes beside itself (internal/update/com.go, #3737).
-# The launcher is built without the commit stamped in (-buildvcs=false):
-# magpie.com is written again whenever its bytes differ, and with the
-# commit in them every release wrote a new one though the launcher was the
-# same (TestLauncherSameAtEveryCommit).
-WINVER = $(shell echo $(VERSION) | sed -E 's/^v//; s/[^0-9.].*//')
-release-windows: assets-pack conpty-pair
-	@mkdir -p dist
-	@go run github.com/tc-hib/go-winres@v0.3.3 make --in build/windows/winres.json --arch amd64,arm64 --out rsrc \
-		--file-version "$(or $(WINVER),0.0.0)" --product-version "$(or $(WINVER),0.0.0)"
-	@for arch in amd64 arm64; do \
-		echo "  windows/$$arch (app)"; \
-		CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags="-s -w" -o internal/update/launcher-$$arch.com ./internal/update/launcher || exit 1; \
-		CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -tags production,comlauncher,packedassets,conptypair -trimpath -ldflags="$(LDFLAGS) -H windowsgui" -o dist/magpie-windows-$$arch.exe . || exit 1; \
-	done; rm -f rsrc_windows_*.syso internal/update/launcher-*.com
 
 # The desktop app for Linux links GTK 3 and WebKitGTK 4.1 through cgo, so it
 # is built natively, one arch per machine.
 release-linux: assets-pack
 	@mkdir -p dist
-	@echo "  linux/$(shell go env GOARCH) (app)"
-	@go build -tags "$(TAGS) packedassets" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-linux-$(shell go env GOARCH) .
+	@echo "  linux/$(BUILD_ARCH) (app)"
+	@go build -tags "$(TAGS) packedassets" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-linux-$(BUILD_ARCH) .
 
 clean:
-	rm -rf magpie magpie.exe magpie.app dist .overlay internal/gui/assets.zip rsrc_windows_*.syso internal/update/launcher-*.com internal/conptypair/amd64 internal/conptypair/arm64
+	rm -rf magpie magpie.app dist .overlay internal/gui/assets.zip
 
 # Development: the UI is served from internal/gui/assets and the window
 # reloads itself when a file there is saved. With fswatch installed, the

@@ -65,18 +65,18 @@ func TestRequestPageRepricesGatewayBlocks(t *testing.T) {
 
 func TestRequestPageInvalidatesLivePrice(t *testing.T) {
 	pageHome(t)
-	p := provider.Provider{ID: "cline-relay", Chat: "https://api.cline.bot/v1", Key: "x", Catalog: "openai"}
+	p := provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Chat: "http://127.0.0.1:1/v1", Key: "x"}
 	if err := provider.Save(p); err != nil {
 		t.Fatal(err)
 	}
 	Append(Record{Time: time.Now(), Agent: "codex", Provider: p.ID, Model: "m", Input: 1000000, Status: 200})
-	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "m", Free: false}}); err != nil {
+	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "m", Price: &catalog.Price{Input: 2}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := QueryPage(All, Filter{}, 0, 100).Sum.Cost; got == 0 {
-		t.Fatal("need paid baseline")
+	if got := QueryPage(All, Filter{}, 0, 100).Sum.Cost; got != 2 {
+		t.Fatalf("initial cost %v, want 2", got)
 	}
-	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "m", Free: true}}); err != nil {
+	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "m", Price: &catalog.Price{}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := QueryPage(All, Filter{}, 0, 100).Sum.Cost; got != 0 {

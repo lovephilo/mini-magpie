@@ -43,60 +43,7 @@ func TestTierReachesEachProtocol(t *testing.T) {
 			t.Fatalf("a model not Gemini's is sent %v", c)
 		}
 	})
-	t.Run("openrouter", func(t *testing.T) {
-		req := openRouterImagesReq("google/gemini-3-pro-image-preview", drawing{Prompt: "p", N: 1, Size: "16:9", Tier: "4K"})
-		if req["resolution"] != "4K" || req["aspect_ratio"] != "16:9" || req["size"] != nil {
-			t.Fatalf("sent %v", req)
-		}
-		// a tier as size goes as resolution, not as size
-		d := drawing{Prompt: "p", N: 1, Size: "2k"}
-		d.settleTier("")
-		if req := openRouterImagesReq("google/gemini-3-pro-image-preview", d); req["resolution"] != "2K" || req["size"] != nil {
-			t.Fatalf("tier as size: sent %v", req)
-		}
-	})
-	t.Run("grok", func(t *testing.T) {
-		if req := grokImagesReq("grok-imagine-image", drawing{Tier: "4K", Size: "16:9"}); req["resolution"] != "2k" || req["aspect_ratio"] != "16:9" {
-			t.Fatalf("4K: sent %v", req)
-		}
-		if req := grokImagesReq("grok-imagine-image", drawing{Tier: "1K"}); req["resolution"] != "1k" {
-			t.Fatalf("1K: sent %v", req)
-		}
-	})
-	t.Run("ark", func(t *testing.T) {
-		for _, c := range []struct{ model, size, tier, want string }{
-			{"doubao-seedream-4-5-251128", "", "4K", "4K"},
-			{"doubao-seedream-4-5-251128", "16:9", "4K", "5504x3040"},
-			{"doubao-seedream-4-5-251128", "", "1K", "2K"}, // 4.5 draws at 2K at the least
-			{"doubao-seedream-4-0-250828", "", "1K", "1K"},
-			{"doubao-seedream-4-0-250828", "9:16", "1K", "720x1280"},
-			{"doubao-seedream-5-0-pro-260628", "", "4K", "2K"}, // 5.0 pro's largest
-			{"doubao-seedream-5-0-pro-260628", "16:9", "1K", "1424x800"},
-			{"doubao-seedream-5-0-lite-20260812", "", "4K", "4K"},
-			{"doubao-seedream-4-5-251128", "1536x1024", "", "1536x1024"},
-		} {
-			b, err := arkBody(c.model, drawing{Prompt: "p", N: 1, Size: c.size, Tier: c.tier})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var m map[string]any
-			json.Unmarshal(b, &m)
-			if m["size"] != c.want {
-				t.Errorf("%s %q at %s: size %v, want %s", c.model, c.size, c.tier, m["size"], c.want)
-			}
-		}
-	})
-	t.Run("minimax", func(t *testing.T) {
-		b, _, err := minimaxH3Body("MiniMax-H3-Image", drawing{Prompt: "p", N: 1, Size: "16:9", Tier: "2K"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m map[string]any
-		json.Unmarshal(b, &m)
-		if m["area"] != "2K" || m["aspect_ratio"] != "16:9" || m["size"] != nil {
-			t.Fatalf("sent %v", m)
-		}
-	})
+
 	t.Run("images API", func(t *testing.T) {
 		p := provider.Provider{ID: "relay", Chat: "http://relay.test/v1"}
 		for _, c := range []struct{ model, size, tier, want string }{
@@ -109,7 +56,6 @@ func TestTierReachesEachProtocol(t *testing.T) {
 			{"dall-e-3", "", "2K", ""},
 			{"painter", "3:2", "2K", "2048x1360"},
 			{"painter", "1024x1024", "", "1024x1024"},
-			{"doubao-seedream-4-5-251128", "", "4K", "4K"},
 		} {
 			if got := imagesAPISize(p, c.model, drawing{Size: c.size, Tier: c.tier}); got != c.want {
 				t.Errorf("%s %q at %s: size %q, want %q", c.model, c.size, c.tier, got, c.want)

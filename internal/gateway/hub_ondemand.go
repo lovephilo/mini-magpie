@@ -43,8 +43,7 @@ const (
 // few tools cost less than a search before each call.
 const hubOnDemandOver = 10
 
-// hubSearchesItself are the agents that load MCP tools only when searched
-// for, by their id without a WSL distro (claude@wsl:Ubuntu is claude).
+// hubSearchesItself are the agents that load MCP tools only when searched for.
 // Droid (0.231) defers every MCP tool but GitHub's and agent-browser's to
 // its ToolSearch, which matches the names and descriptions it is given, and
 // omp (18.9) mounts every MCP tool as an xd:// device, its schema read only
@@ -112,8 +111,7 @@ func hubOnDemand(agent string, n int, asked bool) bool {
 	if (agent == "" && !asked) || n <= hubOnDemandOver {
 		return false
 	}
-	id, _, _ := strings.Cut(HubAgentOf(agent), "@")
-	if hubSearchesItself[id] {
+	if hubSearchesItself[HubAgentOf(agent)] {
 		return false
 	}
 	return !settings.Shared().RouterAllTools

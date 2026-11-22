@@ -11,7 +11,7 @@ import (
 // gone, no agent is given a link to it (and magpie's own link there is
 // taken away), and the user's own files are untouched.
 func TestLinkedInSkillWhoseSourceIsGone(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "grilling"), "grilling", "Grill a plan")
 	skill(t, filepath.Join(shared, "keeper"), "keeper", "Stays")

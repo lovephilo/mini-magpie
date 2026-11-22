@@ -35,10 +35,10 @@ func requestID(h http.Header) string {
 }
 
 // endpointOf is the path a call came in on, and the one it went out on to
-// model at p when that is another protocol's, as the vendors' own docs
+// model when that is another protocol's, as the vendors' own docs
 // write them (the vendor's base URL, which decides the rest, isn't part of
 // it).
-func endpointOf(r *http.Request, from, to provider.Protocol, p provider.Provider, model string) string {
+func endpointOf(r *http.Request, from, to provider.Protocol, model string) string {
 	ep := r.URL.Path
 	if to != "" && to != from {
 		switch to {
@@ -49,10 +49,7 @@ func endpointOf(r *http.Request, from, to provider.Protocol, p provider.Provider
 		case provider.Anthropic:
 			ep += " → /v1/messages"
 		default:
-			if p.IsVertex() { // its path names the model as Vertex AI was asked for it
-				model = provider.UpstreamNameIn(wiresOf(r.Context()), p.ID, model)
-			}
-			ep += " → " + upstreamPath(p, to, model)
+			ep += " → " + upstreamPath(to, model)
 		}
 	}
 	return ep

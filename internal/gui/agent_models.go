@@ -245,7 +245,7 @@ func usedBy(a *agent.Agent, vals map[string]string, e provider.Entry) bool {
 		if v == e.ID || strings.HasSuffix(v, "/"+e.ID) {
 			return true
 		}
-		if acc := e.Provider.Account; e.Group == "" && acc != nil && acc.Agent == a.ListsFor() && v == e.Model {
+		if acc := e.Provider.Account; a.Plugin == "" && e.Group == "" && acc != nil && acc.Agent == a.ListsFor() && v == e.Model {
 			return true
 		}
 	}
@@ -263,7 +263,7 @@ func agentModelList(a *agent.Agent) []agentModelJSON {
 	n := len(listed)
 	for i, e := range append(listed, kept...) {
 		m := agentModelJSON{ID: e.ID, Name: e.Name, Group: e.Provider.Name, Icon: e.Provider.Icon, Context: e.Context,
-			Hidden: off(e.ID), InUse: usedBy(a, vals, e), Own: id == "codex" && provider.CodexOwn(e)}
+			Hidden: off(e.ID), InUse: usedBy(a, vals, e), Own: a.Plugin == "" && id == "codex" && provider.CodexOwn(e)}
 		if i >= n {
 			m.Hidden, m.Kept = true, true
 		}

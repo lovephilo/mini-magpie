@@ -138,9 +138,15 @@ func TestSettingsListAndJSON(t *testing.T) {
 		t.Fatalf("list --json has %d rows, Keys %d", len(rows), len(settingsapi.Keys))
 	}
 	for _, r := range rows {
+		if r.Key == "noWSLAgents" {
+			t.Error("settings lists the retired WSL detection key")
+		}
 		if r.Key == "theme" && (r.Value != "dark" || r.Default != "system") {
 			t.Errorf("theme row: %+v", r)
 		}
+	}
+	if _, err := runOut(t, "settings", "set", "noWSLAgents", "on"); err == nil || !strings.Contains(err.Error(), `no setting "noWSLAgents"`) {
+		t.Errorf("settings accepted the retired WSL detection key: %v", err)
 	}
 	out, err = runOut(t, "settings")
 	if err != nil || !strings.Contains(out, "theme") || !strings.Contains(out, "default system") {

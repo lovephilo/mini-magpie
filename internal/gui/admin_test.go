@@ -49,7 +49,6 @@ func TestAdminAPIGatewayKeys(t *testing.T) {
 		{"POST", "/gateway-keys/admin-key"},
 		{"POST", "/provider/key"},
 		{"POST", "/provider/show"},
-		{"POST", "/provider/restartapp"},
 		{"GET", "/usage"},
 		{"GET", "/caller-keys"},
 		{"POST", "/api/provider/save"},

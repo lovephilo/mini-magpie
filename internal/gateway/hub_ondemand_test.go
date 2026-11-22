@@ -129,22 +129,20 @@ func TestHubMCPToolsOnDemand(t *testing.T) {
 	}
 }
 
-// An agent that searches its tools itself (a WSL one's id too: Droid,
-// which defers every MCP tool to its ToolSearch, and omp, which names them
-// in a catalog, are such agents; tao5010 on Discord), the
-// address for any other app, an agent given a few tools, and every agent
-// once the user turns on every tool whole, are given every tool.
+// The hub gives every tool whole to agents that search their own tools,
+// agents with a few tools and the address for other apps. The setting
+// also lets users request every tool whole for all agents.
 func TestHubMCPToolsWhole(t *testing.T) {
 	fresh(t)
 	many := manyHubTools(hubOnDemandOver + 2)
 	f := &fakeHub{on: true, tools: map[string][]HubTool{
-		"claude": many, "claude@wsl:Ubuntu": many, "claude-desktop": many, "codex": many, "pi": many, "": many,
-		"droid": many, "droid@wsl:Ubuntu": many, "omp": many, "agy": many, "antigravity": many,
+		"claude": many, "claude-desktop": many, "codex": many, "pi": many, "": many,
+		"droid": many, "omp": many, "agy": many, "antigravity": many,
 		"gemini": manyHubTools(hubOnDemandOver), "opencode": many,
 	}}
 	withHub(t, f)
 	h := lanGuard(New().Handler())
-	for _, a := range []string{"claude", "claude@wsl:Ubuntu", "claude-desktop", "codex", "pi", "droid", "droid@wsl:Ubuntu", "omp", "agy", "antigravity", "gemini"} {
+	for _, a := range []string{"claude", "claude-desktop", "codex", "pi", "droid", "omp", "agy", "antigravity", "gemini"} {
 		if got := listedNames(t, readMCP(t, hubPost(h, a, here, toolsList))); len(got) != len(f.tools[a])+1 || got[len(got)-1] != hubCodeTool {
 			t.Fatalf("%s listed %v", a, got)
 		}
@@ -259,7 +257,7 @@ func TestHubFindsItselfIsWhoGetsEveryTool(t *testing.T) {
 	fresh(t)
 	n := hubOnDemandOver + 1
 	for _, id := range HubFindsItself() {
-		if hubOnDemand(id, n, false) || hubOnDemand(id+"@wsl:Ubuntu", n, false) {
+		if hubOnDemand(id, n, false) || hubOnDemand(id+HubProjectSep+"1a2b3c4d5e6f", n, false) {
 			t.Fatalf("%s is named as searching itself but is given its tools on demand", id)
 		}
 	}

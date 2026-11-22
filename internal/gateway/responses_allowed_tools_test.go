@@ -54,7 +54,7 @@ func TestParseResponsesAllowedTools(t *testing.T) {
 				{"chat", buildChat(r, "upstream", "example.com", false)},
 				{"responses", buildResponses(r, "upstream", "example.com", false)},
 				{"anthropic", buildAnthropic(r, "upstream")},
-				{"codeassist", buildCodeAssist(r, "upstream", "gemini")},
+				{"codeassist", buildCodeAssistSent(r, "upstream")},
 			} {
 				t.Run(path.name, func(t *testing.T) {
 					var raw map[string]any

@@ -179,14 +179,6 @@ func TestAgentLineWindows(t *testing.T) {
 	}
 }
 
-func TestAgentLineWSL(t *testing.T) {
-	a := &agent.Agent{ID: "claude@wsl:Ubuntu 24", Bin: "claude", WSL: "Ubuntu 24"}
-	want := `wsl.exe -d 'Ubuntu 24' -e sh -lc 'exec "${SHELL:-sh}" -lic ''claude'''`
-	if got := agentLine(a, "", "windows"); got != want {
-		t.Fatalf("got  %s\nwant %s", got, want)
-	}
-}
-
 // The script a Linux terminal runs, run for real by a stand-in terminal:
 // the line runs from a path that spells commands, then the user's shell.
 func TestOpenLinuxTerminalRuns(t *testing.T) {

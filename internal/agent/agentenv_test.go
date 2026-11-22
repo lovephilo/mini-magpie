@@ -11,11 +11,8 @@ import (
 	"github.com/yetone/magpie/internal/agentenv"
 )
 
-// readsEnv matches the two ways these packages name a variable they read to
-// find an agent's folder: as the argument of a Getenv, a LookupEnv or a
-// place's getenv, and as the env of a table entry, which is how Qoder's two
-// builds are named (read through at.getenv(b.env)).
-var readsEnv = regexp.MustCompile(`(?:Getenv|LookupEnv|getenv)\("([A-Z][A-Z_0-9]*)"\)|env:\s*"([A-Z][A-Z_0-9]*)"`)
+// readsEnv matches literal environment lookups for agent and client paths.
+var readsEnv = regexp.MustCompile(`(?:Getenv|LookupEnv|getenv)\("([A-Z][A-Z_0-9]*)"\)`)
 
 // notAnAgent are the variables the same sources read that are not an agent's
 // folder, so no sandbox clears them through agentenv.Vars.
@@ -23,11 +20,9 @@ var notAnAgent = map[string]string{
 	"APPDATA":               "Windows' own folder, which a sandbox sets to one of its own rather than clears",
 	"LOCALAPPDATA":          "the same",
 	"PATH":                  "the process' own",
-	"USER":                  "the process' own",
 	"XDG_CONFIG_HOME":       "magpie's own folder's, which appdir decides",
 	"XDG_DATA_HOME":         "the same",
-	"XDG_DATA_DIRS":         "the system's own data folders, where a .deb puts Lody's desktop entry; a test that reaches agent.OpenLody sets it to its own, and DeepSeek Harness Desktop's entries are read there through proc.SystemDirs",
-	"XDG_CACHE_HOME":        "Go's build cache's too, which a sandbox keeps shared; Air's ACP OpenCode under it is found by path in a test's own home (#2423)",
+	"XDG_DATA_DIRS":         "the system's own data folders, where desktop entries for URL handlers live (applink_other.go)",
 	"MAGPIE_ADDR":           "magpie's own",
 	"MAGPIE_DEBUG":          "magpie's own debug flag",
 	"MAGPIE_PUBLIC_URL":     "magpie's own public URL",
@@ -35,12 +30,11 @@ var notAnAgent = map[string]string{
 	"MAGPIE_EFFORT_UPDATES": "magpie's own switch for effort updates (#617)",
 	"MAGPIE_SITE_ORIGIN":    "a site origin magpie's Omarchy theme answers, to try the site locally",
 	"MAGPIE_PARTNERS":       "where magpie's own partner list is read from (a URL, or off), not a folder",
-	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "Claude Code's behaviour flag, not an agent's folder",
-	"GIT_SSH":             "the user's own SSH program for git, which a skill fetched with their git keeps",
-	"GIT_SSH_COMMAND":     "the same, as a command",
-	"XDG_CURRENT_DESKTOP": "the desktop the user runs, which says whether xdg-mime's answer about an app's links is the whole one (agent.OpenAppLink), not a folder",
-	"TZ":                  "the machine's time zone, which a routing rule's hours fall back to (c888ef272), not a folder",
-	"LAZYCAT_APP_DOMAIN":  "the domain LazyCat serves magpie at, which sharing offers (ac4af5823), not a folder",
+	"GIT_SSH":               "the user's own SSH program for git, which a skill fetched with their git keeps",
+	"GIT_SSH_COMMAND":       "the same, as a command",
+	"XDG_CURRENT_DESKTOP":   "the desktop the user runs, which says whether xdg-mime's answer about an app's links is the whole one (agent.OpenAppLink), not a folder",
+	"TZ":                    "the machine's time zone, which a routing rule's hours fall back to (c888ef272), not a folder",
+	"LAZYCAT_APP_DOMAIN":    "the domain LazyCat serves magpie at, which sharing offers (ac4af5823), not a folder",
 }
 
 // TestFolderVarsAreListed says every variable the packages that find an
@@ -91,21 +85,13 @@ func TestFolderVarsAreListed(t *testing.T) {
 		}
 		for _, m := range readsEnv.FindAllStringSubmatch(string(b), -1) {
 			name := m[1]
-			if name == "" {
-				name = m[2]
-			}
 			if _, ok := found[name]; !ok {
 				found[name] = n
 			}
 		}
 	}
-	// One name read each way the pattern matches, so that a change in how a
-	// variable is read empties the scan loudly instead of leaving the test
-	// nothing to complain of.
-	for _, canary := range []string{"CODEX_HOME", "QODER_CONFIG_DIR"} {
-		if _, ok := found[canary]; !ok {
-			t.Errorf("%s was not found in these sources, so readsEnv no longer matches the way a variable is read", canary)
-		}
+	if _, ok := found["PI_CODING_AGENT_DIR"]; !ok {
+		t.Error("the scan missed Pi's directory lookup")
 	}
 	// And no excuse outlives the variable it was for.
 	for n := range notAnAgent {

@@ -9,24 +9,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// Sign-ins in sync with one subscription left out on one computer
-// (Ethereal499 on X: Claude's accounts kept out of sync, since Claude is
-// wary of where they are used). On the computer leaving Claude out, its
-// Claude accounts never go up, the server's never come in, and none here
-// is taken away for the server lacking it; every other sign-in syncs as
-// before, and the server's Claude accounts go on for the computer that
-// syncs them. The preview counts no Claude account either.
+// A subscription left out on one computer stays there, and the server's
+// accounts for it pass through unchanged. Other sign-ins still sync, and
+// a preview counts no changes to the excluded subscription.
 func TestSyncSignInsExcept(t *testing.T) {
 	fake := &fakeDAV{files: map[string][]byte{}, etags: map[string]string{}, dirs: map[string]bool{"/dav": true}}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
 	cfg := Config{URL: srv.URL + "/dav/", User: "me", Password: "pw", Passphrase: "correct horse", SignIns: true}
-	noClaude := cfg
-	noClaude.SignInsExcept = []string{"claude"}
+	noKiro := cfg
+	noKiro.SignInsExcept = []string{"kiro"}
 	now := func(t *testing.T) {
 		t.Helper()
 		if err := Now(context.Background()); err != nil {
@@ -44,7 +42,10 @@ func TestSyncSignInsExcept(t *testing.T) {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		if err != nil || json.Unmarshal(b, &out) != nil {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &out); err != nil {
 			t.Fatalf("logins.json: %v %s", err, b)
 		}
 		return out
@@ -54,25 +55,47 @@ func TestSyncSignInsExcept(t *testing.T) {
 		if err := os.MkdirAll(settings.Dir(), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		b, _ := json.Marshal(rs)
+		b, err := json.Marshal(rs)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(file(), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	claude := func(user, token string, exp int) map[string]any {
-		return map[string]any{"agent": "claude", "user": user,
-			"profile": map[string]any{"emailAddress": user, "organizationUuid": "org-" + user},
-			"auth":    map[string]any{"claudeAiOauth": map[string]any{"accessToken": token, "refreshToken": "r-" + token, "expiresAt": exp}}}
+	codex := func(user, token string, renewed int64) map[string]any {
+		return map[string]any{"agent": "codex", "user": user,
+			"auth": map[string]any{"auth_mode": "chatgpt", "last_refresh": time.Unix(renewed, 0).UTC().Format(time.RFC3339),
+				"tokens": map[string]any{"access_token": token, "refresh_token": "r-" + token}}}
 	}
-	gemini := func(user, token string, exp int) map[string]any {
-		return map[string]any{"agent": "gemini", "user": user,
-			"auth": map[string]any{"access_token": token, "refresh_token": "r-" + token, "expiry_date": exp}}
+	pluginAuth := func(t *testing.T, key, user, token string, expires int) {
+		t.Helper()
+		if err := plugin.EditAuth(func(m map[string]json.RawMessage) (bool, error) {
+			if token == "" {
+				delete(m, key)
+				return true, nil
+			}
+			b, err := json.Marshal(map[string]any{"type": "oauth", "access": token, "refresh": "r-" + token, "expires": expires, "accountId": user})
+			if err != nil {
+				return false, err
+			}
+			m[key] = b
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	add := func(t *testing.T, r map[string]any) { t.Helper(); write(t, append(rows(t), r)) }
 	here := func(t *testing.T) string {
 		t.Helper()
-		b, _ := os.ReadFile(file())
-		return string(b)
+		var out strings.Builder
+		for _, path := range []string{file(), plugin.AuthPath()} {
+			b, err := os.ReadFile(path)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			out.Write(b)
+		}
+		return out.String()
 	}
 	has := func(t *testing.T, who string, want, not []string) {
 		t.Helper()
@@ -89,61 +112,63 @@ func TestSyncSignInsExcept(t *testing.T) {
 		}
 	}
 
-	// a syncs every sign-in; b joins syncing them all too
+	// a syncs all sign-ins; b joins with a ChatGPT account of its own.
 	a, b := newComputer(t), newComputer(t)
 	a.use(t)
-	write(t, []map[string]any{claude("a@x.com", "claude-a", 2000), gemini("a@x.com", "gem-a", 2000)})
+	write(t, []map[string]any{codex("a@x.com", "codex-a", 2000)})
+	pluginAuth(t, "kiro", "ka@x.com", "kiro-a", 2000)
+	pluginAuth(t, "kiro-plugin", "kpa@x.com", "kiro-plugin-a", 2000)
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
 	now(t)
 	b.use(t)
-	write(t, []map[string]any{gemini("b@x.com", "gem-b", 2000)})
+	write(t, []map[string]any{codex("b@x.com", "codex-b", 2000)})
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
 	now(t)
-	has(t, "b, joined", []string{"claude-a", "gem-a", "gem-b"}, nil)
+	has(t, "b, joined", []string{"kiro-a", "kiro-plugin-a", "codex-a", "codex-b"}, nil)
 
-	// b leaves Claude out, then signs in to a Claude account of its own:
-	// it doesn't go up, while its new Gemini one does
-	if err := Configure(noClaude); err != nil {
+	// Excluding kiro also excludes the provider's -plugin id. New Kiro
+	// accounts stay on b while a new ChatGPT account goes up.
+	if err := Configure(noKiro); err != nil {
 		t.Fatal(err)
 	}
-	if v := Status(); !slices.Equal(v.SignInsExcept, []string{"claude"}) {
+	if v := Status(); !slices.Equal(v.SignInsExcept, []string{"kiro"}) {
 		t.Fatalf("status: %+v", v.SignInsExcept)
 	}
-	add(t, claude("b@x.com", "claude-b", 3000))
-	add(t, gemini("b2@x.com", "gem-b2", 3000))
+	pluginAuth(t, "kiro#b", "kb@x.com", "kiro-b", 3000)
+	pluginAuth(t, "kiro-plugin#b", "kpb@x.com", "kiro-plugin-b", 3000)
+	write(t, append(rows(t), codex("b2@x.com", "codex-b2", 3000)))
 	now(t)
 	a.use(t)
 	now(t)
-	has(t, "a", []string{"claude-a", "gem-b", "gem-b2"}, []string{"claude-b"})
+	has(t, "a", []string{"kiro-a", "kiro-plugin-a", "codex-b", "codex-b2"}, []string{"kiro-b", "kiro-plugin-b"})
 
-	// a removes its Claude account and signs in to another: b keeps the
-	// one it has, and doesn't get the new one, nor count it in a preview
-	write(t, slices.DeleteFunc(rows(t), func(r map[string]any) bool { return r["user"] == "a@x.com" && r["agent"] == "claude" }))
-	add(t, claude("c@x.com", "claude-c", 4000))
+	// a removes one Kiro account and signs in to another. b keeps its own
+	// excluded accounts, does not receive the new one, and previews none.
+	pluginAuth(t, "kiro", "", "", 0)
+	pluginAuth(t, "kiro#c", "kc@x.com", "kiro-c", 4000)
 	now(t)
-	has(t, "a", []string{"claude-c"}, []string{"claude-a"})
+	has(t, "a", []string{"kiro-c"}, []string{"kiro-a"})
 	b.use(t)
 	p, err := Preview(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.SignIns != 0 {
-		t.Fatalf("the preview counts %d sign-ins changing here, Claude's left out", p.SignIns)
+		t.Fatalf("the preview counts %d sign-ins changing here, Kiro's left out", p.SignIns)
 	}
 	now(t)
-	has(t, "b", []string{"claude-a", "claude-b", "gem-a", "gem-b2"}, []string{"claude-c"})
+	has(t, "b", []string{"kiro-a", "kiro-b", "kiro-plugin-a", "kiro-plugin-b", "codex-a", "codex-b2"}, []string{"kiro-c"})
 
-	// and a, syncing Claude, still has the server's Claude accounts after b's
-	// syncs: b's leaving them out took none away there
+	// b's exclusion must not remove the server's accounts for a.
 	a.use(t)
 	now(t)
-	has(t, "a, after b's syncs", []string{"claude-c", "gem-b", "gem-b2"}, []string{"claude-a", "claude-b"})
+	has(t, "a, after b's syncs", []string{"kiro-c", "kiro-plugin-a", "codex-b", "codex-b2"}, []string{"kiro-a", "kiro-b", "kiro-plugin-b"})
 
-	// a setup from before the choice leaves nothing out
+	// A setup from before the choice leaves nothing out.
 	var old Config
 	if err := json.Unmarshal([]byte(`{"url":"x","passphrase":"p","signIns":true}`), &old); err != nil || old.SignInsExcept != nil {
 		t.Fatalf("%+v %v", old, err)

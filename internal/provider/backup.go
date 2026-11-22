@@ -10,9 +10,6 @@ import (
 	"github.com/yetone/magpie/internal/plugin"
 )
 
-// handOver is HandOver: a var so a test can see it asked.
-var handOver = HandOver
-
 // Stored is the providers as providers.json keeps them: keys included,
 // signed-in accounts only as the model picks the user made for them. A
 // file that can't be read is an error, never none: a backup or a sync
@@ -97,13 +94,9 @@ func RestoreGroups(gs []Group) error {
 // from another computer: one not among them goes, one that came without
 // keys keeps the keys it has here, and an access key or balance token it
 // came without is kept too (KeepSecrets). Which account an agent is kept
-// signed in to (KeepLogin, KeepLoginAs, SwitchOnly), whether its app is
-// restarted to follow (RestartApp), and whether a Remote magpie that is
-// this magpie is used anyway (KeepSelf), is this computer's own:
-// one person signs in to a personal account at home and a work account at
-// the office, and sync set each computer to the other's every day. A
-// provider kept on this computer (ThisDevice) is neither replaced nor
-// removed by them.
+// signed in to (KeepLogin, KeepLoginAs, SwitchOnly) and whether a Remote
+// magpie that points here is used anyway (KeepSelf) are local preferences.
+// A provider kept on this computer (ThisDevice) is neither replaced nor removed.
 func Mirror(ps []Provider, gs []Group) error {
 	f, err := read()
 	if err != nil {
@@ -127,7 +120,7 @@ func Mirror(ps []Provider, gs []Group) error {
 		}
 		if h, ok := here[p.ID]; ok {
 			p = KeepSecrets(p, h, p.Key == "" && len(p.Keys) == 0)
-			p.KeepLogin, p.KeepLoginAs, p.SwitchOnly, p.RestartApp = h.KeepLogin, h.KeepLoginAs, h.SwitchOnly, h.RestartApp
+			p.KeepLogin, p.KeepLoginAs, p.SwitchOnly = h.KeepLogin, h.KeepLoginAs, h.SwitchOnly
 			p.KeepSelf = h.KeepSelf
 		} else {
 			p.KeepLoginAs = "" // an account signed in on the other computer
@@ -196,8 +189,7 @@ func withoutSecretOptions(opts map[string]any) map[string]any {
 }
 
 // AddPlugins installs the plugins another computer has (Carried) that
-// aren't here, the way the Plugins page adds one, and hands each a
-// deprecated built-in it serves (HandOver). It never takes a plugin away
+// aren't here, the way the Plugins page adds one. It never takes a plugin away
 // or changes one already here; a removal is davsync's, which tracks the
 // plugins both sides had at the last sync. It returns the specs added and why the others couldn't be.
 func AddPlugins(ctx context.Context, es []plugin.Entry) (added []string, failed map[string]error) {
@@ -229,9 +221,6 @@ func AddPlugins(ctx context.Context, es []plugin.Entry) (added []string, failed 
 		}
 		added = append(added, e.Spec)
 	}
-	if len(added) > 0 {
-		handOver(ctx, false)
-	}
 	return added, failed
 }
 
@@ -251,10 +240,7 @@ func NotSignedIn(ps []Provider) []string {
 func notSignedIn(ps []Provider, have map[string]bool) []string {
 	var out []string
 	for _, p := range ps {
-		// the same subscription signed in here under its other id (a
-		// built-in moved onto its plugin on one computer and not on the
-		// other, #1940) is signed in
-		if p.ID == "" || !OnlyPicks(p) || p.Hidden || have[p.ID] || have[samePlace(p.ID)] || slices.Contains(out, p.ID) {
+		if p.ID == "" || !OnlyPicks(p) || p.Hidden || have[p.ID] || slices.Contains(out, p.ID) {
 			continue
 		}
 		out = append(out, p.ID)

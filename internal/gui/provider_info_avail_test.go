@@ -75,7 +75,7 @@ func TestProviderInfoReadsTheListOnce(t *testing.T) {
 	avail := bytesPer(func() { p.Available() })
 	list := bytesPer(func() { p.Listing() })
 	ls := p.Listing()
-	rest := bytesPer(func() { providerInfoWith(p, ls, nil, desktopNumbers(nil)) })
+	rest := bytesPer(func() { providerInfoWith(p, ls, nil) })
 	row := bytesPer(func() { providerInfo(p, nil) })
 	t.Logf("a row %d bytes: the listing %d (the list %d), the rest %d", row, list, avail, rest)
 	// read once: row = listing + rest; one more read of the list adds a

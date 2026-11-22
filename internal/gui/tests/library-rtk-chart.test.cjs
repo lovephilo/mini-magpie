@@ -37,8 +37,8 @@ function server(lang, view) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return route.fulfill({ json: { agents: [], profiles: [], settings: { lang, theme: "light" } } });
     if (url.pathname === "/api/plugins") return route.fulfill({ json: { plugins: [] } });
-    if (url.pathname === "/api/library") return route.fulfill({ json: { dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME, agents: [{ id: "claude", name: "Claude Code", icon: "", skills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json` }], instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [] } });
-    if (url.pathname === "/api/library/rtk") return route.fulfill({ json: { path: "/opt/homebrew/bin/rtk", version: "1.0.1", url: "https://www.rtk-ai.app", agents: [{ id: "claude", name: "Claude Code", icon: "", on: true }], ...view } });
+    if (url.pathname === "/api/library") return route.fulfill({ json: { dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME, agents: [{ id: "pi", name: "Pi", icon: "", skills: `${HOME}/.pi/agent/skills`, mcp: `${HOME}/.pi/agent/mcp.json` }], instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [] } });
+    if (url.pathname === "/api/library/rtk") return route.fulfill({ json: { path: "/opt/homebrew/bin/rtk", version: "1.0.1", url: "https://www.rtk-ai.app", agents: [{ id: "pi", name: "Pi", icon: "", on: true }], ...view } });
     if (url.pathname === "/api/usage/quotas") return route.fulfill({ json: [] });
     if (url.pathname === "/api/groups") return route.fulfill({ json: { groups: [] } });
     if (url.pathname === "/api/providers") return route.fulfill({ json: { providers: [], gateway: { running: true } } });

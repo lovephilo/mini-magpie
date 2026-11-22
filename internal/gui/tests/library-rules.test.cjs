@@ -3,8 +3,7 @@
 // name and a Markdown body, kept to some files by globs if wanted) is
 // kept once and given to the agents that read a folder of rules: Claude
 // Code, Cline and Kiro CLI. Its row shows the name and its paths, or its
-// first line. Agents magpie can't give rules to (an agent in WSL) have
-// greyed chips that say why, post nothing, and an aside names them. A
+// first line. A
 // row's chip posts rules/agents. Add opens the editor with every agent
 // that can take one picked: the paths are folded under Advanced; a hint
 // names the agents picked that read every rule always (Cline) while the
@@ -24,18 +23,16 @@ const { strings } = require("./strings.cjs");
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/jonah";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, ...more });
-const WSL = "claude@wsl:Ubuntu";
 const RULE_AGENTS = [
   { id: "claude", dir: `${HOME}/.claude/rules`, paths: true },
   { id: "cline", dir: `${HOME}/.cline/rules` },
   { id: "kiro-cli", dir: `${HOME}/.kiro/steering`, paths: true },
-  { id: WSL, wsl: true, no: "magpie gives no rules to an agent in WSL yet" },
 ];
 const API = `${HOME}/.claude/rules/api.md`;
 const rule = (name, paths, body, agents, files) => ({ name, paths, body, agents, files });
 const lib = (rules) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("cline", "Cline"), agent("kiro-cli", "Kiro CLI"), agent(WSL, "Claude Code (Ubuntu)")],
+  agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("cline", "Cline"), agent("kiro-cli", "Kiro CLI")],
   instructions: { agents: [] }, servers: [], skills: [], foundServers: [], projects: [], foundSkills: [], problems: [],
   hooks: [], hookAgents: [], subagents: [], subagentAgents: [], commands: [], commandAgents: [], rules, ruleAgents: RULE_AGENTS,
 });
@@ -152,26 +149,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const agentsOf = (name) => state.rules.find((s) => s.name === name)?.agents;
         assert.deepEqual(await sideways(page), [], "sideways scroll with the list at 420");
 
-        // the tab, with its count, between Slash commands and Claude plugins
+        // the tab, with its count, between Slash commands and Library plugins
         const tabs = (await v.locator(".lib-tabs button").allTextContents()).map((x) => x.trim());
         const at = tabs.indexOf(w("Rules") + " · 2");
         assert(at > 0, tabs.join("|"));
-        assert.deepEqual(tabs.slice(at - 1, at + 2), [w("Slash commands"), w("Rules") + " · 2", w("Claude plugins")]);
+        assert.deepEqual(tabs.slice(at - 1, at + 2), [w("Slash commands"), w("Rules") + " · 2", w("Library plugins")]);
         // a rule kept to files shows them under its name
         assert.equal((await row("api").locator(".lib-ruledesc").textContent()).trim(), "src/api/**/*.ts · docs/**/*.md");
         // one with none, its first line
         assert.equal((await row("style").locator(".lib-ruledesc").textContent()).trim(), "Style");
-        await v.locator(".lib-rules-no").filter({ hasText: w("magpie can't give rules to {agents}: their chips are greyed, and say why.", { agents: "Claude Code (Ubuntu)" }) }).waitFor();
         // Codex reads no folder of rules: no chip at all
         assert.equal(await row("api").locator('.lib-ag[data-agent="codex"]').count(), 0);
 
-        // the agent in WSL: greyed, says why, and a click posts nothing
-        const wsl = row("api").locator(`.lib-ag[data-agent="${WSL}"]`);
-        assert.equal(await wsl.getAttribute("aria-disabled"), "true");
-        assert.equal(await wsl.getAttribute("title"), w("magpie gives rules only to agents on this computer, not yet to {agent} in WSL", { agent: "Claude Code (Ubuntu)" }));
-        await press(page, wsl);
-        await page.waitForTimeout(150);
-        assert.deepEqual(posts, [], "a greyed chip posted");
 
         // a row's chip gives it to Cline
         await press(page, row("api").locator('.lib-ag[data-agent="cline"]'));
@@ -189,7 +178,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await ed.locator(".ehead b").textContent()).trim(), w("New rule"));
         const edChip = (id) => ed.locator(`.lib-ag[data-agent="${id}"]`);
         for (const id of ["claude", "cline", "kiro-cli"]) assert.equal(await edChip(id).getAttribute("aria-pressed"), "true", id);
-        assert.equal(await edChip(WSL).getAttribute("aria-pressed"), "false");
         const more = ed.locator("details.lib-rulemore");
         assert.equal(await more.evaluate((d) => d.open), false, "Advanced open on a new rule");
         assert.equal(await ed.locator(".lib-rulefiles").count(), 0, "files listed for a rule not saved");

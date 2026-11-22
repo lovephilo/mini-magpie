@@ -152,7 +152,7 @@ func TestInstalledDependenciesBeforeOwnWasKept(t *testing.T) {
 // An agent given its skills as copies runs the install in its copy: that
 // copy isn't changed by the user either.
 func TestInstalledDependenciesInACopy(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version := "one"
 	fakeDepsTarball(t, &version)
 	ok(t)(InstallSkills("owner/eda", []string{"skills/eda"}, []string{"claude"}))

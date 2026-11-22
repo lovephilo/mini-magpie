@@ -70,7 +70,7 @@ func TestCodeAssistSendsGoogleTools(t *testing.T) {
 	r := &Request{WebSearch: true, GoogleTools: []json.RawMessage{json.RawMessage(`{"urlContext":{}}`), json.RawMessage(`{"codeExecution":{}}`)},
 		Messages: []Message{{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}}}}
 	tools := func(model string, r *Request) string {
-		return gjson.GetBytes(buildCodeAssist(r, model, "antigravity"), "request.tools").Raw
+		return gjson.GetBytes(buildCodeAssistSent(r, model), "request.tools").Raw
 	}
 	if got := tools("gemini-3.8-flash", r); got != `[{"googleSearch":{}},{"urlContext":{}},{"codeExecution":{}}]` {
 		t.Errorf("gemini: %s", got)

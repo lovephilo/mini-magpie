@@ -3,7 +3,7 @@
 // named outright, and Pi's only searched, so a package found elsewhere
 // couldn't be installed from it. A search that names one (pi-rename, its
 // GitHub page) now shows it first, to install as named, even when npm's
-// search finds nothing; Install goes to the Pi picked, by Pi's own source;
+// search finds nothing; Install uses Pi's own source;
 // a Pi that has it shows Installed. The placeholder says it takes a
 // package or a git address. In every language, both engines, at a phone's
 // width too. No backend: the API is faked here.
@@ -14,12 +14,11 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const HOME = "C:\\Users\\nine";
+const HOME = "/home/nine";
 const lib = () => ({
-  dir: `${HOME}\\.magpie\\library`, backups: `${HOME}\\.magpie\\backups`, home: HOME,
+  dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   agents: [
-    { id: "pi", name: "Pi", icon: "", skills: `${HOME}\\.pi\\agent\\skills` },
-    { id: "pi@wsl:Ubuntu", name: "Pi · WSL Ubuntu", icon: "", skills: "\\\\wsl.localhost\\Ubuntu\\home\\nine\\.pi\\agent\\skills", wsl: "Ubuntu" },
+    { id: "pi", name: "Pi", icon: "", skills: `${HOME}/.pi/agent/skills` },
   ],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
@@ -34,9 +33,7 @@ const pkg = (source, extra) => {
 function piView(has) {
   return {
     pis: [
-      { id: "pi", name: "Pi", icon: "", dir: `${HOME}\\.pi\\agent`, extensions: [], packages: has.pi.map((n) => pkg(n)) },
-      { id: "pi@wsl:Ubuntu", name: "Pi · WSL Ubuntu", icon: "", wsl: "Ubuntu", dir: "\\\\wsl.localhost\\Ubuntu\\home\\nine\\.pi\\agent", extensions: [], packages: has.ubuntu.map((n) => pkg(n, { installed: false })) },
-      { id: "pi@wsl:Arch", name: "Pi · WSL Arch", icon: "", wsl: "Arch", asleep: true, extensions: [], packages: [] },
+      { id: "pi", name: "Pi", icon: "", dir: `${HOME}/.pi/agent`, extensions: [], packages: has.map((n) => pkg(n)) },
     ],
   };
 }
@@ -59,7 +56,7 @@ const direct = {
 };
 
 function server(lang, calls) {
-  const has = { pi: ["npm:pi-mcp-adapter"], ubuntu: [] };
+  const has = ["npm:pi-mcp-adapter"];
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
@@ -78,8 +75,8 @@ function server(lang, calls) {
     if (url.pathname === "/api/library/pi/install") {
       const b = req.postDataJSON();
       calls.push(["install", b]);
-      has[b.pi === "pi" ? "pi" : "ubuntu"].push(b.source);
-      return route.fulfill({ json: { ...piView(has), pending: b.pi !== "pi" } });
+      has.push(b.source);
+      return route.fulfill({ json: piView(has) });
     }
     if (url.pathname === "/api/usage/quotas") return route.fulfill({ json: [] });
     if (url.pathname === "/api/groups") return route.fulfill({ json: { groups: [] } });
@@ -92,35 +89,25 @@ function server(lang, calls) {
 }
 
 const words = {
-  en: {
-    inUbuntu: "In Pi · WSL Ubuntu", tab: "Pi packages", install: "Install", installed: "Installed", into: "Install into",
+  en: { tab: "Pi packages", install: "Install", installed: "Installed",
     find: "Search Pi packages on npm, or enter a package or git URL…",
     done: "pi-rename is installed in Pi: Pi loads it when it next starts, or at /reload",
-    pending: "pi-rename is in Pi · WSL Ubuntu's packages now: Pi installs it when it next starts",
   },
-  zh: {
-    inUbuntu: "已在 Pi · WSL Ubuntu", tab: "Pi 包", install: "安装", installed: "已安装", into: "安装到",
+  zh: { tab: "Pi 包", install: "安装", installed: "已安装",
     find: "在 npm 上搜索 Pi 包，或输入包名、git 地址…",
     done: "pi-rename 已安装到 Pi：Pi 下次启动或 /reload 时加载",
-    pending: "pi-rename 已加入 Pi · WSL Ubuntu 的包：Pi 下次启动时安装它",
   },
-  "zh-TW": {
-    inUbuntu: "已在 Pi · WSL Ubuntu", tab: "Pi 套件", install: "安裝", installed: "已安裝", into: "安裝到",
+  "zh-TW": { tab: "Pi 套件", install: "安裝", installed: "已安裝",
     find: "在 npm 上搜尋 Pi 套件，或輸入套件名稱、git 網址…",
     done: "pi-rename 已安裝到 Pi：Pi 下次啟動或 /reload 時載入",
-    pending: "pi-rename 已加入 Pi · WSL Ubuntu 的套件：Pi 下次啟動時安裝它",
   },
-  ja: {
-    inUbuntu: "Pi · WSL Ubuntu にあります", tab: "Pi パッケージ", install: "インストール", installed: "インストール済み", into: "インストール先",
+  ja: { tab: "Pi パッケージ", install: "インストール", installed: "インストール済み",
     find: "npm で Pi パッケージを検索、またはパッケージ名や git URL を入力…",
     done: "pi-rename を Pi にインストールしました。Pi の次回起動時か /reload で読み込まれます",
-    pending: "pi-rename を Pi · WSL Ubuntu のパッケージに追加しました。Pi が次回起動時にインストールします",
   },
-  de: {
-    inUbuntu: "In Pi · WSL Ubuntu", tab: "Pi-Pakete", install: "Installieren", installed: "Installiert", into: "Installieren in",
+  de: { tab: "Pi-Pakete", install: "Installieren", installed: "Installiert",
     find: "Pi-Pakete auf npm suchen oder Paketnamen bzw. Git-URL eingeben…",
     done: "pi-rename ist in Pi installiert: Pi lädt es beim nächsten Start oder bei /reload",
-    pending: "pi-rename ist jetzt in den Paketen von Pi · WSL Ubuntu: Pi installiert es beim nächsten Start",
   },
 };
 
@@ -160,18 +147,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await named.locator(".mk-pub").textContent(), "shanelevs");
         assert.equal(await named.locator(".mk-badge").textContent(), "v1.2.0");
         assert.equal(await named.locator(".mk-add").textContent(), w.install);
-        // neither Pi has it: Install asks which, never the stopped Arch
         await named.locator(".mk-add").click();
-        const menu = page.locator(".proto-menu");
-        await menu.locator(".pm-item").first().waitFor();
-        assert((await menu.textContent()).includes(w.into), await menu.textContent());
-        assert.deepEqual(await menu.locator(".pm-item .pm-name").allTextContents(), ["Pi", "Pi · WSL Ubuntu"]);
-        await menu.locator(".pm-item").first().click();
-        await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.done).catch(() => {});
-        assert.equal(await page.locator("#status").textContent(), w.done);
-        await v.locator(".lib-list.lib-pi").nth(0).locator('.lib-pi-row[data-id="npm:pi-rename"]').waitFor();
-        // Pi has it now: Install goes to Ubuntu alone, no menu
-        assert.equal(await named.locator(".mk-add").textContent(), w.install);
+        await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.done);
+        const here = v.locator(".lib-list.lib-pi");
+        await here.locator('.lib-pi-row[data-id="npm:pi-rename"]').waitFor();
+        assert.equal(await named.locator(".mk-have").textContent(), w.installed);
+        assert.equal(await named.locator(".mk-add").count(), 0);
 
         // its GitHub page, pasted: the repository, installed by its address
         await find.fill("https://github.com/ShaneLevs/pi-rename#readme");
@@ -180,19 +161,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await repo.locator(".mk-pub").textContent(), "github.com/ShaneLevs/pi-rename");
         assert.equal(await repo.locator(".mk-badge").count(), 0);
         await repo.locator(".mk-add").click();
-        await menu.locator(".pm-item").first().waitFor();
-        await menu.locator(".pm-item").nth(1).click();
-        await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.pending).catch(() => {});
-        assert.equal(await page.locator("#status").textContent(), w.pending);
-        await v.locator(".lib-list.lib-pi").nth(1).locator('.lib-pi-row[data-id="https://github.com/ShaneLevs/pi-rename"]').waitFor();
-        // Ubuntu has it by its address; Pi, which has it from npm, still lacks it
-        assert.match(await repo.getAttribute("class"), /\bhave\b/);
-        assert.equal(await repo.locator(".mk-add").textContent(), w.install);
-        assert.equal(await repo.locator(".mk-add").getAttribute("title"), w.inUbuntu);
+        await here.locator('.lib-pi-row[data-id="https://github.com/ShaneLevs/pi-rename"]').waitFor();
+        assert.equal(await repo.locator(".mk-have").textContent(), w.installed);
+        assert.equal(await repo.locator(".mk-add").count(), 0);
 
         assert.deepEqual(calls.filter((c) => c[0] !== "market"), [
           ["install", { pi: "pi", source: "npm:pi-rename" }],
-          ["install", { pi: "pi@wsl:Ubuntu", source: "https://github.com/ShaneLevs/pi-rename" }],
+          ["install", { pi: "pi", source: "https://github.com/ShaneLevs/pi-rename" }],
         ]);
         // nothing runs off the side at a phone's width
         const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

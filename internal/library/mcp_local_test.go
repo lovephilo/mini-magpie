@@ -62,11 +62,11 @@ func TestLocalServerNotCarried(t *testing.T) {
 // here, kept to this computer and in the agents it was given to; the
 // incoming servers go in beside it.
 func TestPutKeepsLocalServer(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude")
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "fs-mcp", Agents: []string{"claude"}}))
 	other := carry(t) // another computer's library: fs alone
 
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	ok(t)(SaveServer("", Server{Name: "here", Transport: "stdio", Command: "/opt/mine/mcp", Agents: []string{"claude"}, Local: true}))
 	ok(t)(SaveServer("", Server{Name: "old", Transport: "stdio", Command: "old-mcp", Agents: []string{"claude"}}))
 	ok(t)(Put(&other))
@@ -97,12 +97,12 @@ func TestPutKeepsLocalServer(t *testing.T) {
 // that have it. Once the one here is shared again, or gone, the name is
 // one server again.
 func TestPutSameNameAsLocal(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex")
 	ok(t)(SaveServer("", Server{Name: "db", Transport: "stdio", Command: "their-db", Agents: []string{"codex"}}))
 	theirs := carry(t)
 	want := mustJSON(t, theirs)
 
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	ok(t)(SaveServer("", Server{Name: "db", Transport: "stdio", Command: "/opt/my-db", Agents: []string{"claude"}, Local: true}))
 	ok(t)(Put(&theirs))
 	s := serverIn(t, "db")

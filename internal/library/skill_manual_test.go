@@ -11,7 +11,7 @@ import (
 // whose front matter doesn't parse is not known to be, so it isn't marked,
 // and its name and description are read as before.
 func TestSkillManualFromFrontMatter(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src/skills")
 	front := map[string]string{
 		"deploy":  "---\nname: deploy\ndescription: Ship it\ndisable-model-invocation: true\n---\n",

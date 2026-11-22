@@ -34,7 +34,7 @@ func TestOpenAppLinkSaysNothingOpensIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(t.TempDir(), "gone", "Cindy.exe")
-	link := CindyLink("http://127.0.0.1:3425")
+	link := CindyScheme + "v=1&data=x"
 	cases := []struct {
 		name      string
 		exe       string
@@ -78,7 +78,7 @@ func TestOpenAppLinkSaysNothingOpensIt(t *testing.T) {
 	old := linkHandler
 	t.Cleanup(func() { linkHandler = old })
 	linkHandler = func(string) (string, bool, error) { return "", false, nil }
-	for link, app := range map[string]string{LodyLink("http://127.0.0.1:3425"): "Lody", AionUiScheme + "a=1": "AionUi"} {
+	for link, app := range map[string]string{AionUiScheme + "a=1": "AionUi"} {
 		var nh *NoLinkHandlerError
 		if err := OpenAppLink(link, func(string) error { return nil }); !errors.As(err, &nh) || nh.App != app {
 			t.Errorf("%s: %v", link, err)

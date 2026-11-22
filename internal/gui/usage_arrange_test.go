@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -8,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/magpie/internal/settings"
+	"github.com/yetone/magpie/internal/usage"
 )
 
 // The tray panel's Allowances tab leaves out the subscriptions set hidden
@@ -177,17 +180,31 @@ func TestUsageArrangeWindowsHidden(t *testing.T) {
 // An agent magpie knows isn't counted as another, nor anything as
 // magpie, nor as a client that isn't an agent.
 func TestUsageArrangeCountClient(t *testing.T) {
-	h := t.TempDir()
-	t.Setenv("HOME", h)
-	t.Setenv("USERPROFILE", h)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))
-	t.Setenv("APPDATA", filepath.Join(h, "AppData", "Roaming"))
-	t.Setenv("LOCALAPPDATA", filepath.Join(h, "AppData", "Local"))
+	sandboxHome(t)
+	installFixtureAgent(t)
+	h := Handler(nil, nil)
+	state := httptest.NewRecorder()
+	h.ServeHTTP(state, httptest.NewRequest("GET", "/api/state", nil))
+	var view struct {
+		Clients []struct {
+			ID    string `json:"id"`
+			Agent bool   `json:"agent"`
+		} `json:"clients"`
+	}
+	if err := json.Unmarshal(state.Body.Bytes(), &view); err != nil || state.Code != http.StatusOK {
+		t.Fatalf("state: %d %s (%v)", state.Code, state.Body, err)
+	}
+	kinds := map[string]bool{}
+	for _, c := range view.Clients {
+		kinds[c.ID] = c.Agent
+	}
+	if !kinds["pi"] || !kinds["test-agent"] || kinds["curl"] || kinds["magpie"] {
+		t.Fatalf("client kinds: %v", kinds)
+	}
 	post := func(path, body string) int {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		Handler(nil, nil).ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
+		h.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
 		return rec.Code
 	}
 	want := func(m map[string]string) {
@@ -196,24 +213,64 @@ func TestUsageArrangeCountClient(t *testing.T) {
 			t.Fatalf("clientAgents %v, want %v", got, m)
 		}
 	}
-	if c := post("/api/usage/arrange", `{"count":{"client":"hermes-codex-thread-bridge","as":"codex"}}`); c != http.StatusOK {
-		t.Fatalf("count: %d", c)
+	counts := func(want map[string]int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/usage?period=all", nil))
+		var summary struct {
+			Agents []struct {
+				ID    string `json:"id"`
+				Calls int    `json:"calls"`
+			} `json:"agents"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("usage: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		got := map[string]int{}
+		for _, a := range summary.Agents {
+			got[a.ID] = a.Calls
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("usage agents %v, want %v", got, want)
+		}
 	}
-	want(map[string]string{"hermes-codex-thread-bridge": "codex"})
-	post("/api/settings", `{"theme":"dark"}`)
-	want(map[string]string{"hermes-codex-thread-bridge": "codex"})
+	const bridge = "hermes-codex-thread-bridge"
+	for _, id := range []string{bridge, "pi"} {
+		usage.Append(usage.Record{Time: time.Now(), Agent: id, Provider: "fixture", Model: "m", Input: 1, Status: http.StatusOK})
+	}
+	counts(map[string]int{bridge: 1, "pi": 1})
+	if c := post("/api/usage/arrange", `{"count":{"client":"hermes-codex-thread-bridge","as":"pi"}}`); c != http.StatusOK {
+		t.Fatalf("count as Pi: %d", c)
+	}
+	want(map[string]string{bridge: "pi"})
+	counts(map[string]int{"pi": 2})
+	if c := post("/api/settings", `{"theme":"dark"}`); c != http.StatusOK {
+		t.Fatalf("save settings: %d", c)
+	}
+	want(map[string]string{bridge: "pi"})
 	for _, bad := range []string{
-		`{"count":{"client":"claude-code","as":"codex"}}`,
-		`{"count":{"client":"magpie-router","as":"codex"}}`,
+		`{"count":{"client":"pi","as":"test-agent"}}`,
+		`{"count":{"client":"test-alias","as":"pi"}}`,
+		`{"count":{"client":"test-client/1.0","as":"pi"}}`,
+		`{"count":{"client":"magpie-router","as":"pi"}}`,
 		`{"count":{"client":"my-bridge","as":"magpie"}}`,
+		`{"count":{"client":"my-bridge","as":"curl"}}`,
 		`{"count":{"client":"my-bridge","as":"Python-urllib"}}`,
-		`{"count":{"client":"","as":"codex"}}`,
+		`{"count":{"client":"","as":"pi"}}`,
 	} {
 		if c := post("/api/usage/arrange", bad); c == http.StatusOK {
 			t.Fatalf("%s was taken", bad)
 		}
 	}
-	want(map[string]string{"hermes-codex-thread-bridge": "codex"})
-	post("/api/usage/arrange", `{"count":{"client":"Hermes-Codex-Thread-Bridge","as":""}}`)
+	want(map[string]string{bridge: "pi"})
+	if c := post("/api/usage/arrange", `{"count":{"client":"hermes-codex-thread-bridge","as":"test-alias"}}`); c != http.StatusOK {
+		t.Fatalf("count as plugin: %d", c)
+	}
+	want(map[string]string{bridge: "test-agent"})
+	counts(map[string]int{"test-agent": 1, "pi": 1})
+	if c := post("/api/usage/arrange", `{"count":{"client":"Hermes-Codex-Thread-Bridge","as":""}}`); c != http.StatusOK {
+		t.Fatalf("count separately: %d", c)
+	}
 	want(nil)
+	counts(map[string]int{bridge: 1, "pi": 1})
 }

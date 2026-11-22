@@ -20,59 +20,56 @@ import (
 // vendor asks for; every other request goes byte for byte as it came.
 func TestThinkingOffAsTheModelTakesIt(t *testing.T) {
 	for _, c := range []struct {
-		name, path, body string
-		thinking         string // the thinking sent, "" for none
-		effort           string
-		maxTokens        int64
+		name, body string
+		thinking   string // the thinking sent, "" for none
+		effort     string
+		maxTokens  int64
 	}{
-		{"Sonnet 5.5 is sent between_tools", "/v1/messages",
+		{"Sonnet 5.5 is sent between_tools",
 			`{"model":"claude-sonnet-5-5","max_tokens":64,"thinking":{"type":"disabled"},"messages":[]}`,
 			`{"type":"between_tools"}`, "", 64},
-		{"Sonnet 5.5 at xhigh is asked high", "/v1/messages",
+		{"Sonnet 5.5 at xhigh is asked high",
 			`{"model":"claude-sonnet-5-5","max_tokens":64,"thinking":{"type":"disabled"},"output_config":{"effort":"xhigh"},"messages":[]}`,
 			`{"type":"between_tools"}`, "high", 64},
-		{"Sonnet 5.5's between_tools takes no other field", "/v1/messages",
+		{"Sonnet 5.5's between_tools takes no other field",
 			`{"model":"claude-sonnet-5-5","max_tokens":64,"thinking":{"type":"between_tools","display":"omitted"},"messages":[]}`,
 			`{"type":"between_tools"}`, "", 64},
-		{"a relay's claude-sonnet-5.5", "/v1/messages",
+		{"a relay's claude-sonnet-5.5",
 			`{"model":"claude-sonnet-5.5","max_tokens":64,"thinking":{"type":"disabled"},"messages":[]}`,
 			`{"type":"between_tools"}`, "", 64},
-		{"a relay's sonnet-5.5", "/v1/messages",
+		{"a relay's sonnet-5.5",
 			`{"model":"sonnet-5.5","max_tokens":64,"thinking":{"type":"disabled"},"messages":[]}`,
 			`{"type":"between_tools"}`, "", 64},
-		{"Bedrock names the model in the path", "/model/anthropic.claude-sonnet-5-5-v1:0/invoke",
-			`{"anthropic_version":"bedrock-2023-05-31","max_tokens":64,"thinking":{"type":"disabled"},"messages":[]}`,
-			`{"type":"between_tools"}`, "", 64},
-		{"Opus 5.5 is sent no thinking, at effort low, with room", "/v1/messages",
+		{"Opus 5.5 is sent no thinking, at effort low, with room",
 			`{"model":"claude-opus-5-5","max_tokens":64,"thinking":{"type":"disabled"},"messages":[]}`,
 			"", "low", 64 + classifierRoom},
-		{"Opus 5.5 keeps an effort asked", "/v1/messages",
+		{"Opus 5.5 keeps an effort asked",
 			`{"model":"claude-opus-5-5","max_tokens":8000,"thinking":{"type":"disabled"},"output_config":{"effort":"high"},"messages":[]}`,
 			"", "high", 8000},
-		{"Fable 5.1 is sent no thinking", "/v1/messages",
+		{"Fable 5.1 is sent no thinking",
 			`{"model":"claude-fable-5-1","max_tokens":256,"thinking":{"type":"disabled"},"messages":[]}`,
 			"", "low", 256 + classifierRoom},
-		{"Fable 5.2 is sent no thinking", "/v1/messages",
+		{"Fable 5.2 is sent no thinking",
 			`{"model":"claude-fable-5-2","max_tokens":256,"thinking":{"type":"disabled"},"messages":[]}`,
 			"", "low", 256 + classifierRoom},
-		{"Mythos 5.1 is sent no thinking", "/v1/messages",
+		{"Mythos 5.1 is sent no thinking",
 			`{"model":"claude-mythos-5-1","max_tokens":4096,"thinking":{"type":"disabled"},"messages":[]}`,
 			"", "low", 4096},
-		{"Opus 5 off at max is asked high", "/v1/messages",
+		{"Opus 5 off at max is asked high",
 			`{"model":"claude-opus-5","max_tokens":64,"thinking":{"type":"disabled"},"output_config":{"effort":"max"},"messages":[]}`,
 			`{"type":"disabled"}`, "high", 64},
-		{"Haiku 5.5 off at xhigh is asked high", "/v1/messages",
+		{"Haiku 5.5 off at xhigh is asked high",
 			`{"model":"claude-haiku-5-5","max_tokens":64,"thinking":{"type":"disabled"},"output_config":{"effort":"xhigh"},"messages":[]}`,
 			`{"type":"disabled"}`, "high", 64},
-		{"between_tools to Sonnet 5 goes as disabled", "/v1/messages",
+		{"between_tools to Sonnet 5 goes as disabled",
 			`{"model":"claude-sonnet-5","max_tokens":64,"thinking":{"type":"between_tools"},"messages":[]}`,
 			`{"type":"disabled"}`, "", 64},
-		{"between_tools to Opus 5.5 goes as none", "/v1/messages",
+		{"between_tools to Opus 5.5 goes as none",
 			`{"model":"claude-opus-5-5","max_tokens":64,"thinking":{"type":"between_tools"},"messages":[]}`,
 			"", "low", 64 + classifierRoom},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := thinkingOffAsTaken([]byte(c.body), c.path)
+			got := thinkingOffAsTaken([]byte(c.body))
 			if !json.Valid(got) {
 				t.Fatalf("not JSON: %s", got)
 			}
@@ -115,7 +112,7 @@ func TestThinkingOffLeavesOtherModelsAlone(t *testing.T) {
 		// a later line than these rules know
 		`{"model":"claude-sonnet-6","max_tokens":64,"thinking":{"type":"disabled"},"messages":[]}`,
 	} {
-		if got := thinkingOffAsTaken([]byte(body), "/v1/messages"); string(got) != body {
+		if got := thinkingOffAsTaken([]byte(body)); string(got) != body {
 			t.Errorf("%s\n sent as %s", body, got)
 		}
 	}
@@ -266,7 +263,7 @@ func TestSamplingAsTheModelTakesIt(t *testing.T) {
 	for _, m := range []string{"claude-haiku-5-5", "claude-haiku-5.5", "anthropic.claude-haiku-5-5-20261001-v1:0",
 		"claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-5-20260801", "claude-opus-5-5", "claude-opus-5",
 		"claude-opus-4-8", "claude-opus-4-7", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-mythos-5-1"} {
-		got := samplingAsTaken([]byte(strings.ReplaceAll(sampled, "%s", m)), "/v1/messages")
+		got := samplingAsTaken([]byte(strings.ReplaceAll(sampled, "%s", m)))
 		if hasSampling(got) {
 			t.Errorf("%s: sampling still sent: %s", m, got)
 		}
@@ -274,20 +271,15 @@ func TestSamplingAsTheModelTakesIt(t *testing.T) {
 			t.Errorf("%s: other fields changed: %s", m, got)
 		}
 	}
-	// Bedrock names the model in the path alone
-	body := `{"max_tokens":64,"temperature":0,"messages":[]}`
-	if got := samplingAsTaken([]byte(body), "/model/anthropic.claude-haiku-5-5-20261001-v1:0/invoke"); hasSampling(got) {
-		t.Errorf("Bedrock path: sampling still sent: %s", got)
-	}
 	for _, m := range []string{"claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-sonnet-4-6", "claude-sonnet-4-5",
 		"claude-opus-4-6", "claude-opus-4-1", "claude-3-7-sonnet-latest", "claude-sonnet-6", "claude-haiku-6",
 		"deepseek-v4-pro", "glm-5.3", "kimi-k3", "gpt-6"} {
 		in := strings.ReplaceAll(sampled, "%s", m)
-		if got := samplingAsTaken([]byte(in), "/v1/messages"); string(got) != in {
+		if got := samplingAsTaken([]byte(in)); string(got) != in {
 			t.Errorf("%s changed:\n got %s\nwant %s", m, got, in)
 		}
 	}
-	if in := `{"model":"claude-haiku-5-5","max_tokens":64,"messages":[]}`; string(samplingAsTaken([]byte(in), "/v1/messages")) != in {
+	if in := `{"model":"claude-haiku-5-5","max_tokens":64,"messages":[]}`; string(samplingAsTaken([]byte(in))) != in {
 		t.Error("a body with no sampling changed")
 	}
 }

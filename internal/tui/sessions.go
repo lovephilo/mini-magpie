@@ -1,7 +1,6 @@
 package tui
 
-// The sessions page: the agents' sessions (Claude Code's, Codex's,
-// OpenCode's, Pi's), as the app's Sessions view shows them — a range, a
+// The sessions page shares the GUI's session data and offers a range, a
 // model and a folder to narrow them to; the sessions themselves, the latest
 // first, each one resumed with enter; or, with s, what they spent: the
 // totals and a chart of the days.
@@ -63,7 +62,7 @@ func sessNothing() string {
 	if !sessions.SettleReads().Asked {
 		return tr("magpie reads no agent's session history until you allow it · magpie sessions read on all (or on <agent>), or the app's Sessions page")
 	}
-	return tr("nothing in this range · Claude Code's, Codex's, OpenCode's and Pi's sessions on this computer show up here")
+	return tr("no sessions in this range")
 }
 
 func sessFilter(all []sessions.Session, days int, model, folder string, now time.Time) []sessions.Session {
@@ -228,6 +227,15 @@ func sessBar(rng int, model, folder string, stats bool) string {
 	return strings.Join(tabs, " ") + "    " + filter(model, allModels) + sFaint.Render(" · ") + filter(tildePath(folder), allFolders) + "    " + view
 }
 
+// SessionAgentNames supplies the display names used by terminal session views.
+func SessionAgentNames(agents []*agent.Agent) map[string]string {
+	names := map[string]string{"pi": "Pi"}
+	for _, a := range agents {
+		names[a.ID] = a.SharedName()
+	}
+	return names
+}
+
 // sessListLines is the sessions view below the header: the bar, then the
 // sessions in the range, the latest first, as many as fit around the one
 // picked.
@@ -244,10 +252,7 @@ func sessListLines(list []sessions.Session, agents []*agent.Agent, rng int, mode
 		}
 		return out
 	}
-	names := map[string]string{}
-	for _, a := range agents {
-		names[a.ID] = a.Name
-	}
+	names := SessionAgentNames(agents)
 	type row struct{ when, who, where, tokens, cost, title string }
 	rows := make([]row, len(list))
 	var wn, ww, wf, wt int

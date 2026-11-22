@@ -91,7 +91,7 @@ func TestPluginCheckinRunsAsTheBuiltinsDo(t *testing.T) {
 		t.Fatalf("on: %d answers, want %d: %+v", len(rs), len(keys), rs)
 	}
 	// by what each answered: one account per key
-	got := map[string]WorkBuddyCheckin{}
+	got := map[string]CheckinResult{}
 	for _, r := range rs {
 		if r.By != "plugin:fakeco" || r.Vendor != "FakeCo" || !r.Asked || r.Day != "2026-10-06" {
 			t.Fatalf("an answer: %+v", r)
@@ -136,7 +136,7 @@ func TestPluginCheckinRunsAsTheBuiltinsDo(t *testing.T) {
 	}
 	// past wbCheckinRetry: the failures, and the done given before noon
 	// (#3326), not the captcha
-	now = now.Add(wbCheckinRetry)
+	now = now.Add(checkinRetry)
 	loop.checkinNow(ctx, false)
 	if p := pressed(t, presses)[len(keys):]; strings.Join(slices.Sorted(slices.Values(p)), ",") != "ck-done,ck-odd,ck-throw" {
 		t.Fatalf("past the retry, pressed again %q", p)
@@ -175,56 +175,15 @@ func TestPluginCheckinRunsAsTheBuiltinsDo(t *testing.T) {
 	}
 }
 
-// A plugin that checks in itself takes over from magpie's own check-in
-// through its fetch, so an account isn't checked in twice; and its switch
-// follows the vendor's, which it took over, until set on its own.
-func TestPluginCheckinTakesOverTheVendors(t *testing.T) {
-	bun := testenv.Bun(t)
-	claudeHome(t)
-	t.Setenv("MAGPIE_BUN", bun)
-	t.Setenv("FAKE_ID", "qoder")
-	t.Cleanup(plugin.Settle)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	abs, _ := filepath.Abs("../plugin/testdata/fake/index.js")
-	if _, err := plugin.Add(ctx, abs); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := plugin.Providers(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := plugin.APIKey(ctx, "qoder", 0, nil, "ck-claim", plugin.NewAccount); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := plugin.Providers(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// a plugin without auth.checkin: magpie claims Qoder's credits itself
-	if n := len(qoderCheckinAccounts()); n != 1 || HasPluginCheckin() {
-		t.Fatalf("without the hook: %d Qoder accounts, plugins that check in %v", n, HasPluginCheckin())
-	}
-	// with it, the plugin does, and magpie's own lists none
-	t.Setenv("FAKE_CHECKIN", filepath.Join(t.TempDir(), "presses"))
-	plugin.Restart()
-	if _, err := plugin.Providers(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(qoderCheckinAccounts()); n != 0 || !HasPluginCheckin() {
-		t.Fatalf("with the hook: %d Qoder accounts, plugins that check in %v", n, HasPluginCheckin())
-	}
+func TestPluginCheckinSwitch(t *testing.T) {
 	for _, c := range []struct {
 		s    settings.Settings
 		id   string
 		want bool
 	}{
-		{settings.Settings{QoderCheckin: true}, "qoder", true},
-		{settings.Settings{QoderCheckin: true}, QoderCNID, true},
-		{settings.Settings{QoderCheckin: true, PluginCheckins: map[string]bool{"qoder": false}}, "qoder", false},
-		{settings.Settings{WorkBuddyCheckin: true}, "workbuddy", true},
-		{settings.Settings{TraeCheckin: true}, TraeCNID, true},
-		{settings.Settings{MiniMaxCheckin: true}, MiniMaxCodeGlobalID, true},
-		{settings.Settings{QoderCheckin: true}, "fakeco", false},
+		{settings.Settings{}, "fakeco", false},
 		{settings.Settings{PluginCheckins: map[string]bool{"fakeco": true}}, "fakeco", true},
+		{settings.Settings{PluginCheckins: map[string]bool{"fakeco": false}}, "fakeco", false},
 	} {
 		if got := PluginCheckinOn(c.s, c.id); got != c.want {
 			t.Errorf("PluginCheckinOn(%+v, %s) = %v, want %v", c.s, c.id, got, c.want)
@@ -379,7 +338,7 @@ func TestPluginCheckinCarriesOverDisplayNameEntries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	now := time.Date(2026, 10, 6, 10, 0, 0, 0, beijing)
-	legacy := map[string]WorkBuddyCheckin{
+	legacy := map[string]CheckinResult{
 		"fakeco|A@fake": {Day: "2026-10-06", At: now.Add(-time.Hour), Outcome: CheckinClaimed, Credit: 400},
 		"fakeco|B@fake": {Day: "2026-10-06", At: now.Add(-time.Hour), Outcome: CheckinClaimed, Credit: 400},
 		// another plugin's, whose accounts aren't signed in: left as kept
@@ -488,111 +447,15 @@ func TestPluginCheckinCarriesNothingOverAnUnreadableFile(t *testing.T) {
 // pluginCheckinCounter is a plugin provider with one account whose
 // check-in answers what *outcome holds and counts the asks in *calls.
 func pluginCheckinCounter(id string, outcome *string, calls *int) pluginCheckinProvider {
-	return pluginCheckinProvider{ID: id, accounts: []pluginCheckinAcct{{User: "ann", On: true, key: id + "|ann", card: id, do: func(context.Context) WorkBuddyCheckin {
+	return pluginCheckinProvider{ID: id, accounts: []pluginCheckinAcct{{User: "ann", On: true, key: id + "|ann", card: id, do: func(context.Context) CheckinResult {
 		*calls++
-		return WorkBuddyCheckin{Outcome: *outcome}
+		return CheckinResult{Outcome: *outcome}
 	}}}}
 }
 
-// #2696 (LoKi, mufanmu): the Qoder plugins' check-in is rechecked as
-// magpie's own Qoder check-in is. A campaign can open mid-day, so a done or
-// inactive read before it was kept for the whole Beijing day, even on a
-// press. Now the loop asks again 30 minutes after the last answer, not
-// before, and a press asks at once. ZCode's gift plans are rechecked the
-// same way (plugins#503).
-func TestPluginCheckinQoderRechecksCampaigns(t *testing.T) {
-	for _, id := range []string{"qoder", QoderCNID, "zcode"} {
-		for _, first := range []string{CheckinInactive, CheckinDone} {
-			// each: wait this long, press or not, then the outcome shown
-			// and the asks so far
-			type step struct {
-				wait      time.Duration
-				press     bool
-				want      string
-				wantCalls int
-			}
-			for name, steps := range map[string][]step{
-				"loop": {
-					{0, false, first, 1},
-					{29 * time.Minute, false, first, 1},
-					{time.Minute, false, CheckinClaimed, 2},
-					{29 * time.Minute, false, CheckinClaimed, 2},
-					{time.Minute, false, CheckinClaimed, 3}, // a claim is rechecked too
-				},
-				"press": {
-					{0, false, first, 1},
-					{10 * time.Minute, true, CheckinClaimed, 2},
-					{0, false, CheckinClaimed, 2}, // the loop keeps what the press read
-					{0, true, CheckinClaimed, 3},
-				},
-			} {
-				t.Run(id+"/"+first+"/"+name, func(t *testing.T) {
-					claudeHome(t)
-					now := time.Date(2026, 10, 18, 1, 0, 0, 0, time.UTC) // 09:00 Beijing
-					outcome, calls := first, 0
-					p := pluginCheckinCounter(id, &outcome, &calls)
-					for i, s := range steps {
-						now = now.Add(s.wait)
-						got := p.checkiner(func() time.Time { return now }).checkinNow(context.Background(), s.press)
-						if len(got) != 1 || got[0].Outcome != s.want || calls != s.wantCalls {
-							t.Fatalf("step %d (press=%v at %s): got %+v after %d asks; want %s after %d", i, s.press, now.Format(time.TimeOnly), got, calls, s.want, s.wantCalls)
-						}
-						outcome = CheckinClaimed
-					}
-				})
-			}
-		}
-	}
-}
-
-// plugins#503 (MiniFullC): a ZCode account whose claim asked for the
-// app's captcha was asked again every 30 minutes, the claim posted and
-// answered 3007 each time, six more times in one evening. A captcha, or
-// an own-app answer, waits on the user, so the loop leaves it for the
-// day under a recheck too; a press still asks, and the next day asks.
-func TestPluginCheckinRecheckLeavesCaptcha(t *testing.T) {
-	for _, id := range []string{"zcode", "qoder"} {
-		for _, first := range []string{CheckinCaptcha, CheckinOwnApp} {
-			t.Run(id+"/"+first, func(t *testing.T) {
-				claudeHome(t)
-				now := time.Date(2026, 11, 3, 14, 16, 0, 0, time.UTC) // 22:16 Beijing
-				outcome, calls := first, 0
-				p := pluginCheckinCounter(id, &outcome, &calls)
-				run := func(press bool) WorkBuddyCheckin {
-					t.Helper()
-					got := p.checkiner(func() time.Time { return now }).checkinNow(context.Background(), press)
-					if len(got) != 1 {
-						t.Fatalf("at %s: %+v", now, got)
-					}
-					return got[0]
-				}
-				run(false)
-				outcome = CheckinClaimed
-				for _, step := range []time.Duration{31 * time.Minute, 31 * time.Minute, 30 * time.Minute} {
-					now = now.Add(step)
-					if r := run(false); r.Outcome != first || calls != 1 {
-						t.Fatalf("loop at %s: %+v after %d asks; want %s kept after 1", now.In(beijing).Format(time.TimeOnly), r, calls, first)
-					}
-				}
-				if r := run(true); r.Outcome != CheckinClaimed || calls != 2 {
-					t.Fatalf("press: %+v after %d asks", r, calls)
-				}
-				outcome = first
-				now = time.Date(2026, 11, 4, 14, 0, 0, 0, time.UTC) // the next Beijing day
-				run(false)
-				if calls != 3 {
-					t.Fatalf("the next day: %d asks, want 3", calls)
-				}
-			})
-		}
-	}
-}
-
-// Every other plugin's check-in is settled for the Beijing day by a claim,
-// or by a done, inactive or ineligible answered from noon Beijing on: the
-// loop doesn't ask again after 30 minutes (#2696 changes Qoder's, plugins#503 ZCode's).
-// A press asks again for any of those but a claim: the record is not the
-// vendor's answer now (#3326).
+// Every plugin's check-in is settled for the Beijing day by a claim,
+// or by a done, inactive or ineligible answered from noon Beijing on.
+// A press asks again for any of those but a claim.
 func TestPluginCheckinOthersSettledForTheDay(t *testing.T) {
 	for _, first := range []string{CheckinInactive, CheckinDone, CheckinIneligible, CheckinClaimed} {
 		t.Run(first, func(t *testing.T) {
@@ -621,15 +484,9 @@ func TestPluginCheckinOthersSettledForTheDay(t *testing.T) {
 	}
 }
 
-// #3326 (connoryang331): at 00:00:28 Beijing AutoClaw CN, WorkBuddy,
-// CodeArts, Trae CN, MiniMax and Raccoon answered "already in" (done) for
-// accounts whose day's credits were still to claim; magpie kept it as the
-// day's, the loop never asked again, and a press answered from the record.
-// An answer magpie saw no claim for, given before noon Beijing, is asked
-// again every 30 minutes; a press asks at once.
 func TestPluginCheckinEarlyDoneAskedAgain(t *testing.T) {
 	early := time.Date(2026, 10, 23, 0, 0, 28, 0, beijing)
-	run := func(p pluginCheckinProvider, now time.Time, press bool) WorkBuddyCheckin {
+	run := func(p pluginCheckinProvider, now time.Time, press bool) CheckinResult {
 		t.Helper()
 		got := p.checkiner(func() time.Time { return now }).checkinNow(context.Background(), press)
 		if len(got) != 1 {
@@ -645,25 +502,22 @@ func TestPluginCheckinEarlyDoneAskedAgain(t *testing.T) {
 		if r := run(p, now, false); r.Outcome != CheckinDone || !r.Again || calls != 1 {
 			t.Fatalf("at midnight: %+v after %d asks", r, calls)
 		}
-		// shown so on the card too, and in Settings
 		if r := shownCheckins(pluginCheckinPath())["autoclaw-cn|ann"]; !r.Again {
 			t.Fatalf("kept: %+v", r)
 		}
 		if r := run(p, now.Add(29*time.Minute), false); r.Outcome != CheckinDone || !r.Again || calls != 1 {
 			t.Fatalf("29 minutes on: %+v after %d asks", r, calls)
 		}
-		now = now.Add(wbCheckinEvery)
+		now = now.Add(checkinEvery)
 		if r := run(p, now, false); r.Outcome != CheckinDone || !r.Again || calls != 2 {
 			t.Fatalf("30 minutes on: %+v after %d asks", r, calls)
 		}
-		// the vendor's day turns
 		outcome = CheckinClaimed
-		now = now.Add(wbCheckinEvery)
+		now = now.Add(checkinEvery)
 		if r := run(p, now, false); r.Outcome != CheckinClaimed || r.Again || calls != 3 {
 			t.Fatalf("after the vendor's turn: %+v after %d asks", r, calls)
 		}
-		// a claim settles the day, for the loop and a press
-		for _, step := range []time.Duration{wbCheckinEvery, 5 * time.Hour} {
+		for _, step := range []time.Duration{checkinEvery, 5 * time.Hour} {
 			now = now.Add(step)
 			for _, press := range []bool{false, true} {
 				if r := run(p, now, press); r.Outcome != CheckinClaimed || calls != 3 {
@@ -686,24 +540,12 @@ func TestPluginCheckinEarlyDoneAskedAgain(t *testing.T) {
 		claudeHome(t)
 		outcome, calls := CheckinDone, 0
 		p := pluginCheckinCounter("autoclaw-cn", &outcome, &calls)
-		var last WorkBuddyCheckin
-		for now := early; wbCheckinDay(now) == "2026-10-23"; now = now.Add(wbCheckinEvery) {
+		var last CheckinResult
+		for now := early; checkinDay(now) == "2026-10-23"; now = now.Add(checkinEvery) {
 			last = run(p, now, false)
 		}
-		// 00:00:28 to 11:30:28 provisional, 12:00:28 the day's
 		if calls != 25 || last.Again || last.Outcome != CheckinDone {
 			t.Fatalf("%d asks, last %+v", calls, last)
-		}
-	})
-	t.Run("done after magpie's claim", func(t *testing.T) {
-		claudeHome(t)
-		outcome, calls := CheckinClaimed, 0
-		// Qoder's is rechecked after a claim, and then answers done
-		p := pluginCheckinCounter("qoder", &outcome, &calls)
-		run(p, early, false)
-		outcome = CheckinDone
-		if r := run(p, early.Add(wbCheckinEvery), false); r.Outcome != CheckinDone || r.Again || r.Claimed.IsZero() || calls != 2 {
-			t.Fatalf("done after the claim: %+v after %d asks", r, calls)
 		}
 	})
 }
@@ -750,7 +592,7 @@ func TestPluginCheckinAsksAgainAtUntil(t *testing.T) {
 			defer cancel()
 			now := time.Date(2026, 10, 28, 9, 27, 0, 0, beijing).In(zone)
 			c := pluginCheckiner{now: func() time.Time { return now }, only: func(id string) bool { return PluginCheckinOn(settings.Load(), id) }}
-			var l wbCheckinLoop
+			var l checkinLoop
 			var at []string
 			claimed := map[string]bool{}
 			end := time.Date(2026, 10, 29, 10, 30, 0, 0, beijing)
@@ -789,7 +631,7 @@ func TestPluginCheckinAsksAgainAtUntil(t *testing.T) {
 			// in the gap (09:59:30, yesterday's closed, today's not open):
 			// a failure, asked again at 10:01, not half an hour on
 			_ = os.Remove(presses)
-			l = wbCheckinLoop{}
+			l = checkinLoop{}
 			now = time.Date(2026, 10, 30, 9, 59, 30, 0, beijing).In(zone)
 			b, _ := json.Marshal(map[string]any{"outcome": CheckinFailed, "message": "today's credits aren't offered yet", "until": opens(now).UTC().Format(time.RFC3339)})
 			if err := os.WriteFile(presses+".until", b, 0o600); err != nil {

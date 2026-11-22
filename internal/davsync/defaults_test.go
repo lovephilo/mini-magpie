@@ -17,11 +17,12 @@ func TestSyncAgentDefaults(t *testing.T) {
 	f, srv := newFakeS3(t)
 	cfg := f.config(srv)
 	a, b := newComputer(t), newComputer(t)
+	installPi(t, a, b)
 	use := func(c computer) *agent.Agent {
 		t.Helper()
 		c.use(t)
 		t.Setenv("USERPROFILE", string(c))
-		path := filepath.Join(string(c), ".claude", "settings.json")
+		path := filepath.Join(string(c), ".pi", "agent", "settings.json")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -30,7 +31,7 @@ func TestSyncAgentDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		x, err := agent.Find("claude")
+		x, err := agent.Find("pi")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,11 +65,11 @@ func TestSyncAgentDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := remote.Agents["claude.model"]; !ok || v != "" {
+	if v, ok := remote.Agents["pi.model"]; !ok || v != "" {
 		t.Errorf("remote omitted the default model: %+v", remote.Agents)
 	}
 	cb := use(b)
-	set(cb, "opus")
+	set(cb, "test/m1")
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -80,15 +81,15 @@ func TestSyncAgentDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := ps["defaults"].Fields["claude.model"]; !ok || v != "" {
+	if v, ok := ps["defaults"].Fields["pi.model"]; !ok || v != "" {
 		t.Errorf("synced profile omitted its default: %+v", ps)
 	}
 	ca := use(a)
-	set(ca, "sonnet")
+	set(ca, "test/m2")
 	now()
 	cb = use(b)
 	now()
-	if v := cb.Field("model").Get(); v != "sonnet" {
+	if v := cb.Field("model").Get(); v != "test/m2" {
 		t.Fatalf("b did not receive the chosen model: %q", v)
 	}
 	if _, err := profile.Apply(ps["defaults"]); err != nil {

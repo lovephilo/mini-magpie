@@ -18,10 +18,10 @@ func TestGeminiBase(t *testing.T) {
 		"https://generativelanguage.googleapis.com/":                                                           "https://generativelanguage.googleapis.com/v1beta",
 		"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse": "https://generativelanguage.googleapis.com/v1beta",
 		"https://relay.example/proxy/v1beta/models":                                                            "https://relay.example/proxy/v1beta",
-		"https://relay.example":          "https://relay.example",
-		"https://relay.example/":         "https://relay.example",
-		"relay.example:8080":             "https://relay.example:8080",
-		"https://relay.example/proxy/v1": "https://relay.example/proxy/v1",
+		"https://relay.example":                                                                                "https://relay.example",
+		"https://relay.example/":                                                                               "https://relay.example",
+		"relay.example:8080":                                                                                   "https://relay.example:8080",
+		"https://relay.example/proxy/v1":                                                                       "https://relay.example/proxy/v1",
 	} {
 		if got := GeminiBase(in); got != want {
 			t.Errorf("GeminiBase(%q) = %q, want %q", in, got, want)
@@ -35,8 +35,8 @@ func TestGeminiBase(t *testing.T) {
 	}
 }
 
-// A namespaced model id keeps its slashes in every Gemini and Vertex AI
-// path, each segment escaped on its own (#6695); Google's own ids are
+// A namespaced model id keeps its slashes in a Gemini path, with each
+// segment escaped on its own (#6695). Google's own ids are
 // unchanged, and an id whose segments a server could clean into another
 // path (empty, . or ..) stays one escaped segment under models/.
 func TestGeminiModelPathKeepsSlashes(t *testing.T) {
@@ -68,9 +68,6 @@ func TestGeminiModelPathKeepsSlashes(t *testing.T) {
 		GeminiPath("example/model-demo", true):         "/models/example/model-demo:streamGenerateContent?alt=sse",
 		GeminiPath("models/example/model-demo", false): "/models/example/model-demo:generateContent",
 		GeminiPath("gemini-2.5-pro", true):             "/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
-		VertexPath("example/model-demo"):               "/publishers/google/models/example/model-demo:streamGenerateContent?alt=sse",
-		VertexWholePath("example/model-demo"):          "/publishers/google/models/example/model-demo:generateContent",
-		VertexWholePath("gemini-2.5-pro"):              "/publishers/google/models/gemini-2.5-pro:generateContent",
 	} {
 		if got != want {
 			t.Errorf("path %q, want %q", got, want)
@@ -153,90 +150,6 @@ func TestCustomGeminiProvider(t *testing.T) {
 	for _, k := range keys {
 		if k != "AIza-test|" {
 			t.Errorf("signed %q", k)
-		}
-	}
-}
-
-// Factory's sign-in keeps its own generate route and its Bearer token.
-func TestFactoryGeminiUnchanged(t *testing.T) {
-	p := Provider{ID: "factory", Key: "tok", Account: &Account{}}
-	if !p.FactoryGemini() || p.Base(Gemini) != factoryAPI+"/api/llm/g/v1" {
-		t.Errorf("factory base %q", p.Base(Gemini))
-	}
-	if h := AuthHeaders(p, Gemini); h["Authorization"] != "Bearer tok" || h["x-goog-api-key"] != "" {
-		t.Errorf("factory auth %v", h)
-	}
-}
-
-// An AI Studio key (the Google Gemini preset, or a provider at AI Studio's
-// OpenAI-compatible URL) speaks AI Studio's Gemini API too, with the same
-// key, so a Gemini client and Google Search reach it (cocoasoda on
-// Discord); one's own Gemini URL is kept, and nothing else gets one.
-func TestAIStudioSpeaksGemini(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	for _, p := range []Provider{
-		{ID: "google", Name: "Google Gemini", Preset: "google", Chat: AIStudioChat, Key: "AIza-k"},
-		{ID: "studio", Name: "Studio", Chat: AIStudioChat + "/", Key: "AIza-k"},
-		{ID: "relay", Name: "Relay", Chat: AIStudioChat, Gemini: "https://relay.example/v1beta", Key: "AIza-k"},
-		{ID: "other", Name: "Other", Chat: "https://relay.example/v1beta/openai", Key: "k"},
-	} {
-		if err := Save(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := map[string]string{"google": AIStudioGemini, "studio": AIStudioGemini, "relay": "https://relay.example/v1beta", "other": ""}
-	for id, base := range want {
-		p, err := Find(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.Gemini != base {
-			t.Errorf("%s: Gemini = %q, want %q", id, p.Gemini, base)
-		}
-		if speaks := p.Speaks(); slices.Contains(speaks, Gemini) != (base != "") || !slices.Contains(speaks, Chat) {
-			t.Errorf("%s speaks %v", id, speaks)
-		}
-		if p.AIStudioPair() != (id == "google" || id == "studio") {
-			t.Errorf("%s: AIStudioPair = %v", id, p.AIStudioPair())
-		}
-	}
-}
-
-// The Gemini URL magpie gives an AI Studio key is filled in once: one the
-// user clears stays empty, on every load and save after.
-func TestAIStudioGeminiClearedStays(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	if err := Save(Provider{ID: "google", Name: "Google Gemini", Preset: "google", Chat: AIStudioChat, Key: "AIza-k"}); err != nil {
-		t.Fatal(err)
-	}
-	p, err := Find("google")
-	if err != nil || p.Gemini != AIStudioGemini || !p.GeminiFilled {
-		t.Fatalf("filled: %+v %v", p, err)
-	}
-	// one 3e61d814e filled in, before GeminiFilled, is recorded too
-	p.GeminiFilled = false
-	if err := Save(*p); err != nil {
-		t.Fatal(err)
-	}
-	if p, err = Find("google"); err != nil || p.Gemini != AIStudioGemini || !p.GeminiFilled {
-		t.Fatalf("an earlier fill isn't recorded: %+v %v", p, err)
-	}
-	p.Gemini = ""
-	if err := Save(*p); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		got, err := Find("google")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.Gemini != "" || slices.Contains(got.Speaks(), Gemini) {
-			t.Fatalf("the cleared Gemini URL came back: %q", got.Gemini)
-		}
-		if err := Save(*got); err != nil {
-			t.Fatal(err)
 		}
 	}
 }

@@ -2,8 +2,6 @@ package provider
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -209,28 +207,6 @@ func TestAllowancesStaleMidRead(t *testing.T) {
 	}
 	if n := readings.Load(); n != 2 {
 		t.Fatalf("readings %d", n)
-	}
-}
-
-// Copilot's allowances renew on the day GitHub says, and its code
-// completions don't stop an account from answering.
-func TestCopilotUsageResets(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"copilot_plan":"individual","quota_reset_date":"2026-10-01","quota_reset_date_utc":"2026-10-01T00:00:00.000Z",
-			"quota_snapshots":{"completions":{"has_quota":true,"entitlement":2000,"quota_remaining":0},
-			"premium_interactions":{"has_quota":true,"entitlement":300,"quota_remaining":75}}}`))
-	}))
-	defer srv.Close()
-	old := CopilotUserURL
-	CopilotUserURL = srv.URL
-	defer func() { CopilotUserURL = old }()
-	q := copilotSubscriptionUsage(t.Context(), "tok", "")
-	if q.Error != "" || len(q.Windows) != 2 || q.Windows[1].ResetsAt == nil || q.Windows[1].ResetsAt.Month() != time.October {
-		t.Fatalf("%+v", q)
-	}
-	now := time.Date(2026, 9, 25, 0, 0, 0, 0, time.UTC)
-	if used, renews := allowanceOf(q.Windows, now).For("gpt-5", now); used != 75 || len(renews) != 1 {
-		t.Fatalf("completions counted: %v %v", used, renews)
 	}
 }
 

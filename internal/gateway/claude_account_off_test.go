@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -20,66 +19,6 @@ const orgDisabled = `{"type":"error","error":{"type":"invalid_request_error","me
 // A flagged account's refusal (RiverOnVenus on X got 403s; Claude's apps
 // show 「您的账户暂时无法接收 Claude 的回复」).
 const cantReceive = `{"type":"error","error":{"type":"permission_error","message":"Your account can't receive replies from Claude right now."}}`
-
-// claudeOffResults are Claude Code's result lines for an account
-// Anthropic turned off: its organization disabled (a 400), the claude.ai
-// account put on hold (account_on_hold, no status of the API's), and an
-// organization that turned off subscription sign-in for Claude Code
-// (oauth_org_not_allowed, the API's 403), and a flagged account that
-// "can’t receive replies from Claude" (RiverOnVenus on X: a plain 403,
-// the apps' 「您的账户暂时无法接收 Claude 的回复」).
-var claudeOffResults = map[string]string{
-	"disabled": `    echo '{"type":"assistant","message":{"id":"x","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This organization has been disabled.\"}}"}]},"error":"invalid_request","request_id":"req_011CVs3dD7kFz8Rkq2a1bXyZ"}'
-    echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This organization has been disabled.\"},\"request_id\":\"req_011CVs3dD7kFz8Rkq2a1bXyZ\"}","api_error_status":400}'
-`,
-	"on hold": `    echo '{"type":"result","subtype":"success","is_error":true,"result":"Your account is on hold and can'"'"'t use Claude Code. View details or appeal: https://claude.ai/restricted"}'
-`,
-	"org off": `    echo '{"type":"result","subtype":"success","is_error":true,"result":"Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access","api_error_status":403}'
-`,
-	"can't receive": `    echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 403 {\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"Your account can’t receive replies from Claude right now.\"}}","api_error_status":403}'
-`,
-}
-
-// A Claude subscription account Anthropic turned off mid-use (Ramon317317
-// on X: a Claude account flagged, and the group didn't move on): the
-// request is answered by the spare account, on every route a client
-// takes, streamed and not; the account rests as one its vendor
-// restricted, and the requests after it go to the spare alone. Before, the
-// disabled organization's 400 ended the request at the first account, and
-// it was asked again by the next.
-func TestClaudeAccountOffMovesToNextAccount(t *testing.T) {
-	asks := []struct{ path, body string }{
-		{"/v1/messages", `{"model":"claude/claude-sonnet-5","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"ping"}]}`},
-		{"/v1/messages", `{"model":"claude/claude-sonnet-5","max_tokens":50,"messages":[{"role":"user","content":"ping"}]}`},
-		{"/v1/chat/completions", `{"model":"claude/claude-sonnet-5","stream":true,"messages":[{"role":"user","content":"ping"}]}`},
-		{"/v1/chat/completions", `{"model":"claude/claude-sonnet-5","messages":[{"role":"user","content":"ping"}]}`},
-		{"/v1/responses", `{"model":"claude/claude-sonnet-5","stream":true,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`},
-		{"/v1/responses", `{"model":"claude/claude-sonnet-5","input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`},
-	}
-	for name, first := range claudeOffResults {
-		for i, ask := range asks {
-			t.Run(name+"/"+ask.path+map[bool]string{true: "/stream", false: "/whole"}[strings.Contains(ask.body, `"stream":true`)], func(t *testing.T) {
-				log := claudeSubscriptionFirstSays(t, first)
-				s := New()
-				code, body := sendTo(s, ask.path, ask.body)
-				b, _ := os.ReadFile(log)
-				if runs := strings.Join(strings.Fields(string(b)), ","); code != 200 || !strings.Contains(body, "pong") || runs != "own,tok-spare" {
-					t.Fatalf("ask %d: status %d: %.400s (runs %q)", i, code, body, runs)
-				}
-				r := lastRoute(s)
-				if len(r.Tries) != 2 || r.Tries[0].Fail != failRestricted || r.Tries[0].Rest == nil || r.Tries[1].Status != 200 {
-					t.Fatalf("tries: %+v", r.Tries)
-				}
-				os.Remove(log)
-				code, body = sendTo(s, ask.path, ask.body)
-				b, _ = os.ReadFile(log)
-				if runs := strings.Join(strings.Fields(string(b)), ","); code != 200 || runs != "tok-spare" {
-					t.Fatalf("the next request: status %d: %.300s (runs %q, want the spare's alone)", code, body, runs)
-				}
-			})
-		}
-	}
-}
 
 // A group whose first member, a key on Anthropic's API, answers that its
 // organization is disabled, as a 400, a 403 or an error event before
@@ -176,7 +115,6 @@ func TestClaudeOrgDisabledGroupMovesOn(t *testing.T) {
 // of it, nor another subscription's; and not the refusals that are about
 // what was asked, which every account gives alike.
 func TestClaudeAccountOffScoped(t *testing.T) {
-	claude := provider.Provider{ID: "claude", Account: &provider.Account{Agent: "claude", User: "me@example.com"}}
 	direct := provider.Provider{ID: "k", Key: "sk", Anthropic: "https://api.anthropic.com"}
 	relay := provider.Provider{ID: "r", Key: "sk", Anthropic: "https://relay.example.com"}
 	codex := provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex", User: "me@example.com"}}
@@ -186,29 +124,24 @@ func TestClaudeAccountOffScoped(t *testing.T) {
 		body   string
 		want   bool
 	}{
-		{claude, 400, orgDisabled, true},
 		{direct, 400, orgDisabled, true},
 		{direct, 403, `{"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not allowed for this organization."}}`, true},
-		{claude, 502, `{"error":{"message":"Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted"}}`, false},
-		{claude, 400, `{"error":{"message":"Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted"}}`, true},
-		{claude, 403, cantReceive, true},
+		{direct, 502, `{"error":{"message":"Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted"}}`, false},
+		{direct, 400, `{"error":{"message":"Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted"}}`, true},
 		{direct, 403, cantReceive, true},
-		{claude, 403, strings.ReplaceAll(cantReceive, "can't", "can’t"), true},
-		{claude, 403, strings.ReplaceAll(cantReceive, "can't", "cannot"), true},
+		{direct, 403, strings.ReplaceAll(cantReceive, "can't", "can’t"), true},
+		{direct, 403, strings.ReplaceAll(cantReceive, "can't", "cannot"), true},
 		{relay, 403, cantReceive, false},
 		{relay, 400, orgDisabled, false},
 		{codex, 400, orgDisabled, false},
-		{claude, 400, `{"type":"error","error":{"type":"invalid_request_error","message":"Third-party apps now draw from your extra usage, not your plan limits."}}`, false},
-		{claude, 400, `{"type":"error","error":{"type":"invalid_request_error","message":"Claude Code is unable to respond to this request, which appears to violate our Usage Policy"}}`, false},
+		{direct, 400, `{"type":"error","error":{"type":"invalid_request_error","message":"Third-party apps now draw from your extra usage, not your plan limits."}}`, false},
+		{direct, 400, `{"type":"error","error":{"type":"invalid_request_error","message":"Claude Code is unable to respond to this request, which appears to violate our Usage Policy"}}`, false},
 	} {
 		if got := claudeAccountOff(c.p, c.status, []byte(c.body)); got != c.want {
 			t.Errorf("%s %d %.80s: %v, want %v", c.p.ID, c.status, c.body, got, c.want)
 		}
 		if got := failureOf(candidate{p: c.p}, c.status, []byte(c.body)) == failRestricted; got != c.want {
 			t.Errorf("%s %d %.80s: restricted %v, want %v", c.p.ID, c.status, c.body, got, c.want)
-		}
-		if c.want && riskRefused(candidate{p: c.p}, c.status, nil, []byte(c.body)) {
-			t.Errorf("%s %d: the provider's other accounts are left out", c.p.ID, c.status)
 		}
 	}
 	// the request isn't at fault: another member may serve it; the

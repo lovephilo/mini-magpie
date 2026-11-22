@@ -1,49 +1,15 @@
 package library
 
-// The skill router: with the Library's switch on (SkillRouter), an
-// agent's skills folder is given one skill of magpie's, magpie-skills, in
-// place of a link for each skill ticked for it. Its SKILL.md lists those
-// skills, each with its description and the path of its own SKILL.md,
-// which the agent reads when a task matches one. An
-// agent then carries one skill's description in its prompt, not every
-// one's, however many the library gives it.
+// The skill router gives an agent one skill, magpie-skills, that lists
+// the Library skills it can load. The entry links to a directory Magpie
+// writes for that skills folder. It contains SKILL.md and hidden links
+// to the listed skills. Direct skills, manual skills and skills the
+// agent already reads from ~/.agents/skills keep their own links.
 //
-// The entry is a link to a folder magpie writes for the agent's folder
-// (routerDir): its SKILL.md, and under .skills a link to each skill it
-// lists. The paths the SKILL.md gives lead through the agent's own skills
-// folder, and .skills is a hidden folder, which the agents that look for
-// skills in every folder under theirs (Codex, OpenCode, Pi) leave alone,
-// so none of them finds a listed skill twice. Claude Code asks before it
-// reads outside its project, even there, so magpie adds it Read rules
-// for the entry and the folders behind it (routerAllow).
-//
-// What stays a link of its own (routedFor):
-//   - a skill the user keeps direct (Skill.Router), to be a /command of
-//     an agent other than Claude Code, whose routed skills each have a
-//     slash command (routerCommands), or always in its prompt;
-//   - one whose SKILL.md sets disable-model-invocation: it is for the
-//     user to type, which a listed skill can't be;
-//   - one the agent finds in ~/.agents/skills anyway.
-//
-// A skill the router lists is still the user's to type in Codex ($name),
-// Pi (/skill:name), Droid (/name) and DeepSeek Harness (/name) too: the
-// agent's folder is given a stub of it by that name (slashFor), whose
-// SKILL.md has its name and description and sends the agent to its own
-// SKILL.md, and is marked for the user to type alone, so the agent
-// offers it in its picker and keeps it out of the model's prompt. That
-// is only for the agents whose own loaders were read to do so
-// (slashAgent), and only where no agent that reads the folder too would
-// put a stub's description in its prompt. Claude Code's folder is read
-// by Crush, DevEco Code and Kimi Code, so its stubs are commands
-// (routerCommands) instead.
-//
-// And an agent whose folder can't take the router keeps every link
-// (routerWhy): one given copies (in WSL, or by the user's choice), Claude
-// Desktop (synced by syncDesktopSkills, never here), LiveAgent (which
-// uses only the skills picked in its own list), an agent whose folder is
-// ~/.agents/skills itself (read by many agents, each of which would find
-// a second router beside its own), and one whose folder has a
-// magpie-skills of the library's or the user's own.
+// Pi gets a stub for each routed skill it offers in its /skill picker,
+// unless another agent also reads the folder and would include the
+// stub in its prompt. A target that needs copies or shares the global
+// skills folder keeps its individual entries.
 
 import (
 	"crypto/sha256"
@@ -57,8 +23,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tidwall/jsonc"
-	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -132,7 +96,7 @@ func routerOurs(p string) bool {
 // or why it keeps each skill's own link.
 func (l *Library) routerWhy(t *Target, cp bool) string {
 	switch {
-	case cp || t.Store != "" || t.Desktop != nil:
+	case cp:
 		return routerCopies
 	case t.Agent.ID == "liveagent":
 		return routerLiveAgent
@@ -193,22 +157,18 @@ func (l *Library) placeRouter(t *Target, routed, slash map[string]bool, a *Appli
 	p := filepath.Join(t.Skills, RouterSkill)
 	dir := routerDir(t.Skills)
 	if len(routed) == 0 {
-		if !a.Router {
-			l.routerAllow(t, nil, a, res)
-			l.routerCommands(t, nil, a, res)
-			return
-		}
-		if routerOurs(p) {
-			if err := unlink(p); err != nil {
-				res.fail(id, "skill:"+RouterSkill, err)
-				return
+		if a.Router {
+			if routerOurs(p) {
+				if err := unlink(p); err != nil {
+					res.fail(id, "skill:"+RouterSkill, err)
+					return
+				}
+				res.changed(id)
 			}
-			res.changed(id)
+			os.RemoveAll(dir)
+			a.Router = false
 		}
-		os.RemoveAll(dir)
-		a.Router = false
-		l.routerAllow(t, nil, a, res)
-		l.routerCommands(t, nil, a, res)
+		l.removeRouterCommands(t, a, res)
 		return
 	}
 	changed, at, err := writeRouter(dir, t.Skills, routed)
@@ -233,113 +193,7 @@ func (l *Library) placeRouter(t *Target, routed, slash map[string]bool, a *Appli
 	if changed {
 		res.changed(id)
 	}
-	l.routerAllow(t, routerRules(t, routed), a, res)
-	l.routerCommands(t, routed, a, res)
-}
-
-// routerRules are the rules that let Claude Code read a listed skill's
-// files without asking. It asks before reading outside the project, its
-// own skills folder too, and checks both the path it is given and the
-// one a link leads to (Claude Code 2.1.316, tried in a sandbox HOME), so
-// one rule is for the router's entry and one for the library's skills
-// folder; a skill whose folder is elsewhere gets its own. Other agents
-// have no such setting magpie writes: none.
-func routerRules(t *Target, routed map[string]bool) []string {
-	if t.Agent == nil || t.Agent.Plugin != "" || t.Settings == "" {
-		return nil
-	}
-	if id, _, _ := strings.Cut(t.Agent.ID, "@"); id != "claude" {
-		return nil
-	}
-	rule := func(dir string) string { return "Read(/" + claudePath(dir) + "/**)" }
-	out := []string{rule(filepath.Join(realDir(t.Skills), RouterSkill))}
-	lib := realDir(skillsDir())
-	for _, n := range slices.Sorted(maps.Keys(routed)) {
-		r := rule(lib)
-		if d := realDir(skillDir(n)); !within(d, lib) {
-			r = rule(d)
-		}
-		if !slices.Contains(out, r) {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// claudePath is an absolute path as Claude Code's permission rules match
-// it: with forward slashes, and on Windows C:\x as /c/x
-// (code.claude.com/docs/en/permissions, "Read and Edit").
-func claudePath(p string) string {
-	if v := filepath.VolumeName(p); len(v) == 2 && v[1] == ':' {
-		p = "/" + strings.ToLower(v[:1]) + p[2:]
-	}
-	return filepath.ToSlash(p)
-}
-
-// routerAllow writes the rules (want) into Claude Code's permissions.allow,
-// beside the user's own, and takes away magpie's that are no longer
-// wanted; a rule the user had already is theirs and stays when magpie's
-// go.
-func (l *Library) routerAllow(t *Target, want []string, a *Applied, res *Result) {
-	if len(want) == 0 && len(a.RouterRules) == 0 {
-		return
-	}
-	id := t.Agent.ID
-	path := t.Settings
-	fail := func(err error) {
-		res.fail(id, "skill:"+RouterSkill, fmt.Errorf("reading skills without asking: %w", err))
-	}
-	if path == "" {
-		a.RouterRules = nil
-		return
-	}
-	raw, err := edit.Read(path)
-	if err != nil {
-		fail(err)
-		return
-	}
-	doc := map[string]any{}
-	if len(strings.TrimSpace(string(raw))) > 0 {
-		if err := json.Unmarshal(jsonc.ToJSON(raw), &doc); err != nil {
-			fail(fmt.Errorf("%s: %w", path, err))
-			return
-		}
-	}
-	perms, _ := doc["permissions"].(map[string]any)
-	cur, ok := entryTools(doc, []string{"permissions", "allow"})
-	if !ok {
-		fail(fmt.Errorf("%s: permissions.allow isn't a list of rules, so magpie leaves it as it is", path))
-		return
-	}
-	list, mine := offList(cur, a.RouterRules, want)
-	if slices.Equal(cur, list) {
-		a.RouterRules = mine
-		return
-	}
-	if l.kept == nil {
-		l.kept = newBackups()
-	}
-	if err := l.kept.keep(id, path); err != nil {
-		fail(err)
-		return
-	}
-	if len(list) > 0 {
-		err = edit.SetJSON(path, edit.KV{Path: "permissions.allow", Value: list})
-	} else {
-		// magpie's were the last: the key goes, and permissions too when
-		// nothing else is in it
-		keys := []string{"permissions.allow"}
-		if len(perms) == 1 {
-			keys = []string{"permissions"}
-		}
-		err = edit.DelJSON(path, keys...)
-	}
-	if err != nil {
-		fail(err)
-		return
-	}
-	a.RouterRules = mine
-	res.changed(id)
+	l.removeRouterCommands(t, a, res)
 }
 
 // writeRouter writes the router's folder dir for the skills folder at
@@ -432,87 +286,16 @@ func routedAt(dir, skills, n string) string {
 	return skillDir(n)
 }
 
-// routerCommands keeps each routed skill a /name of Claude Code's (RoyShen
-// on X: with the router on, / no longer picked a skill). For each one it
-// writes a slash command, <claude dir>/commands/<name>.md, that has the
-// agent read the skill's SKILL.md and follow it. The command says
-// disable-model-invocation, so Claude Code lists it under / with the
-// skill's description but leaves it out of the model's prompt (Claude
-// Code 2.1.316, tried in a sandbox HOME: the description is in no request,
-// and /name reads and follows the skill). They go in Claude Code's own
-// commands folder, not its skills folder, which Crush, DevEco Code and
-// Kimi Code read too, and which would give them every description again.
-// What magpie wrote is recorded as a command's is (Applied.RouterCommands,
-// syncOwnFiles); a library command or a file of the user's by that name
-// stays, and that skill gets none. Other agents: none.
-func (l *Library) routerCommands(t *Target, routed map[string]bool, a *Applied, res *Result) {
-	if len(routed) == 0 && len(a.RouterCommands) == 0 {
+// removeRouterCommands withdraws only matching files recorded by the
+// former router command writer. Edited files remain the user's.
+func (l *Library) removeRouterCommands(t *Target, a *Applied, res *Result) {
+	if len(a.RouterCommands) == 0 {
 		return
-	}
-	var want []ownFile
-	if dir := routerCommandsDir(t); dir != "" {
-		had := map[string]bool{}
-		for _, f := range a.RouterCommands {
-			had[f.Path] = true
-		}
-		taken := map[string]bool{}
-		for _, f := range a.Commands {
-			taken[f.Path] = true
-		}
-		rdir := routerDir(t.Skills)
-		for _, n := range slices.Sorted(maps.Keys(routed)) {
-			if strings.ContainsAny(n, `:/\`) {
-				continue
-			}
-			if c := l.command(n); c != nil && slices.Contains(c.Agents, t.Agent.ID) {
-				continue
-			}
-			path := filepath.Join(dir, n+".md")
-			if taken[path] {
-				continue
-			}
-			at := routedAt(rdir, t.Skills, n)
-			body := routerCommand(n, at)
-			if _, err := os.Lstat(path); err == nil && !had[path] {
-				// the user's own command by that name, unless it is what
-				// magpie would write
-				if cur, err := os.ReadFile(path); err != nil || !slices.Equal(cur, body) {
-					continue
-				}
-			}
-			want = append(want, ownFile{name: n, path: path, body: func() []byte { return body }})
-		}
 	}
 	if l.kept == nil {
 		l.kept = newBackups()
 	}
-	a.RouterCommands = syncOwnFiles(t, "command", a.RouterCommands, want, l.kept, res)
-}
-
-// routerCommandsDir is Claude Code's commands folder, beside the settings
-// routerRules writes; "" for any other agent.
-func routerCommandsDir(t *Target) string {
-	if t.Agent == nil || t.Agent.Plugin != "" || t.Settings == "" || t.Agent.WSL != "" {
-		return ""
-	}
-	if id, _, _ := strings.Cut(t.Agent.ID, "@"); id != "claude" {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(t.Settings), "commands")
-}
-
-// routerCommand is the slash command for the routed skill n, whose folder
-// is at.
-func routerCommand(n, at string) []byte {
-	m, _ := readMeta(skillDir(n))
-	kv := [][2]string{}
-	if m.Description != "" {
-		kv = append(kv, [2]string{"description", yamlStr(m.Description)})
-	}
-	kv = append(kv, [2]string{"disable-model-invocation", "true"})
-	body := fmt.Sprintf("Use the user's skill %s: read `%s` and follow it. A file or script it names is in `%s`, beside it.\n\n$ARGUMENTS\n",
-		n, filepath.Join(at, "SKILL.md"), at)
-	return frontmatter(kv, body)
+	a.RouterCommands = syncOwnFiles(t, "command", a.RouterCommands, nil, l.kept, res)
 }
 
 // routerDesc is the router's description: what it is, then each skill's
@@ -548,39 +331,10 @@ func routerDesc(names []string, desc func(int) string) string {
 	return s
 }
 
-// slashAgent is whether the agent t's loader keeps a skill whose SKILL.md
-// sets disable-model-invocation (or, in Codex, whose agents/openai.yaml
-// turns allow_implicit_invocation off) in the picker the user types it
-// from, and out of the model's prompt, each read from its own source:
-//   - Codex (0.165): agents/openai.yaml's policy.allow_implicit_invocation
-//     false keeps a skill for $name, off the model's context;
-//   - Pi (1.4.0, dist/core/skills.js formatSkillsForPrompt): such a skill
-//     is only /skill:name;
-//   - Droid (0.231): the model's list filters disableModelInvocation, the
-//     slash list only userInvocable;
-//   - DeepSeek Harness (dsh; @deepseek-ai/dsh-skill-filesystem's
-//     parseInvocationPolicy, the same in every version on npm from
-//     0.0.1-rc.3 to 0.2.2-rc.5): dsh-tool-skill's catalog for the model
-//     is filtered by isModelInvocable, while the / picker (dsh-client-ui-
-//     skill, from the session controller's skills list, filtered by
-//     isUserInvocable only) offers it marked user-only, and a /name the
-//     user sends puts its body in the turn (invokedSkillNames).
-//
-// Claude Code (2.1.327) does too, but it has command stubs: Crush, DevEco
-// Code and Kimi Code read its skills folder and neither flag. Not the
-// others: Gemini CLI (0.35) and Alma read neither, so a stub's
-// description would be in their prompt again, as with the router off.
+// slashAgent reports whether Pi offers a manual skill in its picker
+// while leaving its description out of the model's prompt.
 func slashAgent(t *Target) bool {
-	if t == nil || t.Agent == nil || t.Agent.Plugin != "" {
-		return false
-	}
-	id, _, _ := strings.Cut(t.Agent.ID, "@")
-	id, _, _ = strings.Cut(id, "#")
-	switch id {
-	case "codex", "pi", "droid", "dsh":
-		return true
-	}
-	return false
+	return t != nil && t.Agent != nil && t.Agent.Plugin == "" && t.Agent.ID == "pi"
 }
 
 // slashFor are the skills routed in t's folder that get a stub there to
@@ -648,9 +402,6 @@ func dropStubs(t *Target, keep map[string]bool, res *Result) {
 	}
 }
 
-// stubYAML is Codex's agents/openai.yaml for a stub: for $name only.
-const stubYAML = "policy:\n  allow_implicit_invocation: false\n"
-
 // stubText is the SKILL.md of the stub of the skill n, whose own SKILL.md
 // is at: its name, description and argument hint, for the user alone to
 // type, and where its instructions are.
@@ -706,14 +457,9 @@ func placeStubs(t *Target, slash map[string]bool, at map[string]string, res *Res
 			res.fail(id, "skill:"+n, err)
 			continue
 		}
-		w2, err := writeIfNot(filepath.Join(d, "agents", "openai.yaml"), stubYAML)
-		if err != nil {
-			res.fail(id, "skill:"+n, err)
-			continue
-		}
 		p := filepath.Join(t.Skills, n)
 		if to, ok := linkTarget(p); ok && filepath.Clean(to) == filepath.Clean(d) {
-			if w1 || w2 {
+			if w1 {
 				res.changed(id)
 			}
 			continue

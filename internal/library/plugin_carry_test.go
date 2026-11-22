@@ -24,12 +24,12 @@ func inJSON(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(
 // computer's paths are in goes back.
 func TestPluginCarriedWhole(t *testing.T) {
 	h := sandbox(t)
-	pluginAgents(t, h)
+	setPiVersion(t, "1.4.0")
 	src := filepath.Join(h, "work", "acme")
 	writePlugin(t, src)
 	write(t, filepath.Join(src, "scripts/lint.sh"), "#!/bin/sh\necho lint\n")
 	os.Chmod(filepath.Join(src, "scripts/lint.sh"), 0o755)
-	ok(t)(InstallPlugins(src, nil, []string{"claude"}))
+	ok(t)(InstallPlugins(src, nil, []string{"pi"}))
 	ok(t)(PluginOn("acme-kit", true))
 	first := pluginDir("acme-kit")
 
@@ -59,7 +59,6 @@ func TestPluginCarriedWhole(t *testing.T) {
 
 	// the second computer has no such folder
 	h2 := sandbox(t)
-	pluginAgents(t, h2)
 	second := pluginDir("acme-kit")
 	if second == first {
 		t.Fatal("one library folder for both computers")
@@ -77,15 +76,17 @@ func TestPluginCarriedWhole(t *testing.T) {
 	if len(v.Skills) != 1 || v.Skills[0].Bundle != "acme-kit" {
 		t.Errorf("its skill: %+v", v.Skills)
 	}
-	settings := read(t, filepath.Join(h2, ".claude/settings.json"))
-	if !strings.Contains(settings, inJSON(second+"/scripts/lint.sh")) {
-		t.Errorf("claude's hook doesn't name this computer's folder %s:\n%s", second, settings)
+	hook := importedHook(t, loaded(t), "acme-kit", "after-tool")
+	if strings.Trim(hook.Command, `"`) != second+"/scripts/lint.sh" {
+		t.Errorf("restored hook doesn't name this computer's folder %s: %+v", second, hook)
 	}
-	if strings.Contains(settings, inJSON(first)) {
-		t.Errorf("claude's hook names the first computer's folder:\n%s", settings)
+	userMCP := filepath.Join(h2, ".pi/agent/mcp.json")
+	if cmd := piServers(t, userMCP)["acme-db"]["command"]; cmd != second+"/bin/db" {
+		t.Errorf("Pi's server command doesn't name this computer's folder %s: %q", second, cmd)
 	}
-	if cj := read(t, filepath.Join(h2, ".claude.json")); !strings.Contains(cj, inJSON(second+"/bin/db")) {
-		t.Errorf("claude's server doesn't name this computer's folder:\n%s", cj)
+	piSkill := filepath.Join(h2, ".pi/agent/skills/tdd")
+	if !ours(piSkill, "tdd") {
+		t.Error("Pi didn't get the restored plugin's skill")
 	}
 	fi, err := os.Stat(filepath.Join(second, "scripts", "lint.sh"))
 	if err != nil {
@@ -113,8 +114,14 @@ func TestPluginCarriedWhole(t *testing.T) {
 	// turned off on the first: off on the second
 	(*b.Plugins)[0].Off = true
 	putJSON(t, mustJSON(t, b))
-	if s := read(t, filepath.Join(h2, ".claude/settings.json")); strings.Contains(s, "lint.sh") {
-		t.Errorf("the hook stays while the plugin is off:\n%s", s)
+	if piServers(t, userMCP)["acme-db"] != nil {
+		t.Error("Pi's server stays while the plugin is off")
+	}
+	if _, err := os.Lstat(piSkill); !os.IsNotExist(err) {
+		t.Errorf("Pi's skill stays while the plugin is off: %v", err)
+	}
+	if got := importedHook(t, loaded(t), "acme-kit", "after-tool"); got.Command != hook.Command {
+		t.Errorf("turning off changed the stored hook: %+v", got)
 	}
 
 	// taken out on the first: out of the second, its folder too
@@ -158,9 +165,8 @@ func TestPluginCarriedBySource(t *testing.T) {
 	t.Cleanup(func() { tarballURL, githubAPI = oldT, oldA })
 
 	const link = "https://github.com/acme/repo-kit"
-	h := sandbox(t)
-	pluginAgents(t, h)
-	ok(t)(InstallPlugins(link, nil, []string{"claude"}))
+	sandbox(t)
+	ok(t)(InstallPlugins(link, nil, []string{"pi"}))
 	b, err := Collect()
 	if err != nil {
 		t.Fatal(err)
@@ -171,11 +177,13 @@ func TestPluginCarriedBySource(t *testing.T) {
 	carried := mustJSON(t, b)
 
 	h2 := sandbox(t)
-	pluginAgents(t, h2)
 	putJSON(t, carried)
 	second := pluginDir("repo-kit")
-	if s := read(t, filepath.Join(h2, ".claude/settings.json")); !strings.Contains(s, inJSON(second+"/bin/done")) {
-		t.Errorf("claude's hook doesn't name this computer's folder:\n%s", s)
+	if hook := importedHook(t, loaded(t), "repo-kit", "turn-end"); strings.Trim(hook.Command, `"`) != second+"/bin/done" {
+		t.Errorf("restored hook doesn't name this computer's folder: %+v", hook)
+	}
+	if !ours(filepath.Join(h2, ".pi/agent/skills/a"), "a") {
+		t.Error("Pi didn't get the skill fetched from the plugin's source")
 	}
 	if v := View0(t); len(v.Plugins) != 1 || v.Plugins[0].Pending || len(v.Plugins[0].Skills) != 1 || v.Plugins[0].Source != link {
 		t.Errorf("installed from its source: %+v", v.Plugins)
@@ -186,7 +194,6 @@ func TestPluginCarriedBySource(t *testing.T) {
 
 	// a third computer that can't reach it yet
 	h3 := sandbox(t)
-	pluginAgents(t, h3)
 	down.Store(true)
 	r := putJSON(t, carried)
 	if len(r.Problems) != 1 || r.Problems[0].What != "plugin:repo-kit" {
@@ -201,8 +208,11 @@ func TestPluginCarriedBySource(t *testing.T) {
 	}
 	down.Store(false)
 	ok(t)(UpdatePlugin("repo-kit"))
-	if v := View0(t); v.Plugins[0].Pending || len(v.Plugins[0].Hooks) != 1 {
-		t.Errorf("after Update: %+v", v.Plugins[0])
+	if v := View0(t); len(v.Plugins) != 1 || v.Plugins[0].Pending || len(v.Plugins[0].Hooks) != 1 {
+		t.Errorf("after Update: %+v", v.Plugins)
+	}
+	if !ours(filepath.Join(h3, ".pi/agent/skills/a"), "a") {
+		t.Error("Pi didn't get the skill after the pending plugin was fetched")
 	}
 }
 
@@ -218,10 +228,10 @@ func must[T any](v T, err error) T {
 // this computer's plugin stays, with its own parts.
 func TestPluginOldBundleKeepsPlugins(t *testing.T) {
 	h := sandbox(t)
-	pluginAgents(t, h)
+	setPiVersion(t, "1.4.0")
 	src := filepath.Join(h, "acme")
 	writePlugin(t, src)
-	ok(t)(InstallPlugins(src, nil, []string{"claude"}))
+	ok(t)(InstallPlugins(src, nil, []string{"pi"}))
 	b, err := Collect()
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +240,8 @@ func TestPluginOldBundleKeepsPlugins(t *testing.T) {
 	const there = "/Users/other/.config/magpie/library/plugins/acme-kit"
 	b.Skills = append(b.Skills, &CarriedSkill{Name: "tdd", Agents: []string{"claude"},
 		Files: map[string][]byte{"SKILL.md": []byte("---\nname: tdd\ndescription: Test first\n---\nRun " + there + "/x\n")}})
-	hooks := []*Hook{{Name: "acme-kit-1", Event: "PostToolUse", Matcher: "Bash", Command: there + "/scripts/lint.sh", Agents: []string{"claude"}, Bundle: "acme-kit"}}
+	b.MCP = append(b.MCP, &Server{Name: "acme-db", Transport: "stdio", Command: there + "/bin/db", Agents: []string{"claude"}})
+	hooks := []*Hook{{Name: "acme-kit-1", Event: "after-tool", Matcher: "shell", Command: there + "/scripts/lint.sh", Agents: []string{"claude"}, Bundle: "acme-kit"}}
 	b.Hooks = &hooks
 	old := mustJSON(t, b)
 	if strings.Contains(old, `"plugins"`) {
@@ -241,11 +252,15 @@ func TestPluginOldBundleKeepsPlugins(t *testing.T) {
 	if len(v.Plugins) != 1 || len(v.Plugins[0].Missing) != 0 || len(v.Skills) != 1 || len(v.Hooks) != 3 {
 		t.Errorf("an old bundle took this computer's plugin: plugins %+v, %d skills, %d hooks", v.Plugins, len(v.Skills), len(v.Hooks))
 	}
-	if s := read(t, filepath.Join(h, ".claude/settings.json")); strings.Contains(s, there) || !strings.Contains(s, inJSON(pluginDir("acme-kit"))) {
-		t.Errorf("claude's hooks after an old bundle:\n%s", s)
+	root := pluginDir("acme-kit")
+	if hook := importedHook(t, loaded(t), "acme-kit", "after-tool"); strings.Trim(hook.Command, `"`) != root+"/scripts/lint.sh" {
+		t.Errorf("an old bundle replaced the local hook: %+v", hook)
 	}
-	if s := read(t, filepath.Join(skillDir("tdd"), "SKILL.md")); strings.Contains(s, there) {
-		t.Errorf("the plugin's skill written over: %s", s)
+	if cmd := piServers(t, filepath.Join(h, ".pi/agent/mcp.json"))["acme-db"]["command"]; cmd != root+"/bin/db" {
+		t.Errorf("an old bundle replaced the local server: %q", cmd)
+	}
+	if s := read(t, filepath.Join(skillDir("tdd"), "SKILL.md")); !strings.Contains(s, "Write the test first.") || strings.Contains(s, there) {
+		t.Errorf("an old bundle replaced the local skill:\n%s", s)
 	}
 }
 
@@ -254,17 +269,15 @@ func TestPluginOldBundleKeepsPlugins(t *testing.T) {
 // manifest's, a folder that isn't there.
 func TestPluginMarketplaceNameIsItsFolder(t *testing.T) {
 	h := sandbox(t)
-	pluginAgents(t, h)
 	mk := filepath.Join(h, "market")
 	write(t, filepath.Join(mk, ".claude-plugin/marketplace.json"), `{"name":"m","plugins":[
 	  {"name":"one","source":"./plugins/one"},{"name":"two","source":"./plugins/two"}]}`)
 	write(t, filepath.Join(mk, "plugins/one/.claude-plugin/plugin.json"), `{"name":"one-by-its-own-name"}`)
 	write(t, filepath.Join(mk, "plugins/one/hooks/hooks.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/run"}]}]}}`)
 	write(t, filepath.Join(mk, "plugins/two/skills/b/SKILL.md"), "---\nname: b\ndescription: B\n---\nB\n")
-	ok(t)(InstallPlugins(mk, []string{"one"}, []string{"claude"}))
-	s := read(t, filepath.Join(h, ".claude/settings.json"))
-	if !strings.Contains(s, inJSON(pluginDir("one")+"/run")) {
-		t.Errorf("the hook doesn't name the plugin's folder %s:\n%s", pluginDir("one"), s)
+	ok(t)(InstallPlugins(mk, []string{"one"}, nil))
+	if hook := importedHook(t, loaded(t), "one", "turn-end"); strings.Trim(hook.Command, `"`) != pluginDir("one")+"/run" {
+		t.Errorf("the hook doesn't name the marketplace plugin's folder: %+v", hook)
 	}
 	if _, err := os.Stat(pluginDir("one")); err != nil {
 		t.Errorf("its folder: %v", err)
@@ -298,12 +311,11 @@ func TestPluginFromFilesEitherOS(t *testing.T) {
 // through a sync that brings the plugin as it was: only a change to the
 // plugin's agents or its switch gives every part the plugin's again.
 func TestPluginPartOwnAgentsKeptBySync(t *testing.T) {
-	h := sandbox(t)
-	pluginAgents(t, h)
+	h := toySandbox(t)
 	src := filepath.Join(h, "work", "acme")
 	writePlugin(t, src)
-	ok(t)(InstallPlugins(src, nil, []string{"claude", "codex"}))
-	ok(t)(SkillAgents("tdd", []string{"claude"}))
+	ok(t)(InstallPlugins(src, nil, []string{"pi", "toy"}))
+	ok(t)(SkillAgents("tdd", []string{"pi"}))
 	b, err := Collect()
 	if err != nil {
 		t.Fatal(err)
@@ -316,13 +328,15 @@ func TestPluginPartOwnAgentsKeptBySync(t *testing.T) {
 		}
 		return "gone"
 	}
+	pi := filepath.Join(h, ".pi/agent/skills/tdd")
+	toy := filepath.Join(h, ".toy/skills/tdd")
 	putJSON(t, mustJSON(t, b))
-	if got := agentsOf(); got != "claude" {
-		t.Errorf("after a sync of the same plugin, tdd's agents: %s, want its own claude", got)
+	if got := agentsOf(); got != "pi" || !ours(pi, "tdd") || exists(toy) {
+		t.Errorf("a sync of the same plugin changed tdd's assignment: %s", got)
 	}
-	(*b.Plugins)[0].Agents = []string{"codex"}
+	(*b.Plugins)[0].Agents = []string{"toy"}
 	putJSON(t, mustJSON(t, b))
-	if got := agentsOf(); got != "codex" {
-		t.Errorf("after the plugin's agents changed, tdd's agents: %s, want the plugin's codex", got)
+	if got := agentsOf(); got != "toy" || !ours(toy, "tdd") || exists(pi) {
+		t.Errorf("tdd didn't follow the plugin's updated assignment: %s", got)
 	}
 }

@@ -20,10 +20,8 @@ func TestSignInStaysOnTheAccountMovedTo(t *testing.T) {
 		set         func(agent string) error
 		back        bool
 	}{
-		{"claude", "claude", nil, false},
-		{"claude switch only", "claude", func(a string) error { return SetSwitchOnly(a, true) }, false},
-		{"codex switch only", "codex", func(a string) error { return SetSwitchOnly(a, true) }, false},
-		{"claude in order", "claude", func(a string) error { return SetRouting(a, Ordered) }, true},
+		{"switch only", "codex", func(a string) error { return SetSwitchOnly(a, true) }, false},
+		{"in order", "codex", func(a string) error { return SetRouting(a, Ordered) }, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			u := threeAccounts(t, c.agent)

@@ -18,26 +18,18 @@ import (
 	stats "github.com/yetone/magpie/internal/usage"
 )
 
-// costSettings, costRate and costYuan are Settings' currency choice, the
-// CNY-per-USD rate to show a cost in yuan at, and, for the choice
-// "provider", the providers that sell in yuan — loadCostCurrency sets
-// them once at a command's start, not again for every row it prints.
 var (
-	costSettings settings.Settings
+	costCurrency string
 	costRate     float64
-	costYuan     map[string]bool
 )
 
 // loadCostCurrency reads Settings' currency choice and, only when a cost
 // may be in yuan, the exchange rate (internal/fx, its own 12h cache —
 // this asks the network only when that's stale).
 func loadCostCurrency() {
-	costSettings = settings.Load()
-	costRate, costYuan = 0, nil
-	if costSettings.Currency == settings.CurrencyByProvider {
-		costYuan = pr.YuanPricedSet()
-	}
-	if costSettings.Currency != "usd" && costSettings.Currency != "" {
+	costCurrency = settings.Load().TotalCostIn()
+	costRate = 0
+	if costCurrency == "cny" {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		costRate = fx.Get(ctx).CNYPerUSD
 		cancel()
@@ -225,7 +217,7 @@ func printUsage(out io.Writer, s stats.Summary, title string, names map[string]s
 			if s.Tokens() > 0 {
 				share = fmt.Sprintf("%3.0f%%", 100*float64(g.Tokens())/float64(s.Tokens()))
 			}
-			fmt.Fprintln(out, "  "+pad(name(g), w), muted.Render(share), pad(fmtTokens(g.Tokens()), 7), faint.Render(pad(plural(g.Calls, "call"), 10)), costOf(g.Totals, g.Provider), faint.Render(speed(g.Totals)), muted.Render(stats.FormatCredits(g.Totals)))
+			fmt.Fprintln(out, "  "+pad(name(g), w), muted.Render(share), pad(fmtTokens(g.Tokens()), 7), faint.Render(pad(plural(g.Calls, "call"), 10)), cost(g.Totals), faint.Render(speed(g.Totals)), muted.Render(stats.FormatCredits(g.Totals)))
 		}
 	}
 	provider := func(id string) string {
@@ -354,23 +346,12 @@ func credits(t stats.Totals) string {
 	return ""
 }
 
-// cost renders a list-price cost of several providers' calls, saying
-// when some could not be priced, in the currency Settings shows a total in
-// at costRate (set once per command by loadCostCurrency).
-func cost(t stats.Totals) string { return costOf(t, "") }
-
-// costOf is cost of one provider's calls, in the currency Settings shows
-// that provider's in (its own, with the choice "provider"); "" is a sum
-// of several.
-func costOf(t stats.Totals, providerID string) string {
+// cost renders a list-price cost in the selected currency and marks partial prices.
+func cost(t stats.Totals) string {
 	if t.Cost == 0 && t.Unpriced > 0 {
 		return faint.Render("no price")
 	}
-	cncy := costSettings.TotalCostIn()
-	if providerID != "" && providerID != stats.UnknownProvider {
-		cncy = costSettings.CostIn(costYuan[providerID])
-	}
-	s := stats.FormatCost(t.Cost, cncy, costRate)
+	s := stats.FormatCost(t.Cost, costCurrency, costRate)
 	if t.Unpriced > 0 {
 		s += muted.Render("+")
 	}

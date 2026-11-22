@@ -59,10 +59,9 @@ var Timeout = 10 * time.Second
 var (
 	// Every is how often each choice is looked up again with nothing
 	// changed; Poll how often Keep looks for a change of network or
-	// proxy; Fresh how old an Unsupported may be before Hold looks again.
+	// proxy.
 	Every = 15 * time.Minute
 	Poll  = 20 * time.Second
-	Fresh = 30 * time.Second
 )
 
 var (
@@ -263,46 +262,6 @@ var fingerprint = func(choices []string) string {
 	return b.String()
 }
 
-// Hold is the error a Claude subscription's request through choice is
-// held with: when the user turned the hold on (settings
-// ClaudeRegionHold) and the way out through choice is in an unsupported
-// region. An Unsupported older than Fresh is looked up again first, so a
-// proxy turned back on lets the next request go. Unknown holds nothing.
-func Hold(ctx context.Context, choice string) error {
-	if !settings.Shared().ClaudeRegionHold {
-		return nil
-	}
-	r := Of(choice)
-	if r.State == Unknown && r.At.IsZero() {
-		// a choice not looked up yet (an account given its own proxy a
-		// moment ago): looked up for the next request, this one goes
-		Again()
-		return nil
-	}
-	if r.State == Unsupported && time.Since(r.At) > Fresh {
-		r = Check(ctx, choice)
-	}
-	if r.State != Unsupported {
-		return nil
-	}
-	return &HeldError{Result: r}
-}
-
-// HeldError is a request Hold kept from going out.
-type HeldError struct{ Result Result }
-
-// HeldWords begin every HeldError's text; the gateway reads them as a
-// request that never left (nobody rests for it).
+// HeldWords identifies the refusal returned by an older gateway when a
+// request was held locally.
 const HeldWords = "magpie held this Claude request"
-
-func (e *HeldError) Error() string {
-	via := "as magpie's proxy setting sends it"
-	switch e.Result.Via {
-	case "":
-	case "direct":
-		via = "going direct"
-	default:
-		via = "through " + e.Result.Via
-	}
-	return fmt.Sprintf("%s: this computer's way out to the internet, %s, is in region %s, which isn't on Anthropic's list of supported regions. Turn the proxy or VPN back on, or turn off \"Hold requests outside supported regions\" in Providers › Claude › Advanced", HeldWords, via, e.Result.Loc)
-}

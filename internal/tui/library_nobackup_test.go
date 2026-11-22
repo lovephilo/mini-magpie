@@ -18,15 +18,15 @@ import (
 func TestLibraryDeleteWithoutBackup(t *testing.T) {
 	h := home(t)
 	for _, n := range []string{"keep", "gone"} {
-		if _, err := library.CreateSkill(n, "A skill", []string{"claude"}); err != nil {
+		if _, err := library.CreateSkill(n, "A skill", []string{"pi"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	old := filepath.Join(h, ".claude/skills/old")
+	old := filepath.Join(h, ".pi/agent/skills/old")
 	write(t, filepath.Join(old, "SKILL.md"), "---\nname: old\ndescription: Not wanted\n---\n")
 	ext := filepath.Join(h, ".agents/skills/mine")
 	write(t, filepath.Join(ext, "SKILL.md"), "---\nname: mine\ndescription: Mine\n---\n")
-	if _, err := library.InstallSkills(ext, []string{""}, []string{"claude"}); err != nil {
+	if _, err := library.InstallSkills(ext, []string{""}, []string{"pi"}); err != nil {
 		t.Fatal(err)
 	}
 	m := press(t, model{w: 120, h: 40}, "6")

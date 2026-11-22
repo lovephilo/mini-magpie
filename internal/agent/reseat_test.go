@@ -3,19 +3,18 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/provider"
 )
 
 // reseatHome is a sandbox HOME with two providers, one of them "cop" in the
-// place of Copilot, and Claude Code and Hermes Agent there.
-func reseatHome(t *testing.T) string {
+// place of Copilot, alongside Pi and a local Aider plugin.
+func reseatHome(t *testing.T) {
 	t.Helper()
-	home := effortHome(t)
-	t.Setenv("PATH", t.TempDir()) // no agent's binary is found, or run
+	pluggedHome(t, strings.Replace(aiderSrc, "~/.aider.conf.yml", "~/.aider/config.yml", 1))
 	for _, p := range []provider.Provider{
 		{ID: "cop", Name: "Cop", Chat: "https://cop.example/v1", Key: "k", Models: []string{"gpt-5", "claude-sonnet-4.5", "only-here"}},
 		{ID: "ds", Name: "DS", Chat: "https://ds.example/v1", Key: "k", Models: []string{"gpt-5", "claude-sonnet-4-5-20250929"}},
@@ -24,9 +23,6 @@ func reseatHome(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	os.MkdirAll(appdir.HermesHomeIn(home), 0o755)
-	return home
 }
 
 // A group Claude Code is on carries its [1m] mark in the agent's own
@@ -89,50 +85,36 @@ func mustApplyAs(t *testing.T, a *Agent, key, v, want string) {
 // another way, else the agent's own default — not left for the next
 // request to be refused.
 func TestReseatOff(t *testing.T) {
-	reseatHome(t)
-	c, h := mustFind(t, "claude"), mustFind(t, "hermes")
-	mustApply(t, c, "model", "cop/gpt-5")
-	mustApply(t, c, "opus", "cop/claude-sonnet-4.5")
-	mustApply(t, c, "haiku", "cop/only-here")
-	mustApply(t, c, "sonnet", "ds/gpt-5")
-	mustApply(t, h, "model", "magpie/cop/only-here")
-
-	moves, err := Reseat(func() error { return provider.SetOff("cop", true) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"model": "ds/gpt-5", "opus": "ds/claude-sonnet-4-5-20250929",
-		"haiku": "", "sonnet": "ds/gpt-5", "fable": ""} // haiku follows the main model; sonnet keeps the ds/gpt-5 picked for it, now the main model too (#1050)
-	for k, w := range want {
-		if got := c.Field(k).Get(); got != w {
-			t.Errorf("claude %s: %q, want %q", k, got, w)
-		}
-	}
-	if got := h.Field("model").Get(); got != "" {
-		t.Errorf("hermes: %q, want its own default", got)
-	}
-	got := map[string]Move{}
-	for _, m := range moves {
-		got[m.Agent+" "+m.Field] = m
-	}
-	for k, w := range map[string]Move{
-		"Claude Code model":  {Agent: "Claude Code", Field: "model", From: "cop/gpt-5", To: "ds/gpt-5"},
-		"Claude Code opus":   {Agent: "Claude Code", Field: "opus", From: "cop/claude-sonnet-4.5", To: "ds/claude-sonnet-4-5-20250929"},
-		"Claude Code haiku":  {Agent: "Claude Code", Field: "haiku", From: "cop/only-here"}, // follows the main model
-		"Hermes Agent model": {Agent: "Hermes Agent", Field: "model", From: "cop/only-here"},
+	for _, tc := range []struct{ from, to string }{
+		{"cop/gpt-5", "ds/gpt-5"},
+		{"cop/claude-sonnet-4.5", "ds/claude-sonnet-4-5-20250929"},
 	} {
-		if got[k] != w {
-			t.Errorf("%s: %+v, want %+v", k, got[k], w)
-		}
-	}
-	if len(moves) != 4 {
-		t.Errorf("moves: %+v", moves)
-	}
-
-	// switched on again, nothing is moved back or elsewhere
-	moves, err = Reseat(func() error { return provider.SetOff("cop", false) })
-	if err != nil || len(moves) != 0 {
-		t.Fatalf("on again: %+v %v", moves, err)
+		t.Run(tc.from, func(t *testing.T) {
+			reseatHome(t)
+			pi, aider := mustFind(t, "pi"), mustFind(t, "aider")
+			mustApply(t, pi, "model", "magpie/"+tc.from)
+			mustApply(t, aider, "model", "magpie/cop/only-here")
+			moves, err := Reseat(func() error { return provider.SetOff("cop", true) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pi.Field("model").Get(); got != "magpie/"+tc.to {
+				t.Errorf("Pi model = %q, want magpie/%s", got, tc.to)
+			}
+			if got := aider.Field("model").Get(); got != "" {
+				t.Errorf("Aider model = %q, want its default", got)
+			}
+			want := []Move{
+				{Agent: "Aider", Field: "model", From: "cop/only-here"},
+				{Agent: "Pi", Field: "model", From: tc.from, To: tc.to},
+			}
+			if len(moves) != len(want) || !slices.Contains(moves, want[0]) || !slices.Contains(moves, want[1]) {
+				t.Errorf("moves: %+v, want %+v", moves, want)
+			}
+			if moves, err := Reseat(func() error { return provider.SetOff("cop", false) }); err != nil || len(moves) != 0 {
+				t.Fatalf("provider on again: %+v %v", moves, err)
+			}
+		})
 	}
 }
 
@@ -140,8 +122,8 @@ func TestReseatOff(t *testing.T) {
 // agent is on moves nothing.
 func TestReseatDelete(t *testing.T) {
 	reseatHome(t)
-	c := mustFind(t, "claude")
-	mustApply(t, c, "model", "cop/only-here")
+	c := mustFind(t, "pi")
+	mustApply(t, c, "model", "magpie/cop/only-here")
 	moves, err := Reseat(func() error { return provider.Delete("ds") })
 	if err != nil || len(moves) != 0 {
 		t.Fatalf("an unused provider: %+v %v", moves, err)
@@ -149,9 +131,9 @@ func TestReseatDelete(t *testing.T) {
 	if moves, err = Reseat(func() error { return provider.Delete("cop") }); err != nil || len(moves) != 1 {
 		t.Fatalf("delete: %+v %v", moves, err)
 	}
-	// nothing else serves it: Claude Code as installed
+	// nothing else serves it: Pi as installed
 	if got := c.Field("model").Get(); got != "" {
-		t.Fatalf("claude: %q", got)
+		t.Fatalf("Pi: %q", got)
 	}
 }
 
@@ -176,11 +158,11 @@ func TestModelKey(t *testing.T) {
 // its error. An error here kept a removed provider's editor open in the
 // panel, the provider still listed, and a second Remove said "no provider".
 func TestReseatUnmovable(t *testing.T) {
-	home := reseatHome(t)
-	c, h := mustFind(t, "claude"), mustFind(t, "hermes")
-	mustApply(t, c, "model", "cop/only-here")
-	mustApply(t, h, "model", "magpie/cop/only-here")
-	dir := appdir.HermesHomeIn(home)
+	reseatHome(t)
+	pi, aider := mustFind(t, "pi"), mustFind(t, "aider")
+	mustApply(t, pi, "model", "magpie/cop/only-here")
+	mustApply(t, aider, "model", "magpie/cop/only-here")
+	dir := filepath.Dir(aider.Path)
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +171,9 @@ func TestReseatUnmovable(t *testing.T) {
 		f.Close()
 		t.Skip("a read-only folder is writable here (root?)")
 	}
-	os.Chmod(filepath.Join(dir, "config.yaml"), 0o444)
+	if err := os.Chmod(aider.Path, 0o444); err != nil {
+		t.Fatal(err)
+	}
 
 	moves, err := Reseat(func() error { return provider.Delete("cop") })
 	if err != nil {
@@ -198,12 +182,12 @@ func TestReseatUnmovable(t *testing.T) {
 	if _, err := provider.Find("cop"); err == nil {
 		t.Fatal("cop still there")
 	}
-	if got := c.Field("model").Get(); got != "" {
-		t.Errorf("claude not moved: %q", got)
+	if got := pi.Field("model").Get(); got != "" {
+		t.Errorf("Pi did not move: %q", got)
 	}
 	var stuck *Move
 	for i, m := range moves {
-		if m.Agent == "Hermes Agent" {
+		if m.Agent == "Aider" {
 			stuck = &moves[i]
 		}
 	}
@@ -220,31 +204,25 @@ func TestReseatUnmovable(t *testing.T) {
 // serving it, however that one spells it, rather than to its own default.
 func TestReseatFoundGroupsOff(t *testing.T) {
 	reseatHome(t)
-	c, h := mustFind(t, "claude"), mustFind(t, "hermes")
-	// picked by the old ids, written as they are listed now. Opus's
-	// auto/claude-sonnet-4.5 is given Claude Code dashed, and with the
-	// group gone reads back as auto/claude-sonnet-4-5: still moved
-	mustApplyAs(t, c, "model", "group/auto-gpt-5", "auto/gpt-5")
-	mustApplyAs(t, c, "opus", "group/auto-claude-sonnet-4-5", provider.PublicRef("group/auto-claude-sonnet-4-5"))
-	mustApplyAs(t, h, "model", "magpie/group/auto-gpt-5", "magpie/auto/gpt-5")
+	pi, aider := mustFind(t, "pi"), mustFind(t, "aider")
+	mustApplyAs(t, pi, "model", "magpie/group/auto-gpt-5", "magpie/auto/gpt-5")
+	const group = "group/auto-claude-sonnet-4-5"
+	mustApplyAs(t, aider, "model", "magpie/"+group, "magpie/"+provider.PublicRef(group))
 	moves, err := Reseat(func() error { return provider.SetAutoGroups(false) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, w := range map[string]string{"model": "cop/gpt-5", "opus": "cop/claude-sonnet-4.5"} {
-		if got := c.Field(k).Get(); got != w {
-			t.Errorf("claude %s: %q, want %q", k, got, w)
-		}
+	if got := pi.Field("model").Get(); got != "magpie/cop/gpt-5" {
+		t.Errorf("Pi model = %q", got)
 	}
-	if got := h.Field("model").Get(); got != "magpie/cop/gpt-5" {
-		t.Errorf("hermes: %q", got)
+	if got := aider.Field("model").Get(); got != "magpie/cop/claude-sonnet-4.5" {
+		t.Errorf("Aider model = %q", got)
 	}
-	if len(moves) != 3 || moves[0].From != "auto/gpt-5" || moves[0].To != "cop/gpt-5" {
+	if len(moves) != 2 || !slices.Contains(moves, Move{Agent: "Pi", Field: "model", From: "auto/gpt-5", To: "cop/gpt-5"}) {
 		t.Errorf("moves: %+v", moves)
 	}
-	// on again, nobody is moved back or elsewhere
 	if moves, err = Reseat(func() error { return provider.SetAutoGroups(true) }); err != nil || len(moves) != 0 {
-		t.Fatalf("on again: %+v %v", moves, err)
+		t.Fatalf("groups on again: %+v %v", moves, err)
 	}
 }
 
@@ -255,21 +233,20 @@ func TestReseatFoundGroupsOff(t *testing.T) {
 // switched-off provider served still moves.
 func TestReseatKeepsAFoundGroupWithAProviderOff(t *testing.T) {
 	reseatHome(t)
-	c, h := mustFind(t, "claude"), mustFind(t, "hermes")
-	mustApplyAs(t, c, "model", "group/auto-gpt-5", "auto/gpt-5")
-	mustApply(t, c, "haiku", "cop/only-here")
-	mustApplyAs(t, h, "model", "magpie/group/auto-gpt-5", "magpie/auto/gpt-5")
+	pi, aider := mustFind(t, "pi"), mustFind(t, "aider")
+	mustApplyAs(t, pi, "model", "magpie/group/auto-gpt-5", "magpie/auto/gpt-5")
+	mustApply(t, aider, "model", "magpie/cop/only-here")
 	moves, err := Reseat(func() error { return provider.SetOff("cop", true) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Field("model").Get(); got != "auto/gpt-5" {
-		t.Errorf("claude model with cop off: %q", got)
+	if got := pi.Field("model").Get(); got != "magpie/auto/gpt-5" {
+		t.Errorf("Pi model with cop off: %q", got)
 	}
-	if got := h.Field("model").Get(); got != "magpie/auto/gpt-5" {
-		t.Errorf("hermes with cop off: %q", got)
+	if got := aider.Field("model").Get(); got != "" {
+		t.Errorf("Aider with cop off: %q", got)
 	}
-	if len(moves) != 1 || moves[0].Field != "haiku" || moves[0].From != "cop/only-here" {
+	if len(moves) != 1 || moves[0] != (Move{Agent: "Aider", Field: "model", From: "cop/only-here"}) {
 		t.Errorf("moves with cop off: %+v", moves)
 	}
 	if _, _, ok := provider.Resolve("group/auto-gpt-5"); !ok {
@@ -279,7 +256,7 @@ func TestReseatKeepsAFoundGroupWithAProviderOff(t *testing.T) {
 	if moves, err = Reseat(func() error { return provider.SetOff("cop", false) }); err != nil || len(moves) != 0 {
 		t.Fatalf("on again: %+v %v", moves, err)
 	}
-	if got := c.Field("model").Get(); got != "auto/gpt-5" {
-		t.Errorf("claude model on again: %q", got)
+	if got := pi.Field("model").Get(); got != "magpie/auto/gpt-5" {
+		t.Errorf("Pi model on again: %q", got)
 	}
 }

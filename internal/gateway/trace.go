@@ -33,13 +33,8 @@ const traceKeep = 60
 // Route is one request's way through routing.
 // ModelMove is a stand-in that put a request on another model than the one
 // it named: To, the model it went on (before a routing group's pick), and
-// Why, a word the Routing page says it by. A Desktop's own call (desktopMove's
-// reasons), Claude Code's tiers (movedClaudeTier, movedClassifier), an
-// agent's configured stand-in (movedStandIn), Codex's last turn's model
-// (movedCodexTurn) and Privacy's unmasked route (movedPrivacy). Without it
-// a row read "asked for chatflowsai/claude-opus-5-5 → agentrouter" with
-// nothing to say a title, not the user's turn, was put on the chat's model
-// (Neo on Discord).
+// Why, the reason shown on the Routing page. It records configured
+// stand-ins, Codex turn routing, and Privacy's unmasked route.
 type ModelMove struct {
 	To  string `json:"to"`
 	Why string `json:"why"`
@@ -75,7 +70,6 @@ type Route struct {
 	Agent         string       `json:"agent"`
 	ParentSession string       `json:"parentSession,omitempty"` // title helper's explicit originating chat; does not affect routing
 	Session       string       `json:"session,omitempty"`       // the client's session id, never inferred from its model or account
-	TitleLink     *TitleLink   `json:"titleLink,omitempty"`     // digests only; display evidence, never account affinity
 	ParentMatched bool         `json:"parentMatched,omitempty"` // parent inferred for this view, not supplied by Codex
 	Usage         []RouteUsage `json:"usage,omitempty"`         // token tiers of billable tries; priced when read
 	Kind          string       `json:"kind,omitempty"`          // what the call is for, as Call's
@@ -189,20 +183,8 @@ type Route struct {
 	// Conv: the conversation a request without a session id is part of,
 	// as a digest of its first user turn (conversationID)
 	Conv string `json:"conv,omitempty"`
-	// ResponseID: the id of the reply object actually released to the
-	// client, as the client read it, set when the route is done. The agent
-	// stores that id with the reply (dsh's replay state), so a request
-	// whose agent keeps it can be found again after the fact even when its
-	// conversation opening is one a fork copied (dshConvs)
+	// ResponseID is the reply object's ID as sent to the client.
 	ResponseID string `json:"responseId,omitempty"`
-	// LastConvs: the ids of the user messages the request's turn carries,
-	// newest first (dshLastConvs): a dsh fork copies its source's opening,
-	// so both answer the same Conv, and a request still answering has no
-	// reply id yet. The turn's messages are what say which branch it is
-	// of, as that branch's own file has them (sessions' TurnConvs, gui's
-	// ownerLast). Only a live route needs them: the history keeps none
-	// (saveRoute)
-	LastConvs []string `json:"lastConvs,omitempty"`
 	// Folder: the last two levels of the folder its agent says it works
 	// in (shortFolder), never the whole path; a request that says none
 	// takes its session's, as said last (#1068)
@@ -540,8 +522,7 @@ type Try struct {
 	// Upstream: the provider an aggregator said answered behind it
 	// (OpenRouter's DeepInfra, Novita …)
 	Upstream string `json:"upstream,omitempty"`
-	// Pin: the upstream the try asked the Cline API to serve it from
-	// (provider.ClinePassAsked), "" when it asked for none
+	// Pin records the requested upstream in historical traces.
 	Pin string `json:"pin,omitempty"`
 	// Tier: the service tier it went out at, once a fast pick or an
 	// account without Ultrafast had changed it; TierServed: the one its
@@ -588,9 +569,18 @@ type Try struct {
 	// allowance, was asked again at once, for the vendor to spend its
 	// credits on the turn (creditsAgain)
 	Credits bool `json:"credits,omitempty"`
-	// Auto: the models Copilot's Auto picked for it, in turn — where each
-	// pick came from and Copilot's refusal of it — Model being "auto"
-	Auto []provider.AutoPick `json:"auto,omitempty"`
+	// Auto preserves the picks in historical Copilot Auto tries.
+	Auto []AutoPick `json:"auto,omitempty"`
+}
+
+// AutoPick is a model selection from a historical Copilot Auto try.
+type AutoPick struct {
+	Model   string `json:"model"`
+	Via     string `json:"via"`
+	Skipped string `json:"skipped,omitempty"`
+	Refused string `json:"refused,omitempty"`
+	API     string `json:"api,omitempty"`
+	Session bool   `json:"session,omitempty"`
 }
 
 // AutoReset is a Codex reset spent by itself, on Who's account. (Claude's
@@ -1186,13 +1176,10 @@ func swapped(sent, served string) bool { return usage.Swapped(sent, served) }
 
 // routeUsage retains only what pricing needs, without another copy of the
 // request's metadata. Unknown token counts have no price, including failures.
-// What the reply counted of earlier requests (Deferred) is priced as a tier
-// of its own before the request's, which stays last: the prompt is read
-// from the last (promptCounted), and is the request's own. So are the
-// calls its advisor made at the vendor, under the advisor's model
-// (advisorRouteUsage, #6977).
+// Deferred usage is priced first so the final entry holds the prompt
+// counts for the current request.
 func routeUsage(id, model string, u Usage) []RouteUsage {
-	out := advisorRouteUsage(id, u)
+	var out []RouteUsage
 	if d := u.Deferred; d != nil && d.Input+d.Output+d.CacheRead+d.CacheWrite > 0 {
 		out = append(out, RouteUsage{Provider: id, Model: model, Input: d.Input, Output: d.Output,
 			CacheRead: d.CacheRead, CacheWrite: d.CacheWrite, Reasoning: d.Reasoning})

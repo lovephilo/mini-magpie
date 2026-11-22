@@ -24,7 +24,7 @@ func TestPiGooglePluginModels(t *testing.T) {
 	t.Cleanup(plugin.Settle)
 	const gw = "http://127.0.0.1:17325"
 	t.Setenv("MAGPIE_ADDR", "127.0.0.1:17325")
-	for _, a := range []*Agent{pi(home), omo(home), primeAgent(home), stepcode(home)} {
+	for _, a := range []*Agent{pi(home)} {
 		t.Run(a.ID, func(t *testing.T) {
 			if err := a.Field("model").Set("magpie/google-plugin/gemini-3-flash"); err != nil {
 				t.Fatal(err)
@@ -69,11 +69,6 @@ func TestPiGooglePluginModels(t *testing.T) {
 			}
 		})
 	}
-	for _, m := range pencilProviderJSON(gw)["models"].([]map[string]any) {
-		if m["api"] != nil || m["baseUrl"] != nil {
-			t.Errorf("Pencil no longer uses its provider's Chat API: %v", m)
-		}
-	}
 }
 
 // Pi's google-generative-ai resolves each level through thinkingLevelMap to
@@ -102,22 +97,15 @@ func TestPiGoogleThinkingLevelsAreGeminis(t *testing.T) {
 }
 
 // Raft runs Pi's SDK on Pi's own agent folder and hands each request a
-// fetch of its own, which pi-ai's Google adapter refuses before sending
-// ("Custom fetch is not supported by the Google Generative AI adapter",
-// yunfei9958 on X), so a Gemini model in Pi's models.json stays on Chat,
-// and Pi offers it the levels Chat has; OmO and Prime Agent, whose
-// folders are their own, keep Gemini's API.
+// custom fetch, which pi-ai's Google adapter cannot stream with. A Gemini
+// model in Pi's models.json therefore stays on Chat without changing the
+// shared catalog model.
 func TestPiFolderKeepsGeminiOnChatForRaft(t *testing.T) {
 	m := catalog.Model{ID: "gem/gemini-3.8-flash", Name: "Gemini 3.8 Flash", APIs: []string{"gemini"}, Efforts: []string{"low", "high", "xhigh"}}
 	const gw = "http://127.0.0.1:1"
-	for id, want := range map[string]any{"pi": nil, "stepcode": nil, "omo": "google-generative-ai", "prime-agent": "google-generative-ai", "mu": nil} {
-		e := piModelJSON(piAsked(id, m), gw, true)
-		if e["api"] != want {
-			t.Errorf("%s: api %v, want %v", id, e["api"], want)
-		}
-		if want == nil && (e["baseUrl"] != nil || e["thinkingLevelMap"].(map[string]any)["xhigh"] != "xhigh") {
-			t.Errorf("%s: not Chat's entry: %v", id, e)
-		}
+	e := piModelJSON(piAsked(m), gw, true)
+	if e["api"] != nil || e["baseUrl"] != nil || e["thinkingLevelMap"].(map[string]any)["xhigh"] != "xhigh" {
+		t.Errorf("not Chat's entry: %v", e)
 	}
 	if !slices.Equal(m.APIs, []string{"gemini"}) {
 		t.Errorf("the catalog's model changed: %v", m.APIs)

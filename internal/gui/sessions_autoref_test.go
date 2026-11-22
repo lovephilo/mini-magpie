@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,11 +18,6 @@ import (
 // filter their own models. All three must agree for old and new group ids.
 func TestSessionsAPIFoundGroupNames(t *testing.T) {
 	home := sandboxHome(t)
-	proj := filepath.Join(home, ".claude", "projects", "-work-auto")
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	for _, id := range []string{"ds-a", "ds-b"} {
 		if err := provider.Save(provider.Provider{ID: id, Name: id, Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"deepseek-flash"}}); err != nil {
 			t.Fatal(err)
@@ -33,10 +26,7 @@ func TestSessionsAPIFoundGroupNames(t *testing.T) {
 	at := time.Now().Add(-time.Minute)
 	for i, model := range []string{"group/auto-deepseek-flash", "auto/deepseek-flash"} {
 		id := fmt.Sprintf("abcdef0%d-abcd-abcd-abcd-abcdefabcdef", i+1)
-		body := fmt.Sprintf(`{"type":"assistant","isSidechain":false,"message":{"model":%q,"id":%q,"role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":2}},"timestamp":%q,"cwd":"/work/auto","sessionId":%q}`+"\n", model, id, at.Format(time.RFC3339Nano), id)
-		if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writePiSession(t, home, id, "/work/auto", model, "hi", "ok", "", at, 10, 2)
 	}
 	usage.Append(usage.Record{Time: at, Agent: "pi", Session: "gateway-auto", Provider: "relay", Model: "group/auto-deepseek-flash", Input: 10, Output: 2, Status: 200})
 	sessions.Reset()

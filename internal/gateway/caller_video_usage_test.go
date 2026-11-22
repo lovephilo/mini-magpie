@@ -20,10 +20,9 @@ func TestCallerUsageVideos(t *testing.T) {
 	} {
 		for _, header := range []string{"Authorization", "x-api-key", "query"} {
 			t.Run(tc.prompt+"/"+header, func(t *testing.T) {
-				grokSignedIn(t)
-				newGrokMedia(t)
+				newMediaUpstream(t)
 				keys, secrets := newCaller(t, "Video client")
-				r := httptest.NewRequest("POST", "/v1/videos", strings.NewReader(`{"model":"grok/grok-imagine-video","prompt":"`+tc.prompt+`"}`))
+				r := httptest.NewRequest("POST", "/v1/videos", strings.NewReader(`{"model":"`+mediaVideoRef+`","prompt":"`+tc.prompt+`"}`))
 				r.RemoteAddr = "192.168.1.9:5000"
 				r.Header.Set("Content-Type", "application/json")
 				r.Header.Set("X-Magpie-Session", "video-session")
@@ -40,7 +39,7 @@ func TestCallerUsageVideos(t *testing.T) {
 					t.Fatal(w.Code, w.Body)
 				}
 				rec := lastUsage(t)
-				if rec.CallerKeyID != keys[0].ID || rec.CallerKeyName != "Video client" || rec.Provider != "grok" || rec.Model != "grok-imagine-video" || rec.Status != tc.status || rec.Session != "video-session" {
+				if rec.CallerKeyID != keys[0].ID || rec.CallerKeyName != "Video client" || rec.Provider != mediaPluginID || rec.Model != mediaVideoID || rec.Status != tc.status || rec.Session != "video-session" {
 					t.Fatalf("video caller attribution: %+v", rec)
 				}
 				rows, _, _ := usage.Ledger(usage.All, usage.Filter{CallerKey: keys[0].ID})

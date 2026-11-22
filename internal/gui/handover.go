@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -22,12 +20,9 @@ import (
 // version rather than ending it (xuanwo on X): the new magpie is started
 // while this one runs, takes the socket the gateway listens on
 // (internal/handoff) and serves the next requests on it, while this one
-// stops accepting, finishes the requests it has, and quits. Nothing an
-// agent sends is refused or cut short on the way, so the restart waits
-// only for what can't go on in another process: the turns of Claude Code
-// run through the subscription bridge (restartBusy). Windows can't hand a
-// socket over this way and `magpie web` re-executes in place; both still
-// wait for the gateway to be idle (#577).
+// stops accepting, finishes the requests it has, and quits. A desktop
+// handover can start while those requests are in flight. A restart in
+// place, including magpie web, waits for the gateway to be idle (#577).
 //
 // The two never show at once. On a Mac this one lets go of its instance
 // lock for the new one and hides its menu bar icon and windows once the
@@ -55,18 +50,14 @@ var handsOver = func() bool {
 	return served.Load() != nil
 }
 
-// restartBusy is what a restart now would cut short: the gateway's Busy,
-// or, when the restart hands it over, the bridge's turns alone (counted
-// as Requests, their end as Last), with the turns parked on tools.
+// restartBusy reports requests that a restart in place would interrupt.
 func restartBusy() gateway.Busy { return blocking(gatewayBusy(), handsOver()) }
 
-// blocking is the part of b a restart cuts short; handover, it hands the
-// gateway over.
 func blocking(b gateway.Busy, handover bool) gateway.Busy {
-	if !handover {
-		return b
+	if handover {
+		return gateway.Busy{}
 	}
-	return gateway.Busy{Requests: b.Bridge, Tools: b.Tools, Last: b.BridgeLast}
+	return b
 }
 
 // pending is the handover under way, nil while none is.
@@ -189,29 +180,16 @@ func (ho *handover) run() {
 	// the routing the new one goes on with: which account each
 	// conversation stuck to
 	gateway.FlushSticks()
-	// the tool calls of this one's Claude Code runs, which their helper
-	// sends to the port the new one will serve, come back here
-	cbSock := filepath.Join(ho.offer.Dir(), "cb")
-	cbLn, err := net.Listen("unix", cbSock)
-	if err == nil {
-		go ho.gw.ServeCallbacks(cbLn)
-	} else {
-		log.Println("update: no socket for the bridge's tool calls:", err)
-		cbSock = ""
-	}
 	f, err := ho.gw.ListenerFile()
 	if err == nil {
 		releaseInstance() // for the new one to take as it starts
-		err = c.Give(f, handoff.Meta{Addr: ho.gw.Addr(), Callbacks: cbSock, PID: os.Getpid()})
+		err = c.Give(f, handoff.Meta{Addr: ho.gw.Addr(), PID: os.Getpid()})
 		f.Close()
 		if err == nil {
 			err = c.AwaitAck(ackWait)
 		}
 	}
 	if err != nil {
-		if cbLn != nil {
-			cbLn.Close()
-		}
 		retakeInstance()
 		if !ho.fail(err) {
 			ho.stay()
@@ -233,9 +211,6 @@ func (ho *handover) run() {
 	ho.gw.HandOff()
 	endBackend()
 	serving.Wait()
-	if cbLn != nil {
-		cbLn.Close()
-	}
 	ho.offer.Close()
 	quit()
 }
@@ -291,8 +266,7 @@ func (ho *handover) fail(err error) bool {
 
 // takeOver, in the new magpie, takes the gateway from the one that
 // started it, when that one hands it over: its socket is this one's to
-// serve, and the tool calls of its Claude Code runs go back to it. The
-// pid of the magpie before, 0 when none hands over.
+// serve. It returns the predecessor's PID, or zero when no handover occurs.
 func takeOver(exe string) int {
 	t, err := handoff.Take(settings.Dir(), exe, handoff.Hello{PID: os.Getpid(), Version: Version}, 30*time.Second)
 	if err != nil {
@@ -310,7 +284,6 @@ func takeOver(exe string) int {
 			}
 		})
 	})
-	gateway.ForwardCallbacks(t.Meta.Callbacks)
 	log.Printf("update: took the gateway on %s over from pid %d", t.Meta.Addr, t.Meta.PID)
 	return t.Meta.PID
 }

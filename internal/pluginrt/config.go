@@ -36,10 +36,8 @@ import (
 // say. `magpie plugin dump` shows the result and where each value came
 // from.
 //
-// Every install starts with All (Settle): a new user sees everything
-// magpie can do, and turns off what they don't want ("所有的内置插件默认
-// 都应该是开启的", the owner, 10-17). Essentials is only ever the user's
-// own pick, `magpie plugin preset essentials`.
+// A new install starts with All (Settle). An existing plugins.yml keeps its
+// preset and choices, including one written before the settled marker.
 
 // Presets a plugins.yml can name.
 const (
@@ -50,17 +48,13 @@ const (
 // File is plugins.yml as written.
 type File struct {
 	Preset string `yaml:"preset,omitempty"`
-	// Settled is the defaults the file was last settled to (settled):
-	// below it, Settle brings the file up to them once. Every write the
-	// user makes sets it, so a preset they pick afterwards is theirs.
+	// Settled records the defaults version for compatibility with existing
+	// files. A user edit writes the current marker without changing the preset.
 	Settled int   `yaml:"settled,omitempty"`
 	Plugins []Row `yaml:"plugins,omitempty"`
 }
 
-// settled is the defaults plugins.yml is settled to now. 1: All, where
-// from 10-13 a new install had been written Essentials, which left
-// Sessions, the Library, routing groups, warm-ups and Observability off
-// for every new user, who then never knew they were there.
+// settled is the defaults version written in new or edited configurations.
 const settled = 1
 
 // Row is the user's own say about one plugin: only what they set.
@@ -189,11 +183,8 @@ func merge(under, over any) any {
 	return out
 }
 
-// Settle writes a first plugins.yml, All, when there is none, and brings
-// one settled to older defaults up to now's: an Essentials a new install
-// was written before settled 1 becomes All, the user's own rows kept
-// (what they turned off stays off). It says whether it wrote. A
-// plugins.yml that can't be read, or doesn't parse, is left as it is.
+// Settle writes a first plugins.yml with All when there is none. Existing
+// files are left unchanged, since an older preset may be the user's choice.
 func Settle() (bool, error) {
 	inProcess.Lock()
 	defer inProcess.Unlock()
@@ -202,15 +193,7 @@ func Settle() (bool, error) {
 	if _, err := os.Lstat(Path()); errors.Is(err, os.ErrNotExist) {
 		return true, write(File{Preset: PresetAll, Settled: settled})
 	}
-	f, there, err := Load()
-	if err != nil || !there || f.Settled >= settled {
-		return false, nil
-	}
-	if f.Preset == PresetEssentials {
-		f.Preset = PresetAll
-	}
-	f.Settled = settled
-	return true, write(f)
+	return false, nil
 }
 
 // Set turns plugin id on or off as the user's own choice, keeping the rest

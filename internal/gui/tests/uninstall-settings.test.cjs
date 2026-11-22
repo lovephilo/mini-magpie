@@ -8,12 +8,11 @@ const { openPart } = require("./reader.cjs");
 // at a gateway that was gone. Settings › About › Uninstall magpie asks
 // first, disconnects every agent and removes the service (POST
 // /api/uninstall), and only then has magpie quit and its files deleted
-// (POST /api/uninstall/finish). A failure is said and nothing more is
-// removed; the Codex app still on the old settings is said before magpie
-// quits. magpie web never offers it.
+// (POST /api/uninstall/finish). A failure is shown and stops the uninstall.
+// magpie web never offers it.
 const LANGS = ["en", "zh", "zh-TW", "ja", "de"];
 const words = {
-  en: { row: "Uninstall magpie", title: "Uninstall magpie?", go: "Uninstall", cancel: "Cancel", again: "Try again", quit: "Quit magpie" },
+  en: { row: "Uninstall magpie", title: "Uninstall magpie?", go: "Uninstall", cancel: "Cancel", again: "Try again" },
   zh: { row: "卸载 magpie", title: "卸载 magpie？", go: "卸载", cancel: "取消" },
   "zh-TW": { row: "解除安裝 magpie", title: "解除安裝 magpie？", go: "解除安裝", cancel: "取消" },
   ja: { row: "magpie をアンインストール", title: "magpie をアンインストールしますか？", go: "アンインストール", cancel: "キャンセル" },
@@ -108,18 +107,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await dialog(page).waitFor({ state: "detached" });
     assert.deepEqual(posts, ["/api/uninstall"]);
     assert.equal(await page.locator("#uninstallRow button").isEnabled(), true);
-    assert.deepEqual(errors, []);
-  });
-
-  test(`${engine}: the Codex app on its old settings is said before magpie quits`, async (t) => {
-    const { page, errors, posts } = await setup(t, engine, "en", 1100, { reply: { failed: false, codexApp: true, says: [] } });
-    await page.locator("#uninstallRow button").click();
-    await dialog(page).getByRole("button", { name: "Uninstall", exact: true }).click();
-    await dialog(page).getByRole("button", { name: "Quit magpie", exact: true }).waitFor();
-    assert.deepEqual(posts, ["/api/uninstall"]);
-    await dialog(page).getByRole("button", { name: "Quit magpie", exact: true }).click();
-    await waitFor(() => posts.length === 2);
-    assert.deepEqual(posts, ["/api/uninstall", "/api/uninstall/finish"]);
     assert.deepEqual(errors, []);
   });
 

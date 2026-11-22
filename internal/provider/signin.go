@@ -3,10 +3,8 @@ package provider
 // Adding a subscription from magpie itself. magpie runs the vendor's own
 // browser sign-in — the one `codex login` runs, with its OAuth client —
 // takes the tokens at a callback on this machine, and keeps the account
-// with the others in logins.json. A Claude account is signed in by Claude
-// Code itself (claude_signin.go). An agent that has no
-// account yet is signed in to it straight away; otherwise it stays one
-// click away, beside the rest.
+// with the others in logins.json. Codex is signed in to the new account
+// when it has no account yet.
 
 import (
 	"bytes"
@@ -48,8 +46,8 @@ const codexScopes = "openid profile email offline_access api.connectors.read api
 // signInTimeout is how long a sign-in waits for the browser.
 var signInTimeout = 10 * time.Minute
 
-// devicePollFloor is the least a device sign-in (Copilot, Factory, ZCode)
-// waits between asking whether the user is done, whatever interval the
+// devicePollFloor is the least the ChatGPT device sign-in waits between
+// asking whether the user is done, whatever interval the
 // vendor gave, 0 among them. A var: the tests' fakes give 0, and a second
 // for each of their polls was most of their time (#2051).
 var devicePollFloor = time.Second
@@ -69,12 +67,7 @@ type SignInState struct {
 	State         string `json:"state"`                   // installing, waiting, done, failed or canceled
 	PasteCallback bool   `json:"pasteCallback,omitempty"` // a callback URL can also finish this sign-in
 	// PasteCode is a plugin's sign-in finished by the code its page shows
-	PasteCode bool `json:"pasteCode,omitempty"`
-	// PasteKey is a sign-in an API key made on KeysURL also finishes
-	// (Command Code's, whose page posts its key where a pasted address
-	// can't carry it)
-	PasteKey     bool   `json:"pasteKey,omitempty"`
-	KeysURL      string `json:"keysURL,omitempty"`
+	PasteCode    bool   `json:"pasteCode,omitempty"`
 	Instructions string `json:"instructions,omitempty"` // a plugin's words for its page
 	// Opened is a page the plugin's own CLI opened already (Grok Build's
 	// `grok login`), shown but not opened a second time
@@ -106,21 +99,12 @@ type signInFlow struct {
 	state    string
 	redirect string
 	srv      *http.Server
-	stop     func()           // ends an agent's own login command, when that is the sign-in
-	site     string           // where to sign in, for an agent with more than one (ZCode: "zai" or "bigmodel")
-	plugin   string           // a plugin's sign-in session, finished with the code pasted back
-	claude   *claudeCLISignIn // Claude Code's own sign-in, run by magpie
+	stop     func() // cancels a device or plugin sign-in
+	site     string // selects the Codex device sign-in
+	plugin   string // a plugin's sign-in session, finished with the code pasted back
 	// pluginPorts are where a plugin's browser sign-in comes back to on
 	// this machine, for its address pasted (pluginsignin_paste.go)
 	pluginPorts []string
-	// pluginKey is a plugin's browser sign-in also finished by a key made
-	// on KeysURL and pasted: its provider and "api" method, as the plugin
-	// lists it (pluginsignin_paste.go)
-	pluginKey *pluginKeyWay
-
-	// nonce and hostID are a ChatGPT API sign-in's: what its ID token must
-	// carry, and this machine's id it registers magpie for (chatgpt_api.go)
-	nonce, hostID string
 	// claimed is a callback being traded for the account: the browser's own
 	// or a pasted address, whichever came first
 	claimed bool
@@ -222,53 +206,38 @@ func randomToken(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// StartSignIn begins adding an account to an agent: open the returned URL
-// in a browser and the rest happens on its own; SignInStatus follows it.
-//
-// An agent signed in with a CLI that isn't installed has it installed first:
-// the sign-in is then "installing", and gets its URL when that is done.
+// StartSignIn begins signing in to the built-in subscription. Open the
+// returned URL in a browser and follow the flow with SignInStatus.
 func StartSignIn(agent string) (SignInState, error) {
-	// "zcode:bigmodel" is ZCode signed in on BigModel (智谱)
 	agent, site, _ := strings.Cut(agent, ":")
 	return StartSignInAt(agent, site)
 }
 
-// StartSignInAt is StartSignIn on one of the sites an agent signs in on:
-// ZCode's "zai" (the default) or "bigmodel".
+// StartSignInAt begins a browser sign-in, or a device sign-in when site is
+// CodexDeviceSite.
 func StartSignInAt(agent, site string) (SignInState, error) {
 	return StartSignInWith(agent, SignInOptions{Site: site})
 }
 
-// StartSignInWith is StartSignIn with the sign-in's choices: its site and
-// the proxy it goes through.
+// StartSignInWith begins the built-in sign-in with its site and proxy.
 func StartSignInWith(agent string, o SignInOptions) (SignInState, error) {
-	site := o.Site
 	if settings.AccountDiscoveryOff() {
 		return SignInState{}, errAccountDiscoveryOff
 	}
 	// one moved onto its plugin signs in there: an account signed in to
 	// here would be the built-in's, which nothing serves now
-	if PluginServes(agent) {
-		return SignInState{}, fmt.Errorf("%s runs on its plugin: sign in through the plugin (magpie plugin login %s)", agent, agent)
+	if !BuiltinSubscription(agent) {
+		return SignInState{}, fmt.Errorf("magpie has no built-in sign-in for %s", agent)
 	}
-	s := &signInFlow{verifier: randomToken(48), state: randomToken(24), done: make(chan struct{}), site: site}
+	s := &signInFlow{verifier: randomToken(48), state: randomToken(24), done: make(chan struct{}), site: o.Site}
 	if err := s.pickProxy(agent, o); err != nil {
 		return SignInState{}, err
 	}
 	s.st = SignInState{ID: randomToken(9), Agent: agent, State: "waiting", Proxy: s.proxy}
-	cli, install := missingCLI(agent)
-	var installing context.Context
-	if install {
-		s.st.State, s.st.Installing = "installing", cli.Name
-		// canceling the sign-in stops the installer
-		installing, s.stop = context.WithCancel(context.Background())
-	} else if err := s.begin(); err != nil {
+	if err := s.begin(); err != nil {
 		return SignInState{}, err
 	}
 	timeout := signInTimeout
-	if install {
-		timeout += installTimeout
-	}
 	go func() {
 		select {
 		case <-s.done:
@@ -287,136 +256,49 @@ func StartSignInWith(agent string, o SignInOptions) (SignInState, error) {
 	}
 	signIns.m[s.st.ID] = s
 	signIns.Unlock()
-	if install {
-		go s.installThenBegin(installing, cli)
-	}
 	return s.status(), nil
 }
 
-// installThenBegin installs the CLI the sign-in needs, then starts it.
-func (s *signInFlow) installThenBegin(ctx context.Context, cli agentCLI) {
-	err := installCLI(ctx, cli)
-	s.mu.Lock()
-	s.stop = nil
-	s.mu.Unlock()
-	if err == nil {
-		forgetAccountCaches()
-		err = s.begin()
-	}
-	if err != nil {
-		s.finish(SignInState{State: "failed", Error: err.Error()})
-		return
-	}
-	s.mu.Lock()
-	if s.st.State == "installing" {
-		s.st.State, s.st.Installing = "waiting", ""
-		s.mu.Unlock()
-		return
-	}
-	// canceled while it began: let go of what it started
-	stop, srv := s.stop, s.srv
-	s.mu.Unlock()
-	if stop != nil {
-		stop()
-	}
-	if srv != nil {
-		_ = srv.Close()
-	}
-}
-
-// begin starts the vendor's sign-in: the URL to open, and whatever waits
-// for the browser to come back.
+// begin starts ChatGPT's browser or device sign-in.
 func (s *signInFlow) begin() error {
-	agent := s.st.Agent
+	if s.site == CodexDeviceSite {
+		return startCodexDeviceSignIn(s)
+	}
 	sum := sha256.Sum256([]byte(s.verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
-	var ln net.Listener
-	var err error
-	// blocked is a callback port that couldn't be opened: the sign-in waits
-	// for its address, pasted, instead of for the browser
-	blocked := ""
-	q := url.Values{}
-	switch agent {
-	case "claude":
-		// Claude Code's own `claude auth login`: magpie makes no part of it
-		if err := startClaudeSignIn(s); err != nil {
-			return err
-		}
-	case "codex":
-		if s.site == CodexDeviceSite {
-			// a code entered on ChatGPT's device page: nothing comes back
-			// to this computer (codex_device_signin.go)
-			return startCodexDeviceSignIn(s)
-		}
-		// ChatGPT sends the browser back only to this one port. One that
-		// can't be had (Windows reserves it, or another program holds it)
-		// doesn't stop the sign-in: the page the browser ends on has the
-		// code in its address, and that address pasted finishes it (#1782)
-		if ln, err = listenCodexCallback(); err != nil {
-			blocked = callbackBlocked(err, runtime.GOOS)
-		}
-		_, port, _ := net.SplitHostPort(codexCallbackAddr)
-		s.redirect = "http://localhost:" + port + "/auth/callback"
-		q.Set("response_type", "code")
-		q.Set("client_id", codexClientID)
-		q.Set("redirect_uri", s.redirect)
-		q.Set("scope", codexScopes)
-		q.Set("code_challenge", challenge)
-		q.Set("code_challenge_method", "S256")
-		q.Set("id_token_add_organizations", "true")
-		q.Set("codex_cli_simplified_flow", "true")
-		q.Set("state", s.state)
-		q.Set("originator", "codex_cli_rs")
-		s.st.URL = codexAuthorizeURL + "?" + q.Encode()
-	case ChatGPTAPIID:
-		// OpenAI's Sign in with ChatGPT, which registers magpie on the way
-		if s.hostID, err = siwcHostID(); err != nil {
-			return err
-		}
-		if ln, err = listenSIWCCallback(); err != nil {
-			return err
-		}
-		s.redirect = fmt.Sprintf("http://127.0.0.1:%d/auth/callback", ln.Addr().(*net.TCPAddr).Port)
-		s.nonce = randomToken(24)
-		s.mu.Lock()
-		s.st.URL = siwcAuthorize(s.redirect, s.state, s.nonce, challenge, s.hostID)
-		s.mu.Unlock()
-	case "copilot":
-		// GitHub's device code, as Copilot's editors sign in
-		if err := startCopilotSignIn(s); err != nil {
-			return err
-		}
-	case "gemini", "antigravity":
-		// Google's sign-in, under the app's own OAuth client
-		app, _ := googleAppOf(agent)
-		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			return err
-		}
-		startGoogleSignIn(s, app, ln.Addr().(*net.TCPAddr).Port, challenge)
-	default:
-		return fmt.Errorf("magpie can't sign in to %s accounts", agent)
+	// ChatGPT sends the browser back only to this port. When it is busy,
+	// the address the browser ends on can still finish the sign-in (#1782).
+	ln, err := listenCodexCallback()
+	_, port, _ := net.SplitHostPort(codexCallbackAddr)
+	s.redirect = "http://localhost:" + port + "/auth/callback"
+	q := url.Values{
+		"response_type":              {"code"},
+		"client_id":                  {codexClientID},
+		"redirect_uri":               {s.redirect},
+		"scope":                      {codexScopes},
+		"code_challenge":             {challenge},
+		"code_challenge_method":      {"S256"},
+		"id_token_add_organizations": {"true"},
+		"codex_cli_simplified_flow":  {"true"},
+		"state":                      {s.state},
+		"originator":                 {"codex_cli_rs"},
 	}
+	s.st.URL = codexAuthorizeURL + "?" + q.Encode()
 
-	if ln != nil || blocked != "" {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/", s.callback)
-		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-		s.mu.Lock()
-		s.srv = srv
-		// a browser that can't reach this port (magpie on a server, in
-		// Docker) ends on a page that won't load: its address finishes it
-		s.st.PasteCallback = true
-		if blocked != "" {
-			s.st.CallbackBlocked = blocked
-			if u, err := url.Parse(s.redirect); err == nil {
-				s.st.CallbackPort, _ = strconv.Atoi(u.Port())
-			}
-		}
-		s.mu.Unlock()
-		if ln != nil {
-			go func() { _ = srv.Serve(ln) }()
-		}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.callback)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	s.mu.Lock()
+	s.srv = srv
+	s.st.PasteCallback = true
+	if err != nil {
+		s.st.CallbackBlocked = callbackBlocked(err, runtime.GOOS)
+		s.st.CallbackPort, _ = strconv.Atoi(port)
+	}
+	s.mu.Unlock()
+	if ln != nil {
+		go func() { _ = srv.Serve(ln) }()
 	}
 	return nil
 }
@@ -491,12 +373,6 @@ func SubmitSignInCallback(id, raw string) error {
 	}
 	if s.pluginPorts != nil {
 		return s.pluginCallback(raw)
-	}
-	if s.pluginKey != nil {
-		return s.pastedPluginKey(raw)
-	}
-	if s.claude != nil {
-		return s.claudePaste(raw)
 	}
 	return s.pastedCallback(raw)
 }
@@ -710,15 +586,7 @@ func (s *signInFlow) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(s.via(r.Context()), 30*time.Second)
 	defer cancel()
-	if app, ok := googleAppOf(s.st.Agent); ok {
-		s.googleDone(ctx, w, app, q.Get("code"))
-		return
-	}
-	if s.st.Agent == ChatGPTAPIID {
-		s.siwcDone(ctx, w, q)
-		return
-	}
-	l, err := s.exchange(ctx, q.Get("code"))
+	l, err := codexExchange(ctx, q.Get("code"), s.verifier, s.redirect)
 	if err == nil {
 		var using bool
 		if err = keepLogin(ctx, func() (err error) { using, err = addLogin(l); return err }); err == nil {
@@ -731,44 +599,8 @@ func (s *signInFlow) callback(w http.ResponseWriter, r *http.Request) {
 	signInPage(w, false, "Sign-in didn't finish", err.Error())
 }
 
-// googleDone finishes a Gemini CLI or Antigravity sign-in: the account is
-// kept beside the others, in use at once.
-func (s *signInFlow) googleDone(ctx context.Context, w http.ResponseWriter, app googleApp, code string) {
-	g, plan, err := googleExchange(ctx, app, code, s.verifier, s.redirect)
-	if err == nil {
-		err = keepLogin(ctx, func() error { return addGoogleLogin(app.agent, g.user, plan, g.auth) })
-	}
-	if err != nil {
-		s.finish(SignInState{State: "failed", Error: err.Error()})
-		signInPage(w, false, "Sign-in didn't finish", err.Error())
-		return
-	}
-	using := false
-	if own, ok := geminiOwnLogin(); ok && app.agent == "gemini" && strings.EqualFold(own.user, g.user) {
-		using = true
-	}
-	s.finish(SignInState{State: "done", User: g.user, Plan: plan, Using: using})
-	signInPage(w, true, "You're signed in", fmt.Sprintf("%s is added to magpie. You can close this tab.", g.user))
-}
-
-// exchange trades the code for tokens and makes them into a login.
-func (s *signInFlow) exchange(ctx context.Context, code string) (savedLogin, error) {
-	return codexExchange(ctx, code, s.verifier, s.redirect)
-}
-
-func postToken(ctx context.Context, tokenURL, ctype string, body []byte, out any) error {
-	return postTokenAs(ctx, tokenURL, ctype, "", body, out)
-}
-
-// postTokenAs is postToken asked with bearer, a token already had, when it
-// isn't "" (Google's IAM Credentials, which trades one for another).
-func postTokenAs(ctx context.Context, tokenURL, ctype, bearer string, body []byte, out any) error {
-	return postTokenWith(ctx, tokenURL, ctype, bearer, nil, body, out)
-}
-
-// postTokenWith is postTokenAs sent with the headers in h too (Codex's
-// own, codexClientHeaders).
-func postTokenWith(ctx context.Context, tokenURL, ctype, bearer string, h http.Header, body []byte, out any) error {
+// postToken sends the token request with the Codex client headers.
+func postToken(ctx context.Context, tokenURL, ctype string, h http.Header, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -778,9 +610,6 @@ func postTokenWith(ctx context.Context, tokenURL, ctype, bearer string, h http.H
 	}
 	req.Header.Set("Content-Type", ctype)
 	req.Header.Set("Accept", "application/json")
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
 	resp, err := Keyed(http.DefaultClient).Do(req)
 	if err != nil {
 		return err
@@ -812,33 +641,9 @@ func postTokenWith(ctx context.Context, tokenURL, ctype, bearer string, h http.H
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		return &tokenRefused{resp.StatusCode, msg}
+		return fmt.Errorf("the sign-in was refused (%d): %s", resp.StatusCode, msg)
 	}
 	return json.Unmarshal(b, out)
-}
-
-// tokenRefused is a token endpoint's refusal, as postToken answers it.
-type tokenRefused struct {
-	status int
-	msg    string
-}
-
-func (e *tokenRefused) Error() string {
-	return fmt.Sprintf("the sign-in was refused (%d): %s", e.status, e.msg)
-}
-
-// claudeLogin is a Claude sign-in as magpie keeps it.
-func claudeLogin(c claudeCredentials, acct map[string]any) (savedLogin, error) {
-	email, _ := acct["emailAddress"].(string)
-	if email == "" {
-		return savedLogin{}, errors.New("Claude didn't say which account signed in")
-	}
-	auth, err := c.marshal()
-	if err != nil {
-		return savedLogin{}, err
-	}
-	profile, _ := json.Marshal(acct)
-	return savedLogin{Agent: "claude", User: claudeUser(email, c.OAuth.SubscriptionType, acct), Plan: claudeLivePlan(c, "", acct), Auth: auth, Profile: profile}, nil
 }
 
 func codexExchange(ctx context.Context, code, verifier, redirect string) (savedLogin, error) {
@@ -852,7 +657,7 @@ func codexExchange(ctx context.Context, code, verifier, redirect string) (savedL
 	// sent as Codex sends it (codex-rs OAuthClient::exchange_code)
 	h := http.Header{}
 	codexClientHeaders(h, codexVersion())
-	if err := postTokenWith(ctx, codexTokenURL, "application/x-www-form-urlencoded", "", h, []byte(form.Encode()), &tok); err != nil {
+	if err := postToken(ctx, codexTokenURL, "application/x-www-form-urlencoded", h, []byte(form.Encode()), &tok); err != nil {
 		return savedLogin{}, err
 	}
 	if tok.AccessToken == "" || tok.RefreshToken == "" || tok.IDToken == "" {
@@ -898,26 +703,11 @@ func addLogin(l savedLogin) (using bool, err error) {
 	}()
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
-	if l.Agent == "claude" {
-		// the sign-in Claude Code has is read, kept and maybe written
-		// over below: not while it refreshes it (#4532)
-		release, err := claudeRefreshLocks()
-		if err != nil {
-			return false, err
-		}
-		defer release()
-		forgetClaudeCredential()
-	}
 	l.Seen = time.Now().UTC().Truncate(time.Second)
 	live, signedIn := liveLogin(l.Agent)
 	ls := readLogins()
 	l.User = codexName(ls, l)
 	using = !signedIn || sameLogin(live, l)
-	if l.Agent == "claude" && claudeSetupToken(l.Auth) != "" {
-		// Claude Code itself can't be signed in to a setup-token: the
-		// account is magpie's alone, its own sign-in left as it is
-		using = false
-	}
 	if l.AccessOnly {
 		// kept access token only: Codex would renew it, so it is magpie's
 		// alone, and never the one Codex holds here or in another folder
@@ -925,18 +715,6 @@ func addLogin(l savedLogin) (using bool, err error) {
 			return false, errAccessOnlyHeld
 		}
 		using = false
-	}
-	if first := claudeStandIn(ls); !signedIn && l.Agent == "claude" && first != "" {
-		// logged out of Claude Code with accounts in magpie: it stays so,
-		// as the user left it (a claude.ai sign-in beside magpie's token
-		// has Claude Code warn), and the account is magpie's alone. The
-		// one served first till now, seen last, stays on behind it.
-		using = false
-		for i := range ls {
-			if ls[i].Agent == "claude" && strings.EqualFold(ls[i].User, first) && !ls[i].Paused && !sameLogin(ls[i], l) {
-				ls[i].On = true
-			}
-		}
 	}
 	if signedIn && !using {
 		// the current account, as fresh as the agent has it
@@ -948,7 +726,7 @@ func addLogin(l savedLogin) (using bool, err error) {
 	// Codex and magpie both read it, or the next look would read the old
 	// ones back over them
 	held := ""
-	if l.Agent == "codex" && !using && !l.AccessOnly {
+	if !using && !l.AccessOnly {
 		held = codexHeldFolder(ls, l)
 		l.Home = held
 	}
@@ -966,24 +744,12 @@ func addLogin(l savedLogin) (using bool, err error) {
 		forgetCodexSignInGone(held)
 	}
 	if using {
-		switch l.Agent {
-		case "codex":
-			// where Codex's config.toml keeps it (#2367)
-			err = saveCodexLogin(codexHome(), l.Auth)
-		case "claude":
-			err = putClaudeLogin(l)
-		}
-		if err != nil {
+		if err := saveCodexLogin(codexHome(), l.Auth); err != nil {
 			return false, err
 		}
 	}
 	if err := writeLogins(upsertLogin(ls, l)); err != nil {
 		return false, err
-	}
-	if l.Agent == "claude" {
-		// signed in afresh: what Claude Code kept for it beside the
-		// agent's own is an older sign-in, and gives way
-		forgetClaudeDir(l.User)
 	}
 	loginsSeenAt.Store(0)
 	forgetAccountCaches()

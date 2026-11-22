@@ -42,7 +42,7 @@ func TestCodexWholeWindowIsTheSameInEveryTier(t *testing.T) {
 	}
 	whole := func(used float64, r Record) float64 {
 		t.Helper()
-		got := windowHolds(week(used), now, now.Add(-30*24*time.Hour), apiPricer(), provider.Renames{}, nil, nil, func(fn func(Record)) { fn(r) })
+		got := windowHolds(week(used), now, now.Add(-30*24*time.Hour), apiPricer(), provider.Renames{}, nil, func(fn func(Record)) { fn(r) })
 		h := got[0].Windows[0].Holds
 		if h == nil || !h.Priced {
 			t.Fatalf("%s at %q: no priced whole (%+v, why %q)", r.Model, r.TierSent, h, got[0].Windows[0].HoldsWhy)
@@ -79,7 +79,7 @@ func TestCodexWholeWindowIsTheSameInEveryTier(t *testing.T) {
 	other := r
 	other.Provider = "openai"
 	qs := []provider.SubscriptionQuota{{Provider: "openai", User: user, Windows: week(10)[0].Windows}}
-	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), apiPricer(), provider.Renames{}, nil, nil, func(fn func(Record)) { fn(other) })
+	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), apiPricer(), provider.Renames{}, nil, func(fn func(Record)) { fn(other) })
 	if h := got[0].Windows[0].Holds; h == nil || !near(h.Cost, 10*3*std.CostAt(*Pricer()(std))) {
 		t.Errorf("a card not a ChatGPT plan's weighed Ultrafast otherwise than its API rate: %+v", h)
 	}

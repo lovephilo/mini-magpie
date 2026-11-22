@@ -21,18 +21,13 @@ func TestSkillOffHereThroughSync(t *testing.T) {
 	cfg := f.config(srv)
 	cfg.Keys, cfg.Agents = false, false
 	a, b := newComputer(t), newComputer(t)
+	installPi(t, a, b)
+	installLibraryAgents(t, a, b)
 	use := func(c computer) {
 		t.Helper()
 		c.use(t)
 		appdir.UseExecutable("")
 		provider.ForgetAccounts()
-		for _, p := range []string{".claude/settings.json", ".codex/config.toml"} {
-			p = filepath.Join(string(c), p)
-			os.MkdirAll(filepath.Dir(p), 0o755)
-			if _, err := os.Stat(p); err != nil {
-				os.WriteFile(p, nil, 0o644)
-			}
-		}
 	}
 	t.Cleanup(provider.ForgetAccounts)
 	now := func() {
@@ -66,12 +61,12 @@ func TestSkillOffHereThroughSync(t *testing.T) {
 		}
 	}
 
-	// A has pdf on Claude Code, and syncs first
+	// A has pdf on Pi, and syncs first
 	use(a)
 	src := filepath.Join(string(a), "src", "pdf")
 	os.MkdirAll(src, 0o755)
 	os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("---\nname: pdf\ndescription: Read PDFs\n---\nRead them.\n"), 0o644)
-	ok(library.InstallSkills(filepath.Join(string(a), "src"), []string{"pdf"}, []string{"claude"}))
+	ok(library.InstallSkills(filepath.Join(string(a), "src"), []string{"pdf"}, []string{"pi"}))
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -83,35 +78,35 @@ func TestSkillOffHereThroughSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	now()
-	if !has(b, ".claude") {
-		t.Fatal("B's first sync didn't give pdf to claude")
+	if !has(b, ".pi/agent") {
+		t.Fatal("B's first sync didn't give pdf to Pi")
 	}
 	ok(library.SkillHere("pdf", false))
 	now()
-	if has(b, ".claude") || !view().OffHere {
-		t.Fatal("off on B, claude still has pdf")
+	if has(b, ".pi/agent") || !view().OffHere {
+		t.Fatal("off on B, Pi still has pdf")
 	}
 
 	// A still has it on, gives it to Codex too, and syncs
 	use(a)
 	now()
-	if v := view(); v.OffHere || !has(a, ".claude") {
+	if v := view(); v.OffHere || !has(a, ".pi/agent") {
 		t.Fatalf("B's off reached A: %+v", v)
 	}
-	ok(library.SkillAgents("pdf", []string{"claude", "codex"}))
+	ok(library.SkillAgents("pdf", []string{"pi", "codex"}))
 	now()
 
 	// B syncs: still off here, A's ticks taken in for when it is on again
 	use(b)
 	now()
-	if has(b, ".claude") || has(b, ".codex") {
+	if has(b, ".pi/agent") || has(b, ".codex") {
 		t.Fatal("a sync from A, with pdf on, gave it to an agent on B again")
 	}
-	if v := view(); !v.OffHere || !slices.Equal(v.Agents, []string{"claude", "codex"}) {
+	if v := view(); !v.OffHere || !slices.Equal(v.Agents, []string{"codex", "pi"}) {
 		t.Fatalf("B after the sync: %+v", v)
 	}
 	ok(library.SkillHere("pdf", true))
-	if !has(b, ".claude") || !has(b, ".codex") {
+	if !has(b, ".pi/agent") || !has(b, ".codex") {
 		t.Fatal("on again on B, its agents didn't get pdf back")
 	}
 }

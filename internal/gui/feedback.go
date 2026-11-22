@@ -11,7 +11,6 @@ import (
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/rosetta"
-	"github.com/yetone/magpie/internal/winarm"
 )
 
 // FeedbackURL is the post on X where users reply with feedback; Settings ›
@@ -30,15 +29,8 @@ func osVersion() string {
 		out, _ := proc.CommandContext(ctx, name, args...).Output()
 		return osVersionRE.FindString(string(out))
 	}
-	switch runtime.GOOS {
-	case "darwin":
+	if runtime.GOOS == "darwin" {
 		return strings.TrimSpace("macOS " + run("/usr/bin/sw_vers", "-productVersion"))
-	case "windows":
-		v := run("cmd", "/c", "ver") // "Microsoft Windows [Version 10.0.26100.4652]"
-		if parts := strings.Split(v, "."); len(parts) > 3 {
-			v = strings.Join(parts[:3], ".")
-		}
-		return strings.TrimSpace("Windows " + v)
 	}
 	if b, err := os.ReadFile("/etc/os-release"); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
@@ -52,22 +44,16 @@ func osVersion() string {
 	return "Linux"
 }
 
-// underRosetta and emulated say this build runs translated: an Intel one
-// on Apple silicon, an x64 one on Windows on Arm. Tests set them.
-var (
-	underRosetta = rosetta.Translated
-	emulated     = winarm.Emulated
-)
+// underRosetta says this build runs translated: an Intel one on Apple silicon.
+// Tests set it.
+var underRosetta = rosetta.Translated
 
 // archNote is the architecture this build is for, and the computer's
 // where it runs translated there, which the next update ends (update's
 // arch): a report from such a computer says so, not just "amd64".
 func archNote() string {
-	switch {
-	case underRosetta():
+	if underRosetta() {
 		return runtime.GOARCH + " (under Rosetta on arm64)"
-	case emulated():
-		return runtime.GOARCH + " (emulated on arm64)"
 	}
 	return runtime.GOARCH
 }

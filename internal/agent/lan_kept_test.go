@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -16,90 +17,29 @@ import (
 // its models into; the sync still brings the models up to date.
 func TestSyncKeepsAnAddressOnAnotherMachine(t *testing.T) {
 	t.Setenv("MAGPIE_ADDR", "")
-	home, _ := codexHome(t, "", "")
-	managed := claudeManaged
-	claudeManaged = func() string { return filepath.Join(home, "managed-settings.json") }
-	t.Cleanup(func() { claudeManaged = managed })
-	os.MkdirAll(filepath.Join(home, ".hanako", "agents", "hana"), 0o755)
-	os.WriteFile(filepath.Join(home, ".hanako", "agents", "hana", "config.yaml"), []byte("agent:\n  name: Hana\n"), 0o644)
-	// Craft Agents, once it has run and saved its config
-	craftFixture(t, home)
-	t.Setenv("ASTRBOT_ROOT", "")
-	writeFile(t, filepath.Join(home, ".astrbot", "data", "cmd_config.json"), astrbotConfig)
-	// QwenPaw, once it has written its agents' settings
-	qwenpawFixture(t, home)
+	syncHome(t)
 	setPort(t, 3591)
-	for _, a := range All() {
-		// Alma and Shelley are told through their running apps, and Cursor's local
-		// gateway is started by launchctl: neither is in the sandbox
-		if a.Check == nil || a.Launch != nil || a.WSL != "" || a.Native != nil || a.ID == "alma" || a.ID == "shelley" || a.ID == "cursorlocal" {
-			continue
-		}
-		var key, want string
-		for _, g := range a.Fields {
-			for _, o := range g.Options(a.Values()) {
-				if want == "" && (o.Ref == "fake/m1" || o.Value == magpieID) {
-					key, want = g.Key, o.Value
-				}
-			}
-		}
-		if want == "" {
-			t.Fatalf("%s: no field takes magpie's models", a.ID)
-		}
-		if err := a.Apply(key, want); err != nil {
-			t.Fatalf("%s: %v", a.ID, err)
-		}
+	a := mustFind(t, "pi")
+	mustApply(t, a, "model", "magpie/relay/glm-4.6")
+	models := filepath.Join(a.Dir, "models.json")
+	const address = "providers.magpie.baseUrl"
+	const key = "providers.magpie.apiKey"
+	const remote = "http://192.168.50.10:3591/v1"
+	if err := edit.SetJSON(models, edit.KV{Path: address, Value: remote}, edit.KV{Path: key, Value: "nas-key"}); err != nil {
+		t.Fatal(err)
 	}
-	// the user points each file at the NAS's magpie, with its key
-	moved := filesWith(home, "127.0.0.1:3591")
-	if len(moved) < 20 {
-		t.Fatalf("only %d files have the gateway's address: %v", len(moved), moved)
-	}
-	keys := map[string]int{}
-	for _, p := range moved {
-		b, _ := os.ReadFile(p)
-		b = []byte(strings.ReplaceAll(string(b), "127.0.0.1:3591", "192.168.50.10:3591"))
-		kvs := keyValues(b)
-		for i := len(kvs) - 1; i >= 0; i-- {
-			if kv := kvs[i]; keeping().ours(kv.value) {
-				v := "nas-key"
-				if strings.HasPrefix(kv.value, "Bearer ") {
-					v = "Bearer nas-key"
-				}
-				b = append(b[:kv.start:kv.start], append([]byte(v), b[kv.end:]...)...)
-			}
-		}
-		keys[p] = strings.Count(string(b), "nas-key")
-		os.WriteFile(p, b, 0o644)
-	}
-	if err := provider.Save(provider.Provider{ID: "fake2", Name: "Fake2", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m2"}}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "added", Name: "Added", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m2"}}); err != nil {
 		t.Fatal(err)
 	}
 	SyncCatalog()
-	synced := 0
-	for _, p := range moved {
-		b, _ := os.ReadFile(p)
-		s, name := string(b), strings.TrimPrefix(p, home)
-		if strings.Contains(s, "m2") {
-			synced++
-		}
-		if strings.Contains(s, "127.0.0.1:3591") {
-			t.Errorf("%s is back on this machine's gateway", name)
-		}
-		if !strings.Contains(s, "192.168.50.10:3591") {
-			t.Errorf("%s lost the NAS's address", name)
-		}
-		if n := strings.Count(s, "nas-key"); n < keys[p] {
-			t.Errorf("%s has the NAS's key %d times, not %d", name, n, keys[p])
-		}
-		for _, kv := range keyValues(b) {
-			if keeping().ours(kv.value) {
-				t.Errorf("%s has magpie's own key back: %q", name, kv.value)
-			}
-		}
+	if got, _ := edit.GetJSON(models, address); got != remote {
+		t.Errorf("remote gateway address after sync = %q", got)
 	}
-	if synced < len(moved)/2 {
-		t.Errorf("the sync wrote the new model into %d of %d files", synced, len(moved))
+	if got, _ := edit.GetJSON(models, key); got != "nas-key" {
+		t.Error("sync replaced the remote gateway key")
+	}
+	if !strings.Contains(readFile(models), `"added/m2"`) {
+		t.Error("sync did not add the new model")
 	}
 }
 
@@ -120,11 +60,7 @@ func TestKeptAwayOnlyWhatIsSure(t *testing.T) {
 		{"old port", `{"p":{"baseUrl":"http://127.0.0.1:3425/v1","apiKey":"magpie"}}`, now},
 		{"localhost", `{"p":{"baseUrl":"http://localhost:3591/v1","apiKey":"other"}}`, now},
 		{"two gone", `{"p":{"baseUrl":"http://192.168.1.20:3425/v1","apiKey":"a"},"q":{"baseUrl":"http://192.168.1.21:3425/v1"}}`, now},
-		{"wsl", `{"p":{"baseUrl":"http://172.29.0.1:3591/v1","apiKey":"lan"}}`, now},
 	} {
-		wsl.Lock()
-		wsl.seen = map[string]*distro{"Ubuntu": {Gateway: "172.30.0.1", Was: []string{"172.29.0.1"}}}
-		wsl.Unlock()
 		p := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "-")+".json")
 		os.WriteFile(p, []byte(c.was), 0o644)
 		if got := string(keeping().away(p, []byte(now))); got != c.want {
@@ -145,9 +81,6 @@ func TestKeptAwayOnlyWhatIsSure(t *testing.T) {
 	if got := string(keeping().away(p, []byte(`{"env":{"MAGPIE_QWEN_API_KEY":"magpie"},"m":{"baseUrl":"http://192.168.1.20:3425/v1"}}`))); !strings.Contains(got, `"nas-key"`) {
 		t.Errorf("the key alone went back to magpie's: %s", got)
 	}
-	wsl.Lock()
-	wsl.seen = nil
-	wsl.Unlock()
 }
 
 // The keys kept.away carries over are those a file keeps what the agent

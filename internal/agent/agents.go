@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,16 +13,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/edit"
-	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/sessions"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/usage"
 )
@@ -31,164 +26,13 @@ import (
 // The gateway knows each agent's requests by what this package says of it.
 func init() {
 	usage.Agents = func() []usage.Known {
+		home, _ := homes()
 		var out []usage.Known
-		for _, a := range Clients() {
+		for _, a := range ClientsIn(builtins(home)) {
 			out = append(out, usage.Known{ID: a.ID, Name: a.Name, Names: append([]string{a.ID}, a.Aliases...), UA: a.UA})
 		}
 		return out
 	}
-	// the Sessions page reads the sessions of the agents in WSL distros
-	sessions.WSLHomes = wslHomes
-	sessions.WSLRunning = WSLRunning
-	sessions.WSLListed = wslAnswered
-	sessions.WSLOff = func() bool { return !wslLooks() }
-	// an agy conversation started on magpie's gateway is picked up again
-	// there, with the variables and --model it was started with
-	sessions.AgyStart = func() string {
-		if a, _ := FindIn(local(), "agy"); a != nil && a.Launch != nil {
-			return a.Launch()
-		}
-		return ""
-	}
-	// a Copilot CLI signed in inside a running distro (#723)
-	provider.CopilotWSLDirs = copilotWSLDirs
-	// the Codex app's app-server is restarted when magpie becomes Codex's
-	// provider for its used-up ChatGPT account, and when it stops being it;
-	// and when Codex is connected or disconnected, or its route otherwise
-	// changes, so a running app sends where its config now says
-	provider.CodexAppRoute = codexAppRoute
-	provider.CodexBeforeAppEnd = codexRetagOpenThreads
-	// but not when Codex's account is switched while its provider takes
-	// no ChatGPT account: the app-server goes by none
-	provider.CodexNoAccount = codexNoAccount
-	// and whether the takeover was turned off by the user rather than
-	// ended by the reset (Keep on ChatGPT, Always ChatGPT, a Disconnect)
-	// and when magpie's list is named for the Codex app after its
-	// app-servers started, which list Codex's models alone till then
-	provider.CodexAppDesk = func() time.Time {
-		home, _ := homes()
-		a := codex(home)
-		if a.DeskAt == nil {
-			return time.Time{}
-		}
-		return a.DeskAt()
-	}
-	provider.CodexTakeoverOff = func() bool {
-		home, _ := homes()
-		a := codex(home)
-		return a.AppOutOff != nil && a.AppOutOff()
-	}
-	// and when none starts in place of the one ended, the app is
-	// reopened on Windows, where its stdout was held open
-	provider.CodexAppOpen = codexAppOpen
-	provider.CodexAppReopen = codexAppReopen
-	provider.CodexAppCrashed = codexAppCrashed
-	provider.CodexAppRelaunch = codexAppRelaunch
-	// and what the Codex app holds is read while Codex takes magpie's
-	// models beside its sign-in, Codex switched off in magpie or not
-	// Claude Code's own sign-in is left where the user put it while its
-	// requests go through the gateway, which moves them to an account with
-	// room by itself (oreoft on Discord)
-	provider.ClaudeThroughMagpie = func() bool {
-		home, _ := homes()
-		at := here(home)
-		return claudeRouted(at, filepath.Join(at.claudeDir(), "settings.json"))
-	}
-	provider.CodexHoldMatters = func() bool {
-		home, _ := homes()
-		a := codex(home)
-		return a.HoldMatters != nil && a.HoldMatters()
-	}
-}
-
-// codexAppRoute is where Codex's config sends it, as the app-server reads
-// it at its start: the keys magpie writes for that, never one the Codex
-// app writes itself (model, model_reasoning_effort); and whether magpie
-// is Codex's provider for its used-up ChatGPT account (AppOut). Not known
-// when Codex's config can't be read.
-//
-// The model list (model_catalog_json, the file and what it holds) is not
-// in it. A change of route ends the app's app-server, and the ChatGPT app
-// takes that as a crash and relaunches. The catalog follows magpie's names
-// and the effort new sessions start at, which the app saves on each pick,
-// so a route that hashed it ended the app every few minutes
-// (indekkusu141209 on X, #4550). A new list is read at the app's next
-// launch, and the Agents row offers a Restart for it (StaleCopies). The
-// list named where none was is another matter (CodexAppDesk).
-func codexAppRoute() (route string, out, known bool) {
-	// asked every 3s for as long as magpie runs: the config looked at once
-	// for its keys, not once for each (#1665)
-	defer filememo.Hold()()
-	home, _ := homes()
-	a := codex(home)
-	// opened, not read: a config.toml of 1.5 MB (Codex keeps every
-	// project's trust level in it) read whole every 3s was 1.55 GB of a
-	// live magpie's 33 GB in 53 minutes; the keys below come from filememo
-	if f, err := os.Open(a.Path); err == nil {
-		f.Close()
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", false, false
-	}
-	out = a.AppOut != nil && a.AppOut()
-	var b strings.Builder
-	var mp string
-	for _, k := range []string{"model_provider", "openai_base_url"} {
-		v, _ := edit.GetTOMLTop(a.Path, k)
-		if k == "model_provider" {
-			mp = v
-		}
-		b.WriteString(k + "=" + v + "\n")
-	}
-	t, _ := edit.GetTOMLTable(a.Path, "model_providers."+magpieID)
-	b.WriteString("magpie.base_url=" + t["base_url"] + "\n")
-	// and, while magpie's table is Codex's provider, whether it requires
-	// OpenAI auth, which decides whether the app has its ChatGPT account
-	// at all (openaiAuth in codex.go): read as the app-server starts, like
-	// the rest. The app-server reads the account of the provider Codex is
-	// on (codex-rs account_state), so beside the sign-in, on Codex's
-	// built-in provider, the key follows the account running out and
-	// coming back (openaiAuth) with nothing for the app to read again:
-	// counted there, it ended the app's app-server at the limit and again
-	// at the reset, and the ChatGPT app showed an error and relaunched
-	// each time (xiaoq6285 on Discord, #4550)
-	if mp == magpieID {
-		b.WriteString("magpie.requires_openai_auth=" + t["requires_openai_auth"] + "\n")
-	}
-	if out {
-		b.WriteString("out\n")
-	}
-	return b.String(), out, true
-}
-
-// codexNoAccount is whether the provider Codex's config.toml names takes
-// no ChatGPT account: a model_provider whose [model_providers] table
-// doesn't say requires_openai_auth = true (magpie's with the user's own
-// false, or magpie as the provider with no sign-in to keep). Codex then
-// sends the table's own key and its app-server reads no account
-// (codex-rs ModelProviderInfo::account_state, resolve_provider_auth), so
-// switching the account in auth.json changes nothing a running Codex
-// goes by. The built-in openai provider, a provider with no table here, a
-// profile (which may name another provider) or a config that can't be
-// read is false: those may go by the account.
-func codexNoAccount() bool {
-	defer filememo.Hold()()
-	home, _ := homes()
-	a := codex(home)
-	if _, err := os.ReadFile(a.Path); err != nil {
-		return false
-	}
-	if p, _ := edit.GetTOMLTop(a.Path, "profile"); p != "" {
-		return false
-	}
-	id, _ := edit.GetTOMLTop(a.Path, "model_provider")
-	if id == "" || id == "openai" {
-		return false
-	}
-	t, err := edit.GetTOMLTable(a.Path, "model_providers."+id)
-	if err != nil || t == nil {
-		return false
-	}
-	return t["requires_openai_auth"] != "true"
 }
 
 // others are clients that reach the gateway without being agents magpie
@@ -220,9 +64,7 @@ var others = []*Agent{
 	// its own ("kimi-code-desktop/…", jiabubu on Discord). Its icon is the
 	// app's own, from KimiCode-1.2.1-win-x64.exe's build/icon.ico.
 	{ID: "kimi-code-desktop", Name: "Kimi Code Desktop", Icon: "kimi-code-desktop", UA: []string{"kimi-code-desktop"}},
-	// Raft (slock's raft-computer) runs Pi in each of its agents' folders;
-	// Sessions lists those as Raft's (internal/sessions/raft.go), while
-	// their requests say "pi (…)" and are Pi's
+	// A Raft client can still be identified in gateway requests.
 	{ID: "raft", Name: "Raft", Icon: "generic"},
 	// Magpie Memory reading conversations into memories: its requests are
 	// made as memdistill.Agent, by its token and never a User-Agent, and
@@ -233,44 +75,24 @@ var others = []*Agent{
 // Clients is everyone whose requests the gateway knows by name: every
 // agent, detected or not, and the others. It is what the Usage and
 // Routing views draw a request's client with.
-//
-// It leaves WSL's distros unasked: their agents are never clients, and a
-// wsl.exe that hangs held the Sessions and Usage pages' first open (Looks)
-// and the gateway's naming of a request's agent for its timeouts, ~10s
-// to 20s (shangyuan0818 on X).
-func Clients() []*Agent { return ClientsIn(local()) }
+func Clients() []*Agent { return ClientsIn(All()) }
 
 // ClientsIn is Clients among all, a list of All() the caller has built
 // already.
 func ClientsIn(all []*Agent) []*Agent {
-	var out []*Agent
+	out := make([]*Agent, 0, len(all)+len(others))
 	for _, a := range all {
-		// a WSL agent's requests are its Windows twin's by their UA
-		if a.WSL == "" && !a.Nested {
+		if !a.Nested {
 			out = append(out, a)
 		}
 	}
 	return append(out, others...)
 }
 
-// All returns every agent magpie knows about, detected or not: its own,
-// then those plugins add.
+// All lists the built-in Pi agent and the agents installed plugins add.
 func All() []*Agent {
-	home, cfg := homes()
-	own := builtins(home, cfg)
-	return append(own, pluggedAgents(home, own, nil)...)
-}
-
-// AllKnown is All() with the agents in WSL's distros as they were last
-// listed: it starts a listing but never waits on wsl.exe, for a page's
-// path (whether the Sessions page reads this machine's sessions), where a
-// hung wsl.exe held the first open for its timeouts (shangyuan0818 on X).
-func AllKnown() []*Agent {
-	home, cfg := homes()
-	own := onMachine(home, cfg)
-	if wslLooks() {
-		own = append(own, wslAgentsOf(wslDistrosWithin(0))...)
-	}
+	home, _ := homes()
+	own := builtins(home)
 	return append(own, pluggedAgents(home, own, nil)...)
 }
 
@@ -283,26 +105,14 @@ func homes() (home, cfg string) {
 	return home, cfg
 }
 
-// builtins are the agents magpie has wiring of its own for.
-func builtins(home, cfg string) []*Agent {
-	return append(onMachine(home, cfg), wslAgents()...)
-}
-
-// local is All() without the agents in WSL distros, which wsl.exe is asked
-// for: what start-up moves look in, on every command, `magpie version`
-// too, and the moves came before WSL agents. A wsl.exe that hangs held each
-// command 20s, its two listings' timeouts.
-func local() []*Agent {
-	home, cfg := homes()
-	own := onMachine(home, cfg)
-	return append(own, pluggedAgents(home, own, nil)...)
-}
+// builtins are the agents magpie wires on this machine itself.
+func builtins(home string) []*Agent { return []*Agent{pi(home)} }
 
 // Starter is the agent on this machine typed as q, by its id or an alias
 // (no prefix: every argument after it is the agent's), that magpie starts
 // from the command line (Agent.Start); nil for none.
 func Starter(q string) *Agent {
-	for _, a := range local() {
+	for _, a := range All() {
 		if a.Start == nil {
 			continue
 		}
@@ -313,122 +123,10 @@ func Starter(q string) *Agent {
 	return nil
 }
 
-// onMachine are builtins but those in WSL, and but those a plugin serves
-// now (agentMovers).
-func onMachine(home, cfg string) []*Agent { return dropMoved(onMachineAll(home, cfg)) }
-
-// onMachineAll is onMachine with every built-in.
-func onMachineAll(home, cfg string) []*Agent {
-	return append([]*Agent{
-		claude(home),
-		claudeDesktop(home),
-		claudeScience(),
-		codex(home),
-		gemini(home),
-		agy(home),
-		dim(home),
-		antigravity(home),
-		opencode(home, cfg),
-		openChamber(home, cfg),
-		mimocode(home, cfg),
-		deveco(home, cfg),
-		pi(home),
-		stepcode(home),
-		mothx(home),
-		penguin(home),
-		aside(home),
-		omo(home),
-		primeAgent(home),
-		mu(home),
-		goose(home, cfg),
-		cursor(home),
-		cursorLocal(),
-		zed(home, cfg),
-		vscode(home, cfg),
-		vscodeInsidersAgent(home, cfg),
-		vscodium(home, cfg),
-		zooCode(home, cfg),
-		copilotJetBrains(home),
-		air(home, cfg),
-		airIDE(home, cfg),
-		copilot(home, cfg),
-		crush(home, cfg),
-		dsh(home),
-		dsbot(home),
-		reasonix(home),
-		commandCode(home),
-		fx(home),
-		omp(home),
-		devin(home, cfg),
-		hermes(home),
-		morph(home),
-		kimi(home),
-		qwen(home),
-		muse(cfg),
-		empryo(home),
-		nanobot(home),
-		miniq(home),
-		paimon(home),
-		ante(home),
-		astrbot(home),
-		qwenpaw(home),
-		openClaw(home),
-		jcode(home),
-		vibe(home),
-		miniMax(home),
-		droid(home),
-		cline(home),
-		qoder(home),
-		qoderCN(home),
-		grok(home),
-		kigi(home),
-		grokApp(home),
-		zcode(home),
-		workbuddy(home),
-		workbuddyAI(home),
-		codebuddy(home),
-		pencil(home),
-		paseo(home),
-		openPencil(home, cfg),
-		openBot(home, cfg),
-		craftAgents(home),
-		obsidian(home, cfg),
-		tuanjieCowork(home),
-		newMax(home),
-		liveAgent(home),
-		raycast(home),
-		kiroCrew(home),
-		t3code(home),
-		openMausBot(home),
-		avibe(home),
-		kun(home),
-		nowledgeMem(home),
-		hanako(home),
-		atomcode(home),
-		ocr(home),
-		snow(home),
-		alma(),
-		shelley(home),
-		cindy(),
-		aionui(),
-		cherryStudio(home),
-		lody(home),
-	}, append(append(append(ompProfiles(home), qwenpawAgents(home)...), hermesProfileAgents(home)...), claudeDirAgents(home)...)...)
-}
-
 // ---- accessors -------------------------------------------------------------
 
 func jsonGet(path, key string) func() string {
 	return func() string { v, _ := edit.GetJSON(path, key); return v }
-}
-
-func jsonSet(path, key string) func(string) error {
-	return func(v string) error {
-		if v == "" {
-			return edit.DelJSON(path, key)
-		}
-		return edit.SetJSON(path, edit.KV{Path: key, Value: v})
-	}
 }
 
 // usesMagpie reports whether any of the values is a magpie/… reference.
@@ -445,40 +143,6 @@ func usesMagpie(vals ...string) bool {
 // magpie/<ref>, as its provider/model names them.
 func prefixed(v string) bool { return strings.HasPrefix(v, magpieID+"/") }
 
-// openCodeSpelled is the Spelled of an OpenCode config at path: magpie's
-// provider, or one of the file's own that sends to magpie's gateway (v1),
-// as openCodeRef names a model there.
-func openCodeSpelled(path string, v1 func() string) func(string) bool {
-	return func(v string) bool {
-		if prefixed(v) {
-			return true
-		}
-		p, ref, ok := strings.Cut(v, "/")
-		if !ok || p == "" {
-			return false
-		}
-		if !strings.Contains(p, ".") {
-			return sameGateway(openCodeBaseURL(path, p), v1())
-		}
-		return ownGatewayProvider(path, ref, v1()) == p
-	}
-}
-
-// openCodeBaseURL is the base URL of the provider named p in an OpenCode
-// config at path. OpenCode 2 keeps a provider under providers, its base
-// URL in settings, and reads one there before the same name under
-// provider, OpenCode 1's spelling (packages/core/src/config/normalize.ts,
-// mergeMaps, at v2.1.4); OpenChamber's provider form saves one there and
-// takes it out of provider (#3915).
-func openCodeBaseURL(path, p string) string {
-	if _, ok := edit.GetJSON(path, "providers."+p); ok {
-		base, _ := edit.GetJSON(path, "providers."+p+".settings.baseURL")
-		return base
-	}
-	base, _ := edit.GetJSON(path, "provider."+p+".options.baseURL")
-	return base
-}
-
 // pair joins a provider field and a model field into one "provider/model"
 // value, which is how OpenCode already spells it and how people think of it.
 func pairGet(get func(string) (string, bool), pKey, mKey string) func() string {
@@ -493,37 +157,6 @@ func pairGet(get func(string) (string, bool), pKey, mKey string) func() string {
 		}
 		return p + "/" + m
 	}
-}
-
-// magpieEffort is the reasoning_effort of the models.<type> object obj in
-// Crush's data file when magpie set it: the object names magpie's provider
-// and has no field but provider, model and reasoning_effort, which is all
-// magpie ever writes there. An object Crush's picker saved is not magpie's.
-func magpieEffort(data, obj, magpieID string) (string, bool) {
-	raw, ok := edit.GetJSON(data, obj)
-	if !ok {
-		return "", false
-	}
-	var cur map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &cur) != nil {
-		return "", false
-	}
-	var prov, effort string
-	for k, v := range cur {
-		switch k {
-		case "provider":
-			json.Unmarshal(v, &prov)
-		case "model":
-		case "reasoning_effort":
-			json.Unmarshal(v, &effort)
-		default:
-			return "", false
-		}
-	}
-	if prov != magpieID || effort == "" {
-		return "", false
-	}
-	return effort, true
 }
 
 func pairSet(set func(...edit.KV) error, pKey, mKey string) func(string) error {
@@ -638,18 +271,6 @@ func ownProvider(native func(p string) []catalog.Model, p string) []Option {
 
 // ---- agents ----------------------------------------------------------------
 
-// magpieProviderJSON is the provider block agents with JSON configs get.
-func magpieProviderJSON(shape string) any {
-	return magpieProviderJSONFor(shape, shape)
-}
-
-// magpieProviderJSONFor is magpieProviderJSON for an agent whose catalog is
-// narrowed under a different id than its config shape (mimocode shares
-// OpenCode's shape but is seen as itself by magpie visible).
-func magpieProviderJSONFor(shape, catalog string) any {
-	return magpieProviderJSONAt(shape, catalog, gateway.URL())
-}
-
 // magpieProviderJSONAt is magpieProviderJSONFor for an agent that reaches
 // openCodeLimit is a model's limit as OpenCode is told it. OpenCode's
 // limit has three sizes (packages/schema/src/config/provider.ts, and
@@ -697,7 +318,7 @@ func openCodeInputs(m catalog.Model) []string {
 	return in
 }
 
-// the gateway at gw: one in a WSL distro under NAT (see wsl.go).
+// magpieProviderJSONAt builds a provider block for the given gateway URL.
 func magpieProviderJSONAt(shape, catalog, gw string) any {
 	models := magpieModels(catalog) // the catalog is the agent's
 	switch shape {
@@ -742,41 +363,8 @@ func magpieProviderJSONAt(shape, catalog, gw string) any {
 		// user's own stays (openCodeKept)
 		return map[string]any{"npm": "@ai-sdk/openai-compatible", "name": "magpie",
 			"options": map[string]any{"baseURL": gw + "/v1", "apiKey": openCodeKeyAt(catalog, gw), "setCacheKey": true}, "models": ms}
-	case "crush":
-		var ms []map[string]any
-		for _, m := range models {
-			window := m.Context
-			if window == 0 {
-				window = unknownWindow(200000)
-			}
-			// without it Crush caps every reply at 16384 tokens, a model
-			// that can write more of them never asked for it; an output
-			// above the window is cut to it, as it is for every other
-			// agent magpie hands a limit to
-			tokens := maxTokens(m)
-			if tokens == 0 {
-				tokens = 16384
-			}
-			// supports_attachments is catwalk's word for image input
-			// (Crush 0.99 reads it as capabilities.vision); without it
-			// Crush's view tool, file picker and prompt drop every image
-			// for a model that takes them (Novello42 on X, #6515)
-			cm := map[string]any{"id": m.ID, "name": m.Name, "context_window": window, "default_max_tokens": tokens,
-				"can_reason": len(m.Efforts) > 0, "supports_attachments": m.Images}
-			// Crush counts a session's cost by it (catwalk's cost_per_1m_*,
-			// Crush 0.39.3): in_cached is a cache write, out_cached a read
-			if p := m.Price; p != nil {
-				cm["cost_per_1m_in"], cm["cost_per_1m_out"] = p.Input, p.Output
-				cm["cost_per_1m_in_cached"], cm["cost_per_1m_out_cached"] = p.CacheWrite, p.CacheRead
-			}
-			ms = append(ms, cm)
-		}
-		if ms == nil {
-			ms = []map[string]any{}
-		}
-		return map[string]any{"type": "openai", "name": "magpie", "base_url": gw + "/v1", "api_key": keyAt(gw), "models": ms}
 	case "pi":
-		return piProviderOn(catalog, models, gw, "")
+		return piProviderOn(models, gw, "")
 	}
 	return nil
 }
@@ -806,134 +394,10 @@ func piBlockKept(path string, value func() any) func() any {
 	}, "models")
 }
 
-// openCodeKept is theirsKept for magpie's provider in an OpenCode config at
-// path: magpie's models are its own, written whole, but a variant the user
-// put on one of them stays (#2379), where it is or after magpie's, and one
-// they wrote over under a name of magpie's stays theirs. A variant as magpie
-// writes it under its name is magpie's: one the model has no longer, a
-// level gone or a fast mode lost, goes.
-//
-// A setCacheKey the file has already is the user's, false too (#5468), and
-// so is a model's limit.output they typed there (openCodeOutputsKept).
-func openCodeKept(path string, value func() any) func() any {
-	return theirsKept(path, "provider."+magpieID, func() any {
-		v := value()
-		if block, ok := v.(map[string]any); ok {
-			if ms, ok := block["models"].(orderedJSON); ok {
-				openCodeOutputsKept(path, ms)
-			}
-		}
-		if _, set := edit.GetJSON(path, "provider."+magpieID+".options.setCacheKey"); set {
-			v = withoutOption(v, "options", "setCacheKey")
-		}
-		raw, ok := edit.GetJSON(path, "provider."+magpieID+".models")
-		if !ok {
-			return v
-		}
-		var have map[string]json.RawMessage
-		block, _ := v.(map[string]any)
-		ms, _ := block["models"].(orderedJSON)
-		if json.Unmarshal([]byte(raw), &have) != nil || ms == nil {
-			return v
-		}
-		for id, h := range have {
-			i := slices.IndexFunc(ms, func(p jsonPair) bool { return p.k == id })
-			if i < 0 {
-				continue
-			}
-			e, _ := ms[i].v.(map[string]any)
-			ours, ok := e["variants"].(orderedJSON)
-			var was struct {
-				Variants json.RawMessage `json:"variants"`
-			}
-			if !ok || json.Unmarshal(h, &was) != nil || len(was.Variants) == 0 {
-				continue
-			}
-			for _, p := range objectPairs(was.Variants) {
-				if sameJSON(string(p.v.(json.RawMessage)), openCodeVariant(p.k)) {
-					continue
-				}
-				if i := slices.IndexFunc(ours, func(o jsonPair) bool { return o.k == p.k }); i >= 0 {
-					ours[i].v = p.v
-				} else {
-					ours = append(ours, p)
-				}
-			}
-			e["variants"] = ours
-		}
-		return v
-	}, "models")
-}
-
-// withoutOption is magpie's provider block v without key in its object
-// under in, for a value the user set there themselves: a copy, so a block
-// another writer holds is left as it was; in goes when nothing else is in it.
-func withoutOption(v any, in, key string) any {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return v
-	}
-	o, ok := m[in].(map[string]any)
-	if !ok {
-		return v
-	}
-	out := maps.Clone(m)
-	o = maps.Clone(o)
-	delete(o, key)
-	if len(o) == 0 {
-		delete(out, in)
-	} else {
-		out[in] = o
-	}
-	return out
-}
-
-// objectPairs are a JSON object's keys and values in the order it lists
-// them; none when it is not an object.
-func objectPairs(raw []byte) orderedJSON {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if t, err := d.Token(); err != nil || t != json.Delim('{') {
-		return nil
-	}
-	var out orderedJSON
-	for d.More() {
-		t, err := d.Token()
-		k, ok := t.(string)
-		var v json.RawMessage
-		if err != nil || !ok || d.Decode(&v) != nil {
-			return nil
-		}
-		out = append(out, jsonPair{k, v})
-	}
-	return out
-}
-
-// piAsked is m as agentID's models.json can ask it: without the Gemini API
-// where nothing that reads the file can be trusted to stream
-// google-generative-ai, so such a model stays on the provider's Chat,
-// which the gateway translates.
-//
-//   - StepCode registers no google-generative-ai stream, only Pi's
-//     anthropic-messages, openai-completions and openai-responses
-//     (packages/providers/src/compat.ts BUILTIN_APIS, Step-Code at
-//     90a57820), though its docs list it (#3282).
-//   - Pi's own agent folder is read by every app that runs Pi's SDK on it,
-//     not by Pi alone. Raft (slock's raft-daemon, the Pi runtime of its
-//     agents) opens ~/.pi/agent/models.json (or PI_CODING_AGENT_DIR's) and
-//     hands every request its own fetch (installProviderHttpClient), which
-//     pi-ai's Google adapter refuses before sending: "Custom fetch is not
-//     supported by the Google Generative AI adapter" (pi-ai 0.83.0 and
-//     1.4.0, api/google-generative-ai.js; yunfei9958 on X). Per-request
-//     fetch is a feature of Pi's SDK, so any other host of it can do the
-//     same. OmO's and Prime Agent's folders are their own, and keep it.
-//   - mu (mu.go) is Pi 1.4.0 itself, and its desktop app runs that Pi on
-//     the same folder through a host of its own (desktop/scripts/kyrn,
-//     qybaihe/mu b71cd18) that magpie hasn't tried with Gemini's API, so
-//     it goes the way Pi's folder does.
-func piAsked(agentID string, m catalog.Model) catalog.Model {
-	if agentID == "stepcode" || agentID == "pi" || agentID == "mu" {
-		m.APIs = slices.DeleteFunc(slices.Clone(m.APIs), func(a string) bool { return a == string(provider.Gemini) })
-	}
+// piAsked removes the Gemini API from Pi's catalog. Hosts of Pi's SDK can
+// provide a custom fetch, which the Google adapter cannot stream with.
+func piAsked(m catalog.Model) catalog.Model {
+	m.APIs = slices.DeleteFunc(slices.Clone(m.APIs), func(a string) bool { return a == string(provider.Gemini) })
 	return m
 }
 
@@ -1249,90 +713,6 @@ func piThinkingLevels(efforts []string, claudeOff bool) map[string]any {
 	return levels
 }
 
-// openCodeLike is OpenCode and the forks that keep its config shape
-// (mimocode): a provider block with npm/@ai-sdk/openai-compatible, model and
-// small_model fields, and its own auth file beside its config.
-// at is where it lives: this machine, or a WSL distro (see wsl.go), whose
-// gateway address its provider names.
-func openCodeLike(at place, id, name, icon, bin, dir, auth string, ua []string, aliases ...string) *Agent {
-	// the first of its files there is, as the agent looks for them; with
-	// none, a new <id>.json
-	path := filepath.Join(dir, id+".json")
-	for _, name := range []string{id + ".jsonc", id + ".json", "config.json"} {
-		if at.exists(filepath.Join(dir, name)) {
-			path = filepath.Join(dir, name)
-			break
-		}
-	}
-	block := func() any { return magpieProviderJSONAt("opencode", id, at.gw()) }
-	// the file as the agent reads it: in OpenCode 2's words for an
-	// OpenCode 2, asked each time, as an update may have come since
-	file := func() ocFile { return openCodeFileAt(at, path, id, block) }
-	opts := func(key string) func(map[string]string) []Option {
-		return func(cur map[string]string) []Option {
-			return withVia(ownOptions(auth, cur[key]), id, magpieID+"/")
-		}
-	}
-	get := func(k string) string { v, _ := edit.GetJSON(path, k); return v }
-	// whether a model the file names, or one OpenChamber sends to the
-	// OpenCode it runs on this config, is one of magpie's: magpie's
-	// provider has to stay
-	onMagpie := func() bool {
-		return usesMagpie(get("model"), file().small()) || id == "opencode" && at.spell == nil && openChamberOnMagpie()
-	}
-	set := func(key string) func(string) error {
-		put := func(v string) error {
-			if key == "small_model" {
-				return file().setSmall(v)
-			}
-			if v == "" {
-				return edit.DelJSON(path, key)
-			}
-			return edit.SetJSON(path, edit.KV{Path: key, Value: v})
-		}
-		return func(v string) error {
-			if v == "" {
-				if err := put(""); err != nil {
-					return err
-				}
-				if onMagpie() {
-					return nil
-				}
-				if err := edit.DelJSON(path, "provider."+magpieID, openCodeNativeKey); err != nil {
-					return err
-				}
-				return openCodePluginGone(path)
-			}
-			v, err := openCodeRefAt(at, path, id, v)
-			if err != nil {
-				return err
-			}
-			return put(v)
-		}
-	}
-	return &Agent{
-		ID: id, Name: name, Icon: icon, Aliases: aliases, Spelled: openCodeSpelled(path, at.v1),
-		UA:  ua,
-		Bin: bin, Dir: dir, Path: path,
-		Check: func() string {
-			if !usesMagpie(get("model"), file().small()) {
-				return ""
-			}
-			return openCodeWiringOff(name, path, at.v1(), openCodeKeyAt(id, at.gw()))
-		},
-		ListOnly: true,
-		Sync: func() error {
-			// a model of magpie's chosen, but its provider gone from the
-			// file: put it back, or the agent has nothing to send it to
-			return file().sync(onMagpie())
-		},
-		Fields: []Field{
-			{Key: "model", Label: "model", Get: jsonGet(path, "model"), Set: set("model"), Options: opts("model")},
-			{Key: "small", Label: "small", Get: func() string { return file().small() }, Set: set("small_model"), Options: opts("small")},
-		},
-	}
-}
-
 // openCodeKeyAt is the key an OpenCode-shaped agent (id) sends the gateway
 // at gw: the gateway's own, which OpenCode and MiMo Code are told apart by
 // their User-Agents with, or for DevEco Code, parts of whose code still
@@ -1344,176 +724,7 @@ func openCodeKeyAt(id, gw string) string {
 	return keyAt(gw)
 }
 
-// openCodeRef is the value that makes the OpenCode config at path (agent
-// id's, whose catalog magpie's provider there lists) send model v. One of
-// magpie's goes to a provider of the file's own that already sends it to
-// magpie, named there rather than in a second list of the same models, else
-// to magpie's provider, put in the file; any other is v as it is.
-func openCodeRef(path, id, v string) (string, error) {
-	return openCodeRefAt(here(""), path, id, v)
-}
-
-// openCodeRefAt is openCodeRef for the agent at a place, which reaches the
-// gateway at its own address.
-func openCodeRefAt(at place, path, id, v string) (string, error) {
-	ref, ok := strings.CutPrefix(v, magpieID+"/")
-	if !ok || !isMagpie(ref) {
-		return v, nil
-	}
-	if own := ownGatewayProvider(path, ref, at.v1()); own != "" {
-		return own + "/" + ref, nil
-	}
-	block := func() any { return magpieProviderJSONAt("opencode", id, at.gw()) }
-	return v, openCodeFileAt(at, path, id, block).sync(true)
-}
-
-// ownGatewayProvider is the provider in an OpenCode config, other than
-// magpie's own, whose baseURL is magpie's gateway (v1, as the agent reaches
-// it) and that lists the model ref, as a layout of one provider per family
-// of magpie's models has; "" when there is none. A provider under
-// providers is read as OpenCode 2 reads it, before the same name under
-// provider (openCodeBaseURL).
-func ownGatewayProvider(path, ref, v1 string) string {
-	type own struct {
-		base   string
-		models map[string]json.RawMessage
-	}
-	ps := map[string]own{}
-	if raw, ok := edit.GetJSON(path, "provider"); ok {
-		var v1s map[string]struct {
-			Options struct {
-				BaseURL string `json:"baseURL"`
-			} `json:"options"`
-			Models map[string]json.RawMessage `json:"models"`
-		}
-		if json.Unmarshal([]byte(raw), &v1s) == nil {
-			for name, p := range v1s {
-				ps[name] = own{p.Options.BaseURL, p.Models}
-			}
-		}
-	}
-	if raw, ok := edit.GetJSON(path, "providers"); ok {
-		var v2s map[string]struct {
-			Settings struct {
-				BaseURL string `json:"baseURL"`
-			} `json:"settings"`
-			Models map[string]json.RawMessage `json:"models"`
-		}
-		if json.Unmarshal([]byte(raw), &v2s) == nil {
-			for name, p := range v2s {
-				ps[name] = own{p.Settings.BaseURL, p.Models}
-			}
-		}
-	}
-	names := make([]string, 0, len(ps))
-	for name := range ps {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		p := ps[name]
-		if _, has := p.models[ref]; name != magpieID && has && sameGateway(p.base, v1) {
-			return name
-		}
-	}
-	return ""
-}
-
-// sameGateway reports whether a base URL is magpie's gateway's (v1), its
-// host spelled 127.0.0.1 or localhost.
-func sameGateway(base, v1 string) bool {
-	norm := func(u string) string {
-		u = strings.TrimRight(strings.TrimSpace(u), "/")
-		return strings.Replace(u, "://localhost:", "://127.0.0.1:", 1)
-	}
-	return base != "" && norm(base) == norm(v1)
-}
-
-func opencode(home, cfg string) *Agent {
-	return openCodeLike(here(home), "opencode", "OpenCode", "opencode", "opencode",
-		openCodeDir(cfg), filepath.Join(home, ".local", "share", "opencode", "auth.json"),
-		[]string{"opencode"}, "oc")
-}
-
-// opencodeIn is OpenCode in a WSL distro (see wsl.go): its config in
-// ~/.config/opencode, as XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR, the
-// distro's variables, aren't read; OpenChamber, a Windows app, isn't there.
-func opencodeIn(at place) *Agent {
-	return openCodeLike(at, "opencode", "OpenCode", "opencode", "opencode",
-		at.join(".config", "opencode"), at.join(".local", "share", "opencode", "auth.json"),
-		[]string{"opencode"}, "oc")
-}
-
-// mimocodeIn is MiMo Code in a WSL distro: ~/.config/mimocode, as
-// MIMOCODE_HOME isn't read there.
-func mimocodeIn(at place) *Agent {
-	return openCodeLike(at, "mimocode", "MiMo Code", "mimocode", "mimo",
-		at.join(".config", "mimocode"), at.join(".local", "share", "mimocode", "auth.json"),
-		[]string{"mimocode"}, "mimo")
-}
-
-// openCodeDir is the folder OpenCode reads its user config from:
-// $OPENCODE_CONFIG_DIR when set, else $XDG_CONFIG_HOME/opencode (cfg).
-// OpenCode 2, the one OpenChamber bundles (#321), reads that folder in place
-// of the other; OpenCode 1 reads both, the variable's last, so what magpie
-// writes there wins in either.
-func openCodeDir(cfg string) string {
-	if d := strings.TrimSpace(appdir.Getenv("OPENCODE_CONFIG_DIR")); d != "" {
-		if abs, err := filepath.Abs(d); err == nil {
-			return abs
-		}
-	}
-	return filepath.Join(cfg, "opencode")
-}
-
-// mimocode is MiMo Code, the CLI, and the engine inside Xiaomi MiMo, the
-// desktop app (#249): both read the same config, which MIMOCODE_HOME moves
-// to its own config folder.
-func mimocode(home, cfg string) *Agent {
-	dir := filepath.Join(cfg, "mimocode")
-	if h := appdir.Getenv("MIMOCODE_HOME"); filepath.IsAbs(h) {
-		dir = filepath.Join(h, "config")
-	}
-	return openCodeLike(here(home), "mimocode", "MiMo Code", "mimocode", "mimo",
-		dir, filepath.Join(home, ".local", "share", "mimocode", "auth.json"),
-		[]string{"mimocode"}, "mimo")
-}
-
-// deveco is DevEco Code, Huawei's fork of OpenCode for HarmonyOS apps
-// (openharmony-sig/deveco-code, #1885). It keeps OpenCode's config shape
-// in its own folder, $XDG_CONFIG_HOME/deveco, merging config.json,
-// deveco.json and deveco.jsonc there (packages/opencode/src/config,
-// loadGlobal); DEVECO_CONFIG_DIR adds a folder read after it, as
-// OPENCODE_CONFIG_DIR does OpenCode's, so what magpie writes there wins.
-// Its auth is xdg-basedir's data folder's, ~/.local/share/deveco. 0.2.3's
-// requests to a provider of the config's say "deveco/0.2.3 ai-sdk/…", but
-// much of the OpenCode code it keeps still sends OpenCode's own User-Agent
-// (opencode/<version>), so its key names it as well (openCodeKeyAt).
-func deveco(home, cfg string) *Agent {
-	return openCodeLike(here(home), "deveco", "DevEco Code", "deveco-color", "deveco",
-		devecoDir(cfg), filepath.Join(home, ".local", "share", "deveco", "auth.json"), []string{"deveco"})
-}
-
-// devecoDir is the folder DevEco Code reads its user config from:
-// $DEVECO_CONFIG_DIR when set to an absolute folder, else
-// $XDG_CONFIG_HOME/deveco (cfg).
-func devecoDir(cfg string) string {
-	if d := strings.TrimSpace(appdir.Getenv("DEVECO_CONFIG_DIR")); filepath.IsAbs(d) {
-		return d
-	}
-	return filepath.Join(cfg, "deveco")
-}
-
 func pi(home string) *Agent { return piIn(here(home)) }
-
-// piIn is Pi as it lives at a place: this machine's home, or a WSL
-// distro's (see wsl.go), its models.json naming the gateway as it reaches
-// it from there.
-func piIn(at place) *Agent {
-	a := piLike(at, "pi", "Pi", piDir(at))
-	a.UA = []string{"pi-"}
-	return a
-}
 
 // piDir is Pi's agent folder at a place: PI_CODING_AGENT_DIR's when set,
 // "~" in it standing for home, else ~/.pi/agent (config.js, getAgentDir).
@@ -1619,17 +830,10 @@ func emptyJSON(v any) bool {
 	return true
 }
 
-// piLike is Pi, or a fork of it that keeps Pi's settings.json and
-// models.json in an agent folder of its own (OmO, omo.go): id is its id,
-// icon and command, dir its agent folder.
-func piLike(at place, id, name, dir string) *Agent {
-	return piLikeKeyed(at, id, name, dir, at.gwKey)
-}
-
-// piLikeKeyed is piLike whose provider "magpie" carries key's key: one
-// that names the agent (agentKeyAt) for an agent whose requests carry
-// nothing else of it (Prime Agent, primeagent.go).
-func piLikeKeyed(at place, id, name, dir string, key func() string) *Agent {
+// piIn configures Pi at this machine's home.
+func piIn(at place) *Agent {
+	const id, name = "pi", "Pi"
+	dir, key := piDir(at), at.gwKey
 	path := filepath.Join(dir, "settings.json")
 	modelsPath := filepath.Join(dir, "models.json")
 	auth := filepath.Join(dir, "auth.json")
@@ -1640,25 +844,19 @@ func piLikeKeyed(at place, id, name, dir string, key func() string) *Agent {
 	startup := func() string { return piStartup(path, pairGet(get, "defaultProvider", "defaultModel")()) }
 	block := piBlockKept(modelsPath, func() any {
 		b := magpieProviderJSONAt("pi", id, at.gw()).(map[string]any)
-		if id == "pi" {
-			// the protocol picked in its row (pi_protocol.go)
-			if on := piProtocol(at); on != "" {
-				b = piProviderOn(id, magpieModels(id), at.gw(), on)
-			}
+		// the protocol picked in its row (pi_protocol.go)
+		if on := piProtocol(at); on != "" {
+			b = piProviderOn(magpieModels(id), at.gw(), on)
 		}
 		b["apiKey"] = key()
 		return b
 	})
-	// Pi's own: magpie's decision and image models, for codemode
-	// (pi_extension.go); a fork's extensions may not be Pi's
-	extension := func() error { return nil }
-	if id == "pi" {
-		extension = func() error { return piExtensionSynced(dir, modelsPath, at.v1(), key()) }
-	}
+	// Pi's decision and image models for codemode (pi_extension.go).
+	extension := func() error { return piExtensionSynced(dir, modelsPath, at.v1(), key()) }
 	// the pi-magpie extension serves provider "magpie" live, so Pi's
 	// models.json block is not written and magpie's own stale one goes
 	// (pimagpie.go)
-	viaExt := func() bool { return id == "pi" && piMagpieInstalled(path) }
+	viaExt := func() bool { return piMagpieInstalled(path) }
 	writeMagpie := func() error {
 		if viaExt() {
 			if err := dropPiBlock(modelsPath, func() string {
@@ -1679,13 +877,10 @@ func piLikeKeyed(at place, id, name, dir string, key func() string) *Agent {
 	before := beforeMagpie{at.key(id + ".before.absent"), []string{path, modelsPath}}
 	// the entries of enabledModels a sync took out (scope_gone.go)
 	gone := at.key(id + ".scope.gone")
-	var telemetry *Telemetry
-	if id == "pi" {
-		telemetry = piTelemetry(at, path)
-	}
 	a := &Agent{
-		Telemetry: telemetry,
+		Telemetry: piTelemetry(at, path),
 		ID:        id, Name: name, Icon: id, Bin: id, Dir: dir, Path: path, Spelled: prefixed,
+		UA:      []string{"pi-"},
 		Restore: before.restore,
 		Check: func() string {
 			if p, _ := get("defaultProvider"); p != magpieID {
@@ -1804,476 +999,9 @@ func piLikeKeyed(at place, id, name, dir string, key func() string) *Agent {
 		},
 	}
 	// the protocol it asks magpie's models on (pi_protocol.go)
-	if id == "pi" {
-		a.Fields = append(a.Fields, piProtocolField(at, modelsPath, writeMagpie, viaExt))
-	}
+	a.Fields = append(a.Fields, piProtocolField(at, modelsPath, writeMagpie, viaExt))
 	return a
 }
-
-func goose(home, cfg string) *Agent { return gooseIn(here(home), cfg) }
-
-// gooseIn is Goose at a place whose config folder is cfg: this machine's,
-// or a WSL distro's ~/.config (see wsl.go), where Goose keeps Linux's
-// layout and its custom provider names the gateway as the distro reaches
-// it, with the key it takes from there.
-func gooseIn(at place, cfg string) *Agent {
-	path := filepath.Join(at.open(filepath.Join(cfg, "goose")), "config.yaml")
-	if runtime.GOOS == "windows" && at.spell == nil {
-		if app := appdir.Getenv("APPDATA"); app != "" {
-			path = filepath.Join(app, "Block", "goose", "config", "config.yaml")
-		}
-	}
-	get := func(k string) (string, bool) { return edit.GetYAMLTop(path, k) }
-	set := func(kvs ...edit.KV) error { return edit.SetYAMLTop(path, kvs...) }
-	provider := gooseProviderPath(path)
-	// the provider keys goose takes from its environment: this machine's
-	// for this machine's goose, none of a distro's
-	keyEnv := os.Getenv
-	if at.spell != nil {
-		keyEnv = func(string) string { return "" }
-	}
-	return &Agent{
-		Telemetry: gooseTelemetry(at, path),
-		ID:        "goose", Name: "Goose", Icon: "goose", Bin: "goose", Dir: filepath.Dir(path), Path: path, Spelled: prefixed, NoNames: true,
-		UA: []string{"goose"},
-		Check: func() string {
-			if p, _ := gooseActive(path); p != gooseProviderID {
-				return ""
-			}
-			return wiringOff("Goose", provider, func(k string) (string, bool) { return edit.GetJSON(provider, k) },
-				"base_url", at.v1(), "headers.Authorization", "Bearer "+gooseKey(at))
-		},
-		ListOnly: true,
-		Sync:     func() error { return syncGooseProvider(provider, at) },
-		// goose loads custom_providers when it starts
-		Notice: func() string {
-			if p, _ := gooseActive(path); p == gooseProviderID && Running(`Goose\.app/`, `(^|/)goose( |$)`) {
-				return noticeGoose.String()
-			}
-			return ""
-		},
-		// a goose on PATH may be pressly's database migration tool, a Go
-		// program; Block's goose is Rust, so a Go goose is not the agent
-		detect: func() bool {
-			if agentDir(filepath.Dir(path)) {
-				return true
-			}
-			bin, err := proc.Look("goose")
-			return err == nil && !goProgram(bin)
-		},
-		Fields: []Field{{
-			Key: "model", Label: "model",
-			// the layout goose keeps it in, old or new (see goose.go)
-			Get: func() string { return gooseModel(path) },
-			Set: func(v string) error {
-				if v == "" {
-					if err := clearGooseModel(path); err != nil {
-						return err
-					}
-					return removeGooseProvider(provider)
-				}
-				// a model of magpie's: magpie as a custom provider of
-				// Goose's, each model with its window and whether Goose
-				// can send it a thinking level (see goose.go)
-				if ref, ok := strings.CutPrefix(v, gooseProviderID+"/"); ok && isMagpie(ref) {
-					if err := writeGooseProvider(provider, at); err != nil {
-						return err
-					}
-				}
-				return setGooseModel(path, v)
-			},
-			Options: func(cur map[string]string) []Option {
-				// only the native providers this goose is set up with (#987:
-				// every one of four was listed, OpenRouter's hundreds of
-				// models on a goose that had only magpie)
-				return withVia(ownOptions("", cur["model"], gooseConfigured(path, keyEnv)...), "goose", gooseProviderID+"/")
-			},
-		}, {
-			// GOOSE_THINKING_EFFORT, the effort goose asks of a model that
-			// thinks, for every provider
-			Key: "effort", Label: "effort",
-			Get: func() string { v, _ := get("GOOSE_THINKING_EFFORT"); return v },
-			Set: func(v string) error {
-				if v == "" {
-					return edit.DelYAMLTop(path, "GOOSE_THINKING_EFFORT")
-				}
-				return set(edit.KV{Path: "GOOSE_THINKING_EFFORT", Value: v})
-			},
-			Options: func(map[string]string) []Option {
-				return static("off", "low", "medium", "high", "max")
-			},
-		}},
-	}
-}
-
-func cursor(home string) *Agent {
-	path := filepath.Join(home, ".cursor", "cli-config.json")
-	return &Agent{
-		// Cursor CLI, not Cursor: the row is cursor-agent, and the Cursor
-		// editor is not on it (@G_Z_Y on X looked for Cursor CLI on the
-		// Agents page and took "Cursor" for the editor)
-		ID: "cursor", Name: "Cursor CLI", Icon: "cursor", Aliases: []string{"cursor-agent"},
-		UA:  []string{"cursor"},
-		Bin: "cursor-agent", Dir: filepath.Dir(path), Path: path,
-		// the editor reads ~/.cursor's mcp.json, skills and hooks, and its
-		// chats are listed with the CLI's
-		shared: "Cursor",
-		// the Cursor editor makes ~/.cursor (argv.json, extensions, mcp.json,
-		// projects) with no cursor-agent anywhere, so the folder says nothing
-		// of the CLI: cli-config.json or the cursor-agent command does
-		// (@G_Z_Y on X saw a Cursor row that wasn't the CLI)
-		dirShared: true,
-		Fields: []Field{{
-			Key: "model", Label: "model",
-			Get: jsonGet(path, "model.modelId"),
-			Set: func(v string) error {
-				if v == "" {
-					return edit.DelJSON(path, "model", "hasChangedDefaultModel")
-				}
-				return edit.SetJSON(path,
-					edit.KV{Path: "model.modelId", Value: v},
-					edit.KV{Path: "model.displayModelId", Value: v},
-					edit.KV{Path: "model.displayName", Value: v},
-					edit.KV{Path: "hasChangedDefaultModel", Value: true},
-				)
-			},
-			Options: func(map[string]string) []Option {
-				return []Option{{Value: "auto", Note: "let Cursor pick", Icon: "cursor"}}
-			},
-		}},
-	}
-}
-
-func copilot(home, cfg string) *Agent {
-	dir := filepath.Join(home, ".copilot")
-	// COPILOT_HOME moves the whole folder, settings.json and providers.json
-	// with it (Copilot's `copilot help environment`)
-	if d := appdir.Getenv("COPILOT_HOME"); d != "" {
-		dir = d
-	}
-	path := filepath.Join(dir, "settings.json")
-	// Copilot CLI's own multi-provider file (BYOK): $COPILOT_PROVIDERS_CONFIG,
-	// else providers.json beside settings.json. It needs no GitHub sign-in.
-	provs := filepath.Join(dir, "providers.json")
-	if p := appdir.Getenv("COPILOT_PROVIDERS_CONFIG"); p != "" {
-		provs = p
-	}
-	own := func() []Option {
-		// "auto" is Copilot's own choice, not a model it lists; the rest
-		// come from the list magpie last fetched from Copilot.
-		out := []Option{{Value: "auto", Note: "let Copilot pick", Icon: "githubcopilot"}}
-		if live, _, ok := catalog.Live("copilot"); ok {
-			// magpie's list has Auto too, offered above
-			live = slices.DeleteFunc(slices.Clone(live), func(m catalog.Model) bool { return m.ID == "auto" })
-			out = append(out, options(live, "")...)
-		}
-		return out
-	}
-	return &Agent{
-		ID: "copilot", Name: "Copilot CLI", Icon: "githubcopilot", Aliases: []string{"gh-copilot"},
-		UA:  []string{"copilot", "github-copilot"},
-		Bin: "copilot", Dir: dir, Path: path,
-		// GitHub Copilot's JetBrains and VS Code plugins write ~/.copilot
-		// too (agents, skills, hooks, instructions, prompts, ide), so the
-		// folder says nothing of the CLI: its settings.json or the copilot
-		// command does (#1495)
-		dirShared: true,
-		// and they read its copilot-instructions.md as the user's own
-		// instructions (VS Code's promptsServiceImpl, the JetBrains
-		// plugin's getCopilotCliHomePath): the Library's row is GitHub
-		// Copilot's, kept with VS Code or the plugin alone here
-		shared: "GitHub Copilot",
-		sharedApp: func() bool {
-			return copilotJBInstalled(home) || vscode(home, cfg).Detected() || vscodeInsidersAgent(home, cfg).Detected()
-		},
-		// VS Code 1.143 ships a copilot launcher of its own in
-		// bin\copilot-shim in its install folder, which is on the user's
-		// PATH, and running it only asks for the CLI to be installed
-		// (#3269): a command of the editor's is not the CLI
-		binNot: editorLauncher,
-		// magpie/<model> is a model of the provider named magpie in providers.json
-		Spelled:  prefixed,
-		ListOnly: true,
-		Check: func() string {
-			if v, _ := edit.GetJSON(path, "model"); !prefixed(v) {
-				return ""
-			}
-			p := copilotProvider(provs)
-			return wiringOff("Copilot CLI", provs, func(k string) (string, bool) { v, ok := p[k].(string); return v, ok },
-				"baseUrl", gateway.URL()+"/v1", "apiKey", agentKey("copilot"))
-		},
-		Sync: func() error { return copilotSync(provs, gateway.URL()+"/v1", agentKey("copilot")) },
-		Fields: []Field{{
-			Key: "model", Label: "model",
-			Get: jsonGet(path, "model"),
-			Set: func(v string) error {
-				if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
-					if err := copilotWrite(provs, gateway.URL()+"/v1", agentKey("copilot")); err != nil {
-						return err
-					}
-				}
-				if v == "" {
-					if err := edit.DelJSON(path, "model"); err != nil {
-						return err
-					}
-					return copilotUnwrite(provs)
-				}
-				return edit.SetJSON(path, edit.KV{Path: "model", Value: v})
-			},
-			Options: func(cur map[string]string) []Option {
-				return withVia(own(), "copilot", magpieID+"/")
-			},
-		}, {
-			// effortLevel, which Copilot saves beside the model and clears
-			// when its own /model changes the model; the levels are the
-			// model's, low to xhigh when Copilot's list does not say
-			Key: "effort", Label: "effort",
-			Get: jsonGet(path, "effortLevel"),
-			Set: jsonSet(path, "effortLevel"),
-			Options: func(cur map[string]string) []Option {
-				if live, _, ok := catalog.Live("copilot"); ok {
-					if e := catalog.Efforts(live, cur["model"]); len(e) > 0 {
-						return static(e...)
-					}
-				}
-				return static("low", "medium", "high", "xhigh")
-			},
-		}},
-	}
-}
-
-// editorLauncher reports whether bin is a launcher an editor ships beside
-// itself, not the CLI it is named after (#3269): an editor's install is
-// told by the product.json it keeps beside its program, as
-// vscodeCodeBinary tells one. VS Code 1.143 puts its copilot launcher in
-// <install>\bin\copilot-shim, with <install>\resources\app\product.json
-// in a Windows or Linux install; a Mac's app keeps bin in
-// Contents/Resources/app, beside product.json. So only bin's own folder
-// and the two above it are looked in, never further up, where a folder of
-// the user's (a home, a checkout of an editor's source) may hold a
-// product.json of its own. A link on PATH is judged where it points.
-// A copilot a user installed itself, in npm's global folder, Homebrew's,
-// winget's Links or scoop's shims, is still the CLI.
-//
-// VS Code's versioned Windows layout (1.139's win32VersionedUpdate) moves
-// that product.json one level under the install root: the app's payload
-// lives in a folder named for the build's commit — the short hash, ten
-// lowercase hex digits, 2c33b50b16 for 1.144.0 — with resources\app under
-// it and bin beside it (microsoft/vscode#343045; Tony-ooo's 1.144.0, whose
-// every product.json the six places above miss, #3269). A folder of the
-// user's beside bin is not named as a commit's short hash is, so the cap
-// keeps its meaning: nothing wider than the same three folders is read.
-func editorLauncher(bin string) bool {
-	if real, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = real
-	}
-	dir, err := filepath.Abs(filepath.Dir(bin))
-	if err != nil {
-		return false
-	}
-	for range 3 {
-		if isFile(filepath.Join(dir, "product.json")) ||
-			isFile(filepath.Join(dir, "resources", "app", "product.json")) {
-			return true
-		}
-		if entries, err := os.ReadDir(dir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() && commitHashName(e.Name()) &&
-					isFile(filepath.Join(dir, e.Name(), "resources", "app", "product.json")) {
-					return true
-				}
-			}
-		}
-		up := filepath.Dir(dir)
-		if up == dir {
-			break
-		}
-		dir = up
-	}
-	return false
-}
-
-// commitHashName is whether a folder is named as a build's short commit
-// hash is: ten lowercase hexadecimal digits (16507d91be, 2c33b50b16).
-func commitHashName(name string) bool {
-	if len(name) != 10 {
-		return false
-	}
-	for _, c := range []byte(name) {
-		if c < '0' || c > '9' && c < 'a' || c > 'f' {
-			return false
-		}
-	}
-	return true
-}
-
-func crush(home, cfg string) *Agent {
-	path := filepath.Join(cfg, "crush", "crush.json")
-	// Crush saves the models its own picker chooses to its data file, and
-	// reads that after crush.json, so a pick there wins over one in path.
-	// The picks are read as Crush merges the two files and written where
-	// Crush writes them; magpie's provider stays in path, beside the
-	// library's MCP servers.
-	data := filepath.Join(home, ".local", "share", "crush", "crush.json")
-	if dir := appdir.Getenv("XDG_DATA_HOME"); dir != "" {
-		data = filepath.Join(dir, "crush", "crush.json")
-	}
-	if runtime.GOOS == "windows" {
-		if app := appdir.Getenv("LOCALAPPDATA"); app != "" {
-			path = filepath.Join(app, "crush", "crush.json")
-		}
-		// %LOCALAPPDATA%\crush is Crush's data folder there
-		data = path
-	}
-	return crushAt(here(home), path, data)
-}
-
-// crushIn is Crush in a WSL distro: ~/.config/crush/crush.json, Linux's
-// place for it.
-func crushIn(at place) *Agent {
-	// Crush's data file is in Linux's place there too
-	return crushAt(at, at.join(".config", "crush", "crush.json"),
-		at.join(".local", "share", "crush", "crush.json"))
-}
-
-// crushAt is Crush with its config at path and its data file at data,
-// reaching the gateway as at does.
-func crushAt(at place, path, data string) *Agent {
-	provider := theirsKept(path, "providers."+magpieID, func() any { return magpieProviderJSONAt("crush", "crush", at.gw()) }, "models")
-	get := func(k string) (string, bool) { return edit.GetJSON(path, k) }
-	set := func(kvs ...edit.KV) error { return edit.SetJSON(path, kvs...) }
-	pick := func(k string) (string, bool) {
-		if v, ok := edit.GetJSON(data, k); ok {
-			return v, true
-		}
-		return get(k)
-	}
-	setPick := func(kvs ...edit.KV) error {
-		// Crush keeps API keys in its data file, so one magpie is first to
-		// make is made readable by its owner only
-		if _, err := os.Lstat(data); errors.Is(err, fs.ErrNotExist) {
-			if err := os.MkdirAll(filepath.Dir(data), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(data, []byte("{}\n"), 0o600); err != nil {
-				return err
-			}
-		}
-		return edit.SetJSON(data, kvs...)
-	}
-	delPick := func(k string) error {
-		if err := edit.DelJSON(data, k); err != nil {
-			return err
-		}
-		return edit.DelJSON(path, k)
-	}
-	opts := func(key string) func(map[string]string) []Option {
-		return func(cur map[string]string) []Option {
-			var extra []string
-			if b, err := os.ReadFile(path); err == nil {
-				var c struct {
-					Providers map[string]json.RawMessage `json:"providers"`
-				}
-				if json.Unmarshal(edit.TrimBOM(b), &c) == nil {
-					for p := range c.Providers {
-						if p != magpieID {
-							extra = append(extra, p)
-						}
-					}
-				}
-			}
-			return withVia(ownOptions("", cur[key], extra...), "crush", magpieID+"/")
-		}
-	}
-	// replacePick puts v in place of the whole models.<type> object in the
-	// data file. Crush's own picker saves its per-model settings there
-	// (max_tokens, think, reasoning_effort, sampling, provider_options),
-	// and Crush applies them to whatever model the object names, so they
-	// must not stay attached to the model magpie picks: a max_tokens meant
-	// for another model can go upstream as an over-limit request. Only an
-	// effort magpie set itself is kept: one on the large pick when that pick
-	// is already magpie's and carries nothing Crush adds.
-	replacePick := func(obj string) func(string) error {
-		return func(v string) error {
-			p, m, ok := strings.Cut(v, "/")
-			if !ok || p == "" || m == "" {
-				return fmt.Errorf("expected provider/model, got %q", v)
-			}
-			next := map[string]any{"provider": p, "model": m}
-			if obj == "models.large" {
-				if e, ok := magpieEffort(data, obj, magpieID); ok {
-					next["reasoning_effort"] = e
-				}
-			}
-			return setPick(edit.KV{Path: obj, Value: next})
-		}
-	}
-	setter := func(pKey, mKey string) func(string) error {
-		pair := replacePick(strings.TrimSuffix(pKey, ".provider"))
-		return func(v string) error {
-			if v == "" {
-				if err := delPick(strings.TrimSuffix(pKey, ".provider")); err != nil {
-					return err
-				}
-				large := pairGet(pick, "models.large.provider", "models.large.model")()
-				small := pairGet(pick, "models.small.provider", "models.small.model")()
-				if usesMagpie(large, small) {
-					return nil
-				}
-				return edit.DelJSON(path, "providers."+magpieID)
-			}
-			if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
-				if err := set(edit.KV{Path: "providers." + magpieID, Value: provider()}); err != nil {
-					return err
-				}
-			}
-			return pair(v)
-		}
-	}
-	return &Agent{
-		Telemetry: crushTelemetry(at, path),
-		ID:        "crush", Name: "Crush", Icon: "crush", Bin: "crush", Dir: filepath.Dir(path), Path: path, Spelled: prefixed,
-		UA: []string{"crush"},
-		Check: func() string {
-			large, _ := pick("models.large.provider")
-			small, _ := pick("models.small.provider")
-			if large != magpieID && small != magpieID {
-				return ""
-			}
-			return wiringOff("Crush", path, func(k string) (string, bool) { return get("providers." + magpieID + "." + k) },
-				"base_url", at.v1(), "api_key", at.gwKey())
-		},
-		ListOnly: true,
-		Sync: func() error {
-			return syncJSON(path, "providers."+magpieID, provider)
-		},
-		Fields: []Field{
-			{Key: "model", Label: "large", Get: pairGet(pick, "models.large.provider", "models.large.model"), Set: setter("models.large.provider", "models.large.model"), Options: opts("model")},
-			{Key: "small", Label: "small", Get: pairGet(pick, "models.small.provider", "models.small.model"), Set: setter("models.small.provider", "models.small.model"), Options: opts("small")},
-			{
-				// the large model's reasoning_effort, which Crush's schema
-				// takes as low, medium or high (for OpenAI-style models)
-				Key: "effort", Label: "effort",
-				Get: func() string { v, _ := pick("models.large.reasoning_effort"); return v },
-				Set: func(v string) error {
-					if v == "" {
-						return delPick("models.large.reasoning_effort")
-					}
-					if m, _ := pick("models.large.model"); m == "" {
-						return fmt.Errorf("pick Crush's large model first; the effort is kept with it")
-					}
-					return setPick(edit.KV{Path: "models.large.reasoning_effort", Value: v})
-				},
-				Options: func(map[string]string) []Option { return static("low", "medium", "high") },
-			},
-		},
-	}
-}
-
-// what goose says after a change (notice.go)
-var (
-	noticeGoose = newNotice("Goose loads its providers at start-up — quit and reopen Goose (and open goose sessions) to use magpie's models.")
-)
 
 // readOwnAuth is os.ReadFile for an agent's own sign-ins (OpenCode's
 // auth.json and its kin), left unread with account discovery off (#1535).

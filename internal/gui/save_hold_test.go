@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,18 +122,8 @@ func clip(s string) string {
 // middleware holds is dropped by the write, and what the agent's files are
 // read through (filememo) is looked at again.
 func TestAgentWriteAnsweredAsWritten(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"gpt-5.4\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	home := sandboxHome(t)
+	testPiModel(t, home, "openai/gpt-5.4")
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k",
 		Chat: "http://127.0.0.1:1/v1", Models: []string{"m1"}}); err != nil {
 		t.Fatal(err)
@@ -157,28 +146,27 @@ func TestAgentWriteAnsweredAsWritten(t *testing.T) {
 		}
 		return s
 	}
-	codex := func(s stateJSON) agentJSON {
+	pi := func(s stateJSON) agentJSON {
 		t.Helper()
 		for _, a := range s.Agents {
-			if a.ID == "codex" {
+			if a.ID == "pi" {
 				return a
 			}
 		}
-		t.Fatalf("no codex in %+v", s.Agents)
+		t.Fatalf("no pi in %+v", s.Agents)
 		return agentJSON{}
 	}
 	// a read first, as the page makes before it writes
-	call("/api/state", "")
-	if codex(call("/api/state", "")).Wired {
+	if pi(call("/api/state", "")).Wired {
 		t.Fatal("wired before magpie set anything")
 	}
-	if !codex(call("/api/set", `{"agent":"codex","field":"model","value":"relay/m1"}`)).Wired {
+	if !pi(call("/api/set", `{"agent":"pi","field":"model","value":"magpie/relay/m1"}`)).Wired {
 		t.Fatal("the answer to the write is stale: not wired")
 	}
-	if !codex(call("/api/state", "")).Wired {
+	if !pi(call("/api/state", "")).Wired {
 		t.Fatal("not wired on the read after")
 	}
-	if codex(call("/api/set", `{"agent":"codex","field":"model","value":"gpt-5.4"}`)).Wired {
+	if pi(call("/api/set", `{"agent":"pi","field":"model","value":""}`)).Wired {
 		t.Fatal("the answer to the unwiring write is stale: still wired")
 	}
 }

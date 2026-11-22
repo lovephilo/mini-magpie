@@ -92,13 +92,13 @@ func sourceKey(src embed.FS, salt string) string {
 // and read back through: TestRequestDiskNamesTheCodeOfItsRows finds them
 // from its roots, and fails when one is missing or another isn't one.
 //
-//go:embed block_price.go catalog_asks.go client_agents.go codex_actors.go codex_identity.go gateway_alias.go ledger.go request_disk.go request_disk_map_other.go request_disk_map_unix.go request_page.go request_snapshot.go request_spill.go served.go session_provider.go usage.go
+//go:embed block_price.go catalog_asks.go client_agents.go ledger.go request_disk.go request_disk_map_other.go request_disk_map_unix.go request_page.go request_snapshot.go request_spill.go served.go usage.go
 var rowSource embed.FS
 
 // logSource is the files a log is read into blocks, kept and read back
 // through, found as rowSource's are.
 //
-//go:embed block_price.go catalog_asks.go client_agents.go codex_actors.go codex_identity.go ledger.go log_change_darwin.go log_change_linux.go log_change_other.go log_change_windows.go log_disk.go log_file.go log_file_other.go log_index.go probes.go refset.go request_cells.go request_disk.go request_disk_map_other.go request_disk_map_unix.go request_page.go request_snapshot.go served.go usage.go
+//go:embed block_price.go catalog_asks.go client_agents.go ledger.go log_change_darwin.go log_change_linux.go log_change_other.go log_disk.go log_file.go log_file_other.go log_index.go probes.go refset.go request_cells.go request_disk.go request_disk_map_other.go request_disk_map_unix.go request_page.go request_snapshot.go served.go usage.go
 var logSource embed.FS
 
 // requestDiskLeast is how many session files must want reading before the
@@ -163,10 +163,6 @@ func diskEntry(b []byte, c *rowChunk) []byte {
 		}
 		b = appendDiskString(b, name)
 		put(uint64(int64(offset)))
-	}
-	put(uint64(c.codexActors.len()))
-	for i := range c.codexActors.len() {
-		b = appendDiskString(b, c.codexActors.at(i))
 	}
 	put(uint64(len(archive)))
 	if !readMapped(c.mapped, func() { b = append(b, archive...) }) {
@@ -239,22 +235,11 @@ func readDiskEntry(b []byte) (*rowChunk, error) {
 		c.Locations = append(c.Locations, loc)
 	}
 	n = take()
-	if b == nil || n > uint64(len(b)) {
-		return nil, errDiskEntry
-	}
-	for range n {
-		actor, good := text()
-		if !good {
-			return nil, errDiskEntry
-		}
-		c.codexActors.add(actor)
-	}
-	n = take()
 	if b == nil || n != uint64(len(b)) || n == 0 {
 		return nil, errDiskEntry
 	}
 	c.Archive = b
-	c.Bytes = int64(len(b)+len(c.Locations)*8) + c.codexActors.bytes()
+	c.Bytes = int64(len(b) + len(c.Locations)*8)
 	return c, nil
 }
 
@@ -526,15 +511,6 @@ func diskEntryArchive(b []byte) (size, modified int64, archive []byte, ok bool) 
 			return 0, 0, nil, false
 		}
 		if take(); b == nil {
-			return 0, 0, nil, false
-		}
-	}
-	n = take()
-	if b == nil || n > uint64(len(b)) {
-		return 0, 0, nil, false
-	}
-	for range n { // actors
-		if !skip() {
 			return 0, 0, nil, false
 		}
 	}

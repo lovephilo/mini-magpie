@@ -95,16 +95,6 @@ func TestPluginFactoryStandardOnlyCaps(t *testing.T) {
 	}))
 	defer up.Close()
 
-	// marked moved, as every Factory user is since the retire (10-17)
-	dir := filepath.Dir(provider.Path())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	mig, _ := json.Marshal(map[string]any{"factory": map[string]any{"state": provider.MovePlugin}})
-	if err := os.WriteFile(filepath.Join(dir, "migrations.json"), mig, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	now := time.Now()
 	fiveReset, weekReset := now.Add(2*time.Hour), now.Add(4*24*time.Hour)
 	// write is what Factory says of each account now
@@ -187,7 +177,7 @@ func TestPluginFactoryStandardOnlyCaps(t *testing.T) {
 	if _, err := plugin.Providers(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := provider.Find("factory"); err != nil || !p.IsPlugin() || !provider.PluginServes("factory") {
+	if p, err := provider.Find("factory"); err != nil || !p.IsPlugin() {
 		t.Fatalf("Find(factory) = %+v, %v; want the plugin's", p, err)
 	}
 	if ls := provider.Logins("factory"); len(ls) != 2 {

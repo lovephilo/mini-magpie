@@ -40,54 +40,47 @@ func (u *systemOneUp) asked() []map[string]any {
 	return append([]map[string]any(nil), u.got...)
 }
 
-const parcelSystemOneReply = `{"model":"decision-model-preview","answers":{"damaged":{"type":"noul","noul":0.91},"condition":{"type":"choice","choice":"used","probabilities":{"new":0.12,"used":0.88},"confidence":0.76},"severity":{"type":"score","score":2.05,"probabilities":{"0":0.01,"1":0.09,"2":0.73,"3":0.17},"confidence":0.43}},"usage":{"input_tokens":452,"output_tokens":0}}`
+const parcelSystemOneReply = `{"model":"parcel-preview","answers":{"damaged":{"type":"noul","noul":0.91},"condition":{"type":"choice","choice":"used","probabilities":{"new":0.12,"used":0.88},"confidence":0.76},"severity":{"type":"score","score":2.05,"probabilities":{"0":0.01,"1":0.09,"2":0.73,"3":0.17},"confidence":0.43}},"usage":{"input_tokens":452,"output_tokens":0}}`
 
-// qwenDecision saves wudi_boy's provider, the Qwen AI platform's decision
-// model, its System One API at up.
-func qwenDecision(t *testing.T, up http.Handler) {
+// saveSystemOne gives the translation tests an explicit Decide endpoint.
+func saveSystemOne(t *testing.T, up http.Handler) {
 	t.Helper()
 	srv := httptest.NewServer(up)
 	t.Cleanup(srv.Close)
-	p, err := provider.FromPreset("qwen-decision")
-	if err != nil {
+	p := provider.Provider{ID: "parcel", Name: "Parcel", Key: "k", Decide: srv.URL + "/v1", Models: []string{"parcel-preview"}}
+	if err := provider.Save(p); err != nil {
 		t.Fatal(err)
-	}
-	// the stand-in host isn't Bailian's, so the model is the one picked
-	p.Key, p.Decide, p.Models = "sk-qwen", srv.URL+"/compatible-mode/v1", []string{"decision-model-preview"}
-	if id, err := provider.Add(p); err != nil || id != "qwen-decision" {
-		t.Fatalf("saved as %q: %v", id, err)
 	}
 }
 
 // parcelDecision is a Decisions request (openai-python's
 // DecisionCreateParams) with a predicate, a choice and a score, and the
 // prompt-cache hints and safety_identifier that change no answer.
-const parcelDecision = `{"model":"qwen-decision/decision-model-preview","input":"The parcel arrived torn open, one corner crushed.","questions":[` +
+const parcelDecision = `{"model":"parcel/parcel-preview","input":"The parcel arrived torn open, one corner crushed.","questions":[` +
 	`{"type":"predicate","name":"damaged","instructions":"Was the parcel damaged?"},` +
 	`{"type":"choice","name":"condition","instructions":"Its condition","choices":[{"value":"new"},{"value":"used","description":"opened or worn"}]},` +
 	`{"type":"score","name":"severity","instructions":"How bad is the damage?","levels":[{"label":"none"},{"label":"minor"},{"label":"major","description":"the item is hurt"},{"label":"total"}]}],` +
 	`"prompt_cache_key":"parcels","safety_identifier":"u-1"}`
 
-// wudi_boy on Discord: /v1/decisions to a model that answers System One
-// (Python-urllib's call to qwen-decision decision-model-preview) was
-// refused. It is asked as System One — a predicate a noul, a choice's
+// /v1/decisions translates a request for a System One model: a predicate
+// becomes a noul, a choice's
 // values its criteria, a score's levels its criteria least first — and
 // answers as Decisions does, in the questions' order, with its usage.
 func TestDecisionsAskSystemOne(t *testing.T) {
 	fresh(t)
 	up := &systemOneUp{reply: parcelSystemOneReply}
-	qwenDecision(t, up)
+	saveSystemOne(t, up)
 	code, out := sendTo(New(), "/v1/decisions", parcelDecision)
 	if code != 200 {
 		t.Fatalf("%d %s", code, out)
 	}
 	got := up.asked()
-	if len(got) != 1 || up.paths[0] != "/compatible-mode/v1/systemone" {
+	if len(got) != 1 || up.paths[0] != "/v1/systemone" {
 		t.Fatalf("asked %v", up.paths)
 	}
 	sent, _ := json.Marshal(got[0])
 	for _, want := range []string{
-		`"model":"decision-model-preview"`,
+		`"model":"parcel-preview"`,
 		`"state":"The parcel arrived torn open, one corner crushed."`,
 		`"damaged":{"instructions":"Was the parcel damaged?","type":"noul"}`,
 		`"condition":{"criteria":{"new":null,"used":"opened or worn"},"instructions":"Its condition","type":"choice"}`,
@@ -125,9 +118,9 @@ func TestDecisionsAskSystemOne(t *testing.T) {
 // boolean choice comes back a boolean.
 func TestDecisionsMessagesAsSystemOneState(t *testing.T) {
 	fresh(t)
-	up := &systemOneUp{reply: `{"model":"decision-model-preview","answers":{"question_1":{"type":"choice","choice":"true","probabilities":{"true":0.7,"false":0.3},"confidence":0.4}},"usage":{"input_tokens":40,"output_tokens":2}}`}
-	qwenDecision(t, up)
-	code, out := sendTo(New(), "/v1/decisions", `{"model":"qwen-decision/decision-model-preview","input":[`+
+	up := &systemOneUp{reply: `{"model":"parcel-preview","answers":{"question_1":{"type":"choice","choice":"true","probabilities":{"true":0.7,"false":0.3},"confidence":0.4}},"usage":{"input_tokens":40,"output_tokens":2}}`}
+	saveSystemOne(t, up)
+	code, out := sendTo(New(), "/v1/decisions", `{"model":"parcel/parcel-preview","input":[`+
 		`{"role":"developer","content":"Judge the support thread."},`+
 		`{"role":"user","content":[{"type":"input_text","text":"Order 7 is late."},{"type":"input_json","data":{"order":7,"days":3}}]},`+
 		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Checking."},{"type":"refusal","refusal":"I can't refund."}]}],`+
@@ -153,15 +146,15 @@ func TestDecisionsMessagesAsSystemOneState(t *testing.T) {
 func TestDecisionsUntranslatableRefused(t *testing.T) {
 	fresh(t)
 	up := &systemOneUp{reply: parcelSystemOneReply}
-	qwenDecision(t, up)
+	saveSystemOne(t, up)
 	s := New()
 	q := `"questions":[{"type":"predicate","name":"damaged","instructions":"Was it damaged?"}]`
 	for _, c := range []struct{ body, says string }{
-		{decisionAsked("qwen-decision/decision-model-preview"), "input[0].content[1] is an image (input_image), which qwen-decision/decision-model-preview can't take"},
-		{`{"model":"qwen-decision/decision-model-preview","input":[{"role":"user","content":"look"},{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}],` + q + `}`, "input[1] is a function_call"},
-		{`{"model":"qwen-decision/decision-model-preview","input":[{"type":"custom_tool_call_output","call_id":"c1","output":"ok"}],` + q + `}`, "input[0] is a custom_tool_call_output"},
-		{`{"model":"qwen-decision/decision-model-preview","input":"x","questions":[{"type":"predicate","instructions":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`, "questions[0].instructions[0] is an image"},
-		{`{"model":"qwen-decision/decision-model-preview","input":"x","reasoning":{"effort":"low"},` + q + `}`, `\"reasoning\" has no counterpart in System One`},
+		{decisionAsked("parcel/parcel-preview"), "input[0].content[1] is an image (input_image), which parcel/parcel-preview can't take"},
+		{`{"model":"parcel/parcel-preview","input":[{"role":"user","content":"look"},{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}],` + q + `}`, "input[1] is a function_call"},
+		{`{"model":"parcel/parcel-preview","input":[{"type":"custom_tool_call_output","call_id":"c1","output":"ok"}],` + q + `}`, "input[0] is a custom_tool_call_output"},
+		{`{"model":"parcel/parcel-preview","input":"x","questions":[{"type":"predicate","instructions":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`, "questions[0].instructions[0] is an image"},
+		{`{"model":"parcel/parcel-preview","input":"x","reasoning":{"effort":"low"},` + q + `}`, `\"reasoning\" has no counterpart in System One`},
 	} {
 		code, out := sendTo(s, "/v1/decisions", c.body)
 		if code != 400 || !strings.Contains(out, c.says) {

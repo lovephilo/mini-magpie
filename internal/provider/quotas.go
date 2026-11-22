@@ -40,22 +40,17 @@ func InProviderOrder(qs []SubscriptionQuota) []SubscriptionQuota {
 	return out
 }
 
-// Allotted is Quotas without the keys' balances: the accounts and plans
-// whose allowance runs out and starts again, which is what magpie quota
-// wait waits on; no key's balance is asked for.
+// Allotted returns the accounts magpie quota wait watches.
 func Allotted(ctx context.Context) []SubscriptionQuota {
-	plans, subs := seatCards(PlanQuotas(ctx), SubscriptionUsage(ctx))
-	return append(withAccountNames(subs), plans...)
+	return withAccountNames(SubscriptionUsage(ctx))
 }
 
 func quotas(ctx context.Context) (subs, plans, balances []SubscriptionQuota) {
 	b := make(chan []SubscriptionQuota, 1)
-	p := make(chan []SubscriptionQuota, 1)
 	r := make(chan []SubscriptionQuota, 1)
 	go func() { b <- KeyBalances(ctx) }()
-	go func() { p <- PlanQuotas(ctx) }()
 	go func() { r <- RemoteCards(ctx) }()
-	plans, subs = seatCards(<-p, SubscriptionUsage(ctx))
+	subs = SubscriptionUsage(ctx)
 	subs, balances = WithImageLane(withAccountNames(subs), time.Now()), <-b
 	// a remote magpie's cards, each after this computer's of its kind
 	for _, q := range <-r {

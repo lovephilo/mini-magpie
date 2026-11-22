@@ -648,7 +648,7 @@ var rtkOnWindows = runtime.GOOS == "windows"
 // winget writes for a portable package like rtk's, wherever --location
 // put it. ok is false when they can't be read (not Windows). A var for
 // tests.
-var wingetRecords = rtkWingetLocations
+var wingetRecords = func() ([]string, bool) { return nil, false }
 
 // rtkWingetOwned is whether winget installed the rtk at a path, as last
 // asked: asking can run winget, which takes seconds, and the Library page
@@ -785,7 +785,7 @@ func UpgradeRTK() (*RTKView, error) {
 			timeout = 30 * time.Minute // it builds rtk
 		}
 		run := func() error {
-			_, err := runRTKInstaller(c, timeout, rtkAdminFolder(c, bin), env...)
+			_, err := runInstaller(c, timeout, env...)
 			return err
 		}
 		if isCargo(c) {
@@ -837,7 +837,7 @@ func runCargoRTK(c []string, bin string, timeout time.Duration) error {
 		env = append(env, "CARGO_TARGET_DIR="+dir)
 	}
 	removeOldRTKs(bin)
-	out, err := runPlain(c, timeout, env...)
+	out, err := runInstaller(c, timeout, env...)
 	if err == nil || !rtkOnWindows || !cargoInUse(out) {
 		return err
 	}
@@ -845,7 +845,7 @@ func runCargoRTK(c []string, bin string, timeout time.Duration) error {
 	if merr != nil {
 		return err
 	}
-	if _, err := runPlain(c, timeout, env...); err != nil {
+	if _, err := runInstaller(c, timeout, env...); err != nil {
 		return err
 	}
 	os.Remove(aside) // still running: removed by the next upgrade
@@ -907,7 +907,9 @@ func removeOldRTKs(bin string) {
 // which tool failed, how it ended and what it said that matters — not its
 // command line, which was all the page had room for (#741: a red
 // "winget upgrade --id rtk-ai.rtk --exact --silent ..." and nothing else).
-func runInstaller(c []string, timeout time.Duration, env ...string) (string, error) {
+var runInstaller = runInstallerExec
+
+func runInstallerExec(c []string, timeout time.Duration, env ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := proc.CommandContext(ctx, c[0], c[1:]...)
@@ -947,21 +949,20 @@ const (
 )
 
 var wingetSays = map[uint32]string{
-	wingetNoUpgrade:  "winget has no newer RTK than this one yet",
-	wingetNotFound:   "winget finds no rtk-ai.rtk package",
-	wingetNeedsAdmin: "winget needs an administrator for this RTK, installed for every user of this computer",
-	0x8A150050:       "winget can't tell which version of RTK is installed, so it won't upgrade it",
-	0x8A150101:       "RTK is in use — close the agents running it and try again",
-	0x8A150111:       "RTK is in use — close the agents running it and try again",
-	0x8A150052:       "winget couldn't put the new rtk.exe in place — if an agent is running rtk, close it and try again",
-	0x8A150107:       "winget couldn't reach the network",
-	0x8A150008:       "winget couldn't download RTK",
-	0x8A150011:       "the download didn't match winget's checksum",
-	0x8A150045:       "winget couldn't open its package source",
-	0x8A150046:       "winget's source agreements weren't accepted",
-	0x8A15003A:       "a policy on this machine blocks winget",
-	0x8A15010F:       "a policy on this machine blocks the install",
-	0x8A15010C:       "the install was cancelled",
+	wingetNoUpgrade: "winget has no newer RTK than this one yet",
+	wingetNotFound:  "winget finds no rtk-ai.rtk package",
+	0x8A150050:      "winget can't tell which version of RTK is installed, so it won't upgrade it",
+	0x8A150101:      "RTK is in use — close the agents running it and try again",
+	0x8A150111:      "RTK is in use — close the agents running it and try again",
+	0x8A150052:      "winget couldn't put the new rtk.exe in place — if an agent is running rtk, close it and try again",
+	0x8A150107:      "winget couldn't reach the network",
+	0x8A150008:      "winget couldn't download RTK",
+	0x8A150011:      "the download didn't match winget's checksum",
+	0x8A150045:      "winget couldn't open its package source",
+	0x8A150046:      "winget's source agreements weren't accepted",
+	0x8A15003A:      "a policy on this machine blocks winget",
+	0x8A15010F:      "a policy on this machine blocks the install",
+	0x8A15010C:      "the install was cancelled",
 }
 
 // exitCode is a process's exit code as its platform writes it: a Windows

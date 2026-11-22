@@ -86,7 +86,7 @@ func TestCodexCreditsSwitch(t *testing.T) {
 	}{
 		{"codex", "me@example.com", 100, true},
 		{"codex", "other@example.com", 0, false},
-		{"claude", "me@example.com", 0, false},
+		{"plugin", "me@example.com", 0, false},
 		{"codex", "capped@example.com", 70, false},
 	} {
 		if share, no := HoldCaps(p, c.agent, c.user).Of("5 hours"); share != c.share || no != c.noCredits {

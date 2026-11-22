@@ -17,7 +17,6 @@ window.trayWindowsRow = function trayWindowsRow(s, keep, ids, mac) {
   $("#trayNumberRow").hidden = !ids.length || !document.documentElement.classList.contains("win");
   $("#trayNumberSegs").replaceChildren(segs([["off", t("Off")], ["on", t("On")]], s.trayNoNumber ? "off" : "on",
     (v) => savePrefs({ ...keep, trayNoNumber: v === "off" })));
-  trayClaudeRow(s, keep, ids, mac);
   const pick = s.trayWindows || {}, box = $("#trayWindowsPick"), subs = [];
   for (const pid of new Set(ids.filter((id) => !id.startsWith("usage:")).map((id) => id.split("|")[0]))) {
     const ws = [], q = (quotas || []).find((q) => q.provider === pid);
@@ -46,40 +45,10 @@ window.trayWindowsRow = function trayWindowsRow(s, keep, ids, mac) {
   }));
 };
 
-// the logos of Claude's cards (gui.trayClaudeLogos)
-const TRAY_CLAUDE_LOGOS = ["claude-color", "claudecode-color"];
-
-// Claude's cards in the Mac's menu bar with Claude's logo or Anthropic's
-// A\ (settings.TrayAnthropicMark, qingnianxiaozhe on X): asked only where a
-// ticked card is Claude's and the logos are shown. Until the cards are read,
-// a Claude Code one goes by its id.
-function trayClaudeRow(s, keep, ids, mac) {
-  const claude = ids.some((id) => {
-    const q = (quotas || []).find((q) => trayCardID(q) === id || q.provider + IN_USE === id);
-    return q ? TRAY_CLAUDE_LOGOS.includes(q.icon) : id.split("|")[0] === "claude";
-  });
-  $("#trayClaudeRow").hidden = !mac || !!s.trayNoLogos || !claude;
-  const opt = (logo, name) => {
-    logo.setAttribute("role", "img");
-    logo.setAttribute("aria-label", name);
-    return logo;
-  };
-  $("#trayClaudeSegs").replaceChildren(segs([["claude", opt(icon("claude-color"), "Claude")], ["anthropic", opt(anthropicMark(), "Anthropic")]],
-    s.trayAnthropicMark ? "anthropic" : "claude", (v) => savePrefs({ ...keep, trayAnthropicMark: v === "anthropic" })));
-}
-
-// Anthropic's A\ as the menu bar draws it (gui.trayAnthropicMark)
-function anthropicMark() {
-  const e = el("span", "ic anthropic-mark");
-  e.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0.6 20 6.84 4h3.6l6.24 16h-3.4l-1.4-3.6H5.4L4 20Zm6.05-6.8h3.98L8.64 8.1Z"/><path fill="currentColor" d="M12.84 4h3.4l6.24 16h-3.4Z"/></svg>';
-  return e;
-}
-
 const TRAY_WORDS = {
   "Allowances in the menu bar": "Allowances in the tray",
   "Menu bar windows": "Tray windows",
   "Menu bar refresh": "Tray refresh",
-  "Menu bar Claude logo": "Tray Claude logo",
   "Menu bar pace": "Tray pace",
   "Menu bar cost": "Tray cost",
   "Menu bar currency": "Tray currency",

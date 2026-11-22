@@ -20,8 +20,7 @@ package library
 // magpie's own image server saves into the calling agent's project, which
 // a server started once for every agent can't ask its client for: the
 // gateway asks the agent for its roots on each call (gateway.HubCaller)
-// and the call carries them to it, in _meta (imageMeta). An agent in WSL
-// is given it directly still, run in the distro, whose paths it takes.
+// and the call carries them to it, in _meta (imageMeta).
 // magpie's memory server (isMemory) is sent the same, for the project and
 // the agent a memory is kept for. A
 // server the user keeps direct (Server.Hub, #4382) is each agent's own
@@ -79,13 +78,8 @@ func SetMCPHub(on bool) (*Result, error) {
 // given it keeps its own entry, as with the hub off (#4382).
 const HubDirect = "direct"
 
-// inHub is whether the hub gives s to agent id: every server but one the
-// user keeps direct (Server.Hub), and magpie's own image server to an
-// agent in WSL, which is given it run in its distro (mcpFile.side) for the
-// paths it saves to be the agent's.
-func inHub(s *Server, id string) bool {
-	return s.Hub != HubDirect && (!isSelf(s) || !strings.Contains(id, "@wsl:"))
-}
+// inHub reports whether the server is shared through the hub.
+func inHub(s *Server) bool { return s.Hub != HubDirect }
 
 // ServerHub shares a server through the hub, or keeps it each agent's own
 // entry (direct); the agents are written again at once, so the entry it
@@ -106,7 +100,7 @@ func ServerHub(name string, direct bool) (*Result, error) {
 
 // hubServerFor is the entry agent t is given for the hub, at the address
 // the agent reaches the gateway at, with a key when it reaches it from
-// another machine (a WSL distro under NAT, a computer on the LAN).
+// another machine.
 func (l *Library) hubServerFor(t *Target) *Server {
 	base := strings.TrimRight(gatewayOf(t), "/")
 	s := &Server{Name: HubEntry, Transport: "http", URL: base + gateway.HubMCPPath + url.PathEscape(t.Agent.ID)}
@@ -146,9 +140,8 @@ func HubLink(app string) (string, error) {
 // Why an agent with the hub on keeps each server's own entry (AgentView's
 // HubWhy).
 const (
-	hubNoRemote = "no-remote" // it reaches no server over HTTP (Claude Desktop)
-	hubTaken    = "taken"     // a library server is called magpie
-	hubOwn      = "own"       // the agent has an entry called magpie of its own
+	hubTaken = "taken" // a library server is called magpie
+	hubOwn   = "own"   // the agent has an entry called magpie of its own
 )
 
 // hubFor is the hub's entry for t, or nil and why it isn't given one: the
@@ -159,12 +152,8 @@ func (l *Library) hubFor(t *Target, a *Applied, entries map[string]map[string]an
 		return nil, ""
 	}
 	id := t.Agent.ID
-	if !slices.ContainsFunc(l.MCP, func(s *Server) bool { return slices.Contains(s.Agents, id) && inHub(s, id) }) {
+	if !slices.ContainsFunc(l.MCP, func(s *Server) bool { return slices.Contains(s.Agents, id) && inHub(s) }) {
 		return nil, ""
-	}
-	hs := l.hubServerFor(t)
-	if err := t.MCP.supports(hs); err != nil {
-		return nil, hubNoRemote
 	}
 	if l.server(HubEntry) != nil {
 		return nil, hubTaken
@@ -175,7 +164,7 @@ func (l *Library) hubFor(t *Target, a *Applied, entries map[string]map[string]an
 	if err := t.MCP.foreign(entries[HubEntry]); err != nil {
 		return nil, hubOwn
 	}
-	return hs, ""
+	return l.hubServerFor(t), ""
 }
 
 // sharerWrote is whether another agent reading the very file t does has
@@ -231,7 +220,7 @@ func (l *Library) hubServers(agentID string) []*Server {
 		p = l.projectByKey(key)
 	}
 	if p != nil {
-		_, given, _ = l.withPlugins(p)
+		_, given = l.withPlugins(p)
 	}
 	var out []*Server
 	for _, s := range l.MCP {
@@ -243,7 +232,7 @@ func (l *Library) hubServers(agentID string) []*Server {
 				on = true
 			}
 		}
-		if on && inHub(s, id) {
+		if on && inHub(s) {
 			out = append(out, s)
 		}
 	}
@@ -266,7 +255,12 @@ func hubAbouts(ss []*Server) []gateway.HubServer {
 // tools' arguments say (gateway.HubServer's HereOnly): Magpie Browser and
 // another magpie's router (keepsSession), and magpie's image, memory and
 // sessions servers.
-func hereOnly(s *Server) bool { return keepsSession(s) || isSelf(s) || isMemory(s) || isSessions(s) }
+func hereOnly(s *Server) bool { return keepsSession(s) || isImage(s) || isMemory(s) || isSessions(s) }
+
+// isImage recognizes magpie's image server by its subcommand.
+func isImage(s *Server) bool {
+	return !s.Remote() && len(s.Args) >= 2 && s.Args[0] == "mcp" && s.Args[1] == "image"
+}
 
 // isSessions is whether s is magpie's own sessions server (`magpie mcp
 // sessions`), which reads this computer's user's conversations.
@@ -282,7 +276,7 @@ func isMemory(s *Server) bool {
 
 // wantsCaller is whether a call of s is made with the calling agent's
 // roots and name (imageMeta): magpie's image and memory servers.
-func wantsCaller(s *Server) bool { return isSelf(s) || isMemory(s) }
+func wantsCaller(s *Server) bool { return isImage(s) || isMemory(s) }
 
 // visitorServers are ss without those the hub's caller of ctx isn't
 // given (gateway.HubVisitor): the gateway leaves them out too, and this
@@ -419,7 +413,7 @@ func hubPrune() {
 	given := map[string]string{}
 	if l.MCPHub {
 		for _, s := range l.MCP {
-			if inHub(s, "") {
+			if inHub(s) {
 				given[s.Name] = hubKey(s)
 			}
 		}
@@ -937,7 +931,7 @@ func (c *streamConn) close() {
 // dialStdio starts the command s runs, as the check starts it.
 func dialStdio(s *Server, changed func()) (*streamConn, error) {
 	// the hub's server lives until the hub ends it, not with a request
-	tree, stdin, stdout, errs, stop, bad := startServer(context.Background(), s, "", "")
+	tree, stdin, stdout, errs, bad := startServer(s, "")
 	if bad != nil {
 		return nil, healthErr(*bad)
 	}
@@ -964,7 +958,6 @@ func dialStdio(s *Server, changed func()) (*streamConn, error) {
 		case <-tree.Stop(2 * time.Second):
 		case <-time.After(5 * time.Second):
 		}
-		stop()
 	}
 	go func() {
 		sc := bufio.NewScanner(stdout)
@@ -1149,13 +1142,13 @@ var (
 
 // hubFindsItself is the names of the agents the router gives every tool
 // whole, as they search their MCP tools themselves (gateway.HubFindsItself),
-// for the Tools on demand row to say: its words named four of the six
-// (11-18). An agent's name doesn't change while magpie runs, so they are
-// looked up once; one not found is said by its id.
-var hubFindsItself = sync.OnceValue(func() []string {
+// for the Tools on demand row to say. Agent plugins can be enabled or
+// disabled while magpie runs, so names are read from the current registry;
+// one not found is said by its id.
+func hubFindsItself() []string {
 	names := map[string]string{}
-	for _, a := range append(apps(), agent.All()...) {
-		if _, ok := names[a.ID]; !ok && a.WSL == "" {
+	for _, a := range agent.Clients() {
+		if _, ok := names[a.ID]; !ok {
 			names[a.ID] = a.Name
 		}
 	}
@@ -1164,4 +1157,4 @@ var hubFindsItself = sync.OnceValue(func() []string {
 		out = append(out, cmp.Or(names[id], id))
 	}
 	return out
-})
+}

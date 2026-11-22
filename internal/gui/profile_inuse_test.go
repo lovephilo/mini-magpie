@@ -3,8 +3,6 @@ package gui
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -18,9 +16,7 @@ import (
 // model changed by hand since leaves none in use.
 func TestStateProfileInUse(t *testing.T) {
 	home := sandboxHome(t)
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
-	os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"relay/m1\"\n"), 0o600)
+	testPiModel(t, home, "magpie/relay/m1")
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1", "m2"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +45,7 @@ func TestStateProfileInUse(t *testing.T) {
 	if got := call("/api/profile/save", `{"name":"工作"}`); !eq(got, "工作") {
 		t.Fatalf("saved 工作: in use %v", got)
 	}
-	if got := call("/api/set", `{"agent":"codex","field":"model","value":"relay/m2"}`); len(got) != 0 {
+	if got := call("/api/set", `{"agent":"pi","field":"model","value":"magpie/relay/m2"}`); len(got) != 0 {
 		t.Fatalf("model changed by hand: in use %v", got)
 	}
 	if got := call("/api/profile/save", `{"name":"游戏"}`); !eq(got, "游戏") {

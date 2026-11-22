@@ -78,14 +78,10 @@ const quotaUsage = `usage: magpie quota [<provider>…] [--json]
   runs apart by when they reset): the latest readings of each window, or with --json
   every one since --days days ago, as GET /v1/magpie/quotas/history?days=&provider=&user=
   answers. A provider, an account's email or login, or <provider>/<account> narrows it.
-  A reading is kept at the time it was read: a Claude account's, which Claude Code
-  tells only as it answers or runs /usage, isn't written again each time it is shown.
   quota refresh reads one card again, as its refresh button on the Usage page does:
   the provider's, or of the one account named (<provider>/<account> works too), and
-  shows only it, --json with each card's readAt and error. A saved Claude account is
-  read by running Claude Code's /usage in its own folder, which plain magpie quota
-  never does. A card read less than 30 seconds ago isn't asked again: what was read
-  then is shown.`
+  shows only it, --json with each card's readAt and error. A reading less than 30
+  seconds old is shown without asking the provider again.`
 
 // quotaCmd: magpie quota [<provider>…] [--json]
 func quotaCmd(args []string) error {
@@ -128,7 +124,7 @@ func quotaCmd(args []string) error {
 	ctx, cancel := context.WithTimeout(provider.Asked(context.Background()), 15*time.Second)
 	defer cancel()
 	qs := []provider.Quota{}
-	provider.AskClaudeUsage()
+	provider.AskUsage()
 	for _, q := range provider.QuotaReport(ctx, time.Now()) {
 		if len(only) == 0 || quotaMatches(q, only) {
 			qs = append(qs, q)

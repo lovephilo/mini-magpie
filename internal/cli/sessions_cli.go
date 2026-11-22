@@ -13,18 +13,15 @@ import (
 
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/sessions"
+	"github.com/yetone/magpie/internal/tui"
 	stats "github.com/yetone/magpie/internal/usage"
 )
 
 const sessionsUsage = "usage: magpie sessions [--days N|today|all] [--model <model>] [--folder <folder>] [--limit N] [--json]"
 
-// sessionsCmd: `magpie sessions` — the latest sessions of Claude Code and
-// Codex; with --days, what they spent day by day, as the app's Sessions
+// sessionsCmd lists sessions or, with --days, what they spent day by day, as the app's Sessions
 // view shows it.
 func sessionsCmd(args []string) error {
-	if len(args) > 1 && args[1] == "relocate-claude" {
-		return relocateClaudeTo(os.Stdout, args[2:])
-	}
 	if len(args) > 1 && args[1] == "read" {
 		return sessionReadsTo(os.Stdout, args[2:])
 	}
@@ -61,7 +58,7 @@ func sessionReadsTo(w io.Writer, args []string) error {
 		default:
 			fmt.Fprintln(w, "Agents found later: not read")
 		}
-		names := agentNames()
+		names := sessionAgentNames()
 		found := sessions.Found()
 		for a := range r.Agents {
 			if !slices.Contains(found, a) {
@@ -88,7 +85,7 @@ func sessionReadsTo(w io.Writer, args []string) error {
 	on := args[0] == "on"
 	var all *bool
 	agents := map[string]bool{}
-	known := agentNames()
+	known := sessionAgentNames()
 	for _, a := range args[1:] {
 		if a == "all" {
 			all = &on
@@ -110,36 +107,6 @@ func sessionReadsTo(w io.Writer, args []string) error {
 		return err
 	}
 	return sessionReadsTo(w, nil)
-}
-
-func relocateClaudeTo(w io.Writer, args []string) error {
-	const usage = "usage: magpie sessions relocate-claude --from <absolute-path> --to <absolute-path> [--confirm <preview-token>]"
-	var in sessions.ClaudeRelocation
-	for i := 0; i < len(args); i += 2 {
-		if i+1 >= len(args) || args[i+1] == "" {
-			return fmt.Errorf("%s", usage)
-		}
-		switch args[i] {
-		case "--from":
-			in.From = args[i+1]
-		case "--to":
-			in.To = args[i+1]
-		case "--confirm":
-			in.Token = args[i+1]
-		default:
-			return fmt.Errorf("%s", usage)
-		}
-	}
-	if in.From == "" || in.To == "" {
-		return fmt.Errorf("%s", usage)
-	}
-	out, err := sessions.RelocateClaudeProject(in)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
 }
 
 // sessionsOpts is what the command was asked.
@@ -275,12 +242,8 @@ func resolve(kind, typed string, have []string) (string, error) {
 	return "", fmt.Errorf("no %s %q; there are: %s", kind, typed, strings.Join(have, ", "))
 }
 
-func agentNames() map[string]string {
-	names := map[string]string{}
-	for _, a := range agent.All() {
-		names[a.ID] = a.SharedName()
-	}
-	return names
+func sessionAgentNames() map[string]string {
+	return tui.SessionAgentNames(agent.All())
 }
 
 // sessionList prints the latest sessions under the filters.
@@ -327,14 +290,14 @@ func sessionList(w io.Writer, o sessionsOpts, all []sessions.Session, now time.T
 	}
 	if len(out) == 0 {
 		if len(all) == 0 {
-			fmt.Fprintln(w, muted.Render("no sessions yet ·"), "Claude Code's, Codex's, OpenCode's and Pi's sessions on this computer show up here")
+			fmt.Fprintln(w, muted.Render("no sessions yet"))
 			fmt.Fprintln(w, faint.Render("  "+dirList(" · ")))
 		} else {
 			fmt.Fprintln(w, muted.Render("no session matches"))
 		}
 		return nil
 	}
-	names := agentNames()
+	names := sessionAgentNames()
 	type row struct{ when, who, where, title, tokens, cost string }
 	rows := make([]row, len(out))
 	var wn, ww, wf, wt int

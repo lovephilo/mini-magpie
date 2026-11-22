@@ -17,7 +17,7 @@ import (
 // other app is given has every one with code. The router's SKILL.md says
 // which listed skills have code, and how run_code calls them.
 func TestHubSkillsHaveCode(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src")
 	skill(t, filepath.Join(src, "weekly-report"), "weekly-report", "This week's merged PRs, given a repo")
 	write(t, filepath.Join(src, "weekly-report", SkillCode), "export default async ({repo}) => repo\n")
@@ -63,7 +63,7 @@ func TestHubSkillsHaveCode(t *testing.T) {
 // the hub gives it. A name the library has is refused, and so is code
 // with no default export.
 func TestHubSaveSkill(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	ok(t)(SetMCPHub(true))
 	code := "// saved\nexport default async (args) => {\nreturn args.n * 2\n}\n"
 	if err := (theHub{}).SaveSkill("claude", "double-it", "Doubles args.n", code); err != nil {

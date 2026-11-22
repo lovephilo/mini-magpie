@@ -25,7 +25,6 @@ import (
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/wslrun"
 )
 
 // The Library page says of each server whether it works, found the only
@@ -47,11 +46,8 @@ type ServerHealth struct {
 	// Why is the kind of error, for the page to put in its own words:
 	// notfound, start, exited, timeout, http, refused, unreachable,
 	// protocol, home (exits in home, works in a project: Project),
-	// novar (a ${NAME} magpie's environment hasn't: Detail names
-	// them), wsldown (a command only agents in WSL start, whose distros,
-	// Detail, aren't running: it wasn't checked), nobrowser (it listed its
-	// Tools, and starts a Chrome the container it runs in hasn't: Detail
-	// is its option for one it can reach, mcp_browser.go)
+	// novar (a ${NAME} missing from magpie's environment, named in Detail),
+	// nobrowser (the container lacks Chrome, see mcp_browser.go).
 	Why    string `json:"why,omitempty"`
 	Code   int    `json:"code,omitempty"`   // the exit code, or the HTTP status
 	Detail string `json:"detail,omitempty"` // the last line it wrote to stderr, or the error's text
@@ -62,21 +58,11 @@ type ServerHealth struct {
 	// left it: one whose renewed token the server refused has run out
 	// since, and the page's tag says so (新v学员 on Discord)
 	SignIn *mcpauth.Status `json:"signIn,omitempty"`
-	// AgentSignIn are the agents signed in to a server that refused
-	// magpie's check on their own (Claude Code's /mcp, mcp_agent_signin.go),
-	// by id: they use it, though the check, without their tokens, was asked
-	// to sign in (CyberCaius on Discord)
-	AgentSignIn []string `json:"agentSignIn,omitempty"`
 	// Step is what a server that timed out was asked and didn't answer
 	// (initialize, notifications/initialized, tools/list, or connect: an
 	// SSE server's stream), and Waited how long it was waited for, in ms
 	Step   string `json:"step,omitempty"`
 	Waited int64  `json:"waited,omitempty"`
-	// Checked are where a command was started, in order, for one that agents
-	// in WSL have (mcp_check_wsl.go): "" for this machine, a distro's name
-	// for its agents there. A failure is the last one's; none for a
-	// command only this machine's agents start.
-	Checked []string `json:"checked,omitempty"`
 	// Project is a command that exited in home and listed its tools in a
 	// project folder, where the agents given it directly start it
 	// (inProject); Detail is what it said in home. Why "home" is that
@@ -137,23 +123,13 @@ type checkedServer struct {
 	h   ServerHealth
 }
 
-func healthKey(s *Server, own ownSignIns) string {
+func healthKey(s *Server) string {
 	c := *s
 	c.Name, c.Agents = "", nil
 	b, _ := json.Marshal(c)
 	st := mcpauth.StatusOf(s.Name, s.URL)
-	// and where a command is started, which its agents decide
-	// and whether magpie runs it in home (inProject)
-	var sides []string
-	if s.Transport == "stdio" {
-		sides = checkSides(s)
-		if inHome(s) {
-			sides = append(sides, "hub")
-		}
-	}
-	// and the agents signed in to it themselves: one signed in since
-	// isn't left as "needs sign-in"
-	return fmt.Sprintf("%s|%v|%v|%d|%q|%q", b, st.SignedIn, st.Dead, st.At, sides, own.of(s))
+	commandInHome := s.Transport == "stdio" && inHome(s)
+	return fmt.Sprintf("%s|%v|%v|%d|%t", b, st.SignedIn, st.Dead, st.At, commandInHome)
 }
 
 // CheckServers checks the library's servers called names (every one when
@@ -176,13 +152,12 @@ func CheckServers(ctx context.Context, names []string, fresh bool) (map[string]S
 			}
 		}
 	}
-	own := readOwnSignIns()
 	out := map[string]ServerHealth{}
 	var outMu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, checkAtOnce)
 	for _, s := range list {
-		key := healthKey(s, own)
+		key := healthKey(s)
 		checked.Lock()
 		c, ok := checked.m[s.Name]
 		checked.Unlock()
@@ -197,10 +172,10 @@ func CheckServers(ctx context.Context, names []string, fresh bool) (map[string]S
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			h := checkServer(ctx, s, own)
+			h := CheckServer(ctx, s)
 			// as the server is now: a sign-in the check found run out
 			// isn't one to check it again for
-			key := healthKey(s, own)
+			key := healthKey(s)
 			// a check cut short by the page going away isn't one, and a
 			// server that didn't answer in time is asked again next time:
 			// a slow server may answer then (#1467)
@@ -225,13 +200,6 @@ func CheckServers(ctx context.Context, names []string, fresh bool) (map[string]S
 
 // CheckServer connects to one server and asks it for its tools.
 func CheckServer(ctx context.Context, s *Server) ServerHealth {
-	return checkServer(ctx, s, nil)
-}
-
-// checkServer is CheckServer with the agents' own sign-ins read already,
-// once for every server checked together; nil reads them when a server
-// asks for a sign-in.
-func checkServer(ctx context.Context, s *Server, own ownSignIns) ServerHealth {
 	each := remoteStep
 	if s.Transport == "stdio" {
 		each = stdioStep
@@ -262,12 +230,6 @@ func checkServer(ctx context.Context, s *Server, own ownSignIns) ServerHealth {
 		if st := mcpauth.StatusOf(s.Name, s.URL); st.SignedIn || st.Dead {
 			h.SignIn = &st
 		}
-	}
-	if h.State == "auth" && s.Transport != "stdio" {
-		if own == nil {
-			own = readOwnSignIns()
-		}
-		h.AgentSignIn = own.of(s)
 	}
 	return h
 }
@@ -493,38 +455,13 @@ func (t *tail) last() string {
 	return l
 }
 
-// checkStdio starts the command where the agents given it start it
-// (checkSides), each place in turn; the first failure is the answer.
+// checkStdio starts the command in home and asks it for its tools.
 func checkStdio(ctx context.Context, s *Server) ServerHealth {
-	sides := checkSides(s)
-	if len(sides) == 1 && sides[0] == "" {
-		return checkStdioAt(ctx, s, "")
+	h := checkStdioIn(ctx, s, "")
+	if h.Why == "exited" {
+		return inProject(ctx, s, h)
 	}
-	var done, down []string
-	var first *ServerHealth
-	for _, d := range sides {
-		if len(done) > 0 {
-			stepTo(ctx, "initialize")
-		}
-		h := checkStdioAt(ctx, s, d)
-		if h.Why == "wsldown" {
-			down = append(down, d)
-			continue
-		}
-		done = append(done, d)
-		h.Checked = slices.Clone(done)
-		if h.State != "ok" {
-			return h
-		}
-		if first == nil {
-			first = &h
-		}
-	}
-	if first == nil {
-		return failed("wsldown", strings.Join(down, ", "))
-	}
-	first.Checked = done
-	return *first
+	return h
 }
 
 // stdioProgram is the program checkStdio starts for a server's command,
@@ -564,54 +501,27 @@ func withPath(env []string, dir string) []string {
 	return append(out, "PATH="+dir)
 }
 
-// startServer starts the command s runs as the agents start it, on this
-// machine or in WSL distro: in the environment magpie has, with the
-// server's own variables over it, in home. Its stdin and stdout are the
-// MCP connection; what it writes to stderr is kept in errs; stop ends a
-// run in a distro (call it beside tree.Kill). The check starts it so, and
-// so does the hub (mcp_hub.go), on this machine.
-func startServer(ctx context.Context, s *Server, distro, dir string) (tree *proc.Tree, stdin io.WriteCloser, stdout io.ReadCloser, errs *tail, stop func(), bad *ServerHealth) {
-	fail := func(h ServerHealth) (*proc.Tree, io.WriteCloser, io.ReadCloser, *tail, func(), *ServerHealth) {
-		return nil, nil, nil, nil, nil, &h
+// startServer runs the command in a project folder or home, with the
+// server's own variables over magpie's environment. Its stdin and stdout
+// carry MCP messages. The check and the hub both use this to start commands.
+func startServer(s *Server, dir string) (tree *proc.Tree, stdin io.WriteCloser, stdout io.ReadCloser, errs *tail, bad *ServerHealth) {
+	fail := func(h ServerHealth) (*proc.Tree, io.WriteCloser, io.ReadCloser, *tail, *ServerHealth) {
+		return nil, nil, nil, nil, &h
 	}
-	command, args, own := launchCmd(s, distro)
+	command, args, own := launchCmd(s)
 	env, unset := expandAll(own)
 	if len(unset) > 0 {
 		return fail(failed("novar", strings.Join(unset, ", ")))
 	}
-	var cmd *exec.Cmd
-	var t wslrun.Tool
-	stop = func() {}
-	found := ""
-	if distro == "" {
-		var prog string
-		prog, found = stdioProgram(command)
-		cmd = proc.Command(prog, args...)
-	} else {
-		var err error
-		t, err = wslrun.In(distro, command)
-		switch {
-		case errors.Is(err, wslrun.ErrDown):
-			return fail(failed("wsldown", distro))
-		case errors.Is(err, wslrun.ErrNotFound):
-			return fail(failed("notfound", command))
-		case err != nil:
-			return fail(failed("start", "wsl.exe -d "+distro+": "+err.Error()))
-		}
-		// its own context, ended with the check, which ends the run inside
-		// the distro too (killing wsl.exe alone leaves it there); not the
-		// check's, whose timeout is told as one rather than as an exit
-		var rctx context.Context
-		rctx, stop = context.WithCancel(context.WithoutCancel(ctx))
-		cmd = wslCommand(rctx, t, args...)
-	}
+	prog, found := stdioProgram(command)
+	cmd := proc.Command(prog, args...)
 	// Agents start MCP servers from a project or home directory. A magpie
 	// launched from a shortcut (Windows Start menu) often has C:\Windows\system32
 	// as its own cwd, which is not writable; inherit that and a server that
 	// writes into "." dies as "exited (1)" with no log. Pin the check to HOME.
 	cmd.Env = os.Environ()
 	d := dir
-	if d == "" || distro != "" {
+	if d == "" {
 		d = home()
 	}
 	if d != "" {
@@ -619,32 +529,22 @@ func startServer(ctx context.Context, s *Server, distro, dir string) (tree *proc
 		// and PWD with it, as exec does itself only when Env is nil: a
 		// shell-script server that reads $PWD would otherwise see magpie's
 		// own folder while it runs in home (Windows doesn't use PWD)
-		if runtime.GOOS != "windows" && distro == "" {
+		if runtime.GOOS != "windows" {
 			cmd.Env = append(cmd.Env, "PWD="+d)
 		}
 	}
 	if found != "" {
 		cmd.Env = withPath(cmd.Env, found)
 	}
-	var names []string
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
-		names = append(names, k)
-	}
-	if distro != "" {
-		// a run in the distro is given the server's own variables, by
-		// WSLENV, and none of Windows' others
-		slices.Sort(names)
-		cmd.Env = t.Env(cmd.Env, names...)
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		stop()
 		return fail(failed("start", err.Error()))
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		stop()
 		return fail(failed("start", err.Error()))
 	}
 	errs = &tail{}
@@ -655,20 +555,9 @@ func startServer(ctx context.Context, s *Server, distro, dir string) (tree *proc
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			h = failed("notfound", command)
 		}
-		stop()
 		return fail(h)
 	}
-	return tree, in, out, errs, stop, nil
-}
-
-// checkStdioAt starts the command on this machine, or in WSL distro, and
-// asks it for its tools.
-func checkStdioAt(ctx context.Context, s *Server, distro string) ServerHealth {
-	h := checkStdioIn(ctx, s, distro, "")
-	if distro == "" && h.Why == "exited" {
-		return inProject(ctx, s, h)
-	}
-	return h
+	return tree, in, out, errs, nil
 }
 
 // inProject is the health of a command that exited when started in home
@@ -686,7 +575,7 @@ func inProject(ctx context.Context, s *Server, h ServerHealth) ServerHealth {
 	}
 	defer os.RemoveAll(dir)
 	stepTo(ctx, "initialize")
-	p := checkStdioIn(ctx, s, "", dir)
+	p := checkStdioIn(ctx, s, dir)
 	if p.State != "ok" {
 		return h
 	}
@@ -709,7 +598,7 @@ func inHome(s *Server) bool {
 	mu.Lock()
 	l, err := load()
 	mu.Unlock()
-	if err == nil && l.MCPHub && inHub(s, "") {
+	if err == nil && l.MCPHub && inHub(s) {
 		return true
 	}
 	runs.Lock()
@@ -718,10 +607,9 @@ func inHome(s *Server) bool {
 	return codex && slices.Contains(s.Agents, "codex")
 }
 
-// checkStdioIn is checkStdioAt with the command started in dir ("" for
-// home).
-func checkStdioIn(ctx context.Context, s *Server, distro, dir string) ServerHealth {
-	tree, stdin, stdout, errs, stop, bad := startServer(ctx, s, distro, dir)
+// checkStdioIn connects to the command started in dir (empty for home).
+func checkStdioIn(ctx context.Context, s *Server, dir string) ServerHealth {
+	tree, stdin, stdout, errs, bad := startServer(s, dir)
 	if bad != nil {
 		return *bad
 	}
@@ -731,7 +619,6 @@ func checkStdioIn(ctx context.Context, s *Server, distro, dir string) ServerHeal
 	// the server ends with the check, and whatever it started with it
 	defer func() {
 		stdin.Close()
-		stop()
 		tree.Kill()
 		select {
 		case <-exited:

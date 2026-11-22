@@ -9,7 +9,7 @@ func TestIconForCatalogFindsAListedCatalog(t *testing.T) {
 		"stepfun-ai": "stepfun", "stepfun-ai-step-plan": "stepfun",
 		"stepfun": "stepfun", "stepfun-step-plan": "stepfun",
 		"xiaomi": "mimocode", "xiaomi-token-plan-cn": "mimocode",
-		"openai": "openai", "azure": "azure-color", "": "",
+		"openai": "openai", "": "",
 	} {
 		if got := IconForCatalog(id); got != want {
 			t.Errorf("IconForCatalog(%q) = %q, want %q", id, got, want)

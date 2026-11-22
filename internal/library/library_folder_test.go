@@ -60,7 +60,7 @@ func TestAddFromLibraryFolderKeepsIt(t *testing.T) {
 // was shown nowhere. It is found, said to be in the library's folder, and
 // brought in where it is.
 func TestFoundInLibraryFolder(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	hand := skillDir("hand")
 	skill(t, hand, "hand", "By hand")
 	ext := filepath.Join(h, "elsewhere/linky")
@@ -121,46 +121,44 @@ func TestFoundInLibraryFolder(t *testing.T) {
 // that reads that folder: none of them gets a link of its own besides
 // (the skill twice), one made before goes, and the page says they have it.
 func TestSharedSkillNotLinkedTwice(t *testing.T) {
-	h := sandbox(t)
-	os.RemoveAll(filepath.Join(h, ".config/goose"))
+	h := toySandbox(t)
+	setPiVersion(t, "1.4.0")
 	ext := filepath.Join(h, "src/lint")
 	skill(t, ext, "lint", "Lint")
-	ok(t)(InstallSkills(ext, []string{""}, []string{"codex", "gemini", "pi"}))
-	for _, d := range []string{".codex/skills/lint", ".gemini/skills/lint", ".pi/agent/skills/lint"} {
-		if !ours(filepath.Join(h, d), "lint") {
-			t.Fatalf("%s isn't the library's", d)
+	pi := filepath.Join(h, ".pi/agent/skills/lint")
+	toy := filepath.Join(h, ".toy/skills/lint")
+	shared := filepath.Join(h, ".agents/skills/lint")
+	ok(t)(InstallSkills(ext, []string{""}, []string{"pi", "toy"}))
+	for _, p := range []string{pi, toy} {
+		if !ours(p, "lint") {
+			t.Fatalf("%s isn't the library's", p)
 		}
 	}
-	v, _ := Read(nil)
-	if len(v.Skills) != 1 || len(v.Skills[0].Always) != 0 {
-		t.Fatalf("always before it's shared: %+v", v.Skills)
+	if always := alwaysOf(t, "lint"); len(always) != 0 {
+		t.Fatalf("always before it's shared: %v", always)
 	}
-	// it is put in the shared folder too (npx skills add, a link of the user's)
-	symlink(t, ext, filepath.Join(h, ".agents/skills/lint"))
+	// The user also puts the skill in the shared folder.
+	symlink(t, ext, shared)
+	checkShared := func(when string) {
+		t.Helper()
+		if _, err := os.Lstat(pi); !os.IsNotExist(err) {
+			t.Errorf("%s left a second link for Pi: %v", when, err)
+		}
+		if !ours(toy, "lint") {
+			t.Errorf("%s removed the skill from the plugin's private folder", when)
+		}
+		if always := alwaysOf(t, "lint"); !slices.Equal(always, []string{"pi"}) {
+			t.Errorf("%s left always = %v", when, always)
+		}
+	}
 	ok(t)(Sync())
-	for _, d := range []string{".codex/skills/lint", ".gemini/skills/lint"} {
-		if _, err := os.Lstat(filepath.Join(h, d)); !os.IsNotExist(err) {
-			t.Errorf("%s is still there: %v", d, err)
-		}
-	}
-	if !ours(filepath.Join(h, ".pi/agent/skills/lint"), "lint") {
-		t.Error("pi, which doesn't read the shared folder, lost it")
-	}
-	if !linked(filepath.Join(h, ".agents/skills/lint")) || read(t, filepath.Join(ext, "SKILL.md")) == "" {
+	checkShared("sync")
+	ok(t)(SkillAgents("lint", []string{"toy"}))
+	checkShared("unticking Pi")
+	ok(t)(SkillAgents("lint", []string{"pi", "toy"}))
+	checkShared("reticking Pi")
+	if !linked(shared) || realDir(shared) != realDir(ext) || read(t, filepath.Join(ext, "SKILL.md")) == "" {
 		t.Error("the shared folder's entry changed")
-	}
-	v, _ = Read(nil)
-	always := v.Skills[0].Always
-	if !slices.Contains(always, "codex") || !slices.Contains(always, "gemini") || slices.Contains(always, "pi") || slices.Contains(always, "claude") {
-		t.Errorf("always: %v", always)
-	}
-	// ticked again, it still gets no link of its own
-	ok(t)(SkillAgents("lint", []string{"codex", "claude"}))
-	if _, err := os.Lstat(filepath.Join(h, ".codex/skills/lint")); !os.IsNotExist(err) {
-		t.Errorf("codex got a link again: %v", err)
-	}
-	if !ours(filepath.Join(h, ".claude/skills/lint"), "lint") {
-		t.Error("claude didn't get it")
 	}
 }
 

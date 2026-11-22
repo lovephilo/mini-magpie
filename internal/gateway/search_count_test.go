@@ -106,8 +106,7 @@ func TestSearchMCPCount(t *testing.T) {
 	}
 }
 
-// Every built-in search API, and a Kimi Code plan's search service, is
-// asked for the count the search names, in its own field.
+// Each built-in search API receives the requested count in its own field.
 func TestSearchCountReachesEveryAPI(t *testing.T) {
 	fresh(t)
 	var mu sync.Mutex
@@ -127,8 +126,6 @@ func TestSearchCountReachesEveryAPI(t *testing.T) {
 		{"brave", "count=12"},
 		{"exa", `"numResults":12`},
 		{"firecrawl", `"limit":12`},
-		{"deepseek", `"count":12`},
-		{"volcengine", `"Count":12`},
 		{"wsa", `"Cnt":20`},
 		{"you", `"count":12`},
 	} {
@@ -146,23 +143,6 @@ func TestSearchCountReachesEveryAPI(t *testing.T) {
 	}
 	mu.Unlock()
 
-	kimi := newKimiPlan(t)
-	plan := provider.Provider{ID: "kimi", Name: "Kimi Code", Preset: "kimi-code-cn", Key: "sk-kimi",
-		Chat: kimi.URL + "/coding/v1", Models: []string{"kimi-for-coding"}}
-	for _, n := range []int{0, 12} {
-		ctx := context.Background()
-		want := "| 6,false,30"
-		if n > 0 {
-			ctx, want = withSearchCount(ctx, n), fmt.Sprint("| ", n, ",false,30")
-		}
-		s.kimiSearch(ctx, plan, "latest go")
-		kimi.mu.Lock()
-		got := kimi.searched[len(kimi.searched)-1]
-		kimi.mu.Unlock()
-		if !strings.HasSuffix(got, want) {
-			t.Errorf("Kimi Code's search asked %q, want limit %d", got, n)
-		}
-	}
 }
 
 // A search that names no count, as Claude Code's WebSearch and Codex's

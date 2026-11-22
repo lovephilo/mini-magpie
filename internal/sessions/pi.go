@@ -24,9 +24,7 @@ import (
 // tool's result may carry the usage of model work it did, and "usage",
 // "compaction" and "branch_summary" entries theirs. A session forked from
 // another starts with a copy of that one's entries, times and all, which
-// are counted where they were first written. omp's sessions are the same
-// kind (omp.go), with a title of the header's or a title_change entry's, and
-// "model_usage" entries as Pi's "usage" ones.
+// are counted where they were first written.
 //
 // Each user message typed is a prompt and each assistant message a reply;
 // the tools called are the assistant's toolCall content parts, and those a
@@ -70,7 +68,9 @@ func expandHome(p string) string {
 	return p
 }
 
-func piFiles() []file { return piFilesIn(PiDir(), piSessionDir()) }
+func piFiles() []file {
+	return heldFiles("pi", func() []file { return piFilesIn(PiDir(), piSessionDir()) })
+}
 
 // piFilesIn are the sessions in a Pi folder, and in the folder it was told
 // to keep them in ("" for none), with their subagents' (piNamed,
@@ -84,7 +84,7 @@ func piFilesIn(dir, sessionDir string) []file {
 		more, _ := filepath.Glob(filepath.Join(d, "*.jsonl"))
 		paths = append(paths, more...)
 	}
-	out := piNamed("pi", paths)
+	out := piNamed(paths)
 	if d := piSubagentSessionDir(dir); d != "" {
 		out = piSubagentFiles(out, d)
 	}
@@ -100,9 +100,9 @@ func piFilesIn(dir, sessionDir string) []file {
 // (parentSession) and then the entries as Pi writes them, its model's
 // calls on whichever provider the subagent was given; and a subagent's own
 // subagents deeper in the same way. They count in the session they ran
-// for, as omp's do (nzvzbmz78932 on X: a Pi subagent's DeepSeek calls on
+// for (nzvzbmz78932 on X: a Pi subagent's DeepSeek calls on
 // Pi's own provider were on no page).
-func piNamed(agent string, paths []string) []file {
+func piNamed(paths []string) []file {
 	var out []file
 	seen := map[string]bool{}
 	for _, p := range paths {
@@ -114,8 +114,8 @@ func piNamed(agent string, paths []string) []file {
 		if id == "" {
 			continue
 		}
-		key := agent + ":" + id
-		f := file{agent: agent, key: key, path: p, main: true}
+		key := "pi:" + id
+		f := file{agent: "pi", key: key, path: p, main: true}
 		if !stat(&f) {
 			continue
 		}
@@ -125,7 +125,7 @@ func piNamed(agent string, paths []string) []file {
 				continue
 			}
 			seen[q] = true
-			sub := file{agent: agent, key: key, path: q}
+			sub := file{agent: "pi", key: key, path: q}
 			if stat(&sub) {
 				out = append(out, sub)
 			}
@@ -275,8 +275,8 @@ func piLeadID(p string) string {
 // writes the result with their usage summed, and it was counted on the
 // lead's model: a lead on magpie's entry took a DeepSeek subagent's calls
 // for the gateway's, which left them out (nzvzbmz78932 on X).
-func piSubagentsRead(agent, id string, d *piSubResults) bool {
-	if agent == "omp" || d == nil || len(d.Results) == 0 {
+func piSubagentsRead(id string, d *piSubResults) bool {
+	if d == nil || len(d.Results) == 0 {
 		return false
 	}
 	own, read := "", false
@@ -290,7 +290,7 @@ func piSubagentsRead(agent, id string, d *piSubResults) bool {
 			continue
 		}
 		// in pi-subagents' defaultSessionDir, which only Pi's own is read in
-		if !read && agent == "pi" {
+		if !read {
 			if d := piSubagentSessionDir(PiDir()); d != "" {
 				own = strings.TrimSuffix(strings.ReplaceAll(d, `\`, "/"), "/") + "/"
 			}
@@ -323,9 +323,8 @@ type piLine struct {
 	Cwd           string   `json:"cwd"`
 	ParentSession string   `json:"parentSession"`
 	Name          string   `json:"name"`    // session_info
-	Title         string   `json:"title"`   // omp's header, title_change
 	ModelID       string   `json:"modelId"` // model_change
-	Model         string   `json:"model"`   // usage; omp's model_change, as provider/model
+	Model         string   `json:"model"`   // usage
 	Usage         *piUsage `json:"usage"`   // usage, compaction, branch_summary
 	Message       *struct {
 		Role        string          `json:"role"`
@@ -355,7 +354,6 @@ var (
 	piHeader  = []byte(`"type":"session"`)
 	piInfo    = []byte(`"type":"session_info"`)
 	piModel   = []byte(`"type":"model_change"`)
-	piRetitle = []byte(`"type":"title_change"`)
 	piUsed    = []byte(`"usage":{`)
 	piUserMsg = []byte(`"role":"user"`)
 	piAsst    = []byte(`"role":"assistant"`)
@@ -370,7 +368,7 @@ func piParse(s *state, b []byte, main bool) {
 	if !copied {
 		s.saw(at, main)
 	}
-	want := header || bytes.Contains(b, piInfo) || bytes.Contains(b, piModel) || bytes.Contains(b, piRetitle) ||
+	want := header || bytes.Contains(b, piInfo) || bytes.Contains(b, piModel) ||
 		!copied && (bytes.Contains(b, piUsed) || bytes.Contains(b, piAsst) || bytes.Contains(b, piNested)) ||
 		(s.Title == "" || !copied && main) && bytes.Contains(b, piUserMsg)
 	if !want {
@@ -387,24 +385,14 @@ func piParse(s *state, b []byte, main bool) {
 			if l.ParentSession != "" {
 				s.own().Since = at
 			}
-			if l.Title != "" {
-				s.own().Named = title(l.Title)
-			}
 		}
 	case "session_info":
 		s.own().Named = title(l.Name)
-	case "title_change":
-		// omp's, one with each new title
-		if l.Title != "" {
-			s.own().Named = title(l.Title)
-		}
 	case "model_change":
 		if l.ModelID != "" {
 			s.Model = l.ModelID
-		} else if _, id, ok := strings.Cut(l.Model, "/"); ok && id != "" {
-			s.Model = id
 		}
-	case "usage", "model_usage":
+	case "usage":
 		if !copied && l.Model != "" {
 			s.use(dateOf(at), l.Model, l.Usage.tokens())
 		}
@@ -460,7 +448,7 @@ func piParse(s *state, b []byte, main bool) {
 				}
 			}
 			// a tool that did model work of its own, on the model in use
-			if !copied && m.Usage != nil && s.Model != "" && !piSubagentsRead(s.Agent, piLeadID(s.parsePath), m.Details) {
+			if !copied && m.Usage != nil && s.Model != "" && !piSubagentsRead(piLeadID(s.parsePath), m.Details) {
 				s.use(dateOf(at), s.Model, m.Usage.tokens())
 			}
 		}
@@ -511,4 +499,25 @@ func piPrompt(text string) string {
 		return ""
 	}
 	return title(t)
+}
+
+func ccText(content json.RawMessage) string {
+	var text string
+	if json.Unmarshal(content, &text) != nil {
+		var blocks []struct{ Type, Text string }
+		if json.Unmarshal(content, &blocks) != nil {
+			return ""
+		}
+		var parts []string
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				return ""
+			}
+			if b.Type == "text" && b.Text != "" {
+				parts = append(parts, b.Text)
+			}
+		}
+		text = strings.Join(parts, " ")
+	}
+	return strings.TrimSpace(text)
 }

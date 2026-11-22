@@ -61,7 +61,7 @@ func with(xs []string, x string) []string {
 func providerLabel(p provider.Provider) string {
 	switch {
 	case p.IsPlugin():
-		if id := p.PluginProvider(); provider.Movable(id) || provider.Preset(id) != nil {
+		if id := p.PluginProvider(); provider.Preset(id) != nil {
 			return "plugin:" + id
 		}
 		return "plugin"

@@ -17,7 +17,7 @@ import (
 func TestUnreadLoginsWriteErrorsKeepCredentials(t *testing.T) {
 	for _, fault := range []string{"read", "backup"} {
 		t.Run(fault, func(t *testing.T) {
-			azureHome(t)
+			claudeHome(t)
 			// Freeze the backup's timestamp so an existing directory blocks
 			// exactly its filename, without depending on the wall clock.
 			synctest.Test(t, func(t *testing.T) {
@@ -60,7 +60,7 @@ func TestUnreadLoginsWriteErrorsKeepCredentials(t *testing.T) {
 						t.Skip("the filesystem does not enforce the read-only folder")
 					}
 				}
-				err := addGoogleLogin("gemini", "new@example.com", "", googleAuth{RefreshToken: "new-refresh-token", Project: "p"})
+				err := addFixtureCodexLogin("new@example.com")
 				if chmodErr := os.Chmod(p, 0o600); chmodErr != nil {
 					t.Fatal(chmodErr)
 				}
@@ -82,7 +82,6 @@ func TestUnreadLoginsWriteErrorsKeepCredentials(t *testing.T) {
 // Valid JSON can still be unreadable as saved accounts. On a cold start,
 // adding an account must keep those original credentials in a backup.
 func TestUnreadLoginsFieldTypesKeptBeforeWrite(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
 	for _, tc := range []struct {
 		name string
 		text string
@@ -92,7 +91,7 @@ func TestUnreadLoginsFieldTypesKeptBeforeWrite(t *testing.T) {
 		{"object instead of list", `{"agent":"antigravity","user":"old@example.com","auth":{"refresh_token":"old-refresh-token"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			googleSandbox(t, &fakeGoogle{})
+			claudeHome(t)
 			if !json.Valid([]byte(tc.text)) {
 				t.Fatal("fixture must be syntactically valid JSON")
 			}
@@ -106,7 +105,7 @@ func TestUnreadLoginsFieldTypesKeptBeforeWrite(t *testing.T) {
 			lastLoginsMu.Lock()
 			lastLogins = nil // magpie just started: no previously read accounts
 			lastLoginsMu.Unlock()
-			if err := addGoogleLogin("antigravity", "new@example.com", "", googleAuth{RefreshToken: "new-refresh-token", Project: "p"}); err != nil {
+			if err := addFixtureCodexLogin("new@example.com"); err != nil {
 				t.Fatal(err)
 			}
 			kept, err := filepath.Glob(p + ".bad-*")
@@ -131,10 +130,9 @@ func TestUnreadLoginsFieldTypesKeptBeforeWrite(t *testing.T) {
 }
 
 func TestReadableLoginsNotKeptAside(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
-	googleSandbox(t, &fakeGoogle{})
+	claudeHome(t)
 	for _, u := range []string{"a@x.com", "b@x.com"} {
-		if err := addGoogleLogin("antigravity", u, "", googleAuth{RefreshToken: "1//" + u, Project: "p"}); err != nil {
+		if err := addFixtureCodexLogin(u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -154,10 +152,9 @@ func TestReadableLoginsNotKeptAside(t *testing.T) {
 // else) was read as no accounts, and the next account added wrote the
 // file anew with that one alone: every saved sign-in gone.
 func TestUnreadLoginsNotWrittenOver(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
-	googleSandbox(t, &fakeGoogle{})
+	claudeHome(t)
 	for _, u := range []string{"a@x.com", "b@x.com"} {
-		if err := addGoogleLogin("antigravity", u, "", googleAuth{RefreshToken: "1//" + u, Project: "p"}); err != nil {
+		if err := addFixtureCodexLogin(u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,7 +177,7 @@ func TestUnreadLoginsNotWrittenOver(t *testing.T) {
 	if us := users(); strings.Join(us, ",") != "a@x.com,b@x.com" {
 		t.Fatalf("a logins.json half there read as %v", us)
 	}
-	if err := addGoogleLogin("antigravity", "c@x.com", "", googleAuth{RefreshToken: "1//c", Project: "p"}); err != nil {
+	if err := addFixtureCodexLogin("c@x.com"); err != nil {
 		t.Fatal(err)
 	}
 	if us := users(); strings.Join(us, ",") != "a@x.com,b@x.com,c@x.com" {
@@ -199,7 +196,7 @@ func TestUnreadLoginsNotWrittenOver(t *testing.T) {
 	lastLoginsMu.Lock()
 	lastLogins = nil
 	lastLoginsMu.Unlock()
-	if err := addGoogleLogin("antigravity", "d@x.com", "", googleAuth{RefreshToken: "1//d", Project: "p"}); err != nil {
+	if err := addFixtureCodexLogin("d@x.com"); err != nil {
 		t.Fatal(err)
 	}
 	kept, _ := filepath.Glob(p + ".bad-*")
@@ -209,4 +206,12 @@ func TestUnreadLoginsNotWrittenOver(t *testing.T) {
 	if b, _ := os.ReadFile(kept[0]); string(b) != string(half) {
 		t.Fatalf("kept %q", b)
 	}
+}
+
+// addFixtureCodexLogin adds a saved account through the real sign-in store
+// without changing the identity held by Codex itself.
+func addFixtureCodexLogin(user string) error {
+	_, err := addLogin(savedLogin{Agent: "codex", User: user, Plan: "plus", AccessOnly: true,
+		Auth: json.RawMessage(`{"tokens":{"access_token":"fixture"}}`)})
+	return err
 }

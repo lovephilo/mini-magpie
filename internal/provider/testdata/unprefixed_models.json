@@ -1,0 +1,31 @@
+{
+  "moonshotai": {
+    "id": "moonshotai",
+    "models": {
+      "kimi-k3": {"id": "kimi-k3", "name": "Kimi K3", "canonical_model_id": "moonshotai/kimi-k3"},
+      "kimi-k3.1-pro": {"id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "canonical_model_id": "moonshotai/kimi-k3.1-pro"},
+      "kimi-k3.1-pro-highspeed": {"id": "kimi-k3.1-pro-highspeed", "name": "Kimi K3.1 Pro Highspeed", "canonical_model_id": "moonshotai/kimi-k3.1-pro"}
+    }
+  },
+  "kimi-code-plan-global": {
+    "id": "kimi-code-plan-global",
+    "models": {
+      "kimi-for-coding": {"id": "kimi-for-coding", "name": "kimi-for-coding", "canonical_model_id": "moonshotai/kimi-k2.8-preview"},
+      "k3-256k": {"id": "k3-256k", "name": "Kimi K3-256K", "canonical_model_id": "moonshotai/kimi-k3"},
+      "k3": {"id": "k3", "name": "Kimi K3", "canonical_model_id": "moonshotai/kimi-k3"},
+      "k3.1-pro": {"id": "k3.1-pro", "name": "Kimi K3.1 Pro", "canonical_model_id": "moonshotai/kimi-k3.1-pro"},
+      "k3.1-pro-highspeed": {"id": "k3.1-pro-highspeed", "name": "Kimi K3.1 Pro Highspeed", "canonical_model_id": "moonshotai/kimi-k3.1-pro"}
+    }
+  },
+  "kimi-code-plan-cn": {
+    "id": "kimi-code-plan-cn",
+    "models": {
+      "k3": {"id": "k3", "name": "Kimi K3", "canonical_model_id": "moonshotai/kimi-k3"},
+      "k3.1-pro": {"id": "k3.1-pro", "name": "Kimi K3.1 Pro", "canonical_model_id": "moonshotai/kimi-k3.1-pro"}
+    }
+  },
+  "relay": {
+    "id": "relay",
+    "models": {"k3.1-pro": {"id": "k3.1-pro", "name": "K3.1 Pro"}}
+  }
+}

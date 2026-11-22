@@ -80,35 +80,13 @@ func TestRequestBodyProgressRenewsIdleDeadline(t *testing.T) {
 	}
 }
 
-func TestAdditionalBodyReadersHaveDeadlines(t *testing.T) {
-	for _, api := range []string{"systemone", "mcp"} {
-		t.Run(api, func(t *testing.T) {
-			deadlines := []time.Time{}
-			w := httptest.NewRecorder()
-			r := httptest.NewRequest("POST", "/", strings.NewReader(`{}`))
-			if api == "systemone" {
-				New().serveSystemOne(deadlineRecorder{w, &deadlines}, r)
-			} else {
-				r.SetPathValue("token", "run")
-				b := &subscriptionBridge{runs: map[string]*subscriptionRun{"run": {}}}
-				b.mcpCall(deadlineRecorder{w, &deadlines}, r)
-			}
-			if len(deadlines) < 2 || deadlines[0].IsZero() || !deadlines[len(deadlines)-1].IsZero() {
-				t.Fatalf("body deadlines: %v", deadlines)
-			}
-		})
-	}
-}
-
-func TestMCPBodyTooLarge(t *testing.T) {
-	r := httptest.NewRequest("POST", "/", strings.NewReader(`{}`))
-	r.SetPathValue("token", "run")
-	r.ContentLength = 17 << 20
+func TestSystemOneBodyReaderHasDeadline(t *testing.T) {
+	var deadlines []time.Time
 	w := httptest.NewRecorder()
-	b := &subscriptionBridge{runs: map[string]*subscriptionRun{"run": {}}}
-	b.mcpCall(w, r)
-	if w.Code != 413 {
-		t.Fatalf("oversize MCP: %d", w.Code)
+	r := httptest.NewRequest("POST", "/", strings.NewReader(`{}`))
+	New().serveSystemOne(deadlineRecorder{w, &deadlines}, r)
+	if len(deadlines) < 2 || deadlines[0].IsZero() || !deadlines[len(deadlines)-1].IsZero() {
+		t.Fatalf("body deadlines: %v", deadlines)
 	}
 }
 

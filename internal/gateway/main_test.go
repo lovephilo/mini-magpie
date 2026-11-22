@@ -34,8 +34,6 @@ func TestMain(m *testing.M) {
 	serveMiddleware()
 	searchOn = gwtool.Serve(gwtool.WebSearch)
 	limitsOn = gwbudget.Limit(budget.Limiter{})
-	// the test binary is no magpie: it runs no claude-tui-helper
-	claudeTUIRuns = false
 	// the tests serve their Remote magpie from this process, which is
 	// then this magpie itself (remote_self_test.go turns it on again)
 	provider.LeaveOutSelf = false
@@ -69,12 +67,7 @@ func isolatedTests(m *testing.M) (int, error) {
 		}
 	}
 	// The package isolates itself rather than through testenv.Run, so it
-	// says so as testenv does: what reads the marker (a CLI identity kept
-	// on disk, provider.keepsIdentities; the machine's own folders,
-	// proc.SystemDirs) then acts as in any isolated test binary. Without it
-	// an ask still going when its test ended wrote cli-identity.json into
-	// the next test's folder as that was removed (#1524, again after
-	// 9c377231 dropped this package's own switch).
+	// sets the same marker for code that checks the test sandbox.
 	if err := os.Setenv(testenv.Marker, home); err != nil {
 		return 1, err
 	}

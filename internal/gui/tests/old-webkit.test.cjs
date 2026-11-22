@@ -174,7 +174,6 @@ test("compat.js is the first of the page's own scripts", async () => {
   // plugincounts.js (Discover's counts) when the Plugins page loads;
   // navicons.js (the sidebar lists' marks) with the first list drawn;
   // autoswitchtip.js when a provider's accounts draw their switch;
-  // codexprojects.js when the open Codex app shows fewer projects;
   // pipecheck.js when Settings draws Models; relaycheck.js on Usage › Model
   // speed's first Check… press;
   // addfloat.js when the Providers page's add sheet first opens;
@@ -190,12 +189,12 @@ test("compat.js is the first of the page's own scripts", async () => {
   // appearance.js when Settings draws General or the look changes;
   // navorder.js once a page order is kept, or Settings › Sidebar pages draws;
   // the checks above
-  // still read them. A file some script imports (import("./x.js")) is
-  // loaded on demand too: headerpresets.js, navpages.js and pasteread.js
-  // were each left out of this list and turned it red on main (#6030)
+  // still read them. A module can also import another file as a dependency,
+  // as navpages.js does for guideback.js.
   const lazy = new Set();
-  for (const f of await scripts()) for (const m of (await read(f)).matchAll(/import\(\s*["']\.\/([\w.-]+\.js)["']\s*\)/g)) lazy.add(m[1]);
-  for (const f of await scripts()) if (!lazy.has(f) && !["webfonts.js", "cfgblocked.js", "signsheets.js", "ruleedit.js", "ratewindows.js", "traywindows.js", "autoresetown.js", "registry.js", "navlamp.js", "whatsnew.js", "claudemode.js", "ctxtext.js", "resetask.js", "quotaall.js", "quotatable.js", "quitask.js", "checkinnow.js", "proxies.js", "autobackup.js", "scrollends.js", "profilerename.js", "settingshints.js", "keyspend.js", "syncfiles.js", "agentcompact.js", "agentwindow.js", "balfound.js", "passerrors.js", "tlscerts.js", "keybalance.js", "modellimits.js", "notices.js", "videogen.js", "provlinks.js", "setfeats.js", "pageshare.js", "panelfirst.js", "panelarrange.js", "modelfind.js", "agentsmanager.js", "agentsuffix.js", "phonetabs.js", "pluginmd.js", "bark.js", "acctexport.js", "plugincounts.js", "navicons.js", "autoswitchtip.js", "codexprojects.js", "pipecheck.js", "relaycheck.js", "addfloat.js", "plugingrid.js", "plugininstalled.js", "rotfig.js", "ompadvisor.js", "kimisub.js", "agentspeed.js", "claudemagpie.js", "keyrates.js", "maximages.js", "qianwenplan.js", "qianfanplan.js", "agymove.js", "updatetrust.js", "currencyprefs.js", "appearance.js", "mirroredit.js", "navorder.js", "instancename.js"].includes(f)) assert(all.includes(f), f + " is not loaded by index.html, and no script imports it");
+  const imports = /(?:\bimport\(\s*|^\s*import\s+)["']\.\/([\w.-]+\.js)["']/gm;
+  for (const f of await scripts()) for (const m of (await read(f)).matchAll(imports)) lazy.add(m[1]);
+  for (const f of await scripts()) if (!lazy.has(f) && !["webfonts.js", "cfgblocked.js", "signsheets.js", "ruleedit.js", "ratewindows.js", "traywindows.js", "autoresetown.js", "registry.js", "navlamp.js", "whatsnew.js", "claudemode.js", "ctxtext.js", "resetask.js", "quotaall.js", "quotatable.js", "quitask.js", "checkinnow.js", "proxies.js", "autobackup.js", "scrollends.js", "profilerename.js", "settingshints.js", "keyspend.js", "syncfiles.js", "agentcompact.js", "agentwindow.js", "balfound.js", "passerrors.js", "tlscerts.js", "keybalance.js", "modellimits.js", "notices.js", "videogen.js", "provlinks.js", "setfeats.js", "pageshare.js", "panelfirst.js", "panelarrange.js", "modelfind.js", "agentsmanager.js", "agentsuffix.js", "phonetabs.js", "pluginmd.js", "bark.js", "acctexport.js", "plugincounts.js", "navicons.js", "autoswitchtip.js", "pipecheck.js", "relaycheck.js", "addfloat.js", "plugingrid.js", "plugininstalled.js", "rotfig.js", "ompadvisor.js", "kimisub.js", "agentspeed.js", "claudemagpie.js", "keyrates.js", "maximages.js", "qianwenplan.js", "qianfanplan.js", "agymove.js", "updatetrust.js", "currencyprefs.js", "appearance.js", "mirroredit.js", "navorder.js", "instancename.js"].includes(f)) assert(all.includes(f), f + " is not loaded by index.html, and no script imports it");
 });
 
 test("the styles hold up in Safari 15.0", async () => {

@@ -1,4 +1,4 @@
-//go:build !darwin && !nogui && !(windows && arm64)
+//go:build !darwin && !nogui
 
 package gui
 

@@ -282,11 +282,6 @@ type Price struct {
 	// output above 272K), lowest first. models.dev lists them as "tiers" of
 	// type "context".
 	Tiers []Tier `json:"tiers,omitempty"`
-	// Peak, when set, says this is an off-peak price, billed at PeakFactor
-	// times it in Peak's hours (Price.In): a DeepSeek model's list price at
-	// a provider that bills by DeepSeek's hours. A price the user set has
-	// none.
-	Peak Peak `json:"peak,omitempty"`
 }
 
 // Tier is a price from a request's input size on: what the whole request
@@ -371,7 +366,7 @@ func OneHourFor(id string, p *Price) {
 
 // Times is the price at r times each of its parts.
 func (p Price) Times(r float64) Price {
-	out := Price{Input: p.Input * r, Output: p.Output * r, CacheRead: p.CacheRead * r, CacheWrite: p.CacheWrite * r, CacheWrite1h: p.CacheWrite1h * r, Peak: p.Peak}
+	out := Price{Input: p.Input * r, Output: p.Output * r, CacheRead: p.CacheRead * r, CacheWrite: p.CacheWrite * r, CacheWrite1h: p.CacheWrite1h * r}
 	for _, t := range p.Tiers {
 		out.Tiers = append(out.Tiers, Tier{Above: t.Above, Input: t.Input * r, Output: t.Output * r, CacheRead: t.CacheRead * r, CacheWrite: t.CacheWrite * r, CacheWrite1h: t.CacheWrite1h * r})
 	}
@@ -381,7 +376,7 @@ func (p Price) Times(r float64) Price {
 // Same is whether two prices are the same in every part and tier.
 func (p Price) Same(q Price) bool {
 	return p.Input == q.Input && p.Output == q.Output && p.CacheRead == q.CacheRead && p.CacheWrite == q.CacheWrite &&
-		p.CacheWrite1h == q.CacheWrite1h && slices.Equal(p.Tiers, q.Tiers) && p.Peak == q.Peak
+		p.CacheWrite1h == q.CacheWrite1h && slices.Equal(p.Tiers, q.Tiers)
 }
 
 // At is the flat price a request whose input, cached and cache-written
@@ -389,10 +384,10 @@ func (p Price) Same(q Price) bool {
 // tier it is over, else the base price. OpenAI counts a request's input
 // with its cached tokens in it, and bills the whole request at the tier.
 func (p Price) At(prompt int) Price {
-	flat := Price{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, CacheWrite1h: p.CacheWrite1h, Peak: p.Peak}
+	flat := Price{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, CacheWrite1h: p.CacheWrite1h}
 	for _, t := range p.Tiers {
 		if prompt > t.Above {
-			flat = Price{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CacheWrite1h: t.CacheWrite1h, Peak: p.Peak}
+			flat = Price{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CacheWrite1h: t.CacheWrite1h}
 		}
 	}
 	return flat
@@ -1036,7 +1031,7 @@ func TierPrice(std Price, model, tier string, at time.Time) (Price, bool) {
 				}
 				return mode / base
 			}
-			at := Price{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, Peak: std.Peak}
+			at := Price{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h}
 			if at.CacheWrite1h == 0 {
 				at.CacheWrite1h = std.CacheWrite1h * ratio(c.CacheWrite, std.CacheWrite)
 			}
@@ -1119,9 +1114,9 @@ func PlanTierTimes(model, tier string) (float64, bool) {
 
 // PricedBy is the list price the first of providers (models.dev ids)
 // pricing a model of this id gives it: by its own key first, then by its
-// id without a path or case ("openai/GPT-6-Sol" is gpt-6-sol), a Bedrock
-// profile's geography, a "(variant)" or a ":tag"; then with a dot taken
-// for a dash, then as the model an entry names as its canonical_model_id
+// id without a path or case ("openai/GPT-6-Sol" is gpt-6-sol), a
+// "(variant)" or a ":tag". Then it tries a dot as a dash and the model an
+// entry names as its canonical_model_id
 // (DeepSeek's deepseek-flash is deepseek-v4.1-flash).
 func PricedBy(providers []string, id string) (Price, bool) {
 	all, at := loadGen()
@@ -1135,9 +1130,6 @@ func pricedBy(all map[string]mdProvider, at int, providers []string, id string) 
 		}
 	}
 	b := bareID(id)
-	if r, ok := unprofiled(b); ok {
-		b = r
-	}
 	for _, want := range []string{b, cutAt(b, '('), cutAt(b, ':')} {
 		for _, pid := range providers {
 			if key, ok := priceIndexOf(all, at, pid).bare[want]; ok {
@@ -1362,9 +1354,6 @@ func MakerPriced(prefer []string, id string) (Price, bool) {
 
 func makerPriced(all map[string]mdProvider, at int, prefer []string, id string) (Price, bool) {
 	b := bareID(id)
-	if r, ok := unprofiled(b); ok {
-		b = r
-	}
 	x := madeByOf(all, at, b)
 	if x == nil {
 		return Price{}, false
@@ -1971,9 +1960,8 @@ func normalFor(b string) (string, bool) {
 	return n, true
 }
 
-// found is what table holds for a bare id: by the id itself, a Bedrock
-// profile's without its geography, "gpt-5.4(high)" (CLIProxyAPI's level in
-// the id) as gpt-5.4, or "glm-5:free" (":batch", ":thinking") as glm-5.
+// found looks up a bare id. It also tries "gpt-5.4(high)" as gpt-5.4
+// and "glm-5:free" as glm-5.
 func found[T any](b string, table map[string]T) (T, bool) {
 	return foundBy(b, inMap(table))
 }
@@ -1982,9 +1970,6 @@ func found[T any](b string, table map[string]T) (T, bool) {
 func foundBy[T any](b string, get func(string) (T, bool)) (T, bool) {
 	if v, ok := get(b); ok {
 		return v, true
-	}
-	if r, ok := unprofiled(b); ok {
-		return foundBy(r, get)
 	}
 	if i := strings.IndexByte(b, '('); i > 0 && strings.HasSuffix(b, ")") {
 		if v, ok := get(b[:i]); ok {
@@ -2176,9 +2161,6 @@ func listedBy(providers []string, id string, providerOverrides bool) ([]string, 
 	all, at := loadGen()
 	b := bareID(id)
 	if r, _, ok := renamed(b); ok {
-		b = r
-	}
-	if r, ok := unprofiled(b); ok {
 		b = r
 	}
 	pick := func(pid string, m mdModel) ([]string, bool) {
@@ -2401,22 +2383,6 @@ func bareID(id string) string {
 	return id
 }
 
-// bedrockGeos are the geographies a Bedrock inference profile's id starts
-// with.
-var bedrockGeos = []string{"global.", "us.", "us-gov.", "eu.", "apac.", "jp.", "au.", "ca.", "in."}
-
-// unprofiled is a Bedrock inference profile's id without its geography
-// (apac.anthropic.claude-opus-5-5 is anthropic.claude-opus-5-5): models.dev
-// lists each model in only some of them, the model id in all.
-func unprofiled(b string) (string, bool) {
-	for _, g := range bedrockGeos {
-		if r, ok := strings.CutPrefix(b, g); ok && strings.Contains(r, ".") {
-			return r, true
-		}
-	}
-	return "", false
-}
-
 // The APIs a model Serves is made for.
 const (
 	ServesEmbedding     = "embedding"
@@ -2542,7 +2508,7 @@ func FilmsID(id string) bool {
 // read the same way. It makes no video model of them (#1399: a relay may
 // not serve its videos API): they stay among the models to talk to, where
 // the user marks them Video, unless the list says their kind
-// (xaiFilms for xAI's own). A word, not a substring: cogvideox stays.
+// A word, not a substring: cogvideox stays.
 func namesVideo(id string) bool {
 	words := strings.FieldsFunc(strings.ToLower(id), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
 	return slices.ContainsFunc(words, func(w string) bool { return w == "video" || w == "t2v" || w == "i2v" })

@@ -7,7 +7,7 @@ import (
 )
 
 // Codex's own compaction (#1099) is offered only where the wire carries
-// it: a Responses API, a ChatGPT account, GitHub Copilot. Another agent's
+// it: a Responses API or a ChatGPT account. Another agent's
 // sign-in, a plugin's, and a provider without a Responses API can't be
 // set to it; a model a provider asks on another API isn't compacted there.
 func TestCarriesCompaction(t *testing.T) {
@@ -20,7 +20,6 @@ func TestCarriesCompaction(t *testing.T) {
 		{"chat completions only", Provider{Chat: "https://relay.example/v1"}, false},
 		{"anthropic only", Provider{Anthropic: "https://relay.example"}, false},
 		{"a ChatGPT account", Provider{Responses: "https://chatgpt.com/backend-api/codex", Account: &Account{Agent: "codex"}}, true},
-		{"GitHub Copilot", Provider{Chat: "https://api.githubcopilot.com", Responses: "https://api.githubcopilot.com", Account: &Account{Agent: "copilot"}}, true},
 		{"another agent's sign-in", Provider{Responses: "https://x.example/v1", Account: &Account{Agent: "workbuddy"}}, false},
 		{"a plugin's", Provider{Responses: "plugin://x", Account: &Account{Agent: "plugin:x"}}, false},
 	} {

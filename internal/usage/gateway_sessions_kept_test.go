@@ -40,9 +40,10 @@ func TestGatewayProjectionKeepsNoSpareRoom(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	readLogSnapshot() // kept whether or not a projection is
+	readLogSnapshot()   // kept whether or not a projection is
+	gatewayProjection() // initialize pricing and other caches outside the measurement
 	gatewayCache.Lock()
-	gatewayCache.entry = nil
+	gatewayCache.entry, gatewayCache.prefix = nil, nil
 	gatewayCache.Unlock()
 	var before, after runtime.MemStats
 	runtime.GC()

@@ -2,84 +2,12 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
-
-// A ClinePass free model's test is answered as an agent's request to it is
-// (ARNO on Discord: 右击检测 cline-free/… 没有响应: 500 · empty response
-// content, while agents were answered). The fake Cline API does what the
-// real one did: a free model that thinks first, asked for 16 tokens without
-// a stream, has nothing to say and is answered 500; asked as Cline's
-// clients ask — streamed, with room — it thinks, then answers.
-func TestClineModelTestStreams(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	var mu sync.Mutex
-	var got []map[string]any
-	var heads []http.Header
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/chat/completions" {
-			http.NotFound(rw, r)
-			return
-		}
-		var in map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&in)
-		mu.Lock()
-		got, heads = append(got, in), append(heads, r.Header.Clone())
-		mu.Unlock()
-		if r.Header.Get("X-CLIENT-TYPE") != "cline-desktop" {
-			rw.WriteHeader(http.StatusForbidden)
-			_, _ = rw.Write([]byte(`{"error":{"message":"only available via Cline product surfaces"}}`))
-			return
-		}
-		room, _ := in["max_tokens"].(float64)
-		if in["stream"] != true || room < 256 {
-			rw.WriteHeader(http.StatusInternalServerError)
-			_, _ = rw.Write([]byte(`{"error":{"message":"empty response content"}}`))
-			return
-		}
-		rw.Header().Set("Content-Type", "text/event-stream")
-		for _, d := range []string{`{"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`,
-			`{"choices":[{"index":0,"delta":{"reasoning":"The user says hi."}}]}`,
-			`{"choices":[{"index":0,"delta":{"content":"Hello!"}}]}`, `[DONE]`} {
-			fmt.Fprintf(rw, "data: %s\n\n", d)
-		}
-	}))
-	defer srv.Close()
-	p, err := FromPreset("clinepass")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.ID, p.Key, p.Chat = "cline", "clp_key", srv.URL+"/api/v1"
-	p.Models = []string{"cline-free/deepseek-v4.1-flash"}
-	rs := p.TestModels(context.Background(), []string{"cline-free/deepseek-v4.1-flash", "cline-pass/glm-5.3"})
-	for _, r := range rs {
-		if !r.OK {
-			t.Errorf("%s: %+v", r.Model, r)
-		}
-	}
-	if len(got) != 2 {
-		t.Fatalf("requests %v", got)
-	}
-	for i, in := range got {
-		if in["stream"] != true || in["max_tokens"] != float64(1024) {
-			t.Errorf("request %v", in)
-		}
-		if heads[i].Get("Authorization") != "Bearer clp_key" || heads[i].Get("User-Agent") != "Cline/"+ClineVersion {
-			t.Errorf("headers %v", heads[i])
-		}
-	}
-}
 
 // A streamed test is read to the model's first word: a stream answered 200
 // that then fails says what failed, one that thinks or answers is

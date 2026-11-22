@@ -8,19 +8,15 @@ import (
 	"github.com/yetone/magpie/internal/usage"
 )
 
-// SSNQT on X: OpenBot's requests were listed as OpenCode's. OpenBot hands
-// magpie's endpoint to the OpenCode it runs, keyless (its key and headers
-// are sealed where magpie can't write), so the request carries OpenCode's
-// User-Agent and nothing of OpenBot's. Its address names it instead:
-// /agent/openbot/v1/… is served as /v1/… from OpenBot. A path naming no
-// agent is left as it is.
+// An explicit path for a registered client preserves the route, query,
+// and caller identity. Retired aliases require a registered client.
 func TestAgentInPath(t *testing.T) {
 	fresh(t)
 	t.Setenv("MAGPIE_ADDR", "")
 	// package agent lists the agents (usage.Agents), and isn't linked here
 	was := usage.PluginAgents
 	usage.PluginAgents = func() []usage.Known {
-		return []usage.Known{{ID: "openbot", Names: []string{"openbot"}}, {ID: "opencode", Names: []string{"opencode"}, UA: []string{"opencode"}}}
+		return []usage.Known{{ID: "opencode", Names: []string{"opencode"}, UA: []string{"opencode"}}}
 	}
 	t.Cleanup(func() { usage.PluginAgents = was })
 	var seen *http.Request
@@ -36,25 +32,24 @@ func TestAgentInPath(t *testing.T) {
 		}
 		return seen
 	}
-	r := call("/agent/openbot/v1/chat/completions?x=1")
-	if r.URL.Path != "/v1/chat/completions" || r.URL.RawQuery != "x=1" || r.RequestURI != "/v1/chat/completions?x=1" {
-		t.Errorf("served at %q (%q)", r.URL.Path, r.RequestURI)
-	}
-	if got := agentOf(r); got != "openbot" {
-		t.Errorf("agent %q, want openbot", got)
-	}
-	if startedByAgent(r, "opencode") {
-		t.Error("a request its path names counts as one an agent started")
+	for _, id := range []string{"opencode"} {
+		r := call(AgentPath + id + "/v1/chat/completions?x=1")
+		if r.URL.Path != "/v1/chat/completions" || r.URL.RawQuery != "x=1" || r.RequestURI != "/v1/chat/completions?x=1" {
+			t.Errorf("%s served at %q (%q)", id, r.URL.Path, r.RequestURI)
+		}
+		if got := agentOf(r); got != id {
+			t.Errorf("agent %q, want %s", got, id)
+		}
 	}
 	if got := agentOf(call("/v1/chat/completions")); got != "opencode" {
 		t.Errorf("without the path: agent %q, want opencode", got)
 	}
-	for _, p := range []string{"/agent/nobody/v1/models", "/agent//v1/models", "/agent/"} {
+	for _, p := range []string{"/agent/nobody/v1/models", "/agent/openbot/v1/models", "/agent/obsidian/v1/models", "/agent/craft-agents/v1/models", "/agent//v1/models", "/agent/"} {
 		if r := call(p); r.URL.Path != p || agentOf(r) != "opencode" {
 			t.Errorf("%s: served at %q as %q", p, r.URL.Path, agentOf(r))
 		}
 	}
-	if got := AgentURL("http://127.0.0.1:3425/", "openbot"); got != "http://127.0.0.1:3425/agent/openbot" {
+	if got := AgentURL("http://127.0.0.1:3425/", "opencode"); got != "http://127.0.0.1:3425/agent/opencode" {
 		t.Errorf("AgentURL: %q", got)
 	}
 }

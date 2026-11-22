@@ -1084,52 +1084,6 @@ func withoutMessageFields(body []byte, fields ...string) []byte {
 	})
 }
 
-// mistralThinking puts an assistant turn's thinking, sent back in
-// reasoning_content (or reasoning, reasoning_details) as OpenCode does,
-// into the typed thinking part Mistral itself returns it in, ahead of the
-// turn's content: Mistral turns those fields away with 422 extra_forbidden
-// (#494) and takes the part, so the thinking stays in context. A turn
-// with tool calls and no text has the thinking part alone for content.
-func mistralThinking(body []byte) []byte {
-	return editMessages(body, messageReasoning, func(m map[string]json.RawMessage) bool {
-		had := false
-		for _, f := range messageReasoning {
-			_, ok := m[f]
-			had = had || ok
-		}
-		if !had {
-			return false
-		}
-		think := reasoningText(m)
-		for _, f := range messageReasoning {
-			delete(m, f)
-		}
-		var role string
-		decodeJSON(m["role"], &role)
-		// a whitespace-only thinking is the placeholder a DeepSeek
-		// replay puts on a tool turn that had none (#1462): dropped, not
-		// sent as a blank thinking part (#4906)
-		if strings.TrimSpace(think) == "" || role != "assistant" {
-			return true
-		}
-		thinking, _ := marshalPlain(map[string]any{"type": "thinking",
-			"thinking": []map[string]string{{"type": "text", "text": think}}})
-		parts := []json.RawMessage{thinking}
-		c := bytes.TrimSpace(m["content"])
-		var list []json.RawMessage
-		var s string
-		switch {
-		case len(c) > 0 && c[0] == '[' && decodeJSON(c, &list) == nil:
-			parts = append(parts, list...)
-		case decodeJSON(c, &s) == nil && s != "":
-			text, _ := marshalPlain(map[string]string{"type": "text", "text": s})
-			parts = append(parts, text)
-		}
-		m["content"], _ = marshalPlain(parts)
-		return true
-	})
-}
-
 // toolPairsOut is pairToolMessages for a Chat request relayed as the
 // client sent it. Kimi's Chat API, like OpenAI's, turns the whole request
 // away when its tool exchange doesn't pair: a call with no tool message

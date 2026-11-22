@@ -4,23 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
 )
 
-// PipeLLM's own Chat and Responses take OpenAI's family alone and its
-// Messages Anthropic's; its Chat converter takes every family. Each model
-// is asked where its list's type_target says it is served: GPT on
-// Responses, Claude on Messages, Gemini (and any model the list doesn't
-// place) on the converter.
-func TestPipeLLMRoutesByTypeTarget(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+// A relay can report which protocols serve each model. The user can
+// choose Responses for a model that also serves Chat.
+func TestCustomProviderRoutesByListedAndSelectedAPI(t *testing.T) {
+	providerTestHome(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Write([]byte(`{"object":"list","data":[
 		  {"id":"gpt-5","display_name":"Gpt 5","type_target":"openai"},
@@ -34,18 +26,15 @@ func TestPipeLLMRoutesByTypeTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := catalog.SaveLive("pipellm", "", ms); err != nil {
+	p := Provider{ID: "relay", Key: "k", Chat: srv.URL + "/openai/v1", Responses: srv.URL + "/v1", Anthropic: srv.URL}
+	if err := Save(p); err != nil {
 		t.Fatal(err)
 	}
-	p, err := FromPreset("pipellm")
-	if err != nil {
+	if err := catalog.SaveLive(p.ID, "", ms); err != nil {
 		t.Fatal(err)
-	}
-	if p.Chat != "https://api.pipellm.ai/openai/v1" || p.Responses != "https://api.pipellm.ai/v1" || p.Anthropic != "https://api.pipellm.ai" {
-		t.Fatalf("endpoints %q %q %q", p.Chat, p.Responses, p.Anthropic)
 	}
 	for model, want := range map[string]Protocol{
-		"gpt-5":                  Responses,
+		"gpt-5":                  Chat,
 		"deepseek-v4":            Chat,
 		"claude-sonnet-4-6":      Anthropic,
 		"gemini-3-flash-preview": Chat,
@@ -62,9 +51,13 @@ func TestPipeLLMRoutesByTypeTarget(t *testing.T) {
 			}
 		}
 	}
-	for _, a := range p.APIs("gemini-3-flash-preview") {
-		if a != Chat {
-			t.Errorf("gemini on %s", a)
-		}
+	if got := p.APIs("gemini-3-flash-preview"); len(got) != 1 || got[0] != Chat {
+		t.Errorf("Gemini model protocols = %v, want Chat alone", got)
+	}
+	if err := SetModelAPI("relay/gpt-5", string(Responses)); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Native("gpt-5"); got != Responses {
+		t.Errorf("gpt-5 with an explicit API: native %q, want Responses", got)
 	}
 }

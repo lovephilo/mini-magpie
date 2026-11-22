@@ -67,8 +67,8 @@ func TestProfileInUse(t *testing.T) {
 		t.Fatalf("no profiles yet, in use %v", got)
 	}
 
-	// 工作 saved under the name typed, Codex on m1: in use at once
-	setModel(t, "codex", "relay/m1")
+	// 工作 saved under the name typed, Pi on m1: in use at once
+	setModel(t, "pi", "magpie/relay/m1")
 	if err := Save("工作", must[Profile](t)(Snapshot())); err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +76,8 @@ func TestProfileInUse(t *testing.T) {
 		t.Fatalf("saved 工作: in use %v", got)
 	}
 
-	// 游戏, Codex on m2: it is the one in use, 工作 no longer
-	setModel(t, "codex", "relay/m2")
+	// 游戏, Pi on m2: it is the one in use, 工作 no longer
+	setModel(t, "pi", "magpie/relay/m2")
 	if got := inUse(t); len(got) != 0 {
 		t.Fatalf("model changed by hand: in use %v", got)
 	}
@@ -95,8 +95,8 @@ func TestProfileInUse(t *testing.T) {
 		t.Fatalf("applied 工作: in use %v", got)
 	}
 
-	// a model taken out of Codex's list by hand: the list isn't 工作's
-	if err := provider.SetHiddenModels("codex", []string{"relay/m3"}); err != nil {
+	// a model taken out of Pi's list by hand: the list isn't 工作's
+	if err := provider.SetHiddenModels("pi", []string{"relay/m3"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := inUse(t); len(got) != 0 {
@@ -110,8 +110,8 @@ func TestProfileInUse(t *testing.T) {
 	// the library's setup is part of it: instructions changed since, 带库
 	// isn't in use; applied, it is
 	shared := "Use tabs."
-	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &shared, Agents: []string{"codex"}}))
-	must[*library.Result](t)(library.SaveServer("", library.Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"codex"}}))
+	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &shared, Agents: []string{"pi"}}))
+	must[*library.Result](t)(library.SaveServer("", library.Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"pi"}}))
 	if err := Save("带库", must[Profile](t)(Snapshot())); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestProfileInUse(t *testing.T) {
 		}
 	}
 	other := "Use spaces."
-	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &other, Agents: []string{"codex"}}))
+	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &other, Agents: []string{"pi"}}))
 	for _, n := range inUse(t) {
 		if n == "带库" {
 			t.Fatal("instructions changed: 带库 still in use")

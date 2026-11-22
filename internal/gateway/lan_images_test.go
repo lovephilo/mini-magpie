@@ -93,8 +93,7 @@ func TestLANDraws(t *testing.T) {
 // and the video is started, asked after and fetched at the other magpie's
 // videos API, under an id of this magpie's.
 func TestRemoteMagpieVideos(t *testing.T) {
-	grokSignedIn(t)
-	g := newGrokMedia(t)
+	g := newMediaUpstream(t)
 	_, secrets := newCaller(t, "Laptop")
 	h := lanGuard(New().Handler())
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,27 +116,32 @@ func TestRemoteMagpieVideos(t *testing.T) {
 	for _, m := range Drawers(*office) {
 		draws = append(draws, m.ID)
 	}
-	if !slices.Contains(films, "grok/grok-imagine-video") {
+	if !slices.Contains(films, mediaVideoRef) {
 		t.Fatalf("the shared magpie's video models aren't listed here: %v", films)
 	}
-	if slices.ContainsFunc(draws, func(id string) bool { return strings.Contains(id, "video") }) || !slices.Contains(draws, "grok/grok-imagine-image") {
+	if slices.ContainsFunc(draws, func(id string) bool { return strings.Contains(id, "video") }) || !slices.Contains(draws, mediaImageRef) {
 		t.Errorf("image models here: %v", draws)
 	}
 
 	s := New()
-	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"office/grok/grok-imagine-video","prompt":"a magpie takes off","seconds":6,"size":"1280x720"}`)
+	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"office/`+mediaVideoRef+`","prompt":"a magpie takes off","seconds":6,"size":"1280x720"}`)
 	vid, _ := obj["id"].(string)
-	if code != 200 || !strings.HasPrefix(vid, "video_office.") || obj["model"] != "office/grok/grok-imagine-video" {
+	if code != 200 || !strings.HasPrefix(vid, "video_office.") || obj["model"] != "office/"+mediaVideoRef {
 		t.Fatalf("start: %d %s", code, raw)
 	}
-	if b := g.body("/v1/videos/generations", 0); !strings.Contains(b, `"duration":6`) || !strings.Contains(b, `"resolution":"720p"`) {
-		t.Errorf("Grok was asked %s", b)
+	if b := g.body("/v1/videos", 0); !strings.Contains(b, `"seconds":"6"`) || !strings.Contains(b, `"size":"1280x720"`) {
+		t.Errorf("vendor was sent %s", b)
 	}
 	if code, obj, raw, _ := request(t, s, "GET", "/v1/videos/"+vid, "", ""); code != 200 || obj["id"] != vid || obj["status"] != "queued" {
 		t.Errorf("status: %d %s", code, raw)
 	}
 	if code, _, raw, _ := request(t, s, "GET", "/v1/videos/"+vid+"/content", "", ""); code != 409 {
 		t.Errorf("content before it is made: %d %s", code, raw)
+	}
+	for range 2 {
+		if code, _, raw, _ := request(t, s, "GET", "/v1/videos/"+vid, "", ""); code != 200 {
+			t.Fatalf("poll: %d %s", code, raw)
+		}
 	}
 	if code, _, raw, hdr := request(t, s, "GET", "/v1/videos/"+vid+"/content", "", ""); code != 200 || string(raw) != "fake-mp4-bytes" || hdr.Get("Content-Type") != "video/mp4" {
 		t.Errorf("content: %d %s %v", code, raw, hdr)

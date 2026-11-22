@@ -79,10 +79,8 @@ func mtlsClient(t *testing.T, cert *tls.Certificate, keepAlive bool) *http.Clien
 	return &http.Client{Timeout: 5 * time.Second, Transport: tr}
 }
 
-// asFrom has every request look, to the guards, as if it came from addr:
-// the listener judges the connection (fromThisComputer), the guards the
-// request, as a WSL distro's or a connection made before mTLS was turned
-// on is let through the first and judged by the second.
+// asFrom lets the request guards see a different peer than the listener.
+// It models a remote request on a connection made before mTLS was enabled.
 func asFrom(addr string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = addr
@@ -191,11 +189,9 @@ func TestMTLSOtherComputerHandshake(t *testing.T) {
 	}
 }
 
-// The guards judge each request: one from another machine that reached
-// the gateway through a lenient listener (a WSL network's, a connection
-// made before mTLS was turned on) is refused on every route without a
-// good certificate, the gateway key notwithstanding; with one it still
-// needs the key.
+// The guards still require a good certificate on every remote request
+// after mTLS is enabled, including on connections accepted before the
+// change. A request with a valid certificate also needs the gateway key.
 func TestMTLSGuardEveryRoute(t *testing.T) {
 	key := mtlsHome(t, true)
 	st := MTLSStore()

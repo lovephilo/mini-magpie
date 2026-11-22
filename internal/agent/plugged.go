@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -39,7 +38,7 @@ func init() {
 		list, _ := agentplug.List()
 		out := make([]usage.Known, 0, len(list))
 		for _, p := range list {
-			out = append(out, usage.Known{ID: p.Desc.ID, Name: p.Desc.Name, Names: []string{p.Desc.ID}, UA: p.Desc.UA})
+			out = append(out, usage.Known{ID: p.Desc.ID, Name: p.Desc.Name, Names: append([]string{p.Desc.ID}, p.Desc.Aliases...), UA: p.Desc.UA})
 		}
 		return out
 	}
@@ -56,7 +55,8 @@ type pluggedStash struct {
 	Value string            `json:"value,omitempty"`
 	// Wrote are the strings magpie wrote, by key, for Check to tell
 	// one changed since
-	Wrote map[string]string `json:"wrote,omitempty"`
+	Wrote   map[string]string `json:"wrote,omitempty"`
+	Gateway string            `json:"gateway,omitempty"`
 	// Spec and Format are the plugin's and its file's, so what the user
 	// had can be put back with the plugin gone (#3810); a stash written
 	// before them has neither, and its file's name says its format
@@ -72,8 +72,8 @@ type pluggedStash struct {
 // spec: its module didn't load, or its id is a built-in agent's.
 func PluginErrors() map[string]string {
 	out := map[string]string{}
-	home, cfg := homes()
-	pluggedAgents(home, builtins(home, cfg), out)
+	home, _ := homes()
+	pluggedAgents(home, builtins(home), out)
 	return out
 }
 
@@ -355,11 +355,10 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	d := p.Desc
 	id := d.ID
 	home := at.home
-	distro := at.sys != nil
+	// Older stashes lack the address. Rewire keeps the agents it found
+	// before the port moved, so their previous address is still known.
+	gatewayAtRead := at.gw()
 	ppath := func(s string) string { return pluggedPath(home, s) }
-	if distro {
-		ppath = func(s string) string { return at.open(pluggedPathEnv(home, s, func(string) string { return "" })) }
-	}
 	f := pluggedFile{ppath(d.Config), d.Format}
 	key := "plugin:" + id + ":" + f.path
 	// bf: the agent's own settings file, where config is magpie's alone
@@ -368,11 +367,16 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	if d.Base != "" {
 		bf = &pluggedFile{ppath(d.Base), d.Format}
 	}
+	// l: one that takes the gateway only from how it is started, config
+	// as the agent names it
+	l := newLaunch(d, f.path)
+	gkey := func() string { return agentKeyAt(id, at.gw()) }
+	lsh := launchShell{l: l, home: home}
 	saved := func() (pluggedStash, bool) {
 		var st pluggedStash
 		v := stashShared()[key]
 		if v == "" {
-			return handedOver(id, at, f, p.Spec, key)
+			return pluggedStash{}, false
 		}
 		return st, json.Unmarshal([]byte(v), &st) == nil
 	}
@@ -389,18 +393,15 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	// restore puts back what the user had; magpie's own file (with a
 	// base) goes as a whole
 	restore := func(st pluggedStash) error {
-		if err := f.restore(key, st); err != nil || bf == nil {
-			return err
+		if bf == nil {
+			return f.restore(key, st)
 		}
 		if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		forget(key)
 		return nil
 	}
-	// l: one that takes the gateway only from how it is started, config
-	// as the agent names it
-	l := newLaunch(d, at.native(f.path))
-	gkey := func() string { return agentKeyAt(id, at.gw()) }
 	// only: the agent picks its model itself among those connect writes
 	// (#2374), so magpie writes no model, and the switch is its one field;
 	// or it keeps its startup model in a file apart (sf), which its model
@@ -561,7 +562,7 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 			// the model says it is magpie's file still (holds)
 			st.Value = d.Prefix + ref
 		}
-		st.Spec, st.Format = p.Spec, f.format
+		st.Spec, st.Format, st.Gateway = p.Spec, f.format, at.gw()
 		save(st)
 		if sf != nil && ref != "" {
 			return startWire(ref)
@@ -595,22 +596,8 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		}
 		return ""
 	}
-	var lsh launchShell
-	if l != nil {
-		read := modelSed(d.Format, d.Model, d.Prefix)
-		file := at.native(f.path)
-		lsh = launchShell{l: l, at: at, distro: distro, fn: func(kind string) string {
-			held := ""
-			if read == "" {
-				held = magpieModel()
-			}
-			return l.distroFunction(kind, l.vars(at.gw(), gkey()), read, file, held)
-		}}
-	}
-	// shell gives the shells the function while the agent is on magpie's
-	// models, and takes it out after; never at a stopped distro
 	shell := func() {
-		if l != nil && !at.cold {
+		if l != nil {
 			lsh.set(magpieModel() != "")
 		}
 	}
@@ -629,14 +616,10 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 			if m == "" {
 				return d.Notice
 			}
-			cmd := l.command(at.gw(), gkey(), m, !distro && runtime.GOOS == "windows")
+			cmd := l.command(at.gw(), gkey(), m, false)
 			if in := lsh.in(); len(in) > 0 {
 				for i := range in {
-					if distro {
-						in[i] = at.native(in[i])
-					} else {
-						in[i] = update.TildeHome(in[i])
-					}
+					in[i] = update.TildeHome(in[i])
 				}
 				return noticeLaunchTyped.say("bin", l.bin, "profiles", strings.Join(in, ", "), "agent", d.Name, "command", cmd)
 			}
@@ -654,8 +637,30 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 				return ""
 			}
 			var kvs []string
+			prior, now := st.Gateway, at.gw()
+			if prior == "" {
+				prior = gatewayAtRead
+			}
 			for _, k := range sortedKeys(st.Wrote) {
-				kvs = append(kvs, k, st.Wrote[k])
+				want := st.Wrote[k]
+				if path, ok := gatewayURLTail(want, prior); ok && prior != now {
+					if value, _ := f.get(k); value == want {
+						return whatsOff(d.Name, f.path, k, value, now+path)
+					}
+					want = now + path
+				}
+				kvs = append(kvs, k, want)
+			}
+			if f.format == "json" && prior != now {
+				// A connect hook can put a URL inside a provider object.
+				// Inspect only the keys magpie owns in this file.
+				for _, k := range sortedKeys(st.Had) {
+					if raw, ok := f.raw(k); ok {
+						if tail, ok := gatewayURLInJSON(gjson.Parse(raw), prior); ok {
+							return whatsOff(d.Name, f.path, k, prior+tail, now+tail)
+						}
+					}
+				}
 			}
 			if w := wiringOff(d.Name, f.path, f.get, kvs...); w != "" || l == nil {
 				return w
@@ -670,9 +675,6 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 				if _, ok := f.raw(k); !ok {
 					return fmt.Sprintf("%s's %s (%s) is gone, so it no longer reaches magpie", d.Name, m, filepath.Base(f.path))
 				}
-			}
-			if p := lsh.stale(); p != "" {
-				return fmt.Sprintf("%s's function %s in %s names magpie at an address it no longer has", d.Name, l.bin, at.native(p))
 			}
 			return ""
 		},
@@ -793,7 +795,7 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 			if m == "" {
 				return ""
 			}
-			return l.command(at.gw(), gkey(), m, !distro && runtime.GOOS == "windows")
+			return l.command(at.gw(), gkey(), m, false)
 		}
 		a.Typed = func() string {
 			if magpieModel() == "" || len(lsh.in()) == 0 {
@@ -813,6 +815,24 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		a.Fields = append(a.Fields, effortField(id, func() bool { return !at.cold && strings.HasPrefix(get(), magpieID+"/") }))
 	}
 	return atomic(a, paths...)
+}
+
+func gatewayURLTail(value, base string) (string, bool) {
+	tail, ok := strings.CutPrefix(value, base)
+	return tail, ok && base != "" && (tail == "" || strings.ContainsRune("/?#", rune(tail[0])))
+}
+
+func gatewayURLInJSON(value gjson.Result, base string) (tail string, found bool) {
+	if value.Type == gjson.String {
+		return gatewayURLTail(value.Str, base)
+	}
+	if value.IsObject() || value.IsArray() {
+		value.ForEach(func(_, entry gjson.Result) bool {
+			tail, found = gatewayURLInJSON(entry, base)
+			return !found
+		})
+	}
+	return tail, found
 }
 
 // parsed is f as a hook is given it: its JSON parsed, {} for none or

@@ -29,8 +29,11 @@ func TestTUIAddsACustomProvider(t *testing.T) {
 	defer srv.Close()
 
 	m := press(t, model{w: 140, h: 40}, "2", "a")
-	if !strings.Contains(m.View(), "or custom for your own API") {
-		t.Fatalf("the vendors' line doesn't say how to add one's own:\n%s", m.View())
+	if !strings.Contains(m.View(), "Find a provider") {
+		t.Fatalf("the add picker has no search prompt:\n%s", m.View())
+	}
+	if len(m.pk.items) != 1+len(customAPIs) || m.pk.items[0].Value != "remote-magpie" {
+		t.Fatalf("wanted Remote magpie and custom protocols, got %v", m.pk.items)
 	}
 	m = typeIn(m, "custom")
 	for _, id := range []string{"custom-openai", "custom-responses", "custom-anthropic", "custom-gemini"} {

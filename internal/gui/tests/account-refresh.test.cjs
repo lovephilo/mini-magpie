@@ -15,15 +15,15 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(process.env.MAGPIE_GUI_ASSETS || path.resolve(__dirname, "../assets"));
-const claude = () => ({
-  id: "claude", name: "Claude Code", icon: "claude-color", chat: "", responses: "", anthropic: "", catalog: "", routing: "",
-  models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", on: true }], agents: [], fallback: [], headers: {}, keyList: [],
+const chatGPT = () => ({
+  id: "codex", name: "ChatGPT", icon: "openai", chat: "", responses: "", anthropic: "", catalog: "", routing: "",
+  models: [{ id: "gpt-6", name: "GPT-6", on: true }], agents: [], fallback: [], headers: {}, keyList: [],
   account: {
-    agent: "claude", agentName: "Claude Code", user: "first@example.com", plan: "team",
+    agent: "codex", agentName: "Codex", user: "first@example.com", plan: "plus",
     logins: [
-      { user: "first@example.com", plan: "team", active: true, on: true },
-      { user: "spare@example.com", plan: "max", on: true },
-      { user: "gone@example.com", plan: "pro", on: true, lapsed: "Sign-in has expired" },
+      { user: "first@example.com", plan: "plus", active: true, on: true },
+      { user: "spare@example.com", plan: "pro", on: true },
+      { user: "gone@example.com", plan: "plus", on: true, lapsed: "Sign-in has expired" },
     ],
   },
 });
@@ -33,17 +33,17 @@ const serve = (lang, web, ctl) => async (route) => {
   if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:${JSON.stringify(lang)},theme:"light",web:${web}};` });
   if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
   if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-  if (url.pathname === "/api/providers") return json({ providers: [claude()], presets: [], excluded: [], gateway: { running: true, window: true } });
+  if (url.pathname === "/api/providers") return json({ providers: [chatGPT()], presets: [], excluded: [], gateway: { running: true, window: true } });
   if (url.pathname === "/api/groups") return json({ groups: [] });
   if (url.pathname === "/api/plugins") return json({ plugins: [] });
-  if (url.pathname === "/api/login/usage") return json({
+  if (url.pathname === "/api/login/usage" && url.searchParams.get("agent") === "codex") return json({
     "first@example.com": { windows: [{ name: "5h", used: ctl.used, limit: 100 }] },
     "spare@example.com": { error: "unavailable" },
   });
   if (url.pathname === "/api/usage/quotas/refresh") {
     ctl.asked.push(url.searchParams.get("provider") + " " + url.searchParams.get("user"));
     ctl.used = 64;
-    return json([{ provider: "claude", user: "first@example.com", windows: [{ name: "5h", used: 64, limit: 100 }] }]);
+    return json([{ provider: "codex", user: "first@example.com", windows: [{ name: "5h", used: 64, limit: 100 }] }]);
   }
   if (url.pathname.startsWith("/api/")) return json({});
   const file = path.join(assets, url.pathname === "/" ? "index.html" : url.pathname);
@@ -66,7 +66,7 @@ for (const [engine, browserType] of [["chromium", chromium], ["webkit", webkit]]
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/*", serve(lang, web, ctl));
       await page.goto("http://magpie.test/?view=providers");
-      await page.locator(".row.provider", { hasText: "Claude Code" }).first().click();
+      await page.locator(".row.provider", { hasText: "ChatGPT" }).first().click();
       const row = (u) => page.locator(`.editor .accts .acc[data-account-id="${u}"]`);
       await row("first@example.com").locator(".aq-w").waitFor();
       await page.mouse.move(1, 1);
@@ -91,7 +91,7 @@ for (const [engine, browserType] of [["chromium", chromium], ["webkit", webkit]]
       // it reads that account's card again, and the line shows the new reading
       await row("first@example.com").locator(".quota-refresh").click();
       await page.waitForFunction(() => document.querySelector('.editor .acc[data-account-id="first@example.com"] .aq-w b')?.textContent.includes("64"));
-      assert.deepEqual(ctl.asked, ["claude first@example.com"]);
+      assert.deepEqual(ctl.asked, ["codex first@example.com"]);
       await page.waitForFunction(() => !document.querySelector(".editor .quota-refresh.busy"));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true, `${at}: the page scrolls sideways`);
       await page.screenshot({ path: path.join(process.env.SHOTS || "/tmp", `account-refresh-${engine}-${lang}-${width}.png`) }).catch(() => {});

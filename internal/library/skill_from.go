@@ -36,9 +36,6 @@ func (tr *tracer) repoOf(s *Skill) string {
 	if s.Source != nil && s.Source.Kind == "git" {
 		return remoteRepo(s.Source.Repo) // host/path, as a checkout of it is
 	}
-	if o, ok := ccSwitchOrigin(s); ok {
-		return o.Repo
-	}
 	if s.From != "" && !tr.staleFrom(s) {
 		return fromKey(s.From)
 	}
@@ -471,4 +468,15 @@ func RegroupSkills() (int, error) {
 		return 0, first
 	}
 	return noted, nil
+}
+
+// origin finds the skill in the repository fetched for it: the folder
+// named as src.Path, or the skill of that name.
+func origin(root string, src Source, name string) (string, bool) {
+	for _, c := range candidates(root, "", srcFolder(src)) {
+		if lastPart(c.Path) == src.Path || c.Name == name {
+			return c.Path, true
+		}
+	}
+	return "", false
 }

@@ -280,7 +280,7 @@ func TestSignedID(t *testing.T) {
 
 // sigFixtures are ids as magpie gives them for Gemini 3's calls: Gemini's
 // own call id or magpie's call_<newID>, with a signature the size of
-// vertexCallSig and of the 421-character one #1536 measured (315 bytes),
+// geminiCallSignature and of the 421-character one #1536 measured (315 bytes),
 // and one that isn't canonical base64 (__tsr).
 func sigFixtures() []struct{ id, sig string } {
 	long := make([]byte, 315)
@@ -288,7 +288,7 @@ func sigFixtures() []struct{ id, sig string } {
 		long[i] = byte(i*131 + 7)
 	}
 	return []struct{ id, sig string }{
-		{"function-call-7", vertexCallSig},
+		{"function-call-7", geminiCallSignature},
 		{"call_18f2c3a4b5d6e7f800000001", base64.StdEncoding.EncodeToString(long)},
 		{"call_0a1b2c", base64.StdEncoding.EncodeToString(long)},
 		{"function-call-7", strings.TrimRight(gSigCall, "=")},
@@ -372,7 +372,7 @@ func TestShortenedIDGoesUnsigned(t *testing.T) {
 			if out := string(buildChat(r, "gemini-3.8-flash", aiStudioHost, false)); !strings.Contains(out, skipSignature) {
 				t.Fatalf("%q cut to %d: Gemini's Chat was sent %s", c.id, n, out)
 			}
-			if out := string(buildCodeAssist(r, "gemini-3.8-flash", "")); !strings.Contains(out, `"thoughtSignature":"`+skipSignature+`"`) {
+			if out := string(buildCodeAssistSent(r, "gemini-3.8-flash")); !strings.Contains(out, `"thoughtSignature":"`+skipSignature+`"`) {
 				t.Fatalf("%q cut to %d: Code Assist was sent %s", c.id, n, out)
 			}
 			for _, p := range geminiParts(r.Messages[1].Parts) {

@@ -41,7 +41,18 @@ function serve(lang) {
       return json({ agents: [], profiles: [], settings: saved });
     }
     if (url.pathname === "/api/settings") return json(settings);
-    if (url.pathname === "/api/providers") return json(provPrefsProviders(["qoder"], { qoder: "Qoder" }));
+    if (url.pathname === "/api/providers") {
+      const listed = provPrefsProviders(["qoder"], { qoder: "Qoder" });
+      listed.providers[0].icon = "qoder";
+      listed.providers[0].chat = "plugin://qoder/v1";
+      listed.providers[0].account = {
+        agent: "qoder", plugin: true, agentName: "Qoder", agentIcon: "qoder", user: checkins[0].user, plan: "Pro",
+        logins: checkins.map(({ user }, i) => ({ agent: "plugin:qoder", user, plan: "Pro", seen: "2024-01-01T00:00:00Z", active: i === 0, on: true })),
+      };
+      listed.plugins = [{ id: "qoder", pid: "qoder", name: "Qoder", icon: "qoder", spec: "@magpie-community/opencode-qoder-auth", signedIn: true, models: 2,
+        methods: [{ type: "oauth", label: "Sign in with Qoder" }, { type: "oauth", label: "Sign in with Qoder PAT" }] }];
+      return json(listed);
+    }
     if (url.pathname === "/api/usage/quotas") return json(quotas());
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });

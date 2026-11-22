@@ -30,7 +30,6 @@ const pluginUsage = `usage: magpie plugin [list] [--json]
        magpie plugin use <name> <provider>         have this plugin serve a provider another plugin signs in to as well
        magpie plugin login <provider> [<method>]   sign in to a provider a plugin adds
        magpie plugin logout <provider>             forget the sign-in
-       magpie plugin move|migrate <subscription>   run a built-in subscription's accounts on its community plugin
        magpie plugin builtin [on|off <id>]         list magpie's built-in plugins (Sessions, Library, routing groups…), or turn one on or off
        magpie plugin preset essentials|all         start the built-in plugins from the Essentials preset, or from all of them
        magpie plugin registry [<url> | default]   show the npm registry plugins are installed from and npm is asked of, and where it comes from; or set one (an http:// or https:// address) before your .npmrc's, .bunfig.toml's and the 国内镜像 switch's, default to drop it
@@ -66,31 +65,24 @@ func pluginCmd(args []string) error {
 		if typed := strings.TrimSpace(rest[0]); !plugin.IsPath(typed) && !plugin.IsGit(typed) && !strings.HasPrefix(typed, "npm:") && plugin.Name(typed) != plugin.Name(e.Spec) {
 			fmt.Println(faint.Render("  " + strconv.Quote(plugin.Name(typed)) + " is magpie's community plugin " + plugin.Name(e.Spec)))
 		}
-		// a deprecated built-in it serves, not signed in to, is its now
-		provider.HandOver(ctx, false)
 		return listPlugins(ctx, false)
 	case "rm", "remove", "uninstall":
 		if len(rest) != 1 {
 			return errors.New(pluginUsage)
 		}
 		rest[0] = installedName(rest[0])
-		moved := provider.MovedOnto(rest[0])
 		wired := wiredPluginAgent(rest[0])
 		if err := provider.RemovePlugin(ctx, rest[0]); err != nil {
 			return err
 		}
 		fmt.Println(green.Render("✓"), "removed", rest[0])
 		sayAgentBack(wired)
-		for _, id := range moved {
-			fmt.Println(faint.Render("  " + id + " is off until the plugin is added again; its accounts are kept"))
-		}
 		return nil
 	case "update", "upgrade":
 		if err := plugin.Update(ctx); err != nil {
 			return err
 		}
 		fmt.Println(green.Render("✓"), "plugins updated")
-		provider.HandOver(ctx, false)
 		return listPlugins(ctx, false)
 	case "on", "off":
 		if len(rest) != 1 {
@@ -106,11 +98,6 @@ func pluginCmd(args []string) error {
 		}
 		fmt.Println(green.Render("✓"), rest[0], "is", sub)
 		sayAgentBack(wired)
-		if sub == "off" {
-			for _, id := range provider.MovedOnto(rest[0]) {
-				fmt.Println(faint.Render("  " + id + " is off with it; its accounts are kept"))
-			}
-		}
 		return nil
 	case "options", "config":
 		if len(rest) < 1 || len(rest) > 2 {
@@ -149,24 +136,6 @@ func pluginCmd(args []string) error {
 		}
 		fmt.Println(green.Render("✓"), "signed out of", pp.Name)
 		return nil
-	case "move", "migrate":
-		if len(rest) != 1 {
-			return errors.New(pluginUsage)
-		}
-		if !provider.Movable(rest[0]) {
-			return fmt.Errorf("%s has no plugin to move to", rest[0])
-		}
-		if !plugin.HasBun() {
-			fmt.Println(muted.Render("Downloading Bun " + plugin.BunInUse() + ", which plugins run on…"))
-		}
-		if err := provider.Move(ctx, rest[0]); err != nil {
-			return fmt.Errorf("%s stays built-in: %w", rest[0], err)
-		}
-		fmt.Println(green.Render("✓"), rest[0], "runs on", provider.MovePackage(rest[0]))
-		return nil
-	case "move-back", "moveback", "unmigrate":
-		// the built-ins are retired: there is no going back to one
-		return errors.New("magpie's built-in subscriptions are retired: their community plugins run them")
 	case "builtin", "builtins", "built-in":
 		return builtinCmd(rest)
 	case "preset":
@@ -235,12 +204,6 @@ func listPlugins(ctx context.Context, asJSON bool) error {
 		fmt.Println(string(b))
 		return nil
 	}
-	// a built-in with accounts the plugin could run: not signed in to the
-	// plugin is its normal state, not something to fix
-	onBuiltin := map[string]provider.MoveCandidate{}
-	for _, c := range provider.MoveCandidates() {
-		onBuiltin[c.ID] = c
-	}
 	for _, e := range l.Plugins {
 		state := green.Render("on")
 		switch {
@@ -285,9 +248,6 @@ func listPlugins(ctx context.Context, asJSON bool) error {
 				continue
 			}
 			who := muted.Render("not signed in · magpie plugin login " + p.ID)
-			if c, ok := onBuiltin[p.ID]; ok && !p.SignedIn {
-				who = muted.Render(fmt.Sprintf("runs on magpie's built-in (%d accounts) · magpie plugin move %s", c.Accounts, p.ID))
-			}
 			if p.SignedIn {
 				who = green.Render("signed in")
 				if p.AccountID != "" {

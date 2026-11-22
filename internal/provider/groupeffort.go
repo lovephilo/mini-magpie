@@ -20,11 +20,10 @@ package provider
 // for another is sent the nearest of them (Member.Levels). One level is a
 // fixed effort as before, so a member saved before reads the same.
 //
-// A model's own id may have a colon in it — OpenRouter's
-// "deepseek/deepseek-r1:free", Ollama's "qwen:7b", Bedrock's
-// "anthropic.claude-…-v1:0" — so only a last part that is a level's name
-// is taken as an effort, and only when the whole id isn't a model the
-// provider has.
+// A model's own id may have a colon in it (OpenRouter's
+// "deepseek/deepseek-r1:free", Ollama's "qwen:7b"). The last part is
+// an effort only if it names a level and the whole id is absent from the
+// provider's model list.
 
 import (
 	"cmp"

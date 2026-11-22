@@ -16,7 +16,7 @@ import (
 // nothing magpie writes for an agent holds them, whichever format the
 // agent reads, through the MCP router or not.
 func TestNoteNeverGiven(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini", "opencode")
 	const serverNote, skillNote = "备注 the shop's SQL Server, read only", "备注 for the weekly report"
 	agents := []string{"claude", "codex", "opencode", "gemini"}
 	ok(t)(SaveServer("", Server{Name: "db", Transport: "stdio", Command: "npx",

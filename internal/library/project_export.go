@@ -13,18 +13,15 @@ import (
 // another (#7278): magpie library project export writes them, apply gives
 // them to a folder named there. Only what the project wants travels: the
 // library's skills, servers, subagents, hooks and plugins it has and for
-// which agents, the Claude Code plugins and Pi packages it turns on, its
-// own instructions. What magpie placed and wrote in the first folder (its
-// ownership records) stays behind: the second folder's are made there, by
-// the same writers the Library page uses. No key, sign-in or other project
-// goes with it.
+// which agents, its Pi packages and its own instructions. The second
+// folder gets its own ownership records through the Library's writers.
+// The export omits keys, sign-ins and other projects.
 //
 // What the choices need from the library goes along too, as far as it can
 // without a secret: a hook's and a subagent's definition, a skill's and a
 // plugin's source, a server's name only (its settings can hold a key). A
-// hook or subagent the other library lacks is saved there from that, given
-// to no agent but the project's; anything else it lacks is named, with its
-// source, and left out.
+// hook or subagent the other library lacks is saved unassigned. Project
+// assignments for unsupported agents are reported when applied.
 
 // ProjectExportKind is what an export file says it is.
 const ProjectExportKind = "magpie-project"
@@ -34,20 +31,19 @@ type ProjectExport struct {
 	Version int    `json:"version"`
 	// Dir is the folder it was taken from, for the reader alone: apply
 	// gives the choices to the folder it's told
-	Dir           string              `json:"dir,omitempty"`
-	Copy          bool                `json:"copy,omitempty"`
-	Skills        map[string][]string `json:"skills,omitempty"`
-	Servers       map[string][]string `json:"servers,omitempty"`
-	Subagents     map[string][]string `json:"subagents,omitempty"`
-	Hooks         map[string][]string `json:"hooks,omitempty"`
-	Plugins       map[string][]string `json:"plugins,omitempty"`
-	ClaudePlugins []string            `json:"claudePlugins,omitempty"`
-	Pi            map[string]string   `json:"pi,omitempty"`
-	ServersOff    map[string][]string `json:"serversOff,omitempty"`
-	SkillsOff     map[string][]string `json:"skillsOff,omitempty"`
-	Instr         string              `json:"instr,omitempty"`
-	InstrAgents   []string            `json:"instrAgents,omitempty"`
-	Need          ExportNeeds         `json:"need"`
+	Dir         string              `json:"dir,omitempty"`
+	Copy        bool                `json:"copy,omitempty"`
+	Skills      map[string][]string `json:"skills,omitempty"`
+	Servers     map[string][]string `json:"servers,omitempty"`
+	Subagents   map[string][]string `json:"subagents,omitempty"`
+	Hooks       map[string][]string `json:"hooks,omitempty"`
+	Plugins     map[string][]string `json:"plugins,omitempty"`
+	Pi          map[string]string   `json:"pi,omitempty"`
+	ServersOff  map[string][]string `json:"serversOff,omitempty"`
+	SkillsOff   map[string][]string `json:"skillsOff,omitempty"`
+	Instr       string              `json:"instr,omitempty"`
+	InstrAgents []string            `json:"instrAgents,omitempty"`
+	Need        ExportNeeds         `json:"need"`
 }
 
 // ExportNeeds are the library's things an export's choices name.
@@ -99,8 +95,8 @@ func ExportProject(dir string) (*ProjectExport, error) {
 		Kind: ProjectExportKind, Version: 1, Dir: p.Dir, Copy: p.Copy,
 		Skills: maps.Clone(p.Skills), Servers: maps.Clone(p.Servers),
 		Subagents: maps.Clone(p.Subagents), Hooks: maps.Clone(p.Hooks),
-		Plugins: maps.Clone(p.Plugins), ClaudePlugins: slices.Clone(p.ClaudePlugins),
-		Pi: maps.Clone(p.Pi), ServersOff: maps.Clone(p.ServersOff), SkillsOff: maps.Clone(p.SkillsOff),
+		Plugins: maps.Clone(p.Plugins), Pi: maps.Clone(p.Pi),
+		ServersOff: maps.Clone(p.ServersOff), SkillsOff: maps.Clone(p.SkillsOff),
 		Instr: p.Instr, InstrAgents: slices.Clone(p.InstrAgents),
 	}
 	for _, n := range slices.Sorted(maps.Keys(p.Skills)) {
@@ -164,9 +160,8 @@ type ProjectApplied struct {
 }
 
 // ApplyProject gives a folder the choices of an export, adding it as a
-// project first when it isn't one. A choice the folder has already keeps
-// its agents and gains the export's; nothing it has is taken away, so
-// applying again changes nothing.
+// project first when it isn't one. It adds supported choices and keeps the
+// destination's existing selections, including those from older builds.
 func ApplyProject(dir string, e *ProjectExport) (*ProjectApplied, error) {
 	if e == nil || e.Kind != ProjectExportKind {
 		return nil, errors.New("not a project export (magpie library project export writes one)")
@@ -191,6 +186,8 @@ func ApplyProject(dir string, e *ProjectExport) (*ProjectApplied, error) {
 			return nil, err
 		}
 		out.Res = append(out.Res, res)
+	} else {
+		dir = at
 	}
 	l, err := loadLocked()
 	if err != nil {
@@ -217,55 +214,100 @@ func ApplyProject(dir string, e *ProjectExport) (*ProjectApplied, error) {
 			out.Saved = append(out.Saved, "subagent "+s.Name)
 		}
 	}
-	if l, err = loadLocked(); err != nil {
+	res, err := change(func(l *Library) error {
+		p := l.project(dir)
+		if p == nil {
+			return fmt.Errorf("no project %s", dir)
+		}
+		l.applyProjectChoices(p, e, out)
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	p := l.project(dir)
-	if p == nil {
-		return nil, fmt.Errorf("no project %s", dir)
-	}
-	// the export's agents, and those the folder has the thing for already
-	both := func(have map[string][]string, name string, want []string) []string {
-		a := slices.Clone(have[name])
+	out.Res = append(out.Res, res)
+	return out, nil
+}
+
+func (l *Library) applyProjectChoices(p *Project, e *ProjectExport, out *ProjectApplied) {
+	// Only the export's choices are checked here. Saved destination IDs
+	// may include agents whose project adapters are gone.
+	supported := func(what string, want []string, takes func(string) bool) []string {
+		var ids, skipped []string
 		for _, id := range want {
-			a = set(a, id, true)
+			if takes != nil && takes(id) {
+				ids = set(ids, id, true)
+			} else {
+				skipped = set(skipped, id, true)
+			}
 		}
-		return a
+		if len(skipped) > 0 {
+			out.Missing = append(out.Missing, what+": project assignments are unsupported for "+strings.Join(skipped, ", "))
+		}
+		return ids
 	}
-	lacks := func(kind, name, source string) {
-		m := fmt.Sprintf("%s %s: not in this library", kind, name)
+	merge := func(have, ids []string) []string {
+		for _, id := range ids {
+			have = set(have, id, true)
+		}
+		return have
+	}
+	assign := func(picks *map[string][]string, name string, ids []string) {
+		if *picks == nil {
+			*picks = map[string][]string{}
+		}
+		(*picks)[name] = merge((*picks)[name], ids)
+	}
+	lacks := func(what, source string) {
+		m := what + ": not in this library"
 		if source != "" {
 			m += " (install it from " + source + ")"
 		}
 		out.Missing = append(out.Missing, m)
 	}
-	if e.Copy && !p.Copy {
-		res, err := ProjectCopy(dir, true)
-		add(res, err, "copies")
+	if e.Copy {
+		p.Copy = true
 	}
 	for _, n := range slices.Sorted(maps.Keys(e.Skills)) {
-		if l.skill(n) == nil {
-			lacks("skill", n, e.Need.Skills[n])
+		what := "skill " + n
+		ids := supported(what, e.Skills[n], func(id string) bool { return ProjectSkillsDir(id) != "" })
+		if len(ids) == 0 {
 			continue
 		}
-		res, err := ProjectSkills(dir, []string{n}, both(p.Skills, n, e.Skills[n]))
-		add(res, err, "skill "+n)
+		if l.skill(n) == nil {
+			lacks(what, e.Need.Skills[n])
+			continue
+		}
+		assign(&p.Skills, n, ids)
 	}
 	for _, n := range slices.Sorted(maps.Keys(e.Servers)) {
-		if l.server(n) == nil {
-			lacks("server", n, "")
+		what := "server " + n
+		ids := supported(what, e.Servers[n], func(id string) bool { return ProjectMCPFile(id) != "" })
+		if len(ids) == 0 {
 			continue
 		}
-		res, err := ProjectServer(dir, n, both(p.Servers, n, e.Servers[n]))
-		add(res, err, "server "+n)
+		if l.server(n) == nil {
+			lacks(what, "")
+			continue
+		}
+		assign(&p.Servers, n, ids)
 	}
 	for _, n := range slices.Sorted(maps.Keys(e.Plugins)) {
-		if l.plugin(n) == nil {
-			lacks("plugin", n, e.Need.Plugins[n])
+		what := "plugin " + n
+		ids := supported(what, e.Plugins[n], projectPluginAgent)
+		if len(ids) == 0 {
 			continue
 		}
-		res, err := ProjectPlugin(dir, n, both(p.Plugins, n, e.Plugins[n]))
-		add(res, err, "plugin "+n)
+		b := l.plugin(n)
+		if b == nil {
+			lacks(what, e.Need.Plugins[n])
+			continue
+		}
+		if err := b.checkProjectParts(); err != nil {
+			out.Missing = append(out.Missing, what+": "+err.Error())
+			continue
+		}
+		assign(&p.Plugins, n, ids)
 	}
 	bundle := func(kind, n string) string {
 		for _, h := range e.Need.Hooks {
@@ -285,49 +327,37 @@ func ApplyProject(dir string, e *ProjectExport) (*ProjectApplied, error) {
 			out.Missing = append(out.Missing, "subagent "+n+": not in this library"+bundle("subagent", n))
 			continue
 		}
-		res, err := ProjectSubagents(dir, []string{n}, both(p.Subagents, n, e.Subagents[n]))
-		add(res, err, "subagent "+n)
+		supported("subagent "+n, e.Subagents[n], nil)
 	}
 	for _, n := range slices.Sorted(maps.Keys(e.Hooks)) {
 		if l.hook(n) == nil {
 			out.Missing = append(out.Missing, "hook "+n+": not in this library"+bundle("hook", n))
 			continue
 		}
-		res, err := ProjectHooks(dir, []string{n}, both(p.Hooks, n, e.Hooks[n]))
-		add(res, err, "hook "+n)
-	}
-	for _, id := range e.ClaudePlugins {
-		if slices.Contains(p.ClaudePlugins, id) {
-			continue
-		}
-		res, err := ProjectClaudePlugin(dir, id, true)
-		add(res, err, "Claude Code plugin "+id)
+		supported("hook "+n, e.Hooks[n], nil)
 	}
 	for _, src := range slices.Sorted(maps.Keys(e.Pi)) {
 		if _, ok := p.Pi[src]; ok {
 			continue // the folder's own say stays
 		}
-		res, err := ProjectPi(dir, src, e.Pi[src])
-		add(res, err, "Pi package "+src)
-	}
-	for _, n := range slices.Sorted(maps.Keys(e.ServersOff)) {
-		if l.server(n) == nil {
-			continue // nothing here to turn off
-		}
-		res, err := ProjectServerOff(dir, n, both(p.ServersOff, n, e.ServersOff[n]))
-		add(res, err, "server "+n+" off")
-	}
-	for _, n := range slices.Sorted(maps.Keys(e.SkillsOff)) {
-		if l.skill(n) == nil {
+		state := e.Pi[src]
+		if err := checkProjectPi(src, state); err != nil {
+			out.Missing = append(out.Missing, "Pi package "+src+": "+err.Error())
 			continue
 		}
-		res, err := ProjectSkillsOff(dir, []string{n}, both(p.SkillsOff, n, e.SkillsOff[n]))
-		add(res, err, "skill "+n+" off")
+		p.setPi(src, state)
 	}
-	if e.Instr != "" && p.Instr == "" {
-		text, agents := e.Instr, slices.Clone(e.InstrAgents)
-		res, err := ProjectInstructions(dir, ProjectInstr{Text: &text, Agents: &agents})
-		add(res, err, "instructions")
+	for _, n := range slices.Sorted(maps.Keys(e.ServersOff)) {
+		supported("server "+n+" off", e.ServersOff[n], nil)
 	}
-	return out, nil
+	for _, n := range slices.Sorted(maps.Keys(e.SkillsOff)) {
+		supported("skill "+n+" off", e.SkillsOff[n], nil)
+	}
+	if e.Instr != "" {
+		ids := supported("instructions", e.InstrAgents, func(id string) bool { return ProjectInstrFile(id) != "" })
+		if p.Instr == "" && (len(ids) > 0 || len(e.InstrAgents) == 0) {
+			p.Instr = projectInstrText(e.Instr)
+			p.InstrAgents = merge(p.InstrAgents, ids)
+		}
+	}
 }

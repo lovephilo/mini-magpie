@@ -1,13 +1,5 @@
-// Settings' search finds a provider's own settings (Codex's reset and
-// warm-up, Claude's warm-up, a plugin's check-in) by these rows, each
-// opening the provider's editor. They show only while searching, so
-// app.js imports this when a search first wants them, and it weighs
-// nothing on the core. A row goes with its list's plugin (warm-ups), and
-// with no such provider to open (findSettings, by its agents). The
-// settings an agent's sheet builds when it opens (Claude Code's prompt
-// cache and commit signature, its own fields under Advanced) and the
-// Claude editor's run mode, which aren't in the page until then, have
-// rows here too.
+// Settings search links to Provider settings and the Agent fields declared
+// in each Agent's settings sheet.
 const prefLink = (name, en, where, says, open) => {
   const row = el("div", "row pref agent-pref-link"), who = el("div", "who"), n = el("div", "name", name);
   n.dataset.en = en || name;
@@ -40,26 +32,21 @@ const lightWhen = (find) => {
   };
   look();
 };
-// an agent's sheet's own rows, by the class compactFill gives them
-const SHEET_ROWS = {
-  claude: [["Prompt cache · main conversation", ".claude-cache", 0], ["Prompt cache · subagents", ".claude-cache", 1], ["Commit signature (Co-Authored-By)", ".claude-attribution", 0]],
-};
 function sheetLinks(box) {
-  const by = new Map();
+  const byLabel = new Map();
   for (const a of state.agents) {
-    if (a.id.includes("@wsl:") || !agentPrefsOf(a)) continue;
-    const rows = [...(SHEET_ROWS[kindOf(a)] || []).map(([label, sel, i]) => ({ label, sel, i })),
-      ...(a.own || []).map((f) => ({ label: f.label[0].toUpperCase() + f.label.slice(1), own: true }))];
-    for (const r of rows) {
-      const k = r.label + "\n" + (r.sel || "own");
-      by.has(k) ? by.get(k).agents.push(a) : by.set(k, { ...r, agents: [a] });
+    if (!agentPrefsOf(a)) continue;
+    for (const f of a.own || []) {
+      const label = f.label[0].toUpperCase() + f.label.slice(1);
+      if (!byLabel.has(label)) byLabel.set(label, []);
+      byLabel.get(label).push(a);
     }
   }
-  for (const { label, sel, i, own, agents } of by.values()) {
+  for (const [label, agents] of byLabel) {
     box.append(prefLink(t(label), label, t("In {agent}'s settings, on the Agents page", { agent: agents.map((a) => a.name).join(", ") }), null, async () => {
       if (await show("agents") === false) return;
       await openAgentPrefs(agents[0]);
-      lightWhen(() => own ? [...document.querySelectorAll("#modal .own-fields .row")].find((r) => r.querySelector(".name")?.textContent === t(label)) : document.querySelectorAll("#modal " + sel)[i]);
+      lightWhen(() => [...document.querySelectorAll("#modal .own-fields .row")].find((r) => r.querySelector(".name")?.textContent === t(label)));
     }));
   }
 }
@@ -83,11 +70,6 @@ window.setFolds = (v, end) => {
 window.provPrefLinksDraw = function () {
   const box = $("#provPrefLinks");
   box.replaceChildren();
-  // the Claude editor's run mode, drawn as the editor opens
-  const run = prefLink(t("Claude Code runs as"), "Claude Code runs as", t("In {provider}'s editor, on the Providers page", { provider: subNames(["claude"]) }),
-    [t("Interactive mode (TUI)") + " claude -p", "Interactive mode (TUI) claude -p"], () => openIn(["claude"], () => $(".editor .claude-mode")));
-  run.agents = ["claude"];
-  box.append(run);
   const ids = [...new Set(Object.values(PROV_PREFS).flat())];
   const by = (list) => list.classList.contains("ci-plugin") ? [list.dataset.provider] : Object.keys(PROV_PREFS).filter((k) => PROV_PREFS[k].includes(list.id));
   for (const list of [...ids.map((id) => $("#" + id)), ...$("#pluginCheckinList").children]) {

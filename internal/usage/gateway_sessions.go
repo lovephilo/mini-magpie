@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,13 @@ type GatewaySession struct {
 	Last   time.Time         `json:"last"`
 	Models []GatewayModel    `json:"models"`
 	Daily  []GatewayDayUsage `json:"-"`
+	// Sources are the original client identities used to record this
+	// session, sorted and deduplicated. Callers must not change the slice.
+	Sources []string `json:"-"`
+	// A single source is present in every window of the session. For a
+	// merged session these maps track each source's last local date and request.
+	sourceDates map[string]string
+	sourceLast  map[string]time.Time
 	sessions.Tokens
 	Cost     float64 `json:"cost"`
 	Unpriced int     `json:"unpriced"`
@@ -52,6 +60,15 @@ type GatewaySession struct {
 	// session with none that spent nothing is no conversation of the
 	// reader's (SpentNothing).
 	Answered int `json:"-"`
+}
+
+// RecordingAgents returns the original agent identities under which the
+// gateway recorded this session. The returned slice is read-only.
+func (s GatewaySession) RecordingAgents() []string {
+	if len(s.Sources) == 0 {
+		return []string{s.Agent}
+	}
+	return s.Sources
 }
 
 // SpentNothing reports whether a gateway session has nothing to show: no
@@ -75,10 +92,10 @@ type GatewayModel struct {
 // history or agent files. NativeKeys contains identities already represented
 // by local session files and is used to suppress the duplicate projection.
 //
-// A session's Models and Daily are the kept projection's own, shared by
-// every caller, which reads them and never changes them: each ask cloned
-// every session's days, and the start's first asks together held ~450 MB
-// of copies over ~720k calls (#2776). They are clipped, so an append
+// A session's Models, Daily and Sources are the kept projection's own,
+// shared by every caller, which reads them and never changes them: each ask
+// cloned every session's days, and the start's first asks together held
+// ~450 MB of copies over ~720k calls (#2776). They are clipped, so an append
 // makes a slice of the caller's own.
 func GatewaySessions(since time.Time, nativeKeys map[string]bool) []GatewaySession {
 	if since.IsZero() {
@@ -117,7 +134,7 @@ func GatewaySessions(since time.Time, nativeKeys map[string]bool) []GatewaySessi
 // first, then by agent and id), until each returns false, without a copy
 // of them all: the Sessions list shows sessions.All rows at most, and each
 // of its polls while a session grew copied every one of ~10k more. A
-// session's Models and Daily are the projection's own, as there.
+// session's Models, Daily and Sources are the projection's own, as there.
 func EachGatewaySession(nativeKeys map[string]bool, each func(GatewaySession) bool) {
 	for _, s := range gatewayProjection().sessions {
 		if !nativeKeys[s.Agent+"|"+s.ID] && !each(s) {
@@ -139,21 +156,25 @@ func (s GatewaySession) External() sessions.ExternalSession {
 
 // ListedGateway are the gateway's sessions a list of n rows shows beside
 // the natives whose keys are nativeKeys (sessions.GatewayKeys): newest
-// first, titled by what each was first asked (sessions.GatewayTitler),
+// first, titled by what each was first asked (sessions.GatewayTitlerFor),
 // without those deleted from the list (sessions.GatewayHidden) or that
 // spent nothing (SpentNothing), and no more than n. The Sessions page and
 // memory's reading of conversations both list them so.
 func ListedGateway(nativeKeys map[string]bool, n int) []sessions.ExternalSession {
-	hidden := sessions.GatewayHidden()
-	title := sessions.GatewayTitler()
+	visibility := sessions.GatewayVisibilityNow()
+	title := sessions.GatewayTitlerSources()
 	var ext []sessions.ExternalSession
 	EachGatewaySession(nativeKeys, func(g GatewaySession) bool {
 		if len(ext) == n {
 			return false
 		}
-		if g.Agent != "" && g.ID != "" && !hidden(g.Agent, g.ID, g.Last) && !g.SpentNothing() {
+		if g.Agent != "" && g.ID != "" && !g.SpentNothing() {
+			sources := g.VisibleGatewaySources(visibility)
+			if len(sources) == 0 {
+				return true
+			}
 			e := g.External()
-			e.Title = title(g.Agent, g.ID)
+			e.Title = title(sources, g.ID)
 			ext = append(ext, e)
 		}
 		return true
@@ -179,6 +200,24 @@ func gatewaySessionFrom(s GatewaySession, date string) (GatewaySession, bool) {
 		return s, true
 	}
 	w := GatewaySession{Agent: s.Agent, ID: s.ID, Models: []GatewayModel{}, Daily: s.Daily[i:], Answered: s.Answered}
+	if len(s.Sources) <= 1 {
+		w.Sources = s.Sources
+	} else {
+		for _, source := range s.Sources {
+			if s.sourceDates[source] >= date {
+				w.Sources = append(w.Sources, source)
+			}
+		}
+		w.Sources = slices.Clip(w.Sources)
+		if len(w.Sources) > 1 {
+			w.sourceDates = make(map[string]string, len(w.Sources))
+			w.sourceLast = make(map[string]time.Time, len(w.Sources))
+			for _, source := range w.Sources {
+				w.sourceDates[source] = s.sourceDates[source]
+				w.sourceLast[source] = s.sourceLast[source]
+			}
+		}
+	}
 	models := map[string]int{} // index in w.Models, which grows
 	for _, d := range w.Daily {
 		if w.Start.IsZero() || d.first.Before(w.Start) {
@@ -231,15 +270,28 @@ func finishGatewayModels(s *GatewaySession) {
 	}
 }
 
+// GatewaySessionLookup captures an all-time projection for repeated lookups.
+// The returned session's slices and maps are shared and must be read only.
+func GatewaySessionLookup() func(agent, id string) (GatewaySession, bool) {
+	entry := gatewayProjection()
+	return func(agent, id string) (GatewaySession, bool) {
+		i, ok := entry.byID[agent+"|"+id]
+		if !ok {
+			return GatewaySession{}, false
+		}
+		return entry.sessions[i], true
+	}
+}
+
 func GatewaySessionByID(agent, id string, nativeKeys map[string]bool) (GatewaySession, bool) {
 	if id == "" {
 		return GatewaySession{}, false
 	}
+	entry := gatewayProjection()
 	agent = ReportedAs(agent)
 	if nativeKeys[agent+"|"+id] {
 		return GatewaySession{}, false
 	}
-	entry := gatewayProjection()
 	i, ok := entry.byID[agent+"|"+id]
 	if !ok {
 		return GatewaySession{}, false
@@ -350,6 +402,8 @@ func foldGateway(snapshot *logSnapshot, meta string, alias func(string) string, 
 
 func cloneGatewaySession(s GatewaySession) GatewaySession {
 	s.Models, s.Daily = slices.Clone(s.Models), slices.Clone(s.Daily)
+	s.Sources, s.sourceDates = slices.Clone(s.Sources), maps.Clone(s.sourceDates)
+	s.sourceLast = maps.Clone(s.sourceLast)
 	return s
 }
 
@@ -444,6 +498,8 @@ type gatewayAcc struct {
 func countedOn(s GatewaySession) *gatewayAcc {
 	c := &gatewayAcc{s: s, models: make(map[string]*GatewayModel, len(s.Models)), days: make(map[gatewayDayKey]*GatewayDayUsage, len(s.Daily))}
 	c.s.Models, c.s.Daily, c.s.Cost, c.s.Unpriced = []GatewayModel{}, nil, 0, 0
+	c.s.Sources, c.s.sourceDates = slices.Clone(s.Sources), maps.Clone(s.sourceDates)
+	c.s.sourceLast = maps.Clone(s.sourceLast)
 	for _, m := range s.Models {
 		c.models[m.Model] = &m
 	}
@@ -456,6 +512,7 @@ func countedOn(s GatewaySession) *gatewayAcc {
 // session is a's session, with its days and models listed.
 func (a *gatewayAcc) session() GatewaySession {
 	s := a.s
+	s.Sources = slices.Clip(s.Sources)
 	// of their own size: the projection keeps them, and grown an item
 	// at a time they kept append's spare room, ~40% of them (#2776)
 	s.Daily = make([]GatewayDayUsage, 0, len(a.days))
@@ -493,7 +550,14 @@ func countGateway(blocks []*rowChunk, since time.Time, nativeKeys map[string]boo
 		if r.IsRejected() || r.IsReported() || r.Session == "" {
 			return
 		}
-		a := keep.of(ReportedAs(r.Agent))
+		a, _ := reportedAs(r.Agent)
+		// Gateway records carry the identity used when the request was made.
+		// A later plugin alias can change its display identity, not its files.
+		source := agentProduct(strings.TrimSpace(r.Agent))
+		if source == "" {
+			source = "other"
+		}
+		a, source = keep.of(a), keep.of(source)
 		r.Session, r.Model = keep.of(r.Session), keep.of(r.Model)
 		k := gatewayKey{a, r.Session}
 		if nativeKeys != nil && nativeKeys[a+"|"+r.Session] {
@@ -531,6 +595,31 @@ func countGateway(blocks []*rowChunk, since time.Time, nativeKeys map[string]boo
 			model = keep.of(alias(model))
 		}
 		dk := gatewayDayKey{r.Time.In(time.Local).Format(time.DateOnly), a, model}
+		at, found := slices.BinarySearch(s.Sources, source)
+		if !found {
+			if len(s.Sources) == 1 {
+				// All days counted so far belong to the first source.
+				last := ""
+				var lastRequest time.Time
+				for day, daily := range acc.days {
+					if day.date > last {
+						last = day.date
+					}
+					if daily.last.After(lastRequest) {
+						lastRequest = daily.last
+					}
+				}
+				s.sourceDates = map[string]string{s.Sources[0]: last}
+				s.sourceLast = map[string]time.Time{s.Sources[0]: lastRequest}
+			}
+			s.Sources = slices.Insert(s.Sources, at, source)
+		}
+		if s.sourceDates != nil && dk.date > s.sourceDates[source] {
+			s.sourceDates[source] = dk.date
+		}
+		if s.sourceLast != nil && end.After(s.sourceLast[source]) {
+			s.sourceLast[source] = end
+		}
 		for _, kept := range []map[gatewayDayKey]*GatewayDayUsage{daily, acc.days} {
 			if kept == nil {
 				continue

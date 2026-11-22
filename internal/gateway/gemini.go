@@ -138,7 +138,7 @@ func geminiBodyEffort(body []byte) string {
 // {parts:[{text}]}. droid sends no stream field; Factory answers SSE either
 // way, and a client that asked for JSON is given it after the fact.
 func buildGemini(r *Request, model string) ([]byte, error) {
-	req, err := geminiRequest(r, model, "gemini")
+	req, err := geminiRequest(r, model)
 	if err != nil {
 		return nil, err
 	}
@@ -147,13 +147,13 @@ func buildGemini(r *Request, model string) ([]byte, error) {
 }
 
 // geminiRequest is the request inside the Code Assist envelope that
-// buildCodeAssistSent builds for agent, unwrapped, with no stream field
+// buildCodeAssistSent builds, unwrapped, with no stream field
 // and a systemInstruction with no role.
-func geminiRequest(r *Request, model, agent string) (map[string]any, error) {
+func geminiRequest(r *Request, model string) (map[string]any, error) {
 	var wrap struct {
 		Request map[string]any `json:"request"`
 	}
-	if err := json.Unmarshal(buildCodeAssistSent(r, model, agent), &wrap); err != nil {
+	if err := json.Unmarshal(buildCodeAssistSent(r, model), &wrap); err != nil {
 		return nil, err
 	}
 	if wrap.Request == nil {
@@ -163,11 +163,8 @@ func geminiRequest(r *Request, model, agent string) (map[string]any, error) {
 		delete(si, "role")
 	}
 	delete(wrap.Request, "stream")
-	// the rest of what a Gemini client asked, as it sent it (#3937): the
-	// Gemini API and Vertex AI speak the request's own shape, so their
-	// generationConfig carries what magpie doesn't read beside what it
-	// rebuilt — magpie's word for a field it sets stands (a draw model's
-	// responseModalities).
+	// Preserve generationConfig fields the client sent and the Gemini
+	// builder did not set (#3937).
 	if len(r.GenConfig) > 0 {
 		gen, ok := wrap.Request["generationConfig"].(map[string]any)
 		if !ok {

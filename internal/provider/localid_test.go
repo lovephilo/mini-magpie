@@ -16,7 +16,7 @@ import (
 // deepseek-v4.1-flash.
 func localIDHome(t *testing.T) {
 	t.Helper()
-	azureHome(t)
+	providerTestHome(t)
 	for _, r := range []struct {
 		id  string
 		ids []string
@@ -266,7 +266,6 @@ func TestModelIDServingAndPrice(t *testing.T) {
 // the account's own say of it is: the account's picks kept from before,
 // and the variant an Antigravity family goes out as at an effort.
 func TestModelIDAtAnAccount(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
 	prefsHome(t)
 	if err := os.MkdirAll(filepath.Dir(catalog.LivePath("antigravity")), 0o755); err != nil {
 		t.Fatal(err)
@@ -291,13 +290,5 @@ func TestModelIDAtAnAccount(t *testing.T) {
 	}
 	if g.AccountServes("a@b.c", "grok-4.7") {
 		t.Error("the account's picks serve a model it didn't pick")
-	}
-
-	wires := settings.Load().Wires()
-	if got := SentNameOnIn(wires, "antigravity", "antigravity", "my-flash", "low"); got != "flash-9-low" {
-		t.Errorf("flash-9 listed as my-flash, at low, goes out as %q; want flash-9-low", got)
-	}
-	if got, want := SentNameOnIn(wires, "antigravity", "antigravity", "my-flash", ""), AntigravitySentID("flash-9", ""); got != want {
-		t.Errorf("flash-9 listed as my-flash, at no effort, goes out as %q; want the family's default %s", got, want)
 	}
 }

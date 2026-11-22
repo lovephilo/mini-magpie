@@ -6,17 +6,14 @@ import (
 	"github.com/yetone/magpie/internal/library"
 )
 
-// libraryNativeCmd is magpie library native: what the plugins Codex and
-// Claude Code (#7266) and the packages Pi installed themselves declare. It reads and writes
-// nothing; the agent loads them, and whether one is loaded in a session
-// isn't known from its files.
+// libraryNativeCmd lists packages installed in Pi's own settings.
 func libraryNativeCmd(rest []string) error {
 	if len(rest) != 0 {
 		return fmt.Errorf("usage:\n  %s", libraryUsage)
 	}
 	v := library.ReadNative()
 	if len(v) == 0 {
-		fmt.Println(muted.Render("no plugins or packages installed through Codex, Claude Code or Pi"))
+		fmt.Println(muted.Render("no packages installed through Pi"))
 		return nil
 	}
 	for _, p := range v {

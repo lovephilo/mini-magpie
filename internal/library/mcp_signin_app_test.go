@@ -18,7 +18,7 @@ import (
 // one. The app is magpie's alone: no agent's file is given it, its secret
 // above all.
 func TestSignInAsTheUsersOwnApp(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex")
 	f := mcpauthtest.New(t)
 	f.NoRegistration = true
 	f.AddApp("Ov23liAbCdEfGhIjKlMn", "s3cr3t-of-the-app")

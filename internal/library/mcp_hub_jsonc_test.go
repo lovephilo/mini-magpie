@@ -16,7 +16,7 @@ import (
 func TestHubToggleKeepsOpenCodeJSONCValid(t *testing.T) {
 	for _, eol := range []string{"\n", "\r\n"} {
 		t.Run(map[string]string{"\n": "lf", "\r\n": "crlf"}[eol], func(t *testing.T) {
-			hubSandbox(t)
+			hubSandbox(t, "opencode")
 			p := targetByID("opencode").MCP.Path
 			ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "fs"}, Agents: []string{"opencode"}}))
 			b, err := os.ReadFile(p)

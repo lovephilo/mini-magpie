@@ -27,14 +27,7 @@ func TestVercelPreset(t *testing.T) {
 	if pr := Preset("vercel"); pr.Kind != KindRelay || pr.NoKey {
 		t.Fatalf("%+v", pr)
 	}
-	im, _ := imported("x", "k", endpoints{chat: "https://ai-gateway.vercel.sh/v1/"}, nil)
-	if im.Preset != "vercel" || im.Icon != "vercel" {
-		t.Fatalf("imported: %+v", im)
-	}
-	// the decision preset at /typesafe stays its own
-	if Preset("vercel-jev").ID != "vercel-jev" {
-		t.Fatal("vercel-jev gone")
-	}
+
 }
 
 // Vercel's /v1/models, real rows of it (testdata/vercel-models.json):

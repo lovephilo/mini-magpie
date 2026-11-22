@@ -178,9 +178,8 @@ function usageZone() {
 }
 const usageZoneQ = () => (usageZone() ? "&tz=" + encodeURIComponent(usageZone()) : "");
 
-// asked: the reader opened the page, so a Claude account's usage is read
-// at once, by running Claude Code's own /usage, rather than when its last
-// reading is due (every 5 to 15 minutes, at random, once Claude Code was used).
+// asked means the reader opened the page. On Overview, this also opens
+// the allowance cards and asks for a read.
 // The Overview's reads share one count: only the newest draws, and only for the
 // period and tab the page is on, whether a pick or the timer asked for it.
 let usageRead = 0;
@@ -735,21 +734,13 @@ function quotaWho(q) {
   return out;
 }
 
-// quotaWarm is Warm up on the card of a Codex or Claude account whose
-// 5-hour window isn't running (01huadalang on Discord, who looked here, not
-// in Settings): the request Settings › Usage's Warm up now sends (POST
-// /api/warm-now {agent, user}), for this account. Idle is as the
-// warm-up tells it (idle in codex_warmup.go): nothing used and its reset a
-// whole window away, or gone by; or not read at all, which a Claude account
-// never read is, while an account read with no 5-hour window (a Codex
-// plan's, a Claude Ultra's, shangyuan0818 on X) has none to start. One just warmed reads the
-// same for warmSlack, so it waits that out.
+// quotaWarm offers to start an idle ChatGPT account's 5-hour window.
 const quotaWarmed = new Map();
 function quotaWarm(q) {
   const agent = q.provider, user = q.user, key = agent + "\n" + user?.toLowerCase();
-  if (!user || q.error || !(state.settings?.[agent + "Users"] || []).some((u) => u.toLowerCase() === user.toLowerCase())) return null;
+  if (agent !== "codex" || !user || q.error || !(state.settings?.codexUsers || []).some((u) => u.toLowerCase() === user.toLowerCase())) return null;
   const w = q.windows?.find((x) => x.name === "5 hours"), now = Date.now(), at = w?.resetsAt ? Date.parse(w.resetsAt) : 0;
-  if (w ? !(at && at <= now) && (w.used > 0 || at && at - now < 5 * 3600e3 - 600e3) : agent !== "claude" || q.windows?.length) return null;
+  if (!w || !(at && at <= now) && (w.used > 0 || at && at - now < 5 * 3600e3 - 600e3)) return null;
   const busy = quotaWarmed.get(key);
   if (busy && busy !== true && now - busy < 600e3) return null;
   const b = el("button", "text acct-warm" + (busy === true ? " busy" : ""), t("Warm up"));
@@ -968,13 +959,12 @@ function usageTokensPick() {
 let holdsBase = kept("holdsBase", false);
 // an estimate's cost, whole from 100 up: its cents would claim a precision
 // the estimate hasn't
-const wholeCost = (c, prov) => fmtCost({ cost: c }, prov).replace(/\d{3,}\.\d+/, (n) => Math.round(n));
-function holdsCostText(h, prov) {
-  const c = wholeCost(holdsBase ? h.baseCost : h.cost, prov);
+const wholeCost = (c) => fmtCost({ cost: c }).replace(/\d{3,}\.\d+/, (n) => Math.round(n));
+function holdsCostText(h) {
+  const c = wholeCost(holdsBase ? h.baseCost : h.cost);
   return holdsBase ? t("≈ {cost} base", { cost: c }) : t("≈ {cost} API", { cost: c });
 }
-function holdsLine(h, prov) {
-  const cost = (c) => wholeCost(c, prov);
+function holdsLine(h) {
   const line = el("span", "quota-holds");
   const r = h.routed || {};
   // with the tokens tiles' "with cache" pick, the cache's tokens, read and
@@ -984,26 +974,25 @@ function holdsLine(h, prov) {
   line.append(el("span", "", t(usageWithCache ? "Whole ≈ {n} tokens with cache" : "Whole ≈ {n} tokens", { n: tokens }) + (h.priced ? " ·" : "")));
   const two = h.priced && h.baseCost > 0;
   if (two) {
-    const b = el("button", "quota-holds-cost", holdsCostText(h, prov));
+    const b = el("button", "quota-holds-cost", holdsCostText(h));
     b.type = "button";
     b._holds = h;
-    b._prov = prov;
     b.onclick = (e) => {
       e.preventDefault();
       e.stopPropagation();
       holdsBase = !holdsBase;
       keep("holdsBase", holdsBase);
-      for (const o of document.querySelectorAll(".quota-holds-cost")) if (o._holds) o.textContent = holdsCostText(o._holds, o._prov);
+      for (const o of document.querySelectorAll(".quota-holds-cost")) if (o._holds) o.textContent = holdsCostText(o._holds);
     };
     line.append(" ", b);
-  } else if (h.priced) line.append(" ", el("span", "", "≈ " + cost(h.cost)));
+  } else if (h.priced) line.append(" ", el("span", "", "≈ " + wholeCost(h.cost)));
   line.title = [
-    usageWithCache ? (h.priced ? t("The whole window ≈ {tokens} tokens, cache read and written included, ≈ {cost} at API list prices", { tokens, cost: cost(h.cost) })
+    usageWithCache ? (h.priced ? t("The whole window ≈ {tokens} tokens, cache read and written included, ≈ {cost} at API list prices", { tokens, cost: wholeCost(h.cost) })
       : t("The whole window ≈ {tokens} tokens, cache read and written included; some of its models have no API price", { tokens }))
-      : h.priced ? t("The whole window ≈ {tokens} tokens of input and output, ≈ {cost} at API list prices", { tokens, cost: cost(h.cost) })
+      : h.priced ? t("The whole window ≈ {tokens} tokens of input and output, ≈ {cost} at API list prices", { tokens, cost: wholeCost(h.cost) })
       : t("The whole window ≈ {tokens} tokens of input and output; some of its models have no API price", { tokens }),
     ...(two ? [
-      t("≈ {cost} at base rates, without long-context premiums: for comparing cycles", { cost: cost(h.baseCost) }),
+      t("≈ {cost} at base rates, without long-context premiums: for comparing cycles", { cost: wholeCost(h.baseCost) }),
       t("Neither is an official dollar allowance or a fixed quota; click the figure to switch"),
     ] : []),
     t("Reckoned from what magpie routed through this account in this window: {tokens} tokens in {calls} calls, {cache} cache reads, over the {used} the vendor says is used", { tokens: fmtN(r.tokens || 0), calls: r.calls || 0, cache: fmtN(r.cacheRead || 0), used: Math.round(h.used) + "%" }),
@@ -1206,7 +1195,7 @@ function renderUsage() {
     const hit = g.cache_read && hitRate !== null ? " · " + t("hit rate {p}", { p: hitPct(hitRate) }) : "";
     num.append(el("b", "", fmtN(usageTokens(g))), Object.assign(el("small", "", t("{a} in · {b} out", { a: fmtN(g.input), b: fmtN(g.output) }) + (g.cache_read ? " · " + t("{n} cached", { n: fmtN(g.cache_read) }) : "") + hit), { title: hit && cacheHitTip(g) }));
     r.append(num);
-    r.append(el("div", "cost", fmtCost(g, g.provider) || ""));
+    r.append(el("div", "cost", fmtCost(g) || ""));
     if (act) act(r, g);
     return r;
   };
@@ -1443,7 +1432,7 @@ function countable(id) {
 // pickCountAs opens the agents a client can be counted as, under its menu
 // button.
 function pickCountAs(anchor, g) {
-  const opts = (state.clients || []).filter((a) => a.id !== "magpie").map((a) => ({ v: a.id, name: a.name, literalName: true, note: "" }));
+  const opts = (state.clients || []).filter((a) => a.agent).map((a) => ({ v: a.id, name: a.name, literalName: true, note: "" }));
   openProtoMenu(anchor, opts, "", (v) => countClientAs(g.id, v), "Count this client's calls as", "", "left", false, opts.length > 8 ? "Search agents…" : "");
 }
 // countClientAs counts a client's calls as an agent's on the Usage and
@@ -1711,7 +1700,7 @@ function loadOffCards() {
 // will ask again, which it doesn't for a switched-off provider
 function offSay(q) {
   if (!checkinDue({ ...q, checkinOff: false })) return checkinRow(q, false, offCards);
-  const r = q.checkin, bad = r?.day === wbToday() && r.outcome === "failed";
+  const r = q.checkin, bad = r?.day === checkinToday() && r.outcome === "failed";
   const row = el("div", "wb-checkin"), say = el("span", "ci-say");
   say.append(el("i", "ci-dot" + (bad ? " bad" : "")), el("span", "", t(bad ? "Check-in failed" : "Not checked in yet today") + (bad && r.msg ? " · " + r.msg : "")));
   row.append(say);
@@ -2083,8 +2072,7 @@ function ledServed(r) {
 // endpoint reads "/v1/chat/completions → /v1/messages" for a request
 // translated, the agent's own path alone for one sent as it came (蓝猫 on
 // Discord). null for a request with no path kept, a session file's. Gemini's
-// is generateContent, or streamGenerateContent streamed (Gemini CLI's,
-// Vertex AI's).
+// path uses generateContent or streamGenerateContent.
 const ledProtoOf = (path) => /\/messages\b/.test(path) ? "Anthropic" : /\/responses\b/.test(path) ? "Responses"
   : /\/chat\/completions\b/.test(path) ? "Chat" : /[gG]enerateContent|\/generate\b/.test(path) ? "Gemini" : "";
 function ledProtos(r) {
@@ -2266,7 +2254,7 @@ function ledDetail(r) {
   if (r.in || r.out || r.cache_read || r.cache_write || !ledFailed_(r)) {
     add("Tokens", t("{i} in · {o} out · {r} cache read · {w} cache creation", { i: ledNum(r.in || 0), o: ledNum(r.out || 0), r: ledNum(r.cache_read || 0), w: ledNum(r.cache_write || 0) }) + cacheTTLs(r, ledNum) + (r.cache_unknown ? " · " + t("The vendor doesn't count the cache") : ""), "led-tokens");
   }
-  if (r.priced) add("Cost", fmtCost({ cost: r.cost, unpriced: 0 }, r.provider));
+  if (r.priced) add("Cost", fmtCost({ cost: r.cost, unpriced: 0 }));
   if (r.credits != null) add("Credits", ledCredits({ credits: r.credits, credited: 1 }).textContent);
   if (ledRowSpeed(r)) add("Speed", t("{n} tok/s", { n: ledNum(Math.round(ledRowSpeed(r))) }));
   else if (ledFloorSpeed(r)) add("Speed", "≥" + t("{n} tok/s", { n: ledNum(Math.round(ledFloorSpeed(r))) }));
@@ -2820,7 +2808,7 @@ function renderLedgerDash(l) {
   }
   // and how fast it flows now, while requests are in flight (ledFlow)
   strip.lastChild.append(ledFlowLine());
-  const c = fmtCost(l, l.provider);
+  const c = fmtCost(l);
   // the count in the words the quick panel uses too, the whole sentence on
   // hover (tenacious_eagle on Discord)
   block("Cost", c || "—", line(l.unpriced ? unpricedCalls(l.unpriced) : t("effective prices")), c ? "cost" : "", l.unpriced ? unpricedCallsWhy(l.unpriced) : "");
@@ -3091,9 +3079,8 @@ async function loadLedHeat() {
   if (view === "usage" && usageTab === "requests") drawLedHeat();
 }
 const ledHeatDate = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); };
-// metric: what the heatmap is coloured by, shown first; provider: the one
-// the heatmap is of, whose currency its costs are in, or none
-function ledHeatTip(x, metric = ledHeatMetric, provider = new URLSearchParams(ledHeat?.want).get("provider") || "") {
+// The metric that colors the heatmap is shown first.
+function ledHeatTip(x, metric = ledHeatMetric) {
   const loc = intlLang();
   const tip = el("div");
   tip.append(el("b", "", x.day.toLocaleDateString(loc, { year: "numeric", month: "short", day: "numeric", weekday: "short" })));
@@ -3102,8 +3089,7 @@ function ledHeatTip(x, metric = ledHeatMetric, provider = new URLSearchParams(le
     return tip;
   }
   const parts = [t("{n} tokens", { n: fmtN(x.tokens) }), t(x.calls === 1 ? "{n} request" : "{n} requests", { n: ledNum(x.calls) })];
-  // of one provider's calls, while the filters keep only its
-  const c = fmtCost(x, provider);
+  const c = fmtCost(x);
   if (c) parts.push(c);
   const order = { tokens: 0, calls: 1, cost: 2 }[metric];
   if (order && parts[order]) parts.unshift(...parts.splice(order, 1)); // the metric shown first
@@ -3285,7 +3271,7 @@ function panelHeatCard() {
   grid.onpointerover = (e) => {
     const c = e.target;
     if (!c.day) return;
-    tip.replaceChildren(...ledHeatTip(c.day, metric, panelUseProvider).children);
+    tip.replaceChildren(...ledHeatTip(c.day, metric).children);
     tip.hidden = false;
     const b = card.getBoundingClientRect(), r = c.getBoundingClientRect();
     const w = tip.offsetWidth, hgt = tip.offsetHeight;
@@ -3678,7 +3664,7 @@ function renderLedger() {
   renderPeriod();
   renderArchive();
 
-  costHead(fmtCost(l, l.provider), l.unpriced ? unpricedCalls(l.unpriced) : "", unpricedCallsWhy(l.unpriced));
+  costHead(fmtCost(l), l.unpriced ? unpricedCalls(l.unpriced) : "", unpricedCallsWhy(l.unpriced));
 
   // the filters: choices seen in the period, and failures alone
   sessPick($("#ledPurpose"), "All purposes", ledPurpose, purposeOptions(l.purposes || [], ledPurpose), "Purpose", (v) => { ledPurpose = v; ledOwn("purpose"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
@@ -3955,7 +3941,7 @@ function renderLedger() {
     // (jiabubu on Discord): in place of the dash a plan's model has for a
     // price, or under the price; a reply that said none says nothing
     const credits = r.credits != null ? ledCredits({ credits: r.credits, credited: 1 }).textContent : "";
-    const cost = td(r.priced ? fmtCost({ cost: r.cost, unpriced: 0 }, r.provider) : credits || "—", "n cost" + (r.priced || credits ? "" : " faint"), r.priced ? (r.pricing_model ? t("API price reference") + ": " + r.pricing_model : "") : credits ? t("What it cost in its plan's credits, as the reply said") : t("No known price for this model"));
+    const cost = td(r.priced ? fmtCost({ cost: r.cost, unpriced: 0 }) : credits || "—", "n cost" + (r.priced || credits ? "" : " faint"), r.priced ? (r.pricing_model ? t("API price reference") + ": " + r.pricing_model : "") : credits ? t("What it cost in its plan's credits, as the reply said") : t("No known price for this model"));
     if (r.priced && r.pricing_model) {
       const reference = el("div", "price-reference", t("Price reference: {model}", { model: r.pricing_model }));
       reference.title = t("Model used for the API price estimate; this is not an observed model forwarding event.");
@@ -4083,14 +4069,6 @@ function renderLedger() {
 // name for told as such: joined bare, the note read "Not counted: , with
 // no known price" (tony, Discord)
 const sessModelNames = (models) => [...new Set(models.map((m) => m || t("a model with no name")))].join(", ");
-
-// wslBadge marks a session an agent ran in a WSL distro, read through
-// \\wsl.localhost; its resume command runs it there through wsl.exe
-function wslBadge(s) {
-  const b = el("span", "badge wsl", "WSL " + s.wsl);
-  b.title = t("In WSL {distro}: resumed there through wsl.exe", { distro: s.wsl });
-  return b;
-}
 
 // sessModelsText: a session's models, the first two and how many more, and
 // where magpie's gateway sent its calls, the most first: a routing group's
@@ -4707,7 +4685,7 @@ function renderSessions() {
     stats.classList.remove("six");
     stats.classList.add("empty");
     const filtered = sessAgent !== "all" || sessModel || sessFolder || q;
-    stats.append(el("div", "none", !all.length && !rows.length ? t("No sessions yet. Claude Code's, Codex's, Hermes, OpenCode's and Pi's sessions on this computer show up here, with what each cost and the command that resumes it.") : filtered ? t("No session matches.") : t("Nothing in this range.")));
+    stats.append(el("div", "none", !all.length && !rows.length ? t("No sessions yet") : filtered ? t("No session matches.") : t("Nothing in this range.")));
     if (from && all.some((s) => byAgent(s) && byFolder(s) &&
       (!sessModel || s.models.some((m) => m.model === sessModel)) &&
       (!q || [s.title, s.cwd, s.id, s.name, ...s.models.map((m) => m.model)].some((x) => (x || "").toLowerCase().includes(q))))) {
@@ -5474,7 +5452,6 @@ function sessionItem(s) {
   who.append(el("div", "name", s.title || t("(no prompt)")));
   const sub = el("div", "sub", [s.cwd ? baseName(s.cwd) : "", sessModelsText(s), ago(s.last)].filter(Boolean).join(" · "));
   sub.title = [s.cwd, ...(s.via || []).map(viaText)].filter(Boolean).join("\n");
-  if (s.wsl) sub.prepend(wslBadge(s), " ");
   who.append(sub);
   r.append(who, ...sessSpent(s));
   const go = el("span", "sess-go");
@@ -5513,7 +5490,6 @@ function sessionDetail(s) {
     d.append(l);
   };
   line(t("Time"), stamp(s.start) + " – " + stamp(s.last));
-  if (s.wsl) line("WSL", s.wsl);
   if (s.cwd) line(t("Folder"), s.cwd);
   line(t("Session ID"), s.id, copyBtn(s.id, t("Session id")));
   if (s.resume) {
@@ -5586,7 +5562,7 @@ function renderUsageEvery() {
   const r = $("#usageReload");
   // on the Overview it reads the allowances again too (#486: they had a
   // Refresh of their own beside it)
-  const what = usageTab === "usage" ? t("Refresh now, the allowances too; a Claude account's is read by running Claude Code's own /usage") : t("Refresh now");
+  const what = usageTab === "usage" ? t("Refresh now, including allowances") : t("Refresh now");
   r.title = usageReadAt ? what + " · " + t("Updated {time}", { time: new Date(usageReadAt).toLocaleTimeString(intlLang(), { ...hourClock() }) }) : what;
   r.setAttribute("aria-label", t("Refresh now"));
   r.onclick = async () => {
@@ -5628,8 +5604,7 @@ function refreshUsage(now = false) {
       } else if (usageTab === "context") {
         await window.loadContext?.();
       } else {
-        // the reader asking reads the allowances afresh, a Claude account's by
-        // running Claude Code's own /usage (the backend runs it at most once in 30s)
+        // A manual refresh also asks for every allowance.
         let q = null;
         if (want) { quotasAsked = performance.now(); q = loadQuotas("all"); }
         else if (usage && performance.now() - quotasAsked > 60e3) { quotasAsked = performance.now(); loadQuotas(); }

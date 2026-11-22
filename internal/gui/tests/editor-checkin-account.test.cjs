@@ -23,7 +23,7 @@ const trae = () => ({
   id: "trae-cn", name: "Trae CN", icon: "", chat: "", responses: "", anthropic: "", catalog: "", routing: "",
   models: [{ id: "doubao-seed-2", name: "", on: true }], agents: [], fallback: [], headers: {}, keyList: [],
   account: {
-    agent: "trae-cn", agentName: "Trae CN", user: "ann@example.com", plan: "",
+    agent: "trae-cn", agentName: "Trae CN", plugin: true, user: "ann@example.com", plan: "",
     logins: [
       { user: "ann@example.com", active: true, on: true },
       { user: "bob@example.com", on: true },
@@ -38,21 +38,22 @@ const serve = (lang, web, ctl) => async (route) => {
   const json = (data) => route.fulfill({ json: data });
   if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:${JSON.stringify(lang)},theme:"light",web:${web}};` });
   if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-  if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light", traeCheckin: true } });
+  if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light", pluginCheckins: { "trae-cn": true } } });
   if (url.pathname === "/api/providers") return json({ providers: [trae()], presets: [], excluded: [], gateway: { running: true, window: true },
     plugins: [{ id: "trae-cn", pid: "trae-cn", name: "Trae CN", icon: "", spec: "@magpie-community/opencode-trae-auth" }] });
   if (url.pathname === "/api/groups") return json({ groups: [] });
   if (url.pathname === "/api/plugins") return json({ plugins: [] });
   if (url.pathname === "/api/login/usage") {
+    if (url.searchParams.get("agent") !== "trae-cn") return json({});
     ctl.reads++;
-    const ci = (key, checkin) => ({ plan: "Credits", windows: [win], checkins: true, checkinBy: "trae", checkinKey: key, ...(checkin ? { checkin } : {}) });
+    const ci = (key, checkin) => ({ plan: "Credits", windows: [win], checkins: true, checkinBy: "plugin:trae-cn", checkinKey: key, ...(checkin ? { checkin } : {}) });
     return json({
       // none yet today: due, unless pressed already
-      "ann@example.com": ci("trae-cn|1", ctl.pressed ? { day: today, outcome: "claimed", credit: 100, by: "trae" } : null),
+      "ann@example.com": ci("trae-cn|trae-cn", ctl.pressed ? { day: today, outcome: "claimed", credit: 100, by: "plugin:trae-cn" } : null),
       // in today: no button
-      "bob@example.com": ci("trae-cn|2", { day: today, outcome: "claimed", credit: 100, by: "trae" }),
+      "bob@example.com": ci("trae-cn|trae-cn#bob123", { day: today, outcome: "claimed", credit: 100, by: "plugin:trae-cn" }),
       // failed today: due
-      "cat@example.com": ci("trae-cn|3", { day: today, outcome: "failed", msg: "busy", by: "trae" }),
+      "cat@example.com": ci("trae-cn|trae-cn#cat123", { day: today, outcome: "failed", msg: "busy", by: "plugin:trae-cn" }),
       // no check-in reaches it
       "dan@example.com": { plan: "Credits", windows: [win] },
     });
@@ -61,7 +62,7 @@ const serve = (lang, web, ctl) => async (route) => {
     ctl.asked.push(route.request().postDataJSON());
     ctl.pressed = true;
     await new Promise((r) => setTimeout(r, 150));
-    return json({ day: today, outcome: "claimed", asked: true, credit: 100, by: "trae", user: "ann@example.com" });
+    return json({ day: today, outcome: "claimed", asked: true, credit: 100, by: "plugin:trae-cn", user: "ann@example.com" });
   }
   if (url.pathname.startsWith("/api/")) return json({});
   const file = path.join(assets, url.pathname === "/" ? "index.html" : url.pathname);
@@ -118,7 +119,7 @@ for (const [engine, browserType] of [["chromium", chromium], ["webkit", webkit]]
       const before = await scrolls(), reads = ctl.reads;
       await row("ann@example.com").locator(".ci-acct").click();
       await page.waitForFunction((t) => document.querySelector("#status")?.textContent.includes(t), w.done.replace("{who}", "ann@example.com"));
-      assert.deepEqual(ctl.asked, [{ by: "trae", key: "trae-cn|1" }], `${at}: what was pressed`);
+      assert.deepEqual(ctl.asked, [{ by: "plugin:trae-cn", key: "trae-cn|trae-cn" }], `${at}: what was pressed`);
       await row("ann@example.com").locator(".ci-acct").waitFor({ state: "detached" });
       assert.ok(ctl.reads > reads, `${at}: the row isn't read again`);
       assert.equal(await row("cat@example.com").locator(".ci-acct").count(), 1, `${at}: another account's Check in now went`);

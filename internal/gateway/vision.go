@@ -238,7 +238,7 @@ type rankedSeer struct {
 
 // seersRanked is each switched-on provider's small model that sees, in
 // the order AutoVision picks among them: allowance left first, then a
-// Claude account's, a Codex account's, an API key's, another account's,
+// a Codex account's, an API key's, another account's,
 // then the cheaper, then the provider listed first. A model skip holds is
 // passed over for the provider's next one (the describers a failed
 // description already asked, describeWith).
@@ -254,8 +254,6 @@ func seersRankedHeld(skip func(string) bool, held string) []rankedSeer {
 		switch {
 		case held != "" && p.ID == held:
 			return -1
-		case p.Account != nil && p.Account.Agent == "claude":
-			return 0
 		case p.Account != nil && p.Account.Agent == "codex":
 			return 1
 		case p.Account == nil:

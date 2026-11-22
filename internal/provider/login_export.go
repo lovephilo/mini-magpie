@@ -1,9 +1,9 @@
 package provider
 
-// ChatGPT (Codex) and Claude accounts taken out of magpie as a file the
+// ChatGPT accounts taken out of magpie as a file the
 // tools ImportLogins reads can take back: Sub2API's data export
 // ({type: "sub2api-data", accounts: […]}) in one file, or CLIProxyAPI's
-// auth files ({type: "codex"|"claude", …}) one file a account, as it keeps
+// auth files ({type: "codex", …}) one file a account, as it keeps
 // them in its auth folder. A file holds live tokens: whoever has it is
 // signed in as the account. The tokens are never logged; the caller writes
 // the files 0600.
@@ -52,18 +52,16 @@ type ExportResult struct {
 type exportAccount struct {
 	user, plan                                     string
 	email, idToken, accessToken, refreshToken, aid string
-	scopes                                         []string
 	expires                                        time.Time
-	claudeAccount, claudeOrg                       string
 }
 
-// ExportLogins writes the accounts of agent (codex, claude) named in users
+// ExportLogins writes the ChatGPT accounts named in users
 // (every one when empty) in format (ExportSub2API or ExportCLIProxy).
 func ExportLogins(agent, format string, users []string) (ExportResult, error) {
 	if discoveryOff() {
 		return ExportResult{}, errAccountDiscoveryOff
 	}
-	if agent != "codex" && agent != "claude" {
+	if agent != "codex" {
 		return ExportResult{}, fmt.Errorf("accounts can't be exported for %s", agent)
 	}
 	if format != ExportSub2API && format != ExportCLIProxy {
@@ -189,25 +187,7 @@ func exportRead(agent string, l savedLogin) (exportAccount, string) {
 		if exp, ok := jwtClaims(a.accessToken)["exp"].(float64); ok {
 			a.expires = time.Unix(int64(exp), 0)
 		}
-	case "claude":
-		if claudeSetupToken(l.Auth) != "" {
-			return a, "a setup-token account has no refresh token to give"
-		}
-		c, ok := parseClaudeCredentials(l.Auth)
-		if !ok {
-			return a, "its sign-in can't be read"
-		}
-		a.accessToken, a.refreshToken, a.scopes = c.OAuth.AccessToken, c.OAuth.RefreshToken, c.OAuth.Scopes
-		if c.OAuth.ExpiresAt > 1 {
-			a.expires = time.UnixMilli(c.OAuth.ExpiresAt)
-		}
-		var p map[string]any
-		_ = json.Unmarshal(l.Profile, &p)
-		a.email = jsonStr(p, "emailAddress")
-		a.claudeAccount, a.claudeOrg = jsonStr(p, "accountUuid"), jsonStr(p, "organizationUuid")
-		if a.email == "" && strings.Contains(l.User, "@") {
-			a.email = l.User
-		}
+
 	}
 	if a.refreshToken == "" {
 		return a, "it has no refresh token, only an access token"
@@ -228,15 +208,6 @@ func cliproxyAuth(agent string, a exportAccount) map[string]any {
 	if agent == "codex" {
 		m["id_token"], m["account_id"] = a.idToken, a.aid
 	}
-	// CLIProxyAPI's own claude file names no organization, so two seats of
-	// one email would come back as one account; the uuids are extra keys it
-	// leaves alone and magpie reads (loginEntry)
-	if a.claudeAccount != "" {
-		m["account_uuid"] = a.claudeAccount
-	}
-	if a.claudeOrg != "" {
-		m["org_uuid"] = a.claudeOrg
-	}
 	return m
 }
 
@@ -255,27 +226,7 @@ func sub2apiAccount(agent string, a exportAccount) map[string]any {
 		if !a.expires.IsZero() {
 			c["expires_at"] = a.expires.UTC().Format(time.RFC3339)
 		}
-	case "claude":
-		m["platform"] = "anthropic"
-		extra := map[string]any{}
-		if a.email != "" {
-			c["email_address"], extra["email_address"] = a.email, a.email
-		}
-		if a.claudeAccount != "" {
-			c["account_uuid"], extra["account_uuid"] = a.claudeAccount, a.claudeAccount
-		}
-		if a.claudeOrg != "" {
-			c["org_uuid"], extra["org_uuid"] = a.claudeOrg, a.claudeOrg
-		}
-		if len(a.scopes) > 0 {
-			c["scope"] = strings.Join(a.scopes, " ")
-		}
-		if !a.expires.IsZero() {
-			c["expires_at"] = a.expires.Unix()
-		}
-		if len(extra) > 0 {
-			m["extra"] = extra
-		}
+
 	}
 	return m
 }

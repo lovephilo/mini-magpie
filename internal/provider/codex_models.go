@@ -159,7 +159,7 @@ func codexVersion() string {
 	if time.Since(codexVersionCache.at) >= 10*time.Minute {
 		v := codexClientVersion
 		newer := func(c string) {
-			if c = claudeSemverRE.FindString(c); c != "" && compareClaudeVersion(c, v) > 0 {
+			if c = cliSemver.FindString(c); c != "" && compareCLIVersion(c, v) > 0 {
 				v = c
 			}
 		}
@@ -258,7 +258,7 @@ var codexCLIVersion = proc.Version
 
 // newerVersion is the later of two versions, a when b isn't one.
 func newerVersion(a, b string) string {
-	if b = claudeSemverRE.FindString(b); b != "" && (a == "" || compareClaudeVersion(b, a) > 0) {
+	if b = cliSemver.FindString(b); b != "" && (a == "" || compareCLIVersion(b, a) > 0) {
 		return b
 	}
 	return a
@@ -299,10 +299,10 @@ func SawCodexClient(h http.Header) {
 	if h.Get("originator") == "" && !strings.HasPrefix(strings.ToLower(ua), "codex") {
 		return
 	}
-	v := claudeSemverRE.FindString(h.Get("version"))
+	v := cliSemver.FindString(h.Get("version"))
 	if v == "" {
 		if _, rest, ok := strings.Cut(ua, "/"); ok {
-			if m := claudeSemverRE.FindStringIndex(rest); m != nil && m[0] == 0 {
+			if m := cliSemver.FindStringIndex(rest); m != nil && m[0] == 0 {
 				v = rest[:m[1]]
 			}
 		}
@@ -401,30 +401,9 @@ func (a *Account) Lists(model string) bool {
 	if a.plugin != nil {
 		return a.pluginLists(model)
 	}
-	if a.Agent == "claude" {
-		// what the account's Claude Code was told it has: a gated model
-		// (Claude Mythos 5.1) goes to the accounts entitled to it
-		if has, ok := claudeLists(a.User, model); ok {
-			return has
-		}
-	}
 	live, _, ok := catalog.Live(accountModels(a.Agent, a.User))
 	if !ok {
 		return true
-	}
-	if a.Agent == "antigravity" {
-		// Clients pick the family, while each account lists raw effort
-		// variants. A secondary account may be the only one listing it.
-		if variants, family := AntigravityVariants(model); family {
-			return slices.ContainsFunc(live, func(m catalog.Model) bool {
-				for _, id := range variants {
-					if m.ID == id {
-						return true
-					}
-				}
-				return false
-			})
-		}
 	}
 	return slices.ContainsFunc(live, func(m catalog.Model) bool { return m.ID == model })
 }
@@ -442,8 +421,8 @@ func (a *Account) Lists(model string) bool {
 // first out of its allowance). Such a list says nothing of the model:
 // unknown, the account asked as one that lists it.
 func (a *Account) listLags(model string, listing []AccountOn) bool {
-	if a == nil || a.plugin != nil || a.Agent == "claude" {
-		return false // their lists are of another kind (pluginLists, claudeLists)
+	if a == nil || a.plugin != nil {
+		return false
 	}
 	key := accountModels(a.Agent, a.User)
 	_, fetched, ok := catalog.Live(key)
@@ -453,23 +432,12 @@ func (a *Account) listLags(model string, listing []AccountOn) bool {
 	if a.Agent == "codex" && codexListBehind(catalog.LiveAsked(key)) {
 		return true
 	}
-	ids := []string{model}
-	if a.Agent == "antigravity" {
-		if variants, family := AntigravityVariants(model); family {
-			ids = ids[:0]
-			for _, id := range variants {
-				ids = append(ids, id)
-			}
-		}
-	}
 	for _, o := range listing {
 		if o.Account == nil || o.Account.plugin != nil || o.Account.Agent != a.Agent {
 			continue
 		}
-		for _, id := range ids {
-			if since, ok := catalog.LiveSince(accountModels(o.Account.Agent, o.Account.User), id); ok && since.After(fetched.Add(listRound)) {
-				return true
-			}
+		if since, ok := catalog.LiveSince(accountModels(o.Account.Agent, o.Account.User), model); ok && since.After(fetched.Add(listRound)) {
+			return true
 		}
 	}
 	return false
@@ -497,9 +465,6 @@ func (a *Account) Levels(model string) (levels []string, ok bool) {
 	live, _, found := catalog.Live(accountModels(a.Agent, a.User))
 	if !found {
 		return nil, false
-	}
-	if a.Agent == "antigravity" {
-		live = collapseAntigravityModels(live)
 	}
 	for _, m := range live {
 		if m.ID == model && len(m.Efforts) > 0 {

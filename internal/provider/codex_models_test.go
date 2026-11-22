@@ -146,7 +146,7 @@ func TestCodexVersionSeen(t *testing.T) {
 // 0.159.0 magpie asked as (zzstar101 and m0eaki on X). npm's latest
 // counts once read, and only a release version of it.
 func TestCodexVersionPublished(t *testing.T) {
-	if compareClaudeVersion(codexClientVersion, "0.166.0") < 0 {
+	if compareCLIVersion(codexClientVersion, "0.166.0") < 0 {
 		t.Fatalf("codexClientVersion %s is older than GPT-6.2's minimal_client_version 0.166.0", codexClientVersion)
 	}
 	t.Setenv("HOME", t.TempDir())

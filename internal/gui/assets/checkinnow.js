@@ -102,9 +102,7 @@ function checkinNowLine(r, who) {
     case "captcha":
       return { text: t("{user} is asked for a captcha; check in in the app", { user: who }) };
     case "own-app":
-      return { text: r.by === "trae"
-        ? t("{user}: Trae CN refused this check-in (9074: too many taking part); check in in the Trae CN app", { user: who })
-        : t("{user}: {name} only gives check-in credits to its own app; check in in the {name} app", { user: who, name: checkinVendorName(r) }) };
+      return { text: t("{user}: {name} only gives check-in credits to its own app; check in in the {name} app", { user: who, name: checkinVendorName(r) }) };
     default:
       return { bad: true, text: t("Couldn't check in {who}: {why}", { who, why: r?.msg || t("Check-in failed") }) };
   }

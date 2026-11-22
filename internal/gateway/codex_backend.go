@@ -123,8 +123,7 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 		// the service tier set for Codex, in place of the one it asked
 		body = codexTiered(r, body, model)
 		body = keyTiered(r, body, model)
-		// a turn of the conversation's own: the model its side calls may
-		// follow (codexFollowTo)
+		// Remember the conversation model for side calls.
 		meta := requestSessionMetadata(r.Header, body)
 		kind := requestCallKind(r.Header, meta)
 		// a subagent resume_agent brought back on its lead's model goes
@@ -164,21 +163,9 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 				r = withSuggestionsAsked(r, model)
 				body, model = withModel(body, to), to
 			}
-			// a subagent on one of Codex's own models, put on the model
-			// set for Codex's subagents, a ChatGPT account's in magpie;
-			// the request on the model asked for when it can't be, the
-			// trace saying why (codexUpstreamOn, serve). With none set,
-			// it stays on the model it was named (codexFollowTo). A
-			// memory call with nothing set for it goes on the model its
-			// conversation is on when that is one of magpie's, not on
-			// the ChatGPT sign-in (codexFollowTo). Set to the lead's model,
-			// a subagent asking for any model goes on the lead's, one of
-			// Codex's own through its sign-in too (codexSubagentPick)
+			// Use the configured subagent model when the request qualifies.
 			if !strings.Contains(model, "/") || provider.CodexSubagentModel() == provider.CodexSubagentLead {
 				pick := s.codexSubagentPick(r, agentOf(r), kind, model, body, true)
-				if to := s.codexFollowTo(r, agentOf(r), kind, model, body); to != "" {
-					body, model = withModel(body, to), to
-				}
 				r = withSubagentPick(r, pick)
 				if pick.Moved() {
 					body, model = withModel(body, pick.To), pick.To
@@ -1091,8 +1078,6 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 	var uu Usage
 	metadata := requestSessionMetadata(r.Header, body)
 	kind := requestCallKind(r.Header, metadata)
-	var titleReply capturedBody // bounded; ordinary streams incur no copy
-	captureTitle := false
 	effort := "" // the reasoning Codex asked for, which goes on as it is
 	end := func(status int, msg string, tokens, out int) {}
 	var sentPrompt *Prompt // what the body was made of, read at end (upParts)
@@ -1119,8 +1104,6 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		// page's row tells a /fast turn (priority) apart (Anotiaww on X)
 		tier := bodyTier(provider.Responses, body)
 		seat := Weighed{ID: "codex", Provider: "openai", Name: "OpenAI", Icon: "openai", Who: who, Kind: "account", Agent: "codex", Model: model}
-		link := s.titlePrompts.observe(r, body, metadata, kind, start)
-		captureTitle = link != nil && isTitleKind(kind)
 		turn, scan := agentTurnOf(r, kind)
 		tools = scan
 		// the window Codex holds the conversation to, not models.dev's
@@ -1132,7 +1115,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			user = on.Account.User
 		}
 		window := cmp.Or(provider.CodexWindow(user, model), catalog.ContextOf(model))
-		tr = s.trace.beginFor(r, Route{turn: turn, window: window, dirOf: dirOf(provider.Responses, body), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, callerOf(r).agent), imageProvider: imageProvider, TitleLink: link, Time: start, Agent: callerOf(r).agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, body), ParentSession: titleParentSession(r.Header, metadata, kind), Kind: kind, Model: model, Effort: effort, Tier: tier, Provider: "openai", Subagent: subagentPickOf(r),
+		tr = s.trace.beginFor(r, Route{turn: turn, window: window, dirOf: dirOf(provider.Responses, body), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, callerOf(r).agent), imageProvider: imageProvider, Time: start, Agent: callerOf(r).agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, body), ParentSession: titleParentSession(r.Header, metadata, kind), Kind: kind, Model: model, Effort: effort, Tier: tier, Provider: "openai", Subagent: subagentPickOf(r),
 			Order: []Weighed{seat}, Tries: []Try{{ID: seat.ID, Model: model, Effort: effort, Tier: tier, Start: start}}})
 		noteChecked(r, sentWhole, maskedHits)
 		if m := noteMasked(r, "chat", maskedHits, sentOf(maskedHits, body), tr.ID, "openai", model); m != nil {
@@ -1145,10 +1128,6 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		end = func(status int, msg string, tokens, out int) {
 			ms := time.Since(start).Milliseconds()
 			ttft, text := first.ms()
-			replyDigest := ""
-			if captureTitle && status < 400 && msg == "" && !titleReply.truncated {
-				replyDigest = titleReplyDigest(titleReply.buf.Bytes(), nil)
-			}
 			prompt := promptRead() // outside the trace's lock, which reading it takes
 			sentPrompt = prompt
 			s.trace.update(tr, func(t *Route) {
@@ -1173,11 +1152,6 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 				t.ReasoningHidden = first.hidesReasoning(provider.Responses, uu.Reasoning)
 				try.ReasoningHidden = t.ReasoningHidden
 				t.Done, t.Status, t.Error, t.Millis, t.Tokens = true, status, msg, ms, tokens
-				if t.TitleLink != nil && isTitleKind(kind) && status < 400 && msg == "" && !titleReply.truncated {
-					link := *t.TitleLink
-					link.Reply = replyDigest
-					t.TitleLink = &link
-				}
 				t.Output, t.Reasoning, t.TTFT, t.FirstText = out, uu.Reasoning, ttft, text
 				t.FirstReasoning = first.reasoningMs()
 				flow := first.flowFor(uu.Reasoning)
@@ -1251,7 +1225,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			again := t.Tries[0]
 			t.Tries = append(t.Tries, Try{ID: again.ID, Model: again.Model, Effort: again.Effort, Tier: again.Tier, Start: began})
 		})
-		first, titleReply = firstToken{start: start, onFirst: s.trace.firstContent(tr)}, capturedBody{}
+		first = firstToken{start: start, onFirst: s.trace.firstContent(tr)}
 		return true
 	}
 	var sniff *usageSniffer
@@ -1561,9 +1535,6 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 				readErr = err
 			}
 			if n > 0 {
-				if captureTitle {
-					titleReply.add(buf[:n])
-				}
 				if sniff != nil {
 					sniff.write(buf[:n])
 					first.see(buf[:n])
@@ -2211,8 +2182,7 @@ func codexHeader(k string) bool {
 // makes on a hidden thread of its own goes without x-openai-subagent: its
 // x-codex-turn-metadata names the thread's source instead — "thread_title"
 // for the title of a new chat (#314), "guardian_review". A web search
-// magpie runs for a model that can't search is "web_search". DSH marks its
-// compaction with x-deepseek-harness-compact: "compact" too.
+// magpie runs for a model that cannot search is "web_search".
 func callKind(h http.Header) string {
 	v := strings.TrimSpace(h.Get("x-openai-subagent"))
 	if v == "" && h.Get("x-openai-memgen-request") != "" {
@@ -2220,9 +2190,6 @@ func callKind(h http.Header) string {
 	}
 	if v == "" {
 		v = threadSource(h.Get("x-codex-turn-metadata"))
-	}
-	if v == "" && dshCompacts(h) {
-		v = KindCompact // DSH's compaction of its context
 	}
 	if v == "" && h.Get("User-Agent") == SearchAgent {
 		v = "web_search"
@@ -3361,13 +3328,10 @@ var itemIDRefusalHead = lazyre.New(`Invalid 'input\[\d+\]\.id'`)
 // model, an input item id with another character in it (plainItemIDs).
 func itemIDsRefused(model string) string { return "item ids\x00" + model }
 
-// validatesItemIDs reports whether p checks a Responses input item's id
-// as OpenAI does, without having to be told by a refusal: OpenAI's API,
-// Azure OpenAI's, the ChatGPT backend behind a Codex sign-in, and Copilot's
-// /responses in front of them.
+// validatesItemIDs identifies OpenAI APIs that check Responses item IDs.
 func validatesItemIDs(p provider.Provider) bool {
-	return strings.HasSuffix(p.VendorHost(), "openai.com") || p.IsAzure() ||
-		p.Account != nil && (p.Account.Agent == "codex" || p.Account.Agent == "copilot")
+	return strings.HasSuffix(p.VendorHost(), "openai.com") ||
+		p.Account != nil && p.Account.Agent == "codex"
 }
 
 // itemIDCap is the most characters an input item's id may have: OpenAI's
@@ -4137,14 +4101,12 @@ func summaryEndedShort(rec *recorder) bool {
 // upstreamFailed is a relay's own word that the provider behind it turned
 // the request away, without saying why: "flyapi: Upstream request failed"
 // came as a 404 (#866), "apex: Upstream request failed" as a 400
-// invalid_request_error (#1511), Open Design's "[code=upstream_error]
-// Provider returned error" as a 400 (vendorUnsaidWords). Codex asking the
-// same relay itself compacts, so the summary request is asked again as
+// invalid_request_error (#1511). The summary request is asked again as
 // text, and compacted without a model when that fails too.
 func upstreamFailed(rec *recorder) bool {
 	return rec.status >= 400 && rec.status < 500 && rec.status != http.StatusUnauthorized &&
 		rec.status != http.StatusForbidden && rec.status != http.StatusTooManyRequests &&
-		(upstreamFailedWords.Match(rec.body.Bytes()) || vendorUnsaidWords.Match(rec.body.Bytes()))
+		upstreamFailedWords.Match(rec.body.Bytes())
 }
 
 var upstreamFailedWords = lazyre.New(`(?i)upstream request failed`)
@@ -4162,7 +4124,7 @@ func roleRefused(rec *recorder, err error) bool {
 	if rec.status >= 400 {
 		return upstreamFailed(rec) || rec.status == http.StatusBadRequest && systemRefusedWords.Match(rec.body.Bytes())
 	}
-	return err != nil && (systemRefusedWords.MatchString(err.Error()) || upstreamFailedWords.MatchString(err.Error()) || vendorUnsaidWords.MatchString(err.Error()))
+	return err != nil && (systemRefusedWords.MatchString(err.Error()) || upstreamFailedWords.MatchString(err.Error()))
 }
 
 var systemRefusedWords = lazyre.New(`(?i)system messages are not allowed`)

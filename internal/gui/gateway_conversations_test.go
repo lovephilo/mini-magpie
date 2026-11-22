@@ -2,11 +2,8 @@ package gui
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -119,24 +116,13 @@ func TestGatewaySessionHistoryAndCalendar(t *testing.T) {
 
 func TestGatewaySessionsNativeWinsBeforeLimits(t *testing.T) {
 	h := sandboxHome(t)
-	claude := filepath.Join(h, ".claude")
-	t.Setenv("CLAUDE_CONFIG_DIR", claude)
-	proj := filepath.Join(claude, "projects", "-work")
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	for id, offset := range map[string]int{"old-native": -4, "new-native": -1} {
-		at := now.AddDate(0, 0, offset).Format(time.RFC3339)
-		line := fmt.Sprintf(`{"type":"user","message":{"role":"user","content":"hello"},"uuid":"u","timestamp":%q,"cwd":"/work","sessionId":%q}`+"\n"+
-			`{"type":"assistant","message":{"model":"claude-sonnet-5","id":"msg_1","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":2}},"uuid":"a","timestamp":%q,"cwd":"/work","sessionId":%q}`+"\n", at, id, at, id)
-		if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(line), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writePiSession(t, h, id, "/work", "claude-sonnet-5", "hello", "done", "", now.AddDate(0, 0, offset), 10, 2)
 	}
 	sessions.Reset()
 	t.Cleanup(sessions.Reset)
-	usage.Append(usage.Record{Time: now, Agent: "claude", Session: "old-native", Provider: "fake", Model: "m", Input: 50, Status: 200})
+	usage.Append(usage.Record{Time: now, Agent: "pi", Session: "old-native", Provider: "fake", Model: "m", Input: 50, Status: 200})
 	mux := http.NewServeMux()
 	sessionRoutes(mux, folderOnly{})
 	w := httptest.NewRecorder()

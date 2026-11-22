@@ -1,11 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// paopao_baobao on X: Variables, the Library's tab for environment
-// variables. One is kept once and given to agents with the chips every other
-// tab has; an agent magpie can't write one for has its chip greyed, saying
-// why, and a click on it posts nothing. A row's chip posts env/agents; Add
-// opens the editor and Save posts env/save; a row's Remove asks first and
-// posts env/remove. At 440px wide in en, zh, zh-TW, ja and de: no sideways
-// scroll. No backend: the API is faked here.
+// The Variables tab assigns an environment variable to Pi. The editor
+// saves its name and value and asks before removing it. At 440px in all
+// five languages. No backend: the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -17,14 +13,11 @@ const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/allen";
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 const ENV_AGENTS = [
-  { id: "claude", file: `${HOME}/.claude/settings.json` },
-  { id: "codex", file: `${HOME}/.codex/config.toml` },
   { id: "pi", file: `${HOME}/.pi/agent/extensions/magpie-env.ts` },
-  { id: "cursor", no: "Cursor has no environment settings magpie can write" },
 ];
 const lib = (env) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("pi", "Pi"), agent("cursor", "Cursor")],
+  agents: [agent("pi", "Pi"), agent("goose", "Goose")],
   instructions: { agents: [] }, servers: [], skills: [], foundServers: [], projects: [], foundSkills: [], problems: [],
   env, envAgents: ENV_AGENTS,
 });
@@ -50,10 +43,10 @@ function server(lang, state, posts) {
     if (url.pathname.startsWith("/api/library/") && req.method() === "POST" && !url.pathname.endsWith("/reveal")) {
       const body = req.postDataJSON(), what = url.pathname.replace("/api/library/", "");
       posts.push({ what, body });
-      if (what === "env/agents") state.env = state.env.map((x) => (x.name === body.name ? { ...x, agents: body.agents.filter((a) => a !== "cursor") } : x));
+      if (what === "env/agents") state.env = state.env.map((x) => (x.name === body.name ? { ...x, agents: body.agents } : x));
       if (what === "env/save") state.env = [...state.env.filter((x) => x.name !== body.old), body.env];
       if (what === "env/remove") state.env = state.env.filter((x) => x.name !== body.name);
-      return json({ ...lib(state.env), result: { changed: ["claude"] } });
+      return json({ ...lib(state.env), result: { changed: ["pi"] } });
     }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
@@ -86,7 +79,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
       await t.test(lang, async () => {
         const w = (key, vars) => tr(lang, key, vars);
-        const state = { env: [{ name: "HTTPS_PROXY", value: "http://127.0.0.1:7890", agents: ["codex"] }] };
+        const state = { env: [{ name: "HTTPS_PROXY", value: "http://127.0.0.1:7890", agents: ["pi"] }] };
         const posts = [], errors = [];
         const ctx = await browser.newContext({ viewport: { width: 440, height: 1000 }, reducedMotion: "reduce" });
         await ctx.addInitScript(() => { try { localStorage.setItem("magpie.libTab", "env"); } catch {} });
@@ -107,27 +100,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await row("HTTPS_PROXY").locator(".lib-envval").textContent()).trim(), "http://127.0.0.1:7890");
         assert.deepEqual(await sideways(page), []);
 
-        // Cursor's chip is greyed, says why, and a click posts nothing
-        const cur = row("HTTPS_PROXY").locator('.lib-ag[data-agent="cursor"]');
-        assert.equal(await cur.getAttribute("aria-disabled"), "true");
-        assert.equal(await cur.getAttribute("title"), w("{agent} has no environment settings magpie can write", { agent: "Cursor" }));
-        await cur.click({ force: true });
-        await page.waitForTimeout(150);
-        assert.equal(posts.length, 0);
-
-        // Pi is offered like the others (norcleeh on X)
-        assert.notEqual(await row("HTTPS_PROXY").locator('.lib-ag[data-agent="pi"]').getAttribute("aria-disabled"), "true");
-
-        // a chip posts env/agents
-        await row("HTTPS_PROXY").locator('.lib-ag[data-agent="claude"]').click();
-        await page.waitForFunction(() => true);
+        const rowAgents = row("HTTPS_PROXY").locator(".lib-ag[data-agent]");
+        assert.deepEqual(await rowAgents.evaluateAll((chips) => chips.map((chip) => chip.dataset.agent)), ["pi"]);
+        await rowAgents.click();
         for (let i = 0; i < 40 && !posts.length; i++) await page.waitForTimeout(50);
-        assert.equal(posts[0].what, "env/agents");
-        assert.deepEqual([...posts[0].body.agents].sort(), ["claude", "codex"]);
+        assert.deepEqual(posts[0], { what: "env/agents", body: { name: "HTTPS_PROXY", agents: [] } });
 
         // Add opens the editor; Save posts env/save with what was typed
         await v.getByRole("button", { name: w("＋ Add environment variable") }).click();
         const m = page.locator("#modal");
+        await page.waitForFunction(() => document.querySelector("#modal .lib-envedit input") === document.activeElement);
         await m.locator("input").first().fill("NO_PROXY");
         await m.locator("input").nth(1).fill("localhost");
         assert.deepEqual(await sideways(page), []);
@@ -137,7 +119,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(posts[1].body.old, "");
         assert.equal(posts[1].body.env.name, "NO_PROXY");
         assert.equal(posts[1].body.env.value, "localhost");
-        assert.deepEqual([...posts[1].body.env.agents].sort(), ["claude", "codex", "pi"]);
+        assert.deepEqual([...posts[1].body.env.agents].sort(), ["pi"]);
         await row("NO_PROXY").waitFor();
 
         // a row's Remove asks first, naming it, and posts env/remove

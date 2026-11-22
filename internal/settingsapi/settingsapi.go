@@ -31,21 +31,21 @@ var Keys = []string{
 	"theme", "accent", "colorblind", "reduceMotion", "noBird", "lang", "uiFont", "codeFont",
 	// the tray, the Dock and this computer
 	"tray", "dock", "dockWindow", "dockNever", "lightweight", "keepAwake", "keepAwakeDisplay",
-	"noWSLAgents", "sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
+	"sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
 	// the menu bar's allowance cards
-	"trayUsages", "trayUsage", "trayUsageEvery", "trayNoLogos", "trayAnthropicMark", "trayNoBird", "trayNoNumber", "trayPace", "trayNoCost", "trayWindows",
+	"trayUsages", "trayUsage", "trayUsageEvery", "trayNoLogos", "trayNoBird", "trayNoNumber", "trayPace", "trayNoCost", "trayWindows",
 	// usage and alerts
-	"currency", "totalCurrency", "trayCurrency", "chineseUnits", "dayStart", "usageAlert", "balanceAlert", "resetReminder", "turnDoneAlert", "maskAlert",
+	"currency", "trayCurrency", "chineseUnits", "dayStart", "usageAlert", "balanceAlert", "resetReminder", "turnDoneAlert", "maskAlert",
 	// network
 	"proxy", "pluginProxy", "updateProxy", "updateSource",
 	// privacy
 	"redact", "redactPersonal", "redactKinds", "redactWords", "redactWordsAnyCase", "redactWordsWhole", "redactShape",
 	"noStats", "noUsageStats", "otel",
 	// warm-ups and check-ins
-	"codexWarmup", "claudeWarmup", "codexWarmAt", "claudeWarmAt", "codexWarmAts", "claudeWarmAts",
-	"workbuddyCheckin", "traeCheckin", "minimaxCheckin", "qoderCheckin", "checkinAt",
+	"codexWarmup", "codexWarmAt", "codexWarmAts",
+	"checkinAt",
 	// models: replies, vision, images, search
-	"replyModel", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudePrintMode", "refusalRetries", "retryAfterCap",
+	"replyModel", "noLoopGuard", "refusalRetries", "retryAfterCap",
 	"vision", "visionEffort", "imageGen", "videoGen", "imageTimeout", "imageResolution", "classifyTimeout",
 	// what every routing group does that says nothing of its own
 	"groupSink", "groupFirstToken", "groupPatience",
@@ -63,10 +63,8 @@ var Choices = map[string][]string{
 	"lang":            settings.Langs,
 	"tray":            settings.Trays,
 	"currency":        settings.Currencies,
-	"totalCurrency":   settings.TotalCurrencies,
-	"trayCurrency":    settings.TotalCurrencies,
+	"trayCurrency":    settings.Currencies,
 	"codexWarmup":     {"off", "week", "all"},
-	"claudeWarmup":    {"off", "week", "all"},
 	"trayUsageEvery":  ints(settings.TrayEvery),
 	"dayStart":        {"0", "1", "2", "3", "4", "5", "6"},
 	"updateChannel":   {settings.UpdateStable, settings.UpdateDaily},
@@ -173,6 +171,16 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	_ = json.Unmarshal(raw, &fields)
 	// the Settings page sends its own choices; how the agents are
 	// arranged is the Agents page's, and the window's size its own; both stay as they are.
+	if _, sent := fields["currency"]; !sent {
+		in.Currency = cur.Currency
+	}
+	if in.Currency != "" && !slices.Contains(settings.Currencies, in.Currency) {
+		return in, fmt.Errorf("currency must be one of %v, not %q", settings.Currencies, in.Currency)
+	}
+	in.TotalCurrency = "" // only used when reading legacy settings and backups
+	if _, sent := fields["trayCurrency"]; !sent {
+		in.TrayCurrency = cur.TrayCurrency
+	}
 	// Older pages do not send fonts. An explicit null restores the
 	// default, while an omitted field (or a browser save) preserves it.
 	if _, sent := fields["uiFont"]; !sent || web {
@@ -328,7 +336,6 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.RequestArchive = cur.RequestArchive             // the Gateway page's, set on its own
 	in.RequestArchiveMaxMB = cur.RequestArchiveMaxMB   // in settings.json only
 	in.RequestArchiveMB = cur.RequestArchiveMB         // in settings.json only
-	in.ClaudeRunsMost = cur.ClaudeRunsMost             // magpie claude-code runs, or settings.json (#2956)
 	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
 	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
 	in.RedactModel = cur.RedactModel                   // set on its own (privacy-model)
@@ -380,13 +387,6 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.ContextCapAll = cur.ContextCapAll // and whether it holds the user's own windows
 	// Codex's background compaction, set on its own (codex-async-compact)
 	in.CodexAsyncCompact, in.CodexAsyncCompactPercent = cur.CodexAsyncCompact, cur.CodexAsyncCompactPercent
-	// Claude Desktop's list, set in its row on the Agents page
-	in.DesktopLongest = cur.DesktopLongest
-	// and whether it runs in a folder of its own, set there too (#5671)
-	in.DesktopIsolated = cur.DesktopIsolated
-	// and whether its Code tab has a Claude Code folder of its own (#6459)
-	in.DesktopIsolatedClaude = cur.DesktopIsolatedClaude
-	in.DesktopIsolatedClaudeChosen = cur.DesktopIsolatedClaudeChosen
 	// and the Get started card put away, from the card itself
 	in.GuideHidden = cur.GuideHidden
 
@@ -396,21 +396,15 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.CodexSuggestions = cur.CodexSuggestions   // and codex-suggestions
 	// and so is the model Codex's auto-review runs on (codex-auto-review)
 	in.CodexAutoReview = cur.CodexAutoReview
-	// and the models Codex's and Desktop's subagents are put on, set
-	// in their Agents rows
+	// and the model Codex's subagents are put on, set in its Agents row
 	in.CodexSubagentModel = cur.CodexSubagentModel
-	in.CodexOpen = cur.CodexOpen // set on its own (codex-open)
-	in.DesktopSubagentModel = cur.DesktopSubagentModel
-	in.DesktopGateway = cur.DesktopGateway     // Desktop's address, set in its row
+	in.CodexOpen = cur.CodexOpen               // set on its own (codex-open)
 	in.CodexServiceTier = cur.CodexServiceTier // codex-service-tier
 	in.CodexClient = cur.CodexClient           // codex-client
-	// and the model DeepSeek Harness compacts on, set in its row
-	in.DshCompactModel = cur.DshCompactModel
 	// and the model Codex compacts on, set in its row
 	in.CodexCompactModel = cur.CodexCompactModel
 	// and the model for requests masking would change (redact-route)
 	in.RedactRouteTo = cur.RedactRouteTo
-	in.DesktopSubagentEffort = cur.DesktopSubagentEffort
 	in.ChinaMirror = cur.ChinaMirror // the Plugins page's, set on its own
 	in.NPMRegistry = cur.NPMRegistry // and its npm registry
 	// which Codex accounts spend a reset by themselves, set on the Usage card

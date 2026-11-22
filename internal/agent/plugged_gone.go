@@ -23,22 +23,15 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-func init() {
-	provider.PluginAgentGoing = UnwirePlugin
-}
+func init() { provider.PluginAgentGoing = UnwirePlugin }
 
-// UnwirePlugin takes magpie out of the config of the agent the plugin spec
-// adds and puts back what the user had, as `magpie <agent> default` does
-// (Disconnect), before the plugin is turned off or removed. The agent is
-// the one listed while the plugin is on, else its module read as it is (a
-// plugin off already); with no module that loads, each file stashed as
-// the plugin's is put back from the stash alone. An agent not on magpie is
-// left as it is.
+// UnwirePlugin puts back the agent's config before its plugin is turned
+// off or removed. When the module is gone, restore from the saved values.
 func UnwirePlugin(spec string) error {
 	var a *Agent
-	for _, x := range All() {
-		if x.Plugin == spec {
-			a = x
+	for _, active := range All() {
+		if active.Plugin == spec {
+			a = active
 			break
 		}
 	}
@@ -46,11 +39,8 @@ func UnwirePlugin(spec string) error {
 		a = pluggedOff(spec)
 	}
 	if a != nil {
-		if !a.Wired() {
-			return nil
-		}
-		if err := a.Disconnect(); err != nil {
-			return fmt.Errorf("%s: %w", a.Name, err)
+		if a.Wired() {
+			return a.Disconnect()
 		}
 		return nil
 	}
@@ -70,9 +60,9 @@ func pluggedOff(spec string) *Agent {
 	if err != nil {
 		return nil
 	}
-	home, cfg := homes()
-	for _, b := range append(builtins(home, cfg), others...) {
-		if (b.ID == p.Desc.ID || slices.Contains(b.Aliases, p.Desc.ID)) && !movesTo(b.ID, p) {
+	home, _ := homes()
+	for _, b := range append(builtins(home), others...) {
+		if b.ID == p.Desc.ID || slices.Contains(b.Aliases, p.Desc.ID) {
 			return nil
 		}
 	}
@@ -115,10 +105,8 @@ func RestoreGone(id string) (g Gone, ok bool, err error) {
 	return g, false, nil
 }
 
-// restoreLeft puts back each agent plugin's file stashed that match
-// takes, from the stash: put are the files put back, off those whose
-// wiring was gone already (its stash is forgotten). A stash that doesn't
-// parse is left alone.
+// restoreLeft puts back each matching file stashed on this system.
+// put are those restored, off those whose wiring was gone already.
 func restoreLeft(match func(id string, st pluggedStash) bool) (put, off []string, err error) {
 	m := stashLoad()
 	for _, k := range sortedKeys(m) {
@@ -126,7 +114,6 @@ func restoreLeft(match func(id string, st pluggedStash) bool) (put, off []string
 		if !ok {
 			continue
 		}
-		// an id has no ':' (agentplug's idOK), a Windows path may
 		id, path, ok := strings.Cut(rest, ":")
 		if !ok {
 			continue

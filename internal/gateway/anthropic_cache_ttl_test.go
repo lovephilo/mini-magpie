@@ -8,9 +8,8 @@ import (
 
 // PAMI on Discord: Anthropic bills a 1-hour cache write at 2× input and a
 // 5-minute one at 1.25×, and its usage says which were which
-// (cache_creation's ephemeral_5m/1h_input_tokens). Both the API's usage and
-// the Claude subscription's carry the split, which goes back out to an
-// Anthropic client as it came; a usage without it reads as before.
+// (cache_creation's ephemeral_5m/1h_input_tokens). The split goes back
+// to an Anthropic client as it came, and is omitted when absent upstream.
 func TestAnthropicCacheWriteSplit(t *testing.T) {
 	var a aUsage
 	if err := json.Unmarshal([]byte(`{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":3000,
@@ -37,14 +36,6 @@ func TestAnthropicCacheWriteSplit(t *testing.T) {
 		t.Errorf("no split back out as %s, want no cache_creation", b)
 	}
 
-	var c cliUsage
-	if err := json.Unmarshal([]byte(`{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":0,
-		"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":4000}}`), &c); err != nil {
-		t.Fatal(err)
-	}
-	if u := c.gateway(); u.CacheWrite != 4000 || u.CacheWrite1h != 4000 {
-		t.Errorf("subscription usage = %+v, want 4000 written for an hour", u)
-	}
 	// a stream's usage counted again keeps the split
 	if s := (Usage{CacheWrite: 10, CacheWrite1h: 4}).plus(Usage{CacheWrite: 5, CacheWrite1h: 5}, false); s.CacheWrite1h != 9 {
 		t.Errorf("plus = %+v", s)

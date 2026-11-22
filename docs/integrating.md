@@ -114,70 +114,23 @@ them, so turning magpie off is picking another provider.
 
 ## 2. A row on the Agents page
 
-The agents magpie lists (Claude Code, Codex, OpenCode, dsh, Alma, Cindy…)
-are adapters in [`internal/agent`](../internal/agent), one file each,
-listed in [`agents.go`](../internal/agent/agents.go). A row gets your
-app's name and icon, shows when your app is installed, lets the user pick
-its model (and reasoning) from magpie's catalog, follows the catalog as
-providers change, and on disconnect puts back what your app had before.
-There is no runtime registration: a row is added by a pull request to
-this repository, and ships in the next release.
-
-An adapter is an [`Agent`](../internal/agent/agent.go) value. What your
-app offers decides its shape:
-
-- **magpie edits your config file** (most adapters; [`fx.go`](../internal/agent/fx.go),
-  [`empryo.go`](../internal/agent/empryo.go)). `Dir`, `Path` and `Bin` find
-  the app; each `Field` (`model`, `effort`, …) has `Get`, `Set` and
-  `Options`. Connecting adds a `magpie` provider at the gateway, keyed
-  `magpie-<id>`, and sets your model to one of magpie's; `Set("")` (the
-  agent's default) or `Unwire` takes magpie's entries out and restores
-  what was there. Only the keys magpie sets are touched; the user's other
-  settings, providers and comments stay. `Notice` says when your app must
-  be restarted to see a change; `Sync` rewrites a model list your app keeps
-  in a file rather than asking `/v1/models`.
-- **Your app takes a provider only through its own import link, which the
-  user confirms in your app** ([`cindy.go`](../internal/agent/cindy.go)).
-  `Import` returns the link (`yourapp://provider/import?…` carrying the
-  gateway's URL, the key `magpie-<id>` and the endpoints), the row's button
-  opens it, and the user says yes once, in your app. `Added` reads,
-  read-only, whether your app has magpie already. Leave `Added` nil if your
-  app has no public status reader (as [Lody](../internal/agent/lody.go) does);
-  the row then asks the user to confirm in your app without claiming an
-  import status. magpie writes nothing of yours. This suits an app that keeps
-  its providers in a database or encrypted.
-- **Your app has a local API while it runs** (Alma, at `localhost:23001`;
-  Shelley, on its Unix socket): magpie adds itself as a provider and sets the
-  default model through it.
-
-A pull request needs: the adapter and its registration, `UA` (what your
-User-Agent begins with, lower-case) so Usage knows your calls, an icon in
-`internal/gui/assets/icons`, tests that run under a temporary `HOME`
-(connect, switch, disconnect restoring the original file), and a row in
-the [Agents table](reference.md#agents). What helps us most is a stable,
-documented config format or import link, and where your app keeps it on
-each system.
+Pi is built in. An enabled [Agent plugin](reference.md#agent-plugins)
+adds a row for another app. The plugin declares the app's ID, executable,
+configuration path, model key, and optional launch settings. Its
+`connect` hook returns the settings for the gateway URL, key, and
+models. The user can pick a model and disconnect through the same Agents
+page and CLI used for Pi. Disconnect restores the settings Magpie owns.
+[Agent wiring](subsystems/agent-wiring.md) describes the lifecycle.
 
 ## 3. Plugins
 
-A plugin is an npm package magpie runs; the user installs it from
-Settings → Plugins or with `magpie plugin add <package>`. There are two
-kinds ([plugin guide](https://usemagpie.ai/docs/plugins)):
+Users install plugins from Settings → Plugins or with `magpie plugin add <package>`.
+Agent plugins add local clients. Provider plugins add sources of models and
+handle sign-in and upstream requests. Gateway middleware handles requests and
+replies as they pass through Magpie. [Plugin guide](reference.md#plugins)
 
-- **Provider plugins**, OpenCode's `auth` hook or a pi package: a new
-  source of models, such as a subscription magpie doesn't sign in to
-  itself. They sign in, list models and make requests.
-- **Gateway middleware**: rewrites requests and replies as they pass
-  (`onRequest`, `onAccount`, `onProvider`, `onEvent`, `onResponse`).
+## Import links
 
-A plugin can't add a row to the Agents page or write another app's
-config, so it is not how an app registers itself.
-
-## What isn't there
-
-- No API or link lets another app register itself as an agent, or install
-  a plugin, without the user: plugins are installed in magpie by the user,
-  and agent rows come from adapters in magpie's source.
 - `magpie://import` links add a *provider* (a source of models, with its
   key), not an agent or an app; see [Import links](reference.md#import-links).
 

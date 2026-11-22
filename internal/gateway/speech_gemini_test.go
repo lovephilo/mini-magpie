@@ -8,8 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -31,20 +30,18 @@ var geminiSpoken = `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType
 	base64.StdEncoding.EncodeToString(geminiPCM) + `"}}],"role":"model"},"finishReason":"STOP","index":0}],` +
 	`"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":87,"totalTokenCount":96,"promptTokensDetails":[{"modality":"TEXT","tokenCount":9}],"candidatesTokensDetails":[{"modality":"AUDIO","tokenCount":87}]},"modelVersion":"gemini-2.5-flash-preview-tts","responseId":"Q2t0aZ7bA4nV"}`
 
-// vertexSpeaker is a gateway with a Vertex AI provider at project proj-1
-// that has a Gemini TTS model added by hand, as Pedram did, backed by v
-// answering each generateContent with a TTS model's answer.
-func vertexSpeaker(t *testing.T) (*Server, *vertexUp) {
+// geminiSpeaker serves a Gemini TTS model at a custom Gemini endpoint.
+func geminiSpeaker(t *testing.T, response string) (*Server, *fake) {
 	t.Helper()
-	v := &vertexUp{reply: func(int, map[string]any) (int, string) { return 200, geminiSpoken }}
-	vertexServe(t, v, `{}`)
-	creds := filepath.Join(t.TempDir(), "application_default_credentials.json")
-	os.WriteFile(creds, []byte(`{"type":"authorized_user","client_id":"test.apps.googleusercontent.com","client_secret":"test-secret","refresh_token":"1//test-refresh"}`), 0o600)
-	if err := provider.Save(provider.Provider{ID: "google-vertex", Name: "Google Vertex AI", Preset: provider.VertexPreset,
-		Vertex: &provider.Vertex{Project: "proj-1", Credentials: creds}, Models: []string{"gemini-2.5-flash", "gemini-2.5-flash-preview-tts"}}); err != nil {
+	fresh(t)
+	f := &fake{t: t, ctype: "application/json", reply: response}
+	up := httptest.NewServer(f)
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "gemini-relay", Name: "Gemini relay", Key: "k",
+		Gemini: up.URL + "/v1beta", Models: []string{"gemini-2.5-flash-preview-tts"}}); err != nil {
 		t.Fatal(err)
 	}
-	return New(), v
+	return New(), f
 }
 
 // wavOf is the PCM a WAV holds and its rate, or fails the test when b
@@ -61,14 +58,11 @@ func wavOf(t *testing.T, b []byte) ([]byte, int) {
 	return b[44:], int(le.Uint32(b[24:]))
 }
 
-// A Gemini TTS model added to Vertex AI is asked on generateContent, not
-// at an /audio/speech Google doesn't have: the input after the
-// instructions, in the Gemini voice nearest the OpenAI one asked, audio
-// alone, signed with the project's Google token. Its PCM comes back as a
-// 24 kHz WAV, and the call is in the usage ledger with Gemini's counts.
-func TestGeminiSpeechOnVertex(t *testing.T) {
-	s, v := vertexSpeaker(t)
-	code, h, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"google-vertex/gemini-2.5-flash-preview-tts","input":"Hello from the magpie.","voice":"coral","instructions":"Say cheerfully","speed":1.25}`)
+// A custom Gemini endpoint receives a generateContent request. Its PCM
+// comes back as a 24 kHz WAV, with Gemini's counts in the usage ledger.
+func TestGeminiSpeechOnCustomEndpoint(t *testing.T) {
+	s, up := geminiSpeaker(t, geminiSpoken)
+	code, h, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"gemini-relay/gemini-2.5-flash-preview-tts","input":"Hello from the magpie.","voice":"coral","instructions":"Say cheerfully","speed":1.25}`)
 	if code != 200 || h.Get("Content-Type") != "audio/wav" {
 		t.Fatalf("%d %q %s", code, h.Get("Content-Type"), got)
 	}
@@ -76,11 +70,10 @@ func TestGeminiSpeechOnVertex(t *testing.T) {
 	if !bytes.Equal(pcm, geminiPCM) || rate != 24000 {
 		t.Fatalf("WAV holds %d bytes at %d Hz, want Gemini's %d at 24000", len(pcm), rate, len(geminiPCM))
 	}
-	a := v.last(t)
-	if a.path != "/v1/projects/proj-1/locations/global/publishers/google/models/gemini-2.5-flash-preview-tts:generateContent" || a.auth != "Bearer ya29.vertex-test" {
-		t.Fatalf("asked %s with %q", a.path, a.auth)
+	if up.path != "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent" || up.head.Get("X-Goog-Api-Key") != "k" {
+		t.Fatalf("asked %s with key %q", up.path, up.head.Get("X-Goog-Api-Key"))
 	}
-	b, _ := json.Marshal(a.body)
+	b := up.got
 	if g := gjson.GetBytes(b, "generationConfig.responseModalities").Raw; g != `["AUDIO"]` {
 		t.Fatalf("responseModalities %s: %s", g, b)
 	}
@@ -100,7 +93,7 @@ func TestGeminiSpeechOnVertex(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if len(recs) != 1 || recs[0].Operation != "speech" || recs[0].Provider != "google-vertex" || recs[0].Model != "gemini-2.5-flash-preview-tts" || recs[0].Status != 200 || recs[0].Input != 9 || recs[0].Output != 87 {
+	if len(recs) != 1 || recs[0].Operation != "speech" || recs[0].Provider != "gemini-relay" || recs[0].Model != "gemini-2.5-flash-preview-tts" || recs[0].Status != 200 || recs[0].Input != 9 || recs[0].Output != 87 {
 		t.Fatalf("usage %+v", recs)
 	}
 }
@@ -111,11 +104,10 @@ func TestGeminiSpeechOnVertex(t *testing.T) {
 // and neither reaches Google. The voice is a Gemini one by its name in any
 // case, Kore for one Gemini hasn't.
 func TestGeminiSpeechFormatsAndVoices(t *testing.T) {
-	s, v := vertexSpeaker(t)
-	const m = `"model":"google-vertex/gemini-2.5-flash-preview-tts","input":"hi"`
+	s, up := geminiSpeaker(t, geminiSpoken)
+	const m = `"model":"gemini-relay/gemini-2.5-flash-preview-tts","input":"hi"`
 	voiceOf := func() string {
-		b, _ := json.Marshal(v.last(t).body)
-		return gjson.GetBytes(b, "generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName").String()
+		return gjson.GetBytes(up.got, "generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName").String()
 	}
 	code, h, got := postSpeech(t, s, "/v1/audio/speech", `{`+m+`,"voice":"puck","response_format":"pcm"}`)
 	if code != 200 || h.Get("Content-Type") != "audio/pcm" || !bytes.Equal(got, geminiPCM) || voiceOf() != "Puck" {
@@ -128,17 +120,17 @@ func TestGeminiSpeechFormatsAndVoices(t *testing.T) {
 		}
 		wavOf(t, got)
 	}
-	asked := v.count()
+	asked := up.calls
 	for body, want := range map[string]string{
-		`{` + m + `,"response_format":"ogg"}`:                                "wav (the default) or pcm",
-		`{` + m + `,"stream_format":"sse"}`:                                  "without stream_format sse",
-		`{"model":"google-vertex/gemini-2.5-flash-preview-tts","input":" "}`: "nothing to read aloud",
+		`{` + m + `,"response_format":"ogg"}`:                               "wav (the default) or pcm",
+		`{` + m + `,"stream_format":"sse"}`:                                 "without stream_format sse",
+		`{"model":"gemini-relay/gemini-2.5-flash-preview-tts","input":" "}`: "nothing to read aloud",
 	} {
 		if code, _, got := postSpeech(t, s, "/v1/audio/speech", body); code != 400 || !strings.Contains(string(got), want) {
 			t.Fatalf("%s: %d %s", body, code, got)
 		}
 	}
-	if n := v.count(); n != asked {
+	if n := up.calls; n != asked {
 		t.Fatalf("Google was asked %d times for requests turned away", n-asked)
 	}
 }
@@ -146,20 +138,15 @@ func TestGeminiSpeechFormatsAndVoices(t *testing.T) {
 // An answer with no audio (a refusal said in text, or a block) is an
 // error naming why, not an empty WAV.
 func TestGeminiSpeechWithoutAudio(t *testing.T) {
-	s, v := vertexSpeaker(t)
-	v.mu.Lock()
-	v.reply = func(int, map[string]any) (int, string) {
-		return 200, `{"candidates":[{"content":{"parts":[{"text":"I can't read that."}],"role":"model"},"finishReason":"OTHER","index":0}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":9}}`
-	}
-	v.mu.Unlock()
-	code, _, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"google-vertex/gemini-2.5-flash-preview-tts","input":"hi"}`)
+	s, _ := geminiSpeaker(t, `{"candidates":[{"content":{"parts":[{"text":"I can't read that."}],"role":"model"},"finishReason":"OTHER","index":0}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":9}}`)
+	code, _, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"gemini-relay/gemini-2.5-flash-preview-tts","input":"hi"}`)
 	if code != 502 || !strings.Contains(string(got), "Gemini gave no audio (OTHER): I can't read that.") {
 		t.Fatalf("%d %s", code, got)
 	}
 }
 
-// The Gemini API provider (AI Studio) is asked on its own generateContent
-// beside its OpenAI-compatible base, with its key in x-goog-api-key, and
+// The explicit Gemini API endpoint is asked on generateContent with
+// its key in x-goog-api-key, and
 // the input and instructions go out masked when secrets are kept. A
 // relay's Gemini TTS model, behind an OpenAI-style API of its own, still
 // goes to its /audio/speech as sent.
@@ -168,7 +155,7 @@ func TestGeminiSpeechOnAIStudio(t *testing.T) {
 	if err := settings.Save(settings.Settings{Redact: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.Save(provider.Provider{ID: "gg", Name: "Google", Chat: provider.AIStudioChat, Key: "AIzaSy-test", Models: []string{"gemini-2.5-pro-preview-tts"}}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "gg", Name: "Google", Gemini: provider.AIStudioGemini, Key: "AIzaSy-test", Models: []string{"gemini-2.5-pro-preview-tts"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example/v1", Gemini: "https://relay.example/v1beta", Key: "rk", Models: []string{"gemini-2.5-flash-preview-tts"}}); err != nil {

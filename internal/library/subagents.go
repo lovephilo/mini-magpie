@@ -14,41 +14,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/pelletier/go-toml/v2"
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/lazyre"
 )
-
-// Subagents (#2283) are agents of their own the main agent hands a task
-// to: a name, what it is for, its prompt, and the skills and servers it
-// works with. One is kept once and written into each agent ticked for it,
-// as a file of that agent's own, in its own folder and shape (each read
-// from the agent's source or binary):
-//
-//	Claude Code     <claude dir>/agents/<name>.md      name, description, skills, mcpServers; the prompt below
-//	Codex           <codex home>/agents/<name>.toml    name, description, model, developer_instructions
-//	OpenCode        <config>/agents/<name>.md          description, mode: subagent; named by its file
-//	Gemini CLI      ~/.gemini/agents/<name>.md         name, description
-//	Qwen Code       <qwen home>/agents/<name>.md       name, description
-//	Factory Droid   ~/.factory/droids/<name>.md        name, description, mcpServers
-//	Grok Build      <grok home>/agents/<name>.md       name, description
-//	Cursor          ~/.cursor/agents/<name>.md         name, description
-//	Copilot CLI     <copilot home>/agents/<name>.agent.md  name, description
-//
-// Only Claude Code takes a subagent's skills, and only Claude Code and
-// Droid its servers by name; every other agent's subagents use whatever
-// the agent has (the page says so). Only Codex is given a subagent's
-// model (luckymanjc on Discord): its role file is a config layer whose
-// model is laid over the one the lead names in spawn_agent
-// (codex-rs core/src/agent/child_config.rs, apply_spawn_agent_role after
-// apply_requested_spawn_agent_model_overrides), so the subagent's
-// requests carry it. Every other agent's subagent runs on the model that
-// agent picks for it (the page says so). What magpie wrote is recorded file
-// by file with its hash (Applied.Subagents): a file still as magpie wrote
-// it is magpie's to rewrite or remove, one the user changed is theirs from
-// then on, and a file by that name magpie didn't write is never touched.
 
 // Subagent is one the agents ticked for it are given.
 type Subagent struct {
@@ -81,12 +49,10 @@ type SubagentFile struct {
 	Hash string `json:"hash"`
 }
 
-// subagentNameRe is a name every agent takes: Cursor's and CodeBuddy's
-// are lowercase letters, digits and -, Qwen Code's 2 to 50 characters
-// that neither start nor end with - (validateName in its subagents).
+// subagentNameRe validates a Library subagent's file name.
 var subagentNameRe = lazyre.New(`^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$`)
 
-// reservedSubagents are names Qwen Code keeps for itself.
+// reservedSubagents are names reserved in Library subagent files.
 var reservedSubagents = []string{"self", "system", "user", "model", "tool", "config", "default", "main"}
 
 const (
@@ -95,91 +61,8 @@ const (
 	maxSubagentModel       = 200
 )
 
-// SubagentAgents are the agents a subagent can be given, in the order the
-// page lists them.
-var SubagentAgents = []string{"claude", "codex", "opencode", "gemini", "qwen", "droid", "grok", "cursor", "copilot"}
-
-// subagentSpec is where an agent keeps its subagents and how it reads one.
-type subagentSpec struct {
-	dir string
-	ext string
-	// skills and mcp: the agent's file names the subagent's own; one
-	// without uses all the agent has. model: it names the subagent's
-	// model; one without runs it on the model the agent picks
-	skills, mcp, model bool
-	render             func(s *Subagent, skills, mcp []string) []byte
-}
-
-func (sp *subagentSpec) path(name string) string { return filepath.Join(sp.dir, name+sp.ext) }
-
-// wslNoSubagents is why an agent in WSL is given no subagents, its distro
-// running or not.
-const wslNoSubagents = "magpie gives no subagents to an agent in WSL yet"
-
-func subagentSpecOf(t *Target) (*subagentSpec, string) {
-	a := t.Agent
-	if a.WSL != "" {
-		return nil, wslNoSubagents
-	}
-	md := func(dir string, keys func(s *Subagent, skills, mcp []string) [][2]string) *subagentSpec {
-		return &subagentSpec{dir: dir, ext: ".md", render: func(s *Subagent, skills, mcp []string) []byte {
-			return frontmatter(keys(s, skills, mcp), s.Prompt)
-		}}
-	}
-	plain := func(s *Subagent, _, _ []string) [][2]string {
-		return [][2]string{{"name", yamlStr(s.Name)}, {"description", yamlStr(s.Description)}}
-	}
-	h := home()
-	switch a.ID {
-	case "claude":
-		sp := md(filepath.Join(claudeDir(), "agents"), func(s *Subagent, skills, mcp []string) [][2]string {
-			kv := plain(s, nil, nil)
-			if len(skills) > 0 {
-				kv = append(kv, [2]string{"skills", yamlList(skills)})
-			}
-			if len(mcp) > 0 {
-				kv = append(kv, [2]string{"mcpServers", yamlList(mcp)})
-			}
-			return kv
-		})
-		sp.skills, sp.mcp = true, true
-		return sp, ""
-	case "codex":
-		return &subagentSpec{dir: filepath.Join(codexDir(), "agents"), ext: ".toml", render: codexRole, model: true}, ""
-	case "opencode":
-		// named by its file; mode subagent is for the main agent to call
-		return md(filepath.Join(filepath.Dir(a.Path), "agents"), func(s *Subagent, _, _ []string) [][2]string {
-			return [][2]string{{"description", yamlStr(s.Description)}, {"mode", "subagent"}}
-		}), ""
-	case "gemini":
-		return md(filepath.Join(h, ".gemini", "agents"), plain), ""
-	case "qwen":
-		return md(filepath.Join(a.Dir, "agents"), plain), ""
-	case "droid":
-		sp := md(filepath.Join(a.Dir, "droids"), func(s *Subagent, _, mcp []string) [][2]string {
-			kv := plain(s, nil, nil)
-			if len(mcp) > 0 {
-				kv = append(kv, [2]string{"mcpServers", yamlList(mcp)})
-			}
-			return kv
-		})
-		sp.mcp = true
-		return sp, ""
-	case "grok":
-		return md(filepath.Join(a.Dir, "agents"), plain), ""
-	case "cursor":
-		return md(filepath.Join(h, ".cursor", "agents"), plain), ""
-	case "copilot":
-		d := appdir.Getenv("COPILOT_HOME")
-		if d == "" {
-			d = filepath.Join(h, ".copilot")
-		}
-		sp := md(filepath.Join(d, "agents"), plain)
-		sp.ext = ".agent.md"
-		return sp, ""
-	}
-	return nil, "magpie can't give " + a.Name + " subagents: it reads none from a folder of its own"
-}
+// SubagentAgents lists the local targets that accept Library subagents.
+var SubagentAgents = []string{}
 
 // yamlStr is s as a YAML scalar: JSON's quoted string is one.
 func yamlStr(s string) string {
@@ -207,23 +90,6 @@ func frontmatter(kv [][2]string, body string) []byte {
 	b.WriteString("---\n\n")
 	b.WriteString(strings.TrimRight(body, "\n") + "\n")
 	return []byte(b.String())
-}
-
-// codexRole is an agent role file as Codex reads one from its agents
-// folder (codex-rs/agent-roles): name, description and its prompt as
-// developer_instructions, each required, and the model it runs on when
-// one is set. The file is a config layer (RawAgentRoleFileToml flattens
-// ConfigToml), and its model is put over the lead's pick
-// (AgentRoleOverrides in core/src/agent/role.rs). A subagent with no
-// model is written as it was before there was one.
-func codexRole(s *Subagent, _, _ []string) []byte {
-	b, _ := toml.Marshal(struct {
-		Name                  string `toml:"name"`
-		Description           string `toml:"description"`
-		Model                 string `toml:"model,omitempty"`
-		DeveloperInstructions string `toml:"developer_instructions,multiline"`
-	}{s.Name, s.Description, s.Model, strings.TrimRight(s.Prompt, "\n") + "\n"})
-	return b
 }
 
 func subagentHash(b []byte) string {
@@ -268,53 +134,6 @@ func (l *Library) subagent(name string) *Subagent {
 		}
 	}
 	return nil
-}
-
-// renderSubagent is s as an agent's file: of its skills and servers,
-// those the library still has, a server turned off (ServerOn) left out.
-func (l *Library) renderSubagent(sp *subagentSpec, s *Subagent) []byte {
-	var skills, mcp []string
-	if sp.skills {
-		for _, n := range s.Skills {
-			if l.skill(n) != nil {
-				skills = append(skills, n)
-			}
-		}
-	}
-	if sp.mcp {
-		for _, n := range s.MCP {
-			if x := l.server(n); x != nil && !x.Hidden {
-				mcp = append(mcp, n)
-			}
-		}
-	}
-	return sp.render(s, skills, mcp)
-}
-
-func (l *Library) syncSubagents(t *Target, b *backups, res *Result) {
-	id := t.Agent.ID
-	a := l.applied(id)
-	var want []*Subagent
-	for _, s := range l.Subagents {
-		if slices.Contains(s.Agents, id) {
-			want = append(want, s)
-		}
-	}
-	if len(a.Subagents) == 0 && len(want) == 0 {
-		return
-	}
-	sp, why := subagentSpecOf(t)
-	if sp == nil {
-		for _, s := range want {
-			res.fail(id, "subagent:"+s.Name, errors.New(why))
-		}
-		return
-	}
-	files := make([]ownFile, len(want))
-	for i, s := range want {
-		files[i] = ownFile{name: s.Name, path: sp.path(s.Name), body: func() []byte { return l.renderSubagent(sp, s) }}
-	}
-	a.Subagents = syncOwnFiles(t, "subagent", a.Subagents, files, b, res)
 }
 
 // ownFile is a file of its own magpie wants an agent to have, for the
@@ -547,7 +366,6 @@ type SubagentAgentView struct {
 	// Dir is where its subagents are; No is why magpie can't give it any
 	Dir string `json:"dir,omitempty"`
 	No  string `json:"no,omitempty"`
-	WSL bool   `json:"wsl,omitempty"`
 	// Skills and MCP: its subagents take skills, servers of their own;
 	// one that doesn't uses all the agent has
 	Skills bool `json:"skills,omitempty"`
@@ -557,29 +375,8 @@ type SubagentAgentView struct {
 	Model bool `json:"model,omitempty"`
 }
 
-// subagentsView is the Subagents page for these agents, and those in
-// stopped WSL distros (asleep) that the page lists by what magpie last
-// knew of them (asleepView): greyed as while their distro runs, since
-// magpie gives no agent in WSL subagents yet, and nothing of theirs opened
-// (#3896, #4238).
-func (l *Library) subagentsView(targets []*Target, asleep []*agent.Agent, of func(string) map[string]string) ([]SubagentView, []SubagentAgentView) {
-	agents := []SubagentAgentView{}
-	for _, t := range targets {
-		if base, _, _ := strings.Cut(t.Agent.ID, "@wsl:"); !slices.Contains(SubagentAgents, base) {
-			continue
-		}
-		sp, why := subagentSpecOf(t)
-		av := SubagentAgentView{ID: t.Agent.ID, No: why, WSL: t.Agent.WSL != ""}
-		if sp != nil {
-			av.Dir, av.Skills, av.MCP, av.Model = sp.dir, sp.skills, sp.mcp, sp.model
-		}
-		agents = append(agents, av)
-	}
-	for _, a := range asleep {
-		if base, _, _ := strings.Cut(a.ID, "@wsl:"); slices.Contains(SubagentAgents, base) && shapeOf(a) != nil {
-			agents = append(agents, SubagentAgentView{ID: a.ID, No: wslNoSubagents, WSL: true})
-		}
-	}
+// subagentsView reports the definitions kept in the Library.
+func (l *Library) subagentsView(of func(string) map[string]string) ([]SubagentView, []SubagentAgentView) {
 	views := []SubagentView{}
 	for _, s := range l.Subagents {
 		c := *s
@@ -596,17 +393,7 @@ func (l *Library) subagentsView(targets []*Target, asleep []*agent.Agent, of fun
 				}
 			}
 		}
-		for _, av := range agents {
-			if av.No != "" && slices.Contains(s.Agents, av.ID) {
-				if sv.Problems == nil {
-					sv.Problems = map[string]string{}
-				}
-				if sv.Problems[av.ID] == "" {
-					sv.Problems[av.ID] = av.No
-				}
-			}
-		}
 		views = append(views, sv)
 	}
-	return views, agents
+	return views, []SubagentAgentView{}
 }

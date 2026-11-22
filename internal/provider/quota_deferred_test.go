@@ -18,7 +18,7 @@ func TestQuotaDeferredReadIsNotFailure(t *testing.T) {
 	clear()
 	t.Cleanup(clear)
 	at := time.Now().Add(-time.Hour).Truncate(time.Second)
-	good := SubscriptionQuota{Provider: "claude", User: "saved@example.com", ReadAt: &at,
+	good := SubscriptionQuota{Provider: "codex", User: "saved@example.com", ReadAt: &at,
 		Windows: []QuotaWindow{{Name: "7 days", Used: 32}}}
 	keepLast(good, "")
 	clear() // as after an app restart
@@ -37,14 +37,12 @@ func TestQuotaDeferredReadIsNotFailure(t *testing.T) {
 		name, err string
 		want      bool
 	}{
-		{"saved", errClaudeSaved.Error(), true},
-		{"not asked", errClaudeNotAsked.Error(), true},
 		{"manual only", errNotAsked.Error(), true},
 		// holdUnasked stops the vendor's request itself, so the error
 		// arrives wrapped by the HTTP client.
 		{"held request", `Get "https://api.example.com/usage": ` + errNotAsked.Error(), true},
 		{"rate limited", "HTTP 429 Too Many Requests", false},
-		{"unavailable", errClaudeUsageUnavailable.Error(), false},
+		{"unavailable", "service unavailable", false},
 		{"network", "connection refused", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

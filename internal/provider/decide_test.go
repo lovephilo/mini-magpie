@@ -601,13 +601,7 @@ func TestAPIErrorUnsaid(t *testing.T) {
 	if got := APIError([]byte(`{"error":{"message":"Your IP is not allowed","type":"forbidden"}}`), "403 Forbidden"); got != "Your IP is not allowed" {
 		t.Fatal(got)
 	}
-	// the plan-quota reader says the same of a body with no message
-	if got := vendorSaid([]byte(cf), "403 Forbidden"); got != "403 Forbidden: a web page, not an API reply: “Attention Required! | Cloudflare”" {
-		t.Fatal(got)
-	}
-	if got := vendorSaid(nil, "403 Forbidden"); got != "403 Forbidden: "+NoDetails {
-		t.Fatal(got)
-	}
+
 }
 
 // A backend that only streams is tested with a streamed request: WorkBuddy

@@ -37,7 +37,7 @@ func TestZeroPricedModelsSayFree(t *testing.T) {
 
 	ms := []catalog.Model{{ID: "foo:free"}, {ID: "foo"}}
 	zero := map[string]bool{}
-	for _, m := range providerInfoWith(p, provider.Listing{Available: ms, Exposed: ms}, nil, nil).Models {
+	for _, m := range providerInfoWith(p, provider.Listing{Available: ms, Exposed: ms}, nil).Models {
 		zero[m.ID] = m.Zero
 		b, _ := json.Marshal(m)
 		if !m.Zero && strings.Contains(string(b), `"zero"`) {

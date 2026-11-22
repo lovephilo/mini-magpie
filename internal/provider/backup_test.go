@@ -127,8 +127,8 @@ func TestPluginsCarried(t *testing.T) {
 	// the other computer: the model-map middleware is here already, as the
 	// user set it; the cursor plugin is not
 	write(`{"plugins":[{"spec":"@magpie-community/middleware-model-map@1.0.0","options":{"map":{"x":"y"}}}]}`)
-	oldAdd, oldHand := addPluginExact, handOver
-	t.Cleanup(func() { addPluginExact, handOver = oldAdd, oldHand })
+	oldAdd := addPluginExact
+	t.Cleanup(func() { addPluginExact = oldAdd })
 	var asked []string
 	// the spec as the other computer has it, never resolved as a name
 	addPluginExact = func(_ context.Context, spec string) (plugin.Entry, error) {
@@ -139,15 +139,10 @@ func TestPluginsCarried(t *testing.T) {
 		write(string(b))
 		return plugin.Entry{Spec: spec}, nil
 	}
-	handed := 0
-	handOver = func(context.Context, bool) map[string]error { handed++; return nil }
 	added, failed := AddPlugins(context.Background(), withKeys)
 	if len(failed) > 0 || !slices.Equal(added, []string{"@magpie-community/opencode-cursor-auth@0.3.0"}) ||
 		!slices.Equal(asked, added) {
 		t.Fatalf("added %v (asked %v, failed %v), want only the cursor plugin", added, asked, failed)
-	}
-	if handed != 1 {
-		t.Fatalf("handed over %d times, want once: the plugin serves a built-in", handed)
 	}
 	got := plugin.Load().Plugins
 	if len(got) != 2 || got[0].Options["map"].(map[string]any)["x"] != "y" {
@@ -164,11 +159,11 @@ func TestPluginsCarried(t *testing.T) {
 		t.Fatalf("plugins here: %+v, want the middleware off with its options", got)
 	}
 
-	// nothing to add: nothing installed, nothing handed over
-	asked, handed = nil, 0
+	// nothing to add: nothing installed
+	asked = nil
 	AddPlugins(context.Background(), keyless[1:])
-	if len(asked) != 0 || handed != 0 {
-		t.Fatalf("asked %v, handed over %d times, for plugins already here", asked, handed)
+	if len(asked) != 0 {
+		t.Fatalf("asked %v for plugins already here", asked)
 	}
 }
 

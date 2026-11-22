@@ -76,7 +76,7 @@ func TestOwnServerFromElsewhereRunsThisMagpie(t *testing.T) {
 		{"a sync from a magpie that names it", "magpie"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := sandbox(t)
+			h := sandbox(t, "codex")
 			here := filepath.Join(h, "Programs", "Magpie", "magpie-windows-amd64.exe")
 			write(t, here, "")
 			thisMagpie(t, here)
@@ -119,7 +119,7 @@ func TestOwnServerFromElsewhereRunsThisMagpie(t *testing.T) {
 // MCP server, or a magpie build that is on this computer stays as it is,
 // in the library and in the agents, gone or not.
 func TestUsersOwnServerStaysAsItIs(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	here := filepath.Join(h, "Programs", "magpie")
 	write(t, here, "")
 	thisMagpie(t, here)
@@ -153,7 +153,7 @@ func TestUsersOwnServerStaysAsItIs(t *testing.T) {
 // the same bundle, and a sync doesn't write one's path over the other's
 // each time. Put there, it runs that computer's magpie.
 func TestCarriedOwnServerIsEachComputersMagpie(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	mac := filepath.Join(h, "mac", "Magpie.app", "Contents", "MacOS", "magpie")
 	win := filepath.Join(h, "win", "magpie-windows-amd64.exe")
 	write(t, mac, "")

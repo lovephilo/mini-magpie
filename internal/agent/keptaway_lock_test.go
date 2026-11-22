@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -48,34 +46,6 @@ func TestOwnWritesDuringASyncWithALinkedConfig(t *testing.T) {
 		t.Errorf("settings as written: window %v, mirror %q", got.Window, got.UpdateMirror)
 	}
 
-	// wsl.json, written under the lock wslHost takes, holding an address
-	// the filter would ask wslHost about
-	wsl.Lock()
-	was := wsl.seen
-	wsl.Unlock()
-	t.Cleanup(func() {
-		wsl.Lock()
-		wsl.seen, wsl.dirty = was, false
-		wsl.Unlock()
-	})
-	seen := map[string]*distro{"Ubuntu": {Name: "Ubuntu", Gateway: "172.30.0.1", Values: map[string]string{"base": "http://192.168.1.20:3425/v1"}}}
-	b, _ := json.Marshal(seen)
-	if err := os.WriteFile(wslStatePath(), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	seen["Ubuntu"].Values["base"] = "http://127.0.0.1:3593/v1"
-	within(t, "wsl.json", func() error {
-		return synced(func() error {
-			wsl.Lock()
-			defer wsl.Unlock()
-			wsl.seen, wsl.dirty = seen, true
-			wslSaveLocked()
-			return nil
-		})
-	})
-	if b, _ := os.ReadFile(wslStatePath()); !json.Valid(b) || !strings.Contains(string(b), "127.0.0.1:3593") {
-		t.Errorf("wsl.json as written: %s", b)
-	}
 }
 
 // within runs fn and fails the run when it hasn't returned in 10s: a

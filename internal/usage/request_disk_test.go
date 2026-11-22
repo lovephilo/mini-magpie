@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,20 +25,18 @@ func TestRequestChunksFromDisk(t *testing.T) {
 	least := requestDiskLeast
 	requestDiskLeast = 2
 	t.Cleanup(func() { requestDiskLeast = least })
-	dir := filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30")
-	writeCodexIdentity(t, "main-a", "native-main", "vscode")
 	rollout := func(i int) string {
-		return filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T10-00-0%d-s%d.jsonl", i, i))
+		return piSessionPath(fmt.Sprintf("2026-09-30T10-00-0%d_s%d", i, i))
 	}
-	writeCodexCall(t, rollout(0), "main-a", "native-main", `"vscode"`, "resp-0", "m", "low", now.Add(-time.Minute), 60, 6)
+	writePiCall(t, rollout(0), "s0", "m", now.Add(-time.Minute), 60, 6)
 	for i := 1; i < 5; i++ {
 		at := now.Add(-time.Duration(i) * time.Hour)
 		if i%2 == 0 {
 			at = at.UTC() // a row's zone is kept as it was read
 		}
-		writeCodexCall(t, rollout(i), fmt.Sprintf("s%d", i), fmt.Sprintf("native-%d", i), `"cli"`, fmt.Sprintf("resp-%d", i), "m", "high", at, 10*i, i)
+		writePiCall(t, rollout(i), fmt.Sprintf("s%d", i), "m", at, 10*i, i)
 	}
-	Append(Record{Time: now.Add(-time.Minute), Agent: "codex", Provider: "openai", Model: "m", Input: 60, Output: 6, Status: 200, ResponseID: "resp-0"})
+	Append(Record{Time: now.Add(-time.Minute), Agent: "pi", Provider: "openai", Model: "m", Input: 60, Output: 6, Status: 200, Session: "s0"})
 
 	forget := func() {
 		requestDiskSaves.Wait()
@@ -62,10 +59,9 @@ func TestRequestChunksFromDisk(t *testing.T) {
 		return got
 	}
 	first := page()
-	// the identity's rollout is a session file too
 	all := reads.Load()
-	if first.Total != 5 || all != 6 {
-		t.Fatalf("first page: %d rows from %d reads, want 5 from 6", first.Total, all)
+	if first.Total != 5 || all != 5 {
+		t.Fatalf("first page: %d rows from %d reads, want 5 from 5", first.Total, all)
 	}
 	requestDiskSaves.Wait()
 	if _, err := os.Stat(requestDiskPath()); err != nil {
@@ -79,7 +75,7 @@ func TestRequestChunksFromDisk(t *testing.T) {
 	}
 
 	// a file written over to the same size is read again for its mtime
-	writeCodexCall(t, rollout(1), "s1", "native-1", `"cli"`, "resp-1", "m", "high", now.Add(-time.Hour), 11, 1)
+	writePiCall(t, rollout(1), "s1", "m", now.Add(-time.Hour), 11, 1)
 	later := time.Now().Add(time.Minute)
 	if err := os.Chtimes(rollout(1), later, later); err != nil {
 		t.Fatal(err)
@@ -167,12 +163,11 @@ func TestRequestDiskRowsWrittenOnce(t *testing.T) {
 		requestCache.savedRows = false
 		requestCache.Unlock()
 	})
-	dir := filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30")
 	rollout := func(i int) string {
-		return filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T10-00-0%d-s%d.jsonl", i, i))
+		return piSessionPath(fmt.Sprintf("2026-09-30T10-00-0%d_s%d", i, i))
 	}
 	write := func(i, input int) {
-		writeCodexCall(t, rollout(i), fmt.Sprintf("s%d", i), fmt.Sprintf("native-%d", i), `"cli"`, fmt.Sprintf("resp-%d", i), "m", "high", now.Add(-time.Duration(i+1)*time.Hour), input, i)
+		writePiCall(t, rollout(i), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i+1)*time.Hour), input, i)
 	}
 	for i := range 5 {
 		write(i, 10)

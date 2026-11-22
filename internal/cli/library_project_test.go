@@ -15,7 +15,7 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// projectSandbox is a sandbox HOME with Claude Code and Codex installed,
+// projectSandbox is a sandbox HOME with Pi installed,
 // a library with the skills pdf, docx and xlsx given to no agent, and a
 // project folder app, the folder the test runs in.
 func projectSandbox(t *testing.T) (proj string) {
@@ -36,12 +36,7 @@ func projectSandbox(t *testing.T) (proj string) {
 			t.Fatal(err)
 		}
 	}
-	for _, n := range []string{"claude", "codex"} {
-		testenv.Program(t, filepath.Join(h, "bin", n), "#!/bin/sh\n")
-		put(filepath.Join(h, "bin", n+".exe"), "")
-	}
-	put(filepath.Join(h, ".claude/settings.json"), "")
-	put(filepath.Join(h, ".codex/config.toml"), "")
+	writePiLibraryFixture(t)
 	src := filepath.Join(h, "src")
 	for _, n := range []string{"pdf", "docx", "xlsx"} {
 		put(filepath.Join(src, n, "SKILL.md"), "---\nname: "+n+"\ndescription: "+n+"\n---\n")
@@ -57,6 +52,27 @@ func projectSandbox(t *testing.T) (proj string) {
 	}
 	t.Chdir(proj)
 	return proj
+}
+
+func writePiLibraryFixture(t *testing.T) {
+	t.Helper()
+	h := os.Getenv("HOME")
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(h, ".pi", "agent"))
+	writeHomeFile(t, filepath.Join(".pi", "agent", "settings.json"), "{}\n")
+	bin := filepath.Join(h, "bin", "pi")
+	testenv.Program(t, bin, "#!/bin/sh\necho 1.2.0\n")
+	writeHomeFile(t, filepath.Join("bin", "pi.exe"), "")
+	t.Setenv("PATH", filepath.Dir(bin))
+}
+
+func writeProjectFixture(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func projectOut(t *testing.T, args ...string) (string, error) {
@@ -122,9 +138,9 @@ func TestLibraryProjectCmd(t *testing.T) {
 		t.Errorf("list:\n%s", out)
 	}
 
-	// with no agents=, every agent here that reads a project's skills
+	// with no agents=, Pi is picked from the detected agents that read project skills
 	must("skill", "add", ".", "pdf", "docx")
-	for _, e := range []string{".claude/skills/pdf", ".agents/skills/pdf", ".claude/skills/docx", ".agents/skills/docx"} {
+	for _, e := range []string{".agents/skills/pdf", ".agents/skills/docx"} {
 		if !linkTo(t, filepath.Join(proj, e), filepath.Base(e)) {
 			t.Errorf("%s isn't a link to the library's", e)
 		}
@@ -137,11 +153,11 @@ func TestLibraryProjectCmd(t *testing.T) {
 	refused("skill", "add", ".", "xlsx", "--yes")     // an unknown flag
 
 	// a folder there that isn't magpie's is left as it is, and said
-	own := filepath.Join(proj, ".claude/skills/xlsx")
+	own := filepath.Join(proj, ".agents/skills/xlsx")
 	if err := os.MkdirAll(own, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, err := projectOut(t, "skill", "add", ".", "xlsx", "agents=claude")
+	out, err := projectOut(t, "skill", "add", ".", "xlsx", "agents=pi")
 	if err == nil || !strings.Contains(out, "xlsx") || !strings.Contains(out, "isn't magpie's") {
 		t.Errorf("a folder of the user's in the way: %v\n%s", err, out)
 	}
@@ -149,22 +165,22 @@ func TestLibraryProjectCmd(t *testing.T) {
 		t.Errorf("the user's folder was touched: %v", err)
 	}
 
-	// the same as the page's chips: codex alone
-	must("skill", "agents", ".", "pdf", "codex")
-	if _, err := os.Lstat(filepath.Join(proj, ".claude/skills/pdf")); !os.IsNotExist(err) {
-		t.Errorf(".claude/skills/pdf is still there: %v", err)
+	// Changing the targets to none removes the skill from the project.
+	must("skill", "agents", ".", "pdf", "none")
+	if _, err := os.Lstat(filepath.Join(proj, ".agents/skills/pdf")); !os.IsNotExist(err) {
+		t.Errorf(".agents/skills/pdf is still there: %v", err)
 	}
 	var v library.ProjectView
 	if err := json.Unmarshal([]byte(must("skills", ".", "--json")), &v); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(v.Skills["pdf"], ",") != "codex" || strings.Join(v.Skills["docx"], ",") != "claude,codex" {
+	if _, has := v.Skills["pdf"]; has || !slices.Equal(v.Skills["docx"], []string{"pi"}) {
 		t.Errorf("skills: %+v", v.Skills)
 	}
 
 	refused("skill", "rm", ".", "nope") // not the project's
-	must("skill", "rm", ".", "pdf", "docx", "xlsx")
-	for _, e := range []string{".agents", ".claude/skills/pdf", ".claude/skills/docx"} {
+	must("skill", "rm", ".", "docx", "xlsx")
+	for _, e := range []string{".agents/skills/pdf", ".agents/skills/docx"} {
 		if _, err := os.Lstat(filepath.Join(proj, e)); !os.IsNotExist(err) {
 			t.Errorf("%s is still there: %v", e, err)
 		}
@@ -175,15 +191,15 @@ func TestLibraryProjectCmd(t *testing.T) {
 
 	// copies in place of links
 	must("copy", ".", "on")
-	must("skill", "add", ".", "pdf", "agents=codex")
+	must("skill", "add", ".", "pdf", "agents=pi")
 	if fi, err := os.Lstat(filepath.Join(proj, ".agents/skills/pdf")); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
 		t.Errorf("not a copy: %v", err)
 	}
 	refused("copy", ".", "maybe")
 
 	must("rm", ".")
-	if _, err := os.Lstat(filepath.Join(proj, ".agents")); !os.IsNotExist(err) {
-		t.Errorf(".agents is still there: %v", err)
+	if _, err := os.Lstat(filepath.Join(proj, ".agents/skills/pdf")); !os.IsNotExist(err) {
+		t.Errorf("magpie’s project skill is still there: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(proj, ".gitignore")); string(b) != "node_modules/\n" {
 		t.Errorf(".gitignore after: %q", b)
@@ -195,12 +211,12 @@ func TestLibraryProjectCmd(t *testing.T) {
 // placed there, as the page's "keep its skills" box does.
 func TestLibraryProjectRmKeep(t *testing.T) {
 	proj := projectSandbox(t)
-	for _, args := range [][]string{{"add", proj}, {"skill", "add", proj, "pdf", "agents=claude"}, {"rm", proj, "--keep-files"}} {
+	for _, args := range [][]string{{"add", proj}, {"skill", "add", proj, "pdf", "agents=pi"}, {"rm", proj, "--keep-files"}} {
 		if out, err := projectOut(t, args...); err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
 	}
-	if !linkTo(t, filepath.Join(proj, ".claude/skills/pdf"), "pdf") {
+	if !linkTo(t, filepath.Join(proj, ".agents/skills/pdf"), "pdf") {
 		t.Error("--keep-files took the skill out")
 	}
 	if dir, _ := library.ProjectAt(proj); dir != "" {
@@ -243,7 +259,7 @@ func TestLibraryProjectInstructionsCmd(t *testing.T) {
 		}
 		return string(b)
 	}
-	if err := os.WriteFile(filepath.Join(proj, "CLAUDE.md"), []byte("Mine.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proj, "AGENTS.md"), []byte("Mine.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	must("add", ".")
@@ -252,10 +268,7 @@ func TestLibraryProjectInstructionsCmd(t *testing.T) {
 	}
 	must("instructions", ".", "text", "Use", "pnpm", "here.")
 	part := "<!-- magpie:begin · written by magpie from its Library -->\nUse pnpm here.\n<!-- magpie:end -->\n"
-	if got := read("CLAUDE.md"); got != "Mine.\n\n"+part {
-		t.Errorf("CLAUDE.md = %q", got)
-	}
-	if got := read("AGENTS.md"); got != part {
+	if got := read("AGENTS.md"); got != "Mine.\n\n"+part {
 		t.Errorf("AGENTS.md = %q", got)
 	}
 	var v struct {
@@ -265,37 +278,26 @@ func TestLibraryProjectInstructionsCmd(t *testing.T) {
 	if err := json.Unmarshal([]byte(must("instructions", ".", "--json")), &v); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(v.Agents, ",") != "claude,codex" || strings.Join(v.Files, ",") != "AGENTS.md,CLAUDE.md" {
+	if !slices.Equal(v.Agents, []string{"pi"}) || !slices.Equal(v.Files, []string{"AGENTS.md"}) {
 		t.Errorf("--json: %+v", v)
 	}
 	if out, err := projectOut(t, "instructions", ".", "agents", "zed"); err == nil {
 		t.Errorf("zed was taken:\n%s", out)
 	}
 	must("instructions", ".", "agents", "none")
-	if got := read("CLAUDE.md"); got != "Mine.\n" {
-		t.Errorf("CLAUDE.md after none = %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(proj, "AGENTS.md")); !os.IsNotExist(err) {
-		t.Errorf("AGENTS.md is still there: %v", err)
+	if got := read("AGENTS.md"); got != "Mine.\n" {
+		t.Errorf("AGENTS.md after none = %q", got)
 	}
 }
 
-// magpie library project server|subagent … (#7248, jinpwng on X): a
-// project's MCP servers and subagents added, pointed at other agents and
-// taken out from a terminal, through the calls the page makes. Claude
-// Code's project file keeps the user's own server.
-func TestLibraryProjectServerAndSubagentCmd(t *testing.T) {
+// A Pi project's MCP server changes keep the user's separate entry.
+func TestLibraryProjectServerCmd(t *testing.T) {
 	proj := projectSandbox(t)
 	if _, err := library.SaveServer("", library.Server{Name: "docs", Transport: "stdio", Command: "npx", Args: []string{"-y", "docs-mcp"}, Agents: []string{}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := library.SaveSubagent("", library.Subagent{Name: "reviewer", Description: "reviews", Prompt: "You review code.", Agents: []string{}}); err != nil {
-		t.Fatal(err)
-	}
 	own := `{"mcpServers":{"mine":{"command":"mine"}}}`
-	if err := os.WriteFile(filepath.Join(proj, ".mcp.json"), []byte(own), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeProjectFixture(t, filepath.Join(proj, ".pi/mcp.json"), own)
 	must := func(args ...string) string {
 		t.Helper()
 		out, err := projectOut(t, args...)
@@ -319,13 +321,12 @@ func TestLibraryProjectServerAndSubagentCmd(t *testing.T) {
 	refused("server", "add", ".", "docs", "agents=zz")
 	refused("server", "add", ".", "docs", "--yes")
 	refused("server", "rm", ".", "docs") // not in it
-	refused("subagent", "add", ".", "docs")
 
-	must("server", "add", ".", "docs", "agents=claude")
-	if got := read(".mcp.json"); !strings.Contains(got, "docs-mcp") || !strings.Contains(got, `"mine"`) {
+	must("server", "add", ".", "docs", "agents=pi")
+	if got := read(".pi/mcp.json"); !strings.Contains(got, "docs-mcp") || !strings.Contains(got, `"mine"`) {
 		t.Errorf(".mcp.json:\n%s", got)
 	}
-	if out := must("server", "."); !strings.Contains(out, "docs") || !strings.Contains(out, "claude") {
+	if out := must("server", "."); !strings.Contains(out, "docs") || !strings.Contains(out, "pi") {
 		t.Errorf("list:\n%s", out)
 	}
 	out := must("server", "list", ".", "--json")
@@ -335,97 +336,13 @@ func TestLibraryProjectServerAndSubagentCmd(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &js); err != nil || len(js.Servers["docs"]) != 1 {
 		t.Errorf("--json %v:\n%s", err, out)
 	}
-	must("server", "agents", ".", "docs", "claude,codex")
-	if got := read(".codex/config.toml"); !strings.Contains(got, "docs-mcp") {
-		t.Errorf(".codex/config.toml:\n%s", got)
+	must("server", "agents", ".", "docs", "Pi")
+	if got := read(".pi/mcp.json"); !strings.Contains(got, "docs-mcp") {
+		t.Errorf(".pi/mcp.json after agents:\n%s", got)
 	}
 	must("server", "rm", ".", "docs")
-	if got := read(".mcp.json"); strings.Contains(got, "docs-mcp") || !strings.Contains(got, `"mine"`) {
+	if got := read(".pi/mcp.json"); strings.Contains(got, "docs-mcp") || !strings.Contains(got, `"mine"`) {
 		t.Errorf(".mcp.json after rm:\n%s", got)
-	}
-
-	// with no agents=, the agents here that read a project's subagents
-	must("subagent", "add", ".", "reviewer")
-	if got := read(".claude/agents/reviewer.md"); !strings.Contains(got, "You review code.") {
-		t.Errorf("claude's subagent:\n%s", got)
-	}
-	if got := read(".codex/agents/reviewer.toml"); !strings.Contains(got, "developer_instructions") {
-		t.Errorf("codex's subagent:\n%s", got)
-	}
-	must("subagent", "agents", ".", "reviewer", "codex")
-	if _, err := os.Stat(filepath.Join(proj, ".claude/agents/reviewer.md")); err == nil {
-		t.Error("claude's subagent stayed")
-	}
-	must("subagent", "rm", ".", "reviewer")
-	if _, err := os.Stat(filepath.Join(proj, ".codex/agents/reviewer.toml")); err == nil {
-		t.Error("codex's subagent stayed")
-	}
-	refused("subagent", "rm", ".", "reviewer")
-}
-
-// #7253: one hook added to a project and taken out again through the CLI,
-// beside the user's own entry, for the agents named.
-func TestLibraryProjectHookCmd(t *testing.T) {
-	proj := projectSandbox(t)
-	if _, err := library.SaveHook("", library.Hook{Name: "bark", Event: "turn-end", Command: "say bark", Agents: []string{}}); err != nil {
-		t.Fatal(err)
-	}
-	own := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}`
-	if err := os.MkdirAll(filepath.Join(proj, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(proj, ".claude", "settings.local.json"), []byte(own), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	must := func(args ...string) string {
-		t.Helper()
-		out, err := projectOut(t, args...)
-		if err != nil {
-			t.Fatalf("library project %v: %v\n%s", args, err, out)
-		}
-		return out
-	}
-	read := func(rel string) string {
-		b, _ := os.ReadFile(filepath.Join(proj, rel))
-		return string(b)
-	}
-	must("add", ".")
-	for _, bad := range [][]string{{"hook", "add", ".", "nope"}, {"hook", "add", ".", "bark", "agents=zz"}, {"hook", "add", ".", "bark", "--yes"}, {"hook", "rm", ".", "bark"}} {
-		if out, err := projectOut(t, bad...); err == nil {
-			t.Errorf("library project %v was taken:\n%s", bad, out)
-		}
-	}
-	must("hook", "add", ".", "bark", "agents=claude,codex")
-	if got := read(".claude/settings.local.json"); !strings.Contains(got, "say bark") || !strings.Contains(got, "echo mine") {
-		t.Errorf("claude:\n%s", got)
-	}
-	if got := read(".codex/hooks.json"); !strings.Contains(got, "say bark") {
-		t.Errorf("codex:\n%s", got)
-	}
-	if out := must("hook", "."); !strings.Contains(out, "bark") || !strings.Contains(out, "codex") {
-		t.Errorf("list:\n%s", out)
-	}
-	// each row says where it comes from (#7247): magpie's bark, the project's echo mine
-	var listed struct {
-		Items []struct{ Name, Source, Path string }
-	}
-	if err := json.Unmarshal([]byte(must("hook", ".", "--json")), &listed); err != nil {
-		t.Fatal(err)
-	}
-	src := map[string]string{}
-	for _, it := range listed.Items {
-		src[it.Name] = it.Source
-	}
-	if src["bark"] != "magpie" || src["echo mine"] != "project" || len(src) != 2 {
-		t.Errorf("sources: %+v", listed.Items)
-	}
-	must("hook", "agents", ".", "bark", "codex")
-	if got := read(".claude/settings.local.json"); strings.Contains(got, "say bark") || !strings.Contains(got, "echo mine") {
-		t.Errorf("claude after agents:\n%s", got)
-	}
-	must("hook", "rm", ".", "bark")
-	if _, err := os.Stat(filepath.Join(proj, ".codex", "hooks.json")); err == nil {
-		t.Error("the file magpie made stayed")
 	}
 }
 
@@ -478,15 +395,11 @@ func TestLibraryProjectPiCmd(t *testing.T) {
 	}
 }
 
-// magpie library project plugin (jinpwng on X): what the project card's
-// Plugins tab turns on and off, from a terminal, through the same calls.
-// A plugin Claude Code installed is turned on in the project's
-// .claude/settings.local.json by its id or its name alone; a library
-// plugin's parts go where its agents read the project's own. Anything
-// unknown is refused, and nothing is written for it.
+// The project plugin command lists and assigns Library plugins. Their
+// parts go where each selected agent reads project resources. Unknown
+// names and flags are rejected before the project is changed.
 func TestLibraryProjectPluginCmd(t *testing.T) {
 	proj := projectSandbox(t)
-	h := os.Getenv("HOME")
 	put := func(p, s string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -496,8 +409,6 @@ func TestLibraryProjectPluginCmd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(filepath.Join(h, ".claude/plugins/installed_plugins.json"),
-		`{"version":2,"plugins":{"fmt@acme":[{"scope":"user"}],"lint@acme":[{"scope":"user"}],"lint@other":[{"scope":"user"}]}}`)
 	src := filepath.Join(t.TempDir(), "kit")
 	put(filepath.Join(src, ".claude-plugin/plugin.json"), `{"name":"kit","version":"1.0.0"}`)
 	put(filepath.Join(src, "skills/tdd/SKILL.md"), "---\nname: tdd\ndescription: Test first\n---\nWrite the test first.\n")
@@ -512,41 +423,23 @@ func TestLibraryProjectPluginCmd(t *testing.T) {
 		}
 		return out
 	}
-	settings := filepath.Join(proj, ".claude", "settings.local.json")
-	read := func() string {
-		b, _ := os.ReadFile(settings)
-		return string(b)
-	}
 	must("add", ".")
 	for _, bad := range [][]string{
-		{"plugin", "on", ".", "nope"},              // no such plugin
-		{"plugin", "on", ".", "nope@acme"},         // not installed by Claude Code
-		{"plugin", "on", ".", "lint"},              // two of Claude Code's are called so
-		{"plugin", "on", ".", "fmt@acme", "--yes"}, // an unknown flag
-		{"plugin", "on", ".", "--help=fmt@acme"},
-		{"plugin", "on", ".", "fmt@acme", "agents=codex"}, // only Claude reads enabledPlugins
+		{"plugin", "on", ".", "nope"},         // no such plugin
+		{"plugin", "on", ".", "kit", "--yes"}, // an unknown flag
+		{"plugin", "on", ".", "--help=kit"},
 		{"plugin", "on", ".", "kit", "agents=zz"},
-		{"plugin", "on", "--yes", "fmt@acme"},
-		{"plugin", "off", ".", "fmt@acme"}, // not on in it
-		{"plugin", "off", ".", "kit"},
-		{"plugin", "off", ".", "fmt@acme", "agents=claude"},
-		{"plugin", "nope", "."}, // an unknown verb
+		{"plugin", "on", "--yes", "kit"},
+		{"plugin", "off", ".", "kit"}, // not on in it
+		{"plugin", "nope", "."},       // an unknown verb
 	} {
 		if out, err := projectOut(t, bad...); err == nil {
 			t.Errorf("library project %v was taken:\n%s", bad, out)
 		}
 	}
-	if _, err := os.Stat(settings); err == nil {
-		t.Fatalf("a refused command wrote %s:\n%s", settings, read())
-	}
 
-	must("plugin", "on", ".", "fmt")
-	must("plugin", "on", ".", "lint@other")
-	if got := read(); !strings.Contains(got, `"fmt@acme": true`) || !strings.Contains(got, `"lint@other": true`) || strings.Contains(got, `"lint@acme"`) {
-		t.Errorf("settings.local.json:\n%s", got)
-	}
-	must("plugin", "on", ".", "kit", "agents=claude")
-	if _, err := os.Stat(filepath.Join(proj, ".claude/skills/tdd/SKILL.md")); err != nil {
+	must("plugin", "on", ".", "kit", "agents=pi")
+	if _, err := os.Stat(filepath.Join(proj, ".agents/skills/tdd/SKILL.md")); err != nil {
 		t.Error("kit's skill isn't in the project")
 	}
 	v, err := library.Read(nil)
@@ -554,7 +447,7 @@ func TestLibraryProjectPluginCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := projectView(v, proj)
-	if p == nil || !slices.Equal(p.ClaudePlugins, []string{"fmt@acme", "lint@other"}) || !slices.Equal(p.Plugins["kit"], []string{"claude"}) {
+	if p == nil || !slices.Equal(p.Plugins["kit"], []string{"pi"}) {
 		t.Fatalf("project: %+v", p)
 	}
 
@@ -574,22 +467,15 @@ func TestLibraryProjectPluginCmd(t *testing.T) {
 			on[it.Name] = it.Source + ":" + strings.Join(it.Agents, ",")
 		}
 	}
-	if len(on) != 3 || on["fmt@acme"] != "claude:claude" || on["kit"] != "magpie:claude" || on["lint@other"] != "claude:claude" {
+	if len(on) != 1 || on["kit"] != "magpie:pi" {
 		t.Errorf("list: %+v", listed.Items)
 	}
-	if out := must("plugin", "list", "."); !strings.Contains(out, "lint@acme") || !strings.Contains(out, "kit") {
+	if out := must("plugin", "list", "."); !strings.Contains(out, "kit") {
 		t.Errorf("list:\n%s", out)
 	}
 
-	must("plugin", "off", ".", "fmt@acme", "kit")
-	if got := read(); strings.Contains(got, "fmt@acme") || !strings.Contains(got, `"lint@other": true`) {
-		t.Errorf("settings.local.json after off:\n%s", got)
-	}
-	if _, err := os.Lstat(filepath.Join(proj, ".claude/skills/tdd")); err == nil {
+	must("plugin", "off", ".", "kit")
+	if _, err := os.Lstat(filepath.Join(proj, ".agents/skills/tdd")); err == nil {
 		t.Error("kit's skill stayed")
-	}
-	must("plugin", "off", ".", "lint")
-	if _, err := os.Stat(settings); err == nil {
-		t.Errorf("the file magpie made stayed:\n%s", read())
 	}
 }

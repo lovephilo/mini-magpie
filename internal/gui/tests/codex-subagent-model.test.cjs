@@ -2,20 +2,10 @@
 // Codex's lead picks each subagent's model itself, and Codex's own config
 // can't overrule it (willz on Discord), so magpie puts every Codex subagent
 // on a model set in Codex's settings, a named row. Codex's card has no
-// square for it beside the row (the same setting twice, the owner, 10-25);
-// a Codex in WSL, which those settings don't read, keeps it on its row: a
-// square opening the app's model picker
-// (no native select) with magpie's models, another provider's too (#1633),
-// "Same as the lead" first. It is the one square for the subagents' model:
-// Codex's own subagents square, which read the same (the owner), isn't
-// drawn, and a model left in Codex's config by it is said on this one and
-// lights it till a pick here takes it away. Each title says plainly what
-// the choice does. A model picked is posted and lights the square; Same as
-// the lead posts "". The row in Codex's sheet picks the same way. The Routing page's story of a subagent's request says it was
-// put on that model, or why it stayed on the one asked for (a task sealed
-// for ChatGPT accounts, the model set another provider's). A click scrolls nothing, nothing has a coloured left
-// border, and the row fits a narrow window, in every language. No backend:
-// the API is faked here.
+// square beside that row. The row opens the model picker with ChatGPT's
+// models and models from other providers, and Default clears the value.
+// Routing explains what happened on a subagent turn. Both browsers and
+// every language, with the API faked.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -33,14 +23,6 @@ const chatgpt = [
 const fresh = () => ({
   agents: [{
     id: "codex", name: "Codex", path: "/test/config.toml", icon: "codex-color", wired: true,
-    fields: [
-      { key: "model", label: "model", value: "gpt-5.5", options: own },
-      { key: "subagent", label: "subagents", value: "gpt-5.4-mini", options: own },
-      { key: "subagent_model", label: "subagent model", value: "", options: chatgpt },
-    ],
-  },
-  {
-    id: "codex@wsl:Ubuntu-24.04", name: "Codex", path: "/wsl/config.toml", icon: "codex-color", wired: true,
     fields: [
       { key: "model", label: "model", value: "gpt-5.5", options: own },
       { key: "subagent", label: "subagents", value: "gpt-5.4-mini", options: own },
@@ -151,15 +133,13 @@ const W = {
     leadMoved: "Codex hat einen Subagent mit gpt-6-astra angefordert; magpie hat ihn auf token/gpt-6.1-sol gesetzt, das Modell seines Haupt-Agenten." },
 };
 
-const codex = '.row.agent[data-id="codex@wsl:Ubuntu-24.04"]';
-const wsl = "codex@wsl:Ubuntu-24.04";
 const engines = process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"];
 const langs = process.env.LANGS ? process.env.LANGS.split(",") : Object.keys(W);
 
 for (const engine of engines) {
   for (const lang of langs) {
     for (const width of [1100, 560]) {
-      test(`${engine} ${lang} ${width}px: Codex's subagent model opens magpie's models, a ChatGPT account's first, a square only in WSL`, async (t) => {
+      test(`${engine} ${lang} ${width}px: Codex's settings pick its subagent model and Routing explains the choice`, async (t) => {
         const w = W[lang];
         const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
         const page = await browser.newPage({ viewport: { width, height: 760 } });
@@ -176,90 +156,11 @@ for (const engine of engines) {
           await browser.close();
         });
         await page.goto("http://magpie.test/");
-        await page.locator(codex).waitFor();
         // Codex's own card: its settings have the row, so no square here
         await page.locator('.row.agent[data-id="codex"] .ag-link').click();
         await page.locator('.row.agent[data-id="codex"] .ag-exp').waitFor();
         assert.equal(await page.locator('.row.agent[data-id="codex"] .field[data-key="subagent_model"]').count(), 0, "a subagent model square on Codex's card beside its settings row");
         assert.equal(await page.locator('.row.agent[data-id="codex"] .field[data-key="subagent"]').count(), 0, "Codex's own subagents square");
-        await page.locator('.row.agent[data-id="codex"] .ag-link').click();
-        await page.locator('.row.agent[data-id="codex"]:not(.expanded)').waitFor();
-        await page.locator(`${codex} .ag-link`).click();
-        await page.locator(`${codex}.expanded > .ag-exp`).waitFor();
-        await page.locator(`${codex} .ag-exp`).waitFor();
-
-        assert.equal(await page.locator('.row.agent[data-id="codex2"] .field[data-key="subagent_model"]').count(), 0, "a square with nothing to pick");
-        const square = page.locator(`${codex} .extras-cell .field.extra[data-key="subagent_model"]`);
-        assert.equal(await square.count(), 1);
-        assert.equal(await page.locator(`${codex} .field:not(.extra)[data-key="subagent_model"]`).count(), 0, "a picker of its own");
-        assert.equal(await page.locator(`${codex} .field[data-key="subagent"]`).count(), 0, "Codex's own subagents square beside it");
-        // the model Codex's config has for its subagents, said and lit till replaced
-        assert.equal(await square.getAttribute("aria-label"), w.unset + "\n" + w.line + "\n" + w.old);
-        assert.equal(await square.evaluate((e) => e.classList.contains("set")), true);
-        // the row fits: no page scrolls sideways, the square in the window
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "the page scrolls sideways");
-        const box = await square.boundingBox();
-        assert(box && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
-
-        const y = await page.evaluate(() => scrollY);
-        await square.click();
-        await page.locator("#pop:not([hidden]) #list li").first().waitFor();
-        assert.equal(await page.evaluate(() => scrollY), y, "the click scrolled the page");
-        assert.equal(await page.locator("#pop").evaluate((e) => e.classList.contains("model-picker")), true);
-        assert.equal(await page.locator("select").count(), 0, "a native select");
-        const items = await page.locator("#pop #list li").allInnerTexts();
-        assert(items[0].includes(w.def) && items[0].includes(w.note), items[0]);
-        assert(items.some((s) => s.includes("GPT-6 Astra")), items.join(" | "));
-        assert(!items.some((s) => s.includes("openai/")), "Codex's own models, which magpie can't put a request on");
-        // #1633: another provider's model is offered too
-        assert(items.some((s) => s.includes("GPT-6.1 Sol")), items.join(" | "));
-        const pop = await page.locator("#pop").boundingBox();
-        assert(pop.x >= 0 && pop.x + pop.width <= width, JSON.stringify(pop));
-        const left = await page.evaluate(() => [...document.querySelectorAll("#pop *, .extras-cell *")].filter((e) => {
-          const s = getComputedStyle(e);
-          return parseFloat(s.borderLeftWidth) > 1 && s.borderLeftWidth !== s.borderRightWidth;
-        }).length);
-        assert.equal(left, 0, "a coloured left border");
-
-        // Lead's pick, already the choice, still takes away the model
-        // Codex's config starts subagents on (luckymanjc on Discord: it sent
-        // nothing, and every subagent stayed on gpt-6.1-terra)
-        await page.locator("#pop #list li").first().click();
-        await page.waitForFunction(() => !document.querySelector('.row.agent[data-id="codex@wsl:Ubuntu-24.04"] .field.extra.set[data-key="subagent_model"]'));
-        assert.deepEqual(sets, [{ agent: wsl, field: "subagent_model", value: "" }]);
-        assert.equal(await square.getAttribute("aria-label"), w.unset + "\n" + w.line);
-        assert.equal(await page.evaluate(() => scrollY), y, "the pick scrolled the page");
-        await square.click();
-        await page.locator("#pop:not([hidden]) #list li").first().waitFor();
-        await page.locator("#pop #list li", { hasText: "GPT-6 Astra" }).first().click();
-        await page.waitForFunction(() => document.querySelector('.row.agent[data-id="codex@wsl:Ubuntu-24.04"] .field.extra.set[data-key="subagent_model"]'));
-        assert.deepEqual(sets.at(-1), { agent: wsl, field: "subagent_model", value: "codex/gpt-6-astra" });
-        // with nothing left in Codex's config, Lead's pick again sends nothing
-        await square.click();
-        await page.locator("#pop:not([hidden]) #list li").first().waitFor();
-        await page.locator("#pop #list li").first().click();
-        await page.waitForFunction(() => !document.querySelector('.row.agent[data-id="codex@wsl:Ubuntu-24.04"] .field.extra.set[data-key="subagent_model"]'));
-        await square.click();
-        await page.locator("#pop:not([hidden]) #list li").first().waitFor();
-        await page.locator("#pop #list li").first().click();
-        await page.waitForTimeout(200);
-        assert.equal(sets.length, 3, JSON.stringify(sets));
-        await square.click();
-        await page.locator("#pop:not([hidden]) #list li").first().waitFor();
-        await page.locator("#pop #list li", { hasText: "GPT-6 Astra" }).first().click();
-        await page.waitForFunction(() => document.querySelector('.row.agent[data-id="codex@wsl:Ubuntu-24.04"] .field.extra.set[data-key="subagent_model"]'));
-        assert.equal(await square.getAttribute("aria-label"), w.set + "\n" + w.setLine);
-
-        // Same as the lead: every subagent on the model asked for again, and
-        // Codex's config no longer has one
-        await square.click();
-        await page.locator("#pop:not([hidden]) #list li").first().waitFor();
-        await page.locator("#pop #list li").first().click();
-        await page.waitForFunction(() => !document.querySelector('.row.agent[data-id="codex@wsl:Ubuntu-24.04"] .field.extra.set[data-key="subagent_model"]'));
-        assert.deepEqual(sets.at(-1), { agent: wsl, field: "subagent_model", value: "" });
-        assert.equal(await square.getAttribute("aria-label"), w.unset + "\n" + w.line);
-        assert.equal(await page.evaluate(() => scrollY), y);
-
         // Codex's sheet has it as a row with a name: where Codex's own is
         // picked
         const pick = page.locator("#codexSubagentModelRow button");
@@ -267,6 +168,9 @@ for (const engine of engines) {
         assert.equal((await page.locator("#codexSubagentModelRow .name").textContent()).trim(), w.row);
         await pick.click();
         await page.locator("#pop:not([hidden]) #list li").first().waitFor();
+        const items = await page.locator("#pop #list li").allTextContents();
+        assert(items.some((s) => s.includes("GPT-6 Astra")), items.join(" | "));
+        assert(items.some((s) => s.includes("GPT-6.1 Sol")), items.join(" | "));
         await page.locator("#pop #list li", { hasText: "GPT-6 Astra" }).first().click();
         await page.locator("#codexSubagentModelRow button", { hasText: "GPT-6 Astra" }).waitFor();
         assert.deepEqual(sets.at(-1), { agent: "codex", field: "subagent_model", value: "codex/gpt-6-astra" });

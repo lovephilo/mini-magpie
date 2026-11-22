@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sessions"
 )
 
@@ -199,37 +198,20 @@ func TestRequestPageModelRankingKeepsAlternatives(t *testing.T) {
 
 func TestQueryPageSourceAndIdentityInvalidation(t *testing.T) {
 	pageHome(t)
-	// QueryPage saves a copy of the account Codex is signed in to, at most
-	// once every 30s (rememberLogins), and this test expects only auth.json's
-	// identity. Look at the accounts before signing in, as an earlier test in
-	// a package run does, so no copy is saved while it runs.
-	provider.ForgetAccounts()
-	provider.Accounts()
-	sessionAuth(t, sessions.CodexDir(), "a", "u", "one@example.com")
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
-	path := filepath.Join(sessions.CodexDir(), "sessions", "rollout-2026-09-30T00-00-00-test.jsonl")
-	os.MkdirAll(filepath.Dir(path), 0700)
-	meta := `{"type":"session_meta","payload":{"id":"test","model_provider":"custom","creator_account_id":"a","creator_user_id":"u"}}` + "\n" + `{"type":"turn_context","payload":{"model":"m","effort":"high"}}` + "\n"
-	line := func(n int) string {
-		return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"output_tokens":%d},"last_token_usage":{"input_tokens":10,"output_tokens":1}}}}`+"\n", now.Format(time.RFC3339Nano), n*10, n)
-	}
-	os.WriteFile(path, []byte(meta+line(1)), 0600)
-	check := func(n int, account string, official bool) {
+	path := piSessionPath("2026-09-30T00-00-00_test")
+	writePiCall(t, path, "test", "m", now, 10, 1)
+	check := func(n int) {
 		t.Helper()
 		p := QueryPage(All, Filter{}, 0, 100)
 		if p.Total != n {
 			t.Fatalf("total %d want %d", p.Total, n)
 		}
-		for _, r := range p.Rows {
-			if r.Source == "log" && (r.SessionAccount != account || r.SessionOfficialLogin != official) {
-				t.Fatalf("identity %+v", r)
-			}
-		}
 		equalPage(t, p, pageFromLedger(All, Filter{}, 0, 100, LedgerOf(All, Filter{})))
 	}
-	check(1, "one@example.com", true)
+	check(1)
 	before := requestCache.chunks[path]
-	check(1, "one@example.com", true)
+	check(1)
 	if requestCache.chunks[path] != before {
 		t.Fatal("unchanged source rebuilt")
 	}
@@ -241,31 +223,27 @@ func TestQueryPageSourceAndIdentityInvalidation(t *testing.T) {
 		defer f.Close()
 		f.WriteString(s)
 	}
-	appendFile(path, line(2))
-	check(2, "one@example.com", true)
-	sessionAuth(t, sessions.CodexDir(), "a", "u", "two@example.com")
-	check(2, "two@example.com", true)
-	sessionAuth(t, sessions.CodexDir(), "other", "u", "wrong@example.com")
-	check(2, "", false)
+	appendFile(path, fmt.Sprintf(`{"type":"message","id":"e2","parentId":null,"timestamp":%q,"message":{"role":"assistant","content":[],"provider":"openai","model":"m","stopReason":"stop","usage":{"input":10,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":11}}}`+"\n", now.Format(time.RFC3339Nano)))
+	check(2)
 	os.MkdirAll(filepath.Dir(Path()), 0700)
 	r, _ := json.Marshal(Record{Time: now, Model: "m", Agent: "opencode", Input: 10, Output: 1})
 	os.WriteFile(Path(), r, 0600)
-	check(2, "", false) // partial gateway line
+	check(2) // partial gateway line
 	appendFile(Path(), "\n")
-	check(3, "", false)
+	check(3)
 	appendFile(Path(), string(r)+"\n")
-	check(4, "", false)
+	check(4)
 	os.WriteFile(Path(), []byte(string(r)+"\n"), 0600)
-	check(3, "", false)
+	check(3)
 	// Reprice cached rows when the shared catalogue changes.
 	b, _ := os.ReadFile(catalog.CachePath())
 	os.WriteFile(catalog.CachePath(), []byte(strings.Replace(string(b), `"input":2`, `"input":9`, 1)), 0600)
 	catalog.Reset()
-	check(3, "", false)
+	check(3)
 	os.Remove(path)
-	check(1, "", false)
+	check(1)
 	os.Remove(Path())
-	check(0, "", false)
+	check(0)
 }
 
 // One model at two providers is ranked once at each, with each one's own
@@ -504,10 +482,8 @@ func TestNewestKeptOnPart(t *testing.T) {
 func TestRequestBlocksKeepOneChunkASource(t *testing.T) {
 	pageHome(t)
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
-	path := filepath.Join(sessions.CodexDir(), "sessions", "rollout-2026-09-30T00-00-00-one.jsonl")
-	os.MkdirAll(filepath.Dir(path), 0700)
-	os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"one","model_provider":"custom"}}`+"\n"+`{"type":"turn_context","payload":{"model":"m"}}`+"\n"+
-		fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":1},"last_token_usage":{"input_tokens":10,"output_tokens":1}}}}`+"\n", now.Format(time.RFC3339Nano))), 0600)
+	path := piSessionPath("2026-09-30T00-00-00_one")
+	writePiCall(t, path, "one", "m", now, 10, 1)
 	st := readRequestState(now)
 	shared := &requestIndex{}
 	shared.adopt(st)

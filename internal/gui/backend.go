@@ -9,7 +9,6 @@ import (
 
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/codexrelay"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
@@ -36,8 +35,8 @@ func stopServing() {
 }
 
 // StopServing is stopServing, for a signal Wails doesn't handle (SIGHUP:
-// the terminal the app was started from closing), so the gateway drains and
-// saves its idle Claude sessions before magpie dies of it.
+// the terminal the app was started from closing), so the gateway can
+// finish its requests before the process exits.
 func StopServing() { stopServing() }
 
 // startBackend starts what serves the page and the agents: the gateway,
@@ -56,12 +55,6 @@ func startBackend() (gw *gateway.Server) {
 		defer filememo.Hold()()
 		usage.ReadAhead()
 	}()
-	// Codex's background app-server, restarted when it has the list from
-	// before a change and no codex session is on it (luci)
-	go agent.KeepCodexDaemonCurrent(backendCtx)
-	// the compactions magpie made in Codex's threads written as Codex's
-	// own, so a thread goes on when Codex talks to OpenAI itself
-	go agent.KeepCodexRolloutsPortable(backendCtx)
 	// Model lists are fetched, never compiled in: whatever the agents can see
 	// comes from the models.dev catalog plus each vendor's own /models answer.
 	// Keep both halves warm without making the user click anything.
@@ -155,9 +148,6 @@ func serveGatewayLocked() *gateway.Server {
 	// so is the one that handed this one its socket, still finishing its
 	// requests on it (gui/handover.go)
 	if !gateway.Handover && !gateway.Inherited() {
-		// the Codex relay a magpie quitting left at the port (codexrelay)
-		// lets go of it, finishing the turns it streams
-		codexrelay.Leave()
 		// another magpie serving it: said on the page when its version
 		// isn't this one's, and quit when it is an older copy of the app
 		// with nothing in flight (gateway_older.go)
@@ -165,8 +155,6 @@ func serveGatewayLocked() *gateway.Server {
 			if !otherServes(o) {
 				return nil
 			}
-			// the relay the one quit may have left at the port
-			codexrelay.Leave()
 		}
 		// a magpie too busy to answer the question in time (a small
 		// server, one starting), or another program, has the port: a

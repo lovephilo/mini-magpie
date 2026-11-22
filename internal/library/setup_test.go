@@ -9,7 +9,7 @@ import (
 )
 
 func TestSetupRestore(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	if _, err := ProbeSkills(src); err != nil {
@@ -85,7 +85,7 @@ func TestSetupRestore(t *testing.T) {
 	}
 
 	// an empty library is an empty setup
-	sandbox(t)
+	sandbox(t, "claude", "codex")
 	if e, _ := Snapshot(); !e.Empty() {
 		t.Errorf("empty: %+v", e)
 	}

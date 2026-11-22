@@ -1,6 +1,6 @@
 package provider
 
-// Keeping Codex or Claude Code signed in to an account of the user's
+// Keeping Codex signed in to an account of the user's
 // choosing (#524). Making an account first did two things at once: the
 // gateway tries it first, and the agent is signed in to it. Kept on the
 // first (KeepLogin), magpie only stopped moving the sign-in on. But the
@@ -18,7 +18,7 @@ import (
 // keptAs is the account agent is kept signed in to in place of the first
 // (Provider.KeepLoginAs), "" when there is none or it is no longer saved.
 func keptAs(agent string) string {
-	if !slices.Contains(switchedAgents, agent) {
+	if !BuiltinSubscription(agent) {
 		return ""
 	}
 	for _, p := range storedFile().Providers {
@@ -65,13 +65,13 @@ func CodexSignInKept() bool {
 	return false
 }
 
-// LoginRanks is, for the account Codex or Claude Code is signed in to while
+// LoginRanks is, for the account Codex is signed in to while
 // it is kept signed in to one of the user's choosing (KeepLoginAs), each of
 // the agent's accounts' place in the order the gateway tries them, the one
 // signed in to at its own place among them; nil otherwise, when the one
 // signed in to is the first.
 func (p Provider) LoginRanks() map[string]int {
-	if p.Account == nil || p.Account.token != nil && !p.Account.standIn || !slices.Contains(switchedAgents, p.Account.Agent) ||
+	if p.Account == nil || p.Account.token != nil || !BuiltinSubscription(p.Account.Agent) ||
 		!p.keepsLogin() || p.KeepLoginAs == "" {
 		return nil
 	}
@@ -87,7 +87,7 @@ func (p Provider) LoginRanks() map[string]int {
 	return ranks
 }
 
-// SetKeepLoginAs keeps Codex or Claude Code signed in to user, one of its
+// SetKeepLoginAs keeps Codex signed in to user, one of its
 // saved accounts, and signs it in to it now; the order the gateway tries
 // the accounts in stays as it was, the first still first.
 func SetKeepLoginAs(id, user string) error {
@@ -95,7 +95,7 @@ func SetKeepLoginAs(id, user string) error {
 	if err != nil {
 		return err
 	}
-	if p.Account == nil || p.Account.Agent != p.ID || !slices.Contains(switchedAgents, p.ID) {
+	if p.Account == nil || p.Account.Agent != p.ID || !BuiltinSubscription(p.ID) {
 		return fmt.Errorf("magpie doesn't sign %s in to another of its accounts", p.Name)
 	}
 	if p.SwitchOnly {
@@ -109,9 +109,6 @@ func SetKeepLoginAs(id, user string) error {
 	to := ls[i]
 	if to.Lapsed != "" {
 		return fmt.Errorf("%s has to be signed in to again first", to.User)
-	}
-	if to.Token {
-		return fmt.Errorf(errClaudeTokenSwitch, to.User)
 	}
 	if to.AccessOnly {
 		return fmt.Errorf(errCodexAccessOnlySwitch, to.User)
@@ -180,7 +177,7 @@ func rankLogins(agent string, order []string) error {
 // choosing, the one signed in to is the first again.
 func signInToFirst(agent string) error {
 	for _, l := range Logins(agent) {
-		if (l.Active || l.On) && !l.Paused && l.Lapsed == "" && !l.Token && !l.AccessOnly {
+		if (l.Active || l.On) && !l.Paused && l.Lapsed == "" && !l.AccessOnly {
 			if l.Active {
 				return nil
 			}

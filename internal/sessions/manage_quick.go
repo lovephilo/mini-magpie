@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"bytes"
 	"maps"
 	"runtime"
 	"sync"
@@ -49,17 +48,7 @@ var (
 // Only the agents read line by line can be glanced at; the others are read
 // as before.
 func readsWhole(f file, old *state) bool {
-	p := parserFor(f.agent)
-	if p.line == nil {
-		return false
-	}
-	if old == nil || f.size < old.Size || old.Off > f.size {
-		return true
-	}
-	if f.agent == "codex" && old.Codex == nil {
-		return !codexWindowKept(f, old)
-	}
-	return p.claude && old.Claude == nil
+	return old == nil || f.size < old.Size || old.Off > f.size
 }
 
 func current(f file, s *state) bool {
@@ -73,9 +62,6 @@ func current(f file, s *state) bool {
 func quickRead(want, all []file) (pending map[string]bool, done func()) {
 	var now, later []file
 	for _, f := range want {
-		if f.cold {
-			continue
-		}
 		if old := cache[f.path]; !current(f, old) && readsWhole(f, old) {
 			later = append(later, f)
 			continue
@@ -186,21 +172,10 @@ func glanceAll(fs []file) []*state {
 // spent, which only a whole read can count. Its last activity is the
 // file's time.
 func glance(f file) *state {
-	p := parserFor(f.agent)
 	s := &state{}
-	var head func([]byte) bool
-	var thin func([]byte) (thinner, bool)
-	switch {
-	case p.claude:
-		thin = thinClaude
-	case f.agent == "codex":
-		head = func(b []byte) bool { return codexHead(s, b, f.main) }
-		thin = thinCodex
-	}
-	idIn := idInFile(f.agent)
-	_, err := scanThin(f.path, 0, head, thin, func(b []byte, _, end int64) bool {
-		p.line(s, b, f.main)
-		if s.Cwd != "" && s.Title != "" && (!idIn || s.ID != "") {
+	_, err := scanAt(f.path, 0, nil, func(b []byte, _, end int64) bool {
+		piParse(s, b, f.main)
+		if s.Cwd != "" && s.Title != "" && s.ID != "" {
 			return false
 		}
 		return end < glanceBytes
@@ -208,16 +183,9 @@ func glance(f file) *state {
 	if err != nil {
 		return nil
 	}
-	if p.claude && f.main {
-		claudeTail(s, f)
-	}
-	if isBuddy(f.agent) && s.Cwd == "" {
-		workbuddyMeta(s, f.path)
-	}
 	g := &state{Size: f.size, Mod: f.mod.UnixNano(), ID: s.ID, Cwd: s.Cwd, Title: s.Title,
-		Start: s.Start, Last: f.mod.Time(), CodexIdentity: s.CodexIdentity, Provider: s.Provider,
-		StateMore: moreOf(StateMore{Named: s.more().Named, Custom: s.more().Custom, First: s.more().First,
-			CodexNickname: s.more().CodexNickname})}
+		Start: s.Start, Last: f.mod.Time(),
+		StateMore: moreOf(StateMore{Named: s.more().Named, First: s.more().First})}
 	if g.Start.IsZero() || g.Start.After(g.Last) {
 		g.Start = g.Last
 	}
@@ -232,28 +200,6 @@ func parsed(path string) *state {
 		return nil
 	}
 	return s
-}
-
-// tailBytes is how much of a Claude Code file's end a glance reads for its
-// titles.
-const tailBytes = 64 << 10
-
-// claudeTail reads the titles at the end of a Claude Code file into s: the
-// one Claude Code gives a session, and one the user gave it, are lines it
-// adds as the session goes on, the last of each the one that stands. So is
-// /cd's relocated line, naming the folder the session was moved to.
-func claudeTail(s *state, f file) {
-	from := max(f.size-tailBytes, 0)
-	p := parserFor(f.agent)
-	scanThin(f.path, from, nil, nil, func(b []byte, start, _ int64) bool {
-		if start == from && from > 0 {
-			return true // the end of a line begun before
-		}
-		if bytes.Contains(b, ccTitle) || bytes.Contains(b, ccCustom) || bytes.Contains(b, ccRelocatedCwd) {
-			p.line(s, b, true)
-		}
-		return true
-	})
 }
 
 // savable is the cache as it is saved: without the glances put in it.

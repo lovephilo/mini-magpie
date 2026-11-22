@@ -19,8 +19,7 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// home is a sandbox: a home of its own with Claude Code and Codex in it,
-// nothing on PATH, and two providers.
+// home is a sandbox: a home of its own with Pi installed, its fixture CLI on PATH, and two providers.
 func home(t *testing.T) string {
 	t.Helper()
 	h := t.TempDir()
@@ -35,18 +34,11 @@ func home(t *testing.T) string {
 	t.Setenv("APPDATA", "")
 	t.Setenv("VISUAL", "")
 	t.Setenv("EDITOR", "")
-	for _, f := range []string{".claude/settings.json", ".codex/config.toml"} {
-		write(t, filepath.Join(h, f), "")
-	}
-	// their CLIs beside the folders, as on a machine where they are really
-	// installed: the folder alone is an uninstall that left it behind
-	// (#2177), gone for the agents page and no target of the library's
-	bin := filepath.Join(h, "bin")
-	for _, name := range []string{"claude", "codex"} {
-		testenv.Program(t, filepath.Join(bin, name), "#!/bin/sh\n")
-		write(t, filepath.Join(bin, name+".exe"), "")
-	}
-	t.Setenv("PATH", bin)
+	write(t, filepath.Join(h, ".pi", "agent", "settings.json"), "{}\n")
+	bin := filepath.Join(h, "bin", "pi")
+	testenv.Program(t, bin, "#!/bin/sh\necho 1.2.0\n")
+	write(t, bin+".exe", "")
+	t.Setenv("PATH", filepath.Dir(bin))
 	for _, p := range []provider.Provider{
 		{ID: "a", Name: "A", Key: "ka", Models: []string{"m", "claude-opus-5-5"}, Chat: "http://127.0.0.1:1/v1"},
 		{ID: "b", Name: "B", Key: "kb", Models: []string{"gpt-5.5"}, Chat: "http://127.0.0.1:1/v1"},
@@ -283,10 +275,10 @@ func TestLibraryPage(t *testing.T) {
 	m = press(t, m, "enter")
 	wantFlash(t, m, true, "added ctx")
 
-	// given to Claude Code, from the list of agents
+	// given to Pi, from the list of agents
 	m.lrow = row("mcp", "ctx")
 	m = press(t, m, "enter")
-	m = typeIn(m, "claude")
+	m = typeIn(m, "pi")
 	m = press(t, m, "enter", "esc")
 	servers := func() []library.ServerView {
 		v, err := library.Read(nil)
@@ -295,10 +287,10 @@ func TestLibraryPage(t *testing.T) {
 		}
 		return v.Servers
 	}
-	if s := servers(); len(s) != 1 || !slices.Equal(s[0].Agents, []string{"claude"}) {
+	if s := servers(); len(s) != 1 || !slices.Equal(s[0].Agents, []string{"pi"}) {
 		t.Fatalf("servers %+v, flash %q", s, m.flash)
 	}
-	if !strings.Contains(m.View(), "Claude Code") {
+	if !strings.Contains(m.View(), "Pi") {
 		t.Fatalf("its agents aren't shown:\n%s", m.View())
 	}
 
@@ -307,7 +299,7 @@ func TestLibraryPage(t *testing.T) {
 	m = press(t, m, "e", "ctrl+u")
 	m = typeIn(m, "ctx https://example.com/v2")
 	m = press(t, m, "enter")
-	if s := servers(); len(s) != 1 || s[0].URL != "https://example.com/v2" || !slices.Equal(s[0].Agents, []string{"claude"}) {
+	if s := servers(); len(s) != 1 || s[0].URL != "https://example.com/v2" || !slices.Equal(s[0].Agents, []string{"pi"}) {
 		t.Fatalf("servers %+v, flash %q", s[0].Server, m.flash)
 	}
 	m = press(t, m, "s")
@@ -333,9 +325,9 @@ func TestLibraryPage(t *testing.T) {
 		t.Fatalf("servers %+v", s)
 	}
 
-	// a skill of Claude Code's own: d twice takes it out of the agent
+	// a skill of Pi's own: d twice takes it out of the agent
 	// without bringing it in (#1303)
-	old := filepath.Join(h, ".claude/skills/old")
+	old := filepath.Join(h, ".pi/agent/skills/old")
 	write(t, filepath.Join(old, "SKILL.md"), "---\nname: old\ndescription: Not wanted\n---\n")
 	m = press(t, m, "s")
 	m.lrow = row("found-skill", "old")
@@ -351,9 +343,8 @@ func TestLibraryPage(t *testing.T) {
 		t.Fatal("still listed")
 	}
 
-	// an MCP server of Claude Code's own, the same (#1618): the rest of
-	// its .claude.json stays
-	cj := filepath.Join(h, ".claude.json")
+	// an MCP server of Pi's own: the rest of its file stays
+	cj := filepath.Join(h, ".pi", "agent", "mcp.json")
 	read := func() string {
 		b, err := os.ReadFile(cj)
 		if err != nil {
@@ -374,7 +365,7 @@ func TestLibraryPage(t *testing.T) {
 	if doc == nil {
 		doc = map[string]any{}
 	}
-	doc["numStartups"] = 7
+	doc["notes"] = "my settings"
 	srvs, _ := doc["mcpServers"].(map[string]any)
 	if srvs == nil {
 		srvs = map[string]any{}
@@ -392,7 +383,7 @@ func TestLibraryPage(t *testing.T) {
 	m = press(t, m, "d")
 	after := read()
 	var kept map[string]any
-	if err := json.Unmarshal([]byte(after), &kept); err != nil || strings.Contains(after, "stale") || kept["numStartups"] != float64(7) {
+	if err := json.Unmarshal([]byte(after), &kept); err != nil || strings.Contains(after, "stale") || kept["notes"] != "my settings" {
 		t.Fatalf("after two d, flash %q:\n%s", m.flash, after)
 	}
 	if slices.ContainsFunc(m.lib, func(r libRow) bool { return r.name == "stale" }) {

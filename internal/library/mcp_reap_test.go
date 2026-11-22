@@ -10,7 +10,7 @@ import (
 // config runs that command: another agent's entry, or the user's own under
 // another name, keeps it (#3885).
 func TestDroppedServerEndedOnceNoAgentRunsIt(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "opencode")
 	write(t, filepath.Join(h, ".codex", "config.toml"), "")
 	write(t, filepath.Join(h, ".config", "opencode", "opencode.json"), "{}")
 	var dropped []*Server

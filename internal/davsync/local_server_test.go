@@ -22,16 +22,12 @@ func TestLocalServerThroughSync(t *testing.T) {
 	cfg := f.config(srv)
 	cfg.Keys, cfg.Agents = false, false
 	a, b := newComputer(t), newComputer(t)
+	installPi(t, a, b)
 	use := func(c computer) {
 		t.Helper()
 		c.use(t)
 		appdir.UseExecutable("")
 		provider.ForgetAccounts()
-		p := filepath.Join(string(c), ".claude/settings.json")
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		if _, err := os.Stat(p); err != nil {
-			os.WriteFile(p, nil, 0o644)
-		}
 	}
 	t.Cleanup(provider.ForgetAccounts)
 	now := func() {
@@ -59,16 +55,15 @@ func TestLocalServerThroughSync(t *testing.T) {
 		}
 		return nil
 	}
-	// Claude Code's servers, under CLAUDE_CONFIG_DIR as use sets it
-	claude := func(c computer) string {
-		raw, _ := os.ReadFile(filepath.Join(string(c), ".claude", ".claude.json"))
+	piMCP := func(c computer) string {
+		raw, _ := os.ReadFile(filepath.Join(string(c), ".pi", "agent", "mcp.json"))
 		return string(raw)
 	}
 
 	// A has gh to share and db kept to itself, and syncs first
 	use(a)
-	ok(library.SaveServer("", library.Server{Name: "gh", Transport: "stdio", Command: "gh-mcp", Agents: []string{"claude"}}))
-	ok(library.SaveServer("", library.Server{Name: "db", Transport: "stdio", Command: "/opt/a-db", Agents: []string{"claude"}, Local: true}))
+	ok(library.SaveServer("", library.Server{Name: "gh", Transport: "stdio", Command: "gh-mcp", Agents: []string{"pi"}}))
+	ok(library.SaveServer("", library.Server{Name: "db", Transport: "stdio", Command: "/opt/a-db", Agents: []string{"pi"}, Local: true}))
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -80,21 +75,21 @@ func TestLocalServerThroughSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	now()
-	if server("gh") == nil || server("db") != nil || strings.Contains(claude(b), "/opt/a-db") || !strings.Contains(claude(b), "gh-mcp") {
-		t.Fatalf("B after joining: gh %v, db %+v; claude %s", server("gh"), server("db"), claude(b))
+	if server("gh") == nil || server("db") != nil || strings.Contains(piMCP(b), "/opt/a-db") || !strings.Contains(piMCP(b), "gh-mcp") {
+		t.Fatalf("B after joining: gh %v, db %+v; Pi config %s", server("gh"), server("db"), piMCP(b))
 	}
 	// B has a db of its own, shared, and syncs
-	ok(library.SaveServer("", library.Server{Name: "db", Transport: "stdio", Command: "b-db", Agents: []string{"claude"}}))
+	ok(library.SaveServer("", library.Server{Name: "db", Transport: "stdio", Command: "b-db", Agents: []string{"pi"}}))
 	now()
 
-	// A syncs: its db stays its own, B's isn't given to Claude Code here
+	// A syncs: its db stays its own, B's isn't given to Pi here
 	use(a)
 	now()
 	if s := server("db"); s == nil || !s.Local || s.Command != "/opt/a-db" {
 		t.Fatalf("A's db after B's came: %+v", s)
 	}
-	if c := claude(a); !strings.Contains(c, "/opt/a-db") || strings.Contains(c, "b-db") {
-		t.Fatalf("A's Claude Code: %s", c)
+	if c := piMCP(a); !strings.Contains(c, "/opt/a-db") || strings.Contains(c, "b-db") {
+		t.Fatalf("A's Pi: %s", c)
 	}
 	// A changes gh, which syncs up with B's db carried on
 	ok(library.ServerAgents("gh", []string{}))
@@ -109,7 +104,7 @@ func TestLocalServerThroughSync(t *testing.T) {
 	if s := server("db"); s == nil || s.Command != "b-db" || s.Local {
 		t.Fatalf("B's db after A's sync: %+v", s)
 	}
-	if strings.Contains(claude(b), "/opt/a-db") {
-		t.Fatalf("A's local db reached B: %s", claude(b))
+	if strings.Contains(piMCP(b), "/opt/a-db") {
+		t.Fatalf("A's local db reached B: %s", piMCP(b))
 	}
 }

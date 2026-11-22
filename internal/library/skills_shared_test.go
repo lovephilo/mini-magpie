@@ -6,16 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/yetone/magpie/internal/agent"
 )
-
-func setOmpVersion(t *testing.T, v string) {
-	t.Helper()
-	was := ompVersion
-	ompVersion = func(*agent.Agent) string { return v }
-	t.Cleanup(func() { ompVersion = was })
-}
 
 func alwaysOf(t *testing.T, name string) []string {
 	t.Helper()
@@ -33,67 +24,29 @@ func alwaysOf(t *testing.T, name string) []string {
 }
 
 // usrname1833: Pi reads ~/.agents/skills itself, from 0.54.0 (its
-// CHANGELOG, package-manager.js userAgentsSkillsDir), omp from 11.0.0
-// (discovery/agents.ts) and OmO's senpi in every version on npm. A skill
-// kept there is theirs whatever is ticked (the lock), and no second link
-// is made in their own folders; an older or unknown one is as before.
+// CHANGELOG, package-manager.js userAgentsSkillsDir). Pi uses that folder
+// without a second link and older versions use their own folder.
 func TestPiReadsSharedSkillsFromItsVersion(t *testing.T) {
 	h := sandbox(t)
-	os.RemoveAll(filepath.Join(h, ".config/goose"))
-	os.Remove(filepath.Join(h, "bin/goose"))
-	os.Remove(filepath.Join(h, "bin/goose.exe"))
-	write(t, filepath.Join(h, ".omp/agent/mcp.json"), "{}")
-	holdCLI(t, h, "omp")
-	write(t, filepath.Join(h, ".omo/agent/settings.json"), "{}")
-	holdCLI(t, h, "omo")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "orch"), "orch", "Orchestrate")
-	own := map[string]string{
-		"pi":  filepath.Join(h, ".pi/agent/skills/orch"),
-		"omp": filepath.Join(h, ".omp/agent/skills/orch"),
-		"omo": filepath.Join(h, ".omo/agent/skills/orch"),
-	}
+	own := filepath.Join(h, ".pi/agent/skills/orch")
 
 	setPiVersion(t, "0.53.0")
-	setOmpVersion(t, "10.6.2")
 	ok(t)(ImportSkill("orch"))
-	ok(t)(SkillAgents("orch", []string{"claude", "pi", "omp", "omo"}))
-	for _, id := range []string{"pi", "omp"} {
-		if !ours(own[id], "orch") {
-			t.Errorf("%s before it read ~/.agents/skills hasn't its own link", id)
-		}
+	ok(t)(SkillAgents("orch", []string{"pi"}))
+	if !ours(own, "orch") || slices.Contains(alwaysOf(t, "orch"), "pi") {
+		t.Error("older Pi should get its own link")
 	}
-	if _, err := os.Lstat(own["omo"]); !os.IsNotExist(err) {
-		t.Errorf("omo reads ~/.agents/skills, yet got a second link: %v", err)
-	}
-	a := alwaysOf(t, "orch")
-	if slices.Contains(a, "pi") || slices.Contains(a, "omp") || !slices.Contains(a, "omo") || !slices.Contains(a, "codex") {
-		t.Errorf("always before: %v", a)
-	}
-
 	setPiVersion(t, "0.54.0")
-	setOmpVersion(t, "11.0.0")
 	ok(t)(Sync())
-	for _, id := range []string{"pi", "omp"} {
-		if _, err := os.Lstat(own[id]); !os.IsNotExist(err) {
-			t.Errorf("%s reads ~/.agents/skills now, yet keeps a second link: %v", id, err)
-		}
+	if _, err := os.Lstat(own); !os.IsNotExist(err) || !slices.Contains(alwaysOf(t, "orch"), "pi") {
+		t.Errorf("newer Pi should read only ~/.agents/skills: %v", err)
 	}
-	a = alwaysOf(t, "orch")
-	for _, id := range []string{"pi", "omp", "omo", "codex"} {
-		if !slices.Contains(a, id) {
-			t.Errorf("%s isn't said to have it always: %v", id, a)
-		}
-	}
-	if slices.Contains(a, "claude") {
-		t.Errorf("claude reads no ~/.agents/skills: %v", a)
-	}
-
-	// a version not known is taken as an older one, as before
 	setPiVersion(t, "")
 	ok(t)(Sync())
-	if !ours(own["pi"], "orch") || slices.Contains(alwaysOf(t, "orch"), "pi") {
-		t.Error("a pi of no known version isn't as before")
+	if !ours(own, "orch") || slices.Contains(alwaysOf(t, "orch"), "pi") {
+		t.Error("Pi of unknown version should get its own link")
 	}
 }
 
@@ -102,10 +55,7 @@ func TestPiReadsSharedSkillsFromItsVersion(t *testing.T) {
 // reads that folder has every skill. Off (the default) is as before;
 // turning it off takes out magpie's links there and nothing else.
 func TestSkillsWhereShared(t *testing.T) {
-	h := sandbox(t)
-	os.RemoveAll(filepath.Join(h, ".config/goose"))
-	os.Remove(filepath.Join(h, "bin/goose"))
-	os.Remove(filepath.Join(h, "bin/goose.exe"))
+	h := sandbox(t, "claude", "goose")
 	setPiVersion(t, "0.70.0")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
@@ -150,14 +100,9 @@ func TestSkillsWhereShared(t *testing.T) {
 	if !ours(cl, "pdf") {
 		t.Error("claude lost its link")
 	}
-	a := alwaysOf(t, "pdf")
-	for _, id := range []string{"pi", "codex", "gemini"} {
-		if !slices.Contains(a, id) {
-			t.Errorf("%s isn't said to have it always: %v", id, a)
-		}
-	}
-	if slices.Contains(a, "claude") {
-		t.Errorf("claude: %v", a)
+	a := slices.Sorted(slices.Values(alwaysOf(t, "pdf")))
+	if !slices.Equal(a, []string{"goose", "pi"}) {
+		t.Errorf("agents that always have pdf: %v", a)
 	}
 	if v, _ := Read(nil); !v.SharedSkills {
 		t.Error("the view doesn't say skills go to ~/.agents/skills")
@@ -233,19 +178,21 @@ func TestSkillsWhereShared(t *testing.T) {
 	}
 }
 
-// A skill ticked for Kimi Code, whose folder ~/.agents/skills is, and then
-// unticked for it stays there while the setting keeps it there.
-func TestSkillsWhereSharedWithKimi(t *testing.T) {
-	h := sandbox(t)
-	write(t, filepath.Join(h, ".kimi/config.toml"), "")
+// A plugin that declares ~/.agents/skills can be unticked while the
+// setting keeps its skill in the shared folder.
+func TestSkillsWhereSharedWithPlugin(t *testing.T) {
+	h := sandbox(t, "goose")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	pdf := filepath.Join(h, ".agents/skills/pdf")
-	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"kimi"}))
-	ok(t)(SetSkillsWhere(SkillsInShared))
-	ok(t)(SkillAgents("pdf", []string{"claude"}))
+	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"goose"}))
 	if !ours(pdf, "pdf") {
-		t.Fatal("unticked for Kimi Code, pdf left ~/.agents/skills")
+		t.Fatal("the plugin wasn't given pdf in its declared folder")
+	}
+	ok(t)(SetSkillsWhere(SkillsInShared))
+	ok(t)(SkillAgents("pdf", nil))
+	if !ours(pdf, "pdf") {
+		t.Fatal("unticking the plugin took pdf out of the shared folder")
 	}
 	ok(t)(Sync())
 	if !ours(pdf, "pdf") {

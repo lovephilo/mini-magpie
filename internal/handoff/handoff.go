@@ -53,9 +53,6 @@ type Hello struct {
 type Meta struct {
 	// Addr is where the socket listens.
 	Addr string `json:"addr"`
-	// Callbacks is the unix socket where the magpie handing over answers
-	// its own Claude Code runs' tool calls until it ends.
-	Callbacks string `json:"callbacks,omitempty"`
 	// PID is the magpie handing over.
 	PID int `json:"pid"`
 }

@@ -17,12 +17,11 @@ import (
 // no accounts. Its last good generation, kept beside it, is read instead,
 // and the user told.
 func TestZeroedLoginsReadFromBackup(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
-	googleSandbox(t, &fakeGoogle{})
+	claudeHome(t)
 	lastgood.Reset()
 	t.Cleanup(lastgood.Reset)
 	for _, u := range []string{"a@x.com", "b@x.com", "c@x.com"} {
-		if err := addGoogleLogin("antigravity", u, "", googleAuth{RefreshToken: "1//" + u, Project: "p"}); err != nil {
+		if err := addFixtureCodexLogin(u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,7 +53,7 @@ func TestZeroedLoginsReadFromBackup(t *testing.T) {
 		t.Fatalf("the user isn't told: %+v", n)
 	}
 	// the next account added keeps them, and the zeroed file aside
-	if err := addGoogleLogin("antigravity", "d@x.com", "", googleAuth{RefreshToken: "1//d", Project: "p"}); err != nil {
+	if err := addFixtureCodexLogin("d@x.com"); err != nil {
 		t.Fatal(err)
 	}
 	if got := users(); got != "a@x.com,b@x.com,d@x.com" {
@@ -72,8 +71,7 @@ func TestZeroedLoginsReadFromBackup(t *testing.T) {
 // With no backup, a zeroed logins.json is copied aside before an account
 // added writes over it.
 func TestZeroedLoginsWithoutBackupKeptAside(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
-	googleSandbox(t, &fakeGoogle{})
+	claudeHome(t)
 	lastgood.Reset()
 	t.Cleanup(lastgood.Reset)
 	p := loginsPath()
@@ -82,7 +80,7 @@ func TestZeroedLoginsWithoutBackupKeptAside(t *testing.T) {
 	lastLoginsMu.Lock()
 	lastLogins, loginsKnown = nil, false
 	lastLoginsMu.Unlock()
-	if err := addGoogleLogin("antigravity", "new@x.com", "", googleAuth{RefreshToken: "1//n", Project: "p"}); err != nil {
+	if err := addFixtureCodexLogin("new@x.com"); err != nil {
 		t.Fatal(err)
 	}
 	if kept, _ := filepath.Glob(p + ".bad-*"); len(kept) != 1 {
@@ -90,27 +88,6 @@ func TestZeroedLoginsWithoutBackupKeptAside(t *testing.T) {
 	}
 	if _, err := os.Stat(lastgood.Bak(p)); err == nil {
 		t.Fatal("a zeroed file kept as the last good generation")
-	}
-}
-
-// migrations.json says which subscriptions moved onto their plugins; one
-// zeroed by the crash is not "nothing moved".
-func TestZeroedMigrationsReadFromBackup(t *testing.T) {
-	googleSandbox(t, &fakeGoogle{})
-	lastgood.Reset()
-	t.Cleanup(lastgood.Reset)
-	for _, id := range []string{"zed", "kiro"} {
-		if err := setMigration(id, func(m *Migration) { m.State = MovePlugin }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p := migrationsPath()
-	os.WriteFile(p, make([]byte, 4096), 0o600)
-	if !Moved("zed") {
-		t.Fatal("a zeroed migrations.json read as zed not moved")
-	}
-	if len(lastgood.Recovered()) != 1 {
-		t.Fatalf("not noted: %+v", lastgood.Recovered())
 	}
 }
 
@@ -133,9 +110,8 @@ func TestZeroedProvidersReadFromBackup(t *testing.T) {
 	}
 }
 
-// writePrivate, which writes logins.json, migrations.json and
-// providers.json, flushes the new file before the rename; one that fails
-// to flush leaves the old file.
+// writePrivate, which writes logins.json and providers.json, flushes the
+// new file before the rename; one that fails to flush leaves the old file.
 func TestWritePrivateSyncsBeforeRename(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "logins.json")
 	os.WriteFile(p, []byte(`["old"]`), 0o600)

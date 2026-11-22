@@ -19,8 +19,5 @@ func TestGMICloudPreset(t *testing.T) {
 	if pr := Preset("gmicloud"); pr == nil || pr.Kind != KindRelay || pr.NoKey {
 		t.Fatalf("%+v", pr)
 	}
-	im, _ := imported("x", "k", endpoints{chat: "https://api.gmi-serving.com/v1/"}, nil)
-	if im.Preset != "gmicloud" {
-		t.Fatalf("imported: %+v", im)
-	}
+
 }

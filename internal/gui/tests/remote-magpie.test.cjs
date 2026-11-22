@@ -1,8 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// Another computer's magpie has a heading of its own in the add sheet,
-// after On this machine, not among the Relays (Avalon on Discord: "供应商添加
-// 中没有Remote magpie 的选项"), and searching for remote, magpie or 远程
-// finds it there, at a narrow width with no sideways scroll. It is added
+// The add sheet offers ChatGPT, providers from plugins, a custom provider,
+// and Remote magpie. Searching for remote, magpie or 远程 finds the remote
+// provider at a narrow width without sideways scrolling. It is added
 // with its address and key alone: the Remote magpie editor asks for the address above the key,
 // with a hint on where the other magpie shows it and that each request
 // goes on in the API the agent spoke. Adding without one says so in its
@@ -43,7 +42,9 @@ function server(lang, saves) {
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-    if (url.pathname === "/api/providers") return json({ providers, presets, excluded: [], gateway: { running: true, window: true } });
+    if (url.pathname === "/api/providers") return json({ providers, presets, excluded: [], gateway: { running: true, window: true },
+      plugins: [{ id: "fixture-provider", name: "Fixture Plugin", icon: "generic", spec: "fixture-provider", methods: [] }],
+    });
     if (url.pathname === "/api/provider/save") {
       saves.push(route.request().postDataJSON());
       return json({ providers, presets, excluded: [], gateway: { running: true, window: true } });
@@ -71,12 +72,12 @@ const sections = (page) => page.evaluate(() => [...document.querySelectorAll("#a
   [...k.nextElementSibling.querySelectorAll(".tile .n")].map((n) => n.textContent),
 ]));
 const H = {
-  en: { remote: ["Another computer's magpie", "shared on its network"], local: "On this machine", relays: "Relays", finds: ["remote", "Magpie"] },
-  zh: { remote: ["另一台电脑上的 magpie", "在它的局域网上共享"], local: "本机", relays: "中转", finds: ["remote", "magpie", "远程"] },
+  en: { remote: ["Another computer's magpie", "shared on its network"], plugins: "From plugins", browse: "More in Plugins", finds: ["remote", "Magpie"] },
+  zh: { remote: ["另一台电脑上的 magpie", "在它的局域网上共享"], plugins: "来自插件", browse: "插件中还有更多", finds: ["remote", "magpie", "远程"] },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": Remote magpie has its own heading in the add sheet", async (t) => {
+  test(engine + ": the add sheet offers ChatGPT, custom, plugins and Remote magpie", async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());
     for (const lang of ["en", "zh"]) {
@@ -89,14 +90,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.goto("http://magpie.test/?view=providers");
         await page.locator("#addProvider").click();
         const sheet = page.locator("#addSheet");
-        await sheet.locator(".tile .n", { hasText: /^OpenRouter$/ }).waitFor();
+        await sheet.locator('[data-pick="ChatGPT"]').waitFor();
+        assert.equal(await sheet.locator('[data-pick="custom"]').count(), 1);
         const all = await sections(page);
-        const at = all.findIndex(([b]) => b === h.remote[0]);
-        assert(at >= 0, "no heading of its own: " + JSON.stringify(all));
-        assert.deepEqual(all[at], [...h.remote, ["Remote magpie"]]);
-        assert.equal(all[at - 1][0], h.local, "right after On this machine");
-        for (const [b, , names] of all) if (b !== h.remote[0]) assert(!names.includes("Remote magpie"), "also under " + b);
-        assert.deepEqual(all.find(([b]) => b === h.relays)[2], ["OpenRouter"]);
+        assert.equal(all.length, 3, JSON.stringify(all));
+        assert.deepEqual(all[0][2], ["ChatGPT"]);
+        assert.equal(all[1][0], h.plugins);
+        assert.deepEqual(all[1][2], ["Fixture Plugin", h.browse]);
+        assert.deepEqual(all[2], [...h.remote, ["Remote magpie"]]);
         assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), true, "no sideways scroll");
 
         const q = sheet.locator("input").first();
@@ -157,6 +158,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           for (const label of w.decide) assert.equal(await saved.locator("label", { hasText: label }).count(), 0, label);
           assert.equal(await saved.locator('input[type="url"]').count(), 1, "only the remote's address is editable");
           assert.equal(await saved.locator(".library-mcp", { hasText: w.mcp }).locator("input").isChecked(), true, "the switch as the backend reads it");
+          if (decisions) await saved.locator(".mchips-rest").click();
           assert.deepEqual(await saved.locator(".mchip > span:first-child").allTextContents(),
             decisions ? ["Chat", "custom-a · judge", "custom-b · judge"] : ["Chat"]);
           if (process.env.ARTIFACT_DIR && engine === "chromium" && lang === "en") {
@@ -184,7 +186,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const ed = page.locator(".editor.new");
         await ed.locator(".ehead b", { hasText: "Remote magpie" }).waitFor();
 
-        // the field, above the key, focused first; the OpenAI preset has none
+        // the address field is focused first
         const label = ed.locator("label", { hasText: new RegExp("^" + w.field + "$") });
         assert.equal(await label.count(), 1);
         const endpoint = ed.locator("input.endpoint");
@@ -193,18 +195,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.match(await endpoint.locator("xpath=following-sibling::div[contains(@class,'hint')]").textContent(), w.hint);
         await page.waitForFunction(() => document.activeElement?.classList.contains("endpoint"));
         const key = ed.locator("input[type=password]").first();
-        // Compare both fields in one frame while the editor opens.
-        const [ey, ky] = await ed.evaluate((editor) => [
-          editor.querySelector("input.endpoint"), editor.querySelector('input[type="password"]'),
+        // The opening animation can change the editor's position between reads.
+        const [ey, ky, ny] = await ed.evaluate((editor) => [
+          editor.querySelector("input.endpoint"), editor.querySelector('input[type="password"]'), editor.querySelector("input.provider-name"),
         ].map((input) => input.getBoundingClientRect().top));
         assert(ey < ky, "the endpoint above the key");
+        assert(ky < ny, "the name under the key");
         // a Name and an ID under the key, blank; the switch off
         const name = ed.locator("input.provider-name"), id = ed.locator("input.provider-id");
         assert.equal(await ed.locator("label", { hasText: new RegExp("^" + w.name + "$") }).count(), 1);
         assert.equal(await name.getAttribute("placeholder"), "Remote magpie");
         assert.equal(await id.getAttribute("placeholder"), "remote-magpie");
-        const ny = await name.evaluate((n) => n.getBoundingClientRect().top);
-        assert(ky < ny, "the name under the key");
         const mcp = ed.locator(".library-mcp", { hasText: w.mcp }).locator("input");
         assert.equal(await mcp.isChecked(), false, "off when added");
 
@@ -238,6 +239,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ed.locator("input.endpoint").fill("192.168.1.21:3425");
         await ed.locator("input[type=password]").first().fill("sk-magpie-y");
         await ed.locator("input.provider-name").fill("Home Lab");
+        await page.evaluate(() => renderProviders());
+        assert.equal(await ed.locator("input.provider-name").inputValue(), "Home Lab");
         assert.equal(await ed.locator("input.provider-id").getAttribute("placeholder"), "home-lab");
         await ed.locator(".library-mcp input").check();
         await ed.locator(".library-shared input").check();
@@ -251,18 +254,32 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ed.locator("input[type=password]").first().fill("sk-magpie-z");
         await ed.locator("input.provider-name").fill("Home Lab");
         await ed.locator("input.provider-id").fill("Lab 2");
+        await page.evaluate(() => renderProviders());
+        assert.equal(await ed.locator("input.provider-id").inputValue(), "Lab 2");
         await ed.locator(".bar button.primary", { hasText: w.add }).click();
         await page.waitForFunction(() => !document.querySelector(".editor.new"));
         assert.deepEqual([saves[2].name, saves[2].id, saves[2].libraryMCP], ["Home Lab", "lab-2", false]);
 
-        // another preset's editor has no endpoint field
+        // The custom editor has protocol URLs and no remote Library switches.
+        let releaseRates;
+        const loadRates = new Promise((resolve) => { releaseRates = resolve; });
+        await page.route("**/keyrates.js", async (route) => {
+          await loadRates;
+          await route.fallback();
+        });
+        const askRates = page.waitForRequest("**/keyrates.js");
         await page.locator("#addProvider").click();
-        await sheet.locator(".tile .n", { hasText: /^OpenAI$/ }).click();
-        await ed.locator(".ehead b", { hasText: "OpenAI" }).waitFor();
+        await sheet.locator('[data-pick="custom"]').click();
+        await ed.locator(".ehead b", { hasText: lang === "zh" ? "自定义供应商" : "Custom provider" }).waitFor();
+        await askRates;
         assert.equal(await ed.locator("input.endpoint").count(), 0);
-        assert.equal(await ed.locator(".library-mcp").count(), 0, "no switch on another preset");
-        assert.equal(await ed.locator(".library-shared").count(), 0, "no skills switch on another preset");
+        assert.equal(await ed.locator(".library-mcp").count(), 0);
+        assert.equal(await ed.locator(".library-shared").count(), 0);
+        const loadedRates = page.waitForResponse("**/keyrates.js");
         await page.keyboard.press("Escape");
+        await page.locator("#modal.out").waitFor();
+        releaseRates();
+        await (await loadedRates).finished();
         await ed.waitFor({ state: "detached" });
 
         // a saved one's switch turned off: sent so

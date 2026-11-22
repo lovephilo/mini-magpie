@@ -24,7 +24,7 @@ import (
 // serves, as dshAPIs: Chat at /v1/chat/completions, Responses at
 // /v1/responses, Messages at /v1/messages. google-generative-ai is left
 // out, as piAsked leaves it out of Pi's folder.
-var piProtocols = dshAPIs
+var piProtocols = []string{"openai-completions", "openai-responses", "anthropic-messages"}
 
 // piProtocolNames are the protocols as the row's picker lists them.
 var piProtocolNames = map[string]string{
@@ -48,10 +48,10 @@ func piProtocol(at place) string {
 
 // piProviderOn is magpie's provider block for Pi's models.json, every
 // model asked on the api on, or each on its own for "".
-func piProviderOn(agentID string, models []catalog.Model, gw, on string) map[string]any {
+func piProviderOn(models []catalog.Model, gw, on string) map[string]any {
 	ms := []map[string]any{}
 	for _, m := range models {
-		ms = append(ms, piModelOn(piAsked(agentID, m), gw, true, on))
+		ms = append(ms, piModelOn(piAsked(m), gw, true, on))
 	}
 	api := "openai-completions"
 	if on != "" {

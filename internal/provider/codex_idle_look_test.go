@@ -5,6 +5,31 @@ import (
 	"time"
 )
 
+// The active ChatGPT account is polled more often when it approaches or
+// reaches its allowance limit.
+func TestCodexLookEvery(t *testing.T) {
+	signIn(t) // me@example.com, active
+	rememberLogins(true)
+	at := func(used float64, held bool) map[string]SubscriptionQuota {
+		return map[string]SubscriptionQuota{"me@example.com": {Held: held, Windows: []QuotaWindow{{Name: "5h", Used: 20}, {Name: "week", Used: used}}}}
+	}
+	if got := codexLookEvery(at(50, false)); got != loginSwitchEvery {
+		t.Fatalf("half used: %v", got)
+	}
+	if got := codexLookEvery(at(91, false)); got != codexNearOutEvery {
+		t.Fatalf("near out: %v", got)
+	}
+	if got := codexLookEvery(at(0, true)); got != codexNearOutEvery {
+		t.Fatalf("out: %v", got)
+	}
+	if got := codexLookEvery(map[string]SubscriptionQuota{"other@example.com": {Held: true}}); got != loginSwitchEvery {
+		t.Fatalf("another account out: %v", got)
+	}
+	if got := codexLookEvery(map[string]SubscriptionQuota{"me@example.com": {Held: true, Error: "x"}}); got != loginSwitchEvery {
+		t.Fatalf("a failed read: %v", got)
+	}
+}
+
 // TestCodexIdleLooksLess: while Codex has written no session in
 // codexIdleAfter, an account not near out is read every
 // codexIdleLookEvery, not loginSwitchEvery; near out it is still read

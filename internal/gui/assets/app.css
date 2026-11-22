@@ -838,11 +838,6 @@ body.panel #agents > .row .ag-handle::before { left: -8px; }
 .ag-fix:active { transform: scale(.96); }
 .ag-fix:focus-visible { outline: 1.5px solid var(--drift); outline-offset: 1px; }
 .ag-fix.busy { pointer-events: none; opacity: .7; }
-/* a desktop app to restart for magpie's change (agent.AppBehind): the
-   row's waiting colour, not a fault's */
-.ag-fix.ag-restart { background: color-mix(in srgb, var(--amber) 13%, transparent); color: var(--amber); }
-.ag-fix.ag-restart:hover { background: color-mix(in srgb, var(--amber) 22%, transparent); }
-.ag-fix.ag-restart:focus-visible { outline-color: var(--amber); }
 /* the accounts that keep an agent going through magpie for failover (#1385) */
 .ag-acc { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg-2); font: inherit; font-size: 11.5px; line-height: 1; cursor: pointer; transition: background-color .15s, color .15s; }
 .ag-acc:hover { background: var(--pill); color: var(--fg); }
@@ -946,9 +941,6 @@ body.panel .ag-fix { position: absolute; left: 20px; top: calc(50% + 1px); width
 body.panel .ag-fix:hover { background: var(--drift); filter: brightness(1.08); }
 body.panel .ag-fix svg { width: 9px; height: 9px; }
 body.panel .ag-fix span { display: none; }
-/* the panel's Restart stays on its line, its word left to the hover */
-body.panel .ag-fix.ag-restart { position: static; width: auto; height: 18px; padding: 0 5px; background: color-mix(in srgb, var(--amber) 13%, transparent); color: var(--amber); box-shadow: none; }
-body.panel .ag-fix.ag-restart:hover { filter: none; background: color-mix(in srgb, var(--amber) 22%, transparent); }
 .row.drifted .field[data-key="model"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--drift) 38%, transparent); }
 
 /* the line over each kind of folded agent: hidden by hand, or nothing set */
@@ -1323,14 +1315,13 @@ body.panel .row.pref.flash { border-radius: 10px; }
 .reset-ask .reset-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 2px 0 10px; font-size: 12px; color: var(--muted); }
 .reset-ask .reset-pick .sess-pick { max-width: 100%; }
 .reset-ask .reset-sooner { color: var(--amber); }
-/* a WorkBuddy account's daily check-in on its Usage card (#694) */
-.wb-checkin { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.wb-checkin .ci-say { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.wb-checkin .ci-say > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* a failed check-in's reason, or why none was offered (plugins#304), wraps under it rather than ending in "…" (#821) */
-.wb-checkin[data-state="bad"], .wb-checkin[data-why] { flex-wrap: wrap; align-items: flex-start; }
-.wb-checkin[data-state="bad"] .ci-say, .wb-checkin[data-why] .ci-say { flex: 1 1 180px; align-items: flex-start; }
-.wb-checkin[data-state="bad"] .ci-say > span, .wb-checkin[data-why] .ci-say > span { white-space: normal; overflow-wrap: anywhere; }
+/* a plugin account's daily check-in on its Usage card (#694) */
+.wb-checkin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wb-checkin .ci-say { display: inline-flex; flex: 1 1 180px; align-items: center; gap: 6px; min-width: 0; }
+.wb-checkin .ci-say > span { min-width: 0; overflow-wrap: anywhere; }
+/* a failed check-in's reason, or why none was offered (plugins#304), stays aligned with its mark */
+.wb-checkin[data-state="bad"], .wb-checkin[data-why] { align-items: flex-start; }
+.wb-checkin[data-state="bad"] .ci-say, .wb-checkin[data-why] .ci-say { align-items: flex-start; }
 .wb-checkin[data-state="bad"] .ci-dot, .wb-checkin[data-why] .ci-dot { margin-top: 4px; }
 .wb-checkin .ci-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .wb-checkin .ci-dot.ok { background: var(--green); }
@@ -2472,14 +2463,6 @@ body.panel .foot { min-height: 0; padding: 5px 8px 7px 14px; border-top: 1px sol
 .text.primary { color: var(--accent-fg); background: var(--accent); font-weight: 500; }
 .text.primary:hover { filter: brightness(1.08); }
 .text.danger:hover { color: var(--red); background: var(--red-soft); }
-/* a partner listed since the add sheet last showed them (markNewPartners) */
-#addProvider.has-new::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 0 5px; border-radius: 50%; background: var(--accent); vertical-align: 6px; box-shadow: 0 0 0 0 var(--accent); animation: new-dot-in .3s cubic-bezier(.3, 1.6, .5, 1), new-dot-ring 2.4s ease-out .3s 2; }
-@keyframes new-dot-in { from { opacity: 0; transform: scale(.5); } }
-@keyframes new-dot-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
-/* and on the tile of each partner new when the sheet showed it, until it is opened (partnerTile) */
-.tile .new-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.tile .new-dot.in { animation: new-dot-in .3s cubic-bezier(.3, 1.6, .5, 1), new-dot-ring 2.4s ease-out .3s 1; }
-@media (prefers-reduced-motion: reduce) { #addProvider.has-new::after, .tile .new-dot.in { animation: none; } }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; min-height: 12px; }
 .chip {
   display: inline-flex; align-items: center; gap: 2px;
@@ -2720,8 +2703,7 @@ body .foot .status.lift { white-space: normal; overflow-wrap: anywhere; text-ove
 .pop .none b { color: var(--fg); font-weight: 500; }
 
 /* ---- gateway page --------------------------------------------------------- */
-/* Loading keeps the final geometry in place, so entering Gateway feels calm
-   even while provider discovery and account checks are still running. */
+/* Keep the row geometry in place while providers and accounts load. */
 .pv-sk-row { min-height: 45px; }
 .pv-sk-icon { width: 18px; height: 18px; border-radius: 5px; flex: none; }
 .pv-sk-who { display: flex; flex-direction: column; justify-content: center; gap: 6px; }
@@ -2865,7 +2847,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 #view-providers .pv-sel input, #view-providers .pv-pickbox { margin: 0; flex: none; accent-color: var(--fg); }
 #view-providers .row.pv-pick { cursor: default; user-select: none; -webkit-user-select: none; }
 #view-providers .row.pv-pick.picked { background: var(--card-2); }
-#view-providers.pv-picking .after-list, #view-providers.pv-picking #addSheet, #view-providers.pv-picking #providerDiscovery { display: none; }
+#view-providers.pv-picking .after-list, #view-providers.pv-picking #addSheet { display: none; }
 /* a confirmation's list of what it removes, by name */
 .action-confirm .confirm-names { margin: 12px 0 0; padding: 8px 12px; max-height: 168px; overflow-y: auto; list-style: none; border-radius: 8px; background: var(--card-2); color: var(--fg); font-size: 12.5px; line-height: 1.7; white-space: normal; }
 .action-confirm .confirm-names li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3042,7 +3024,6 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .badge.path.direct { background: var(--pill); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
 .badge.ctx { background: var(--pill); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); letter-spacing: .02em; }
 .badge.mkey { background: var(--pill); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); font-weight: 500; letter-spacing: 0; text-transform: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge.wsl { background: var(--pill); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); letter-spacing: .02em; text-transform: none; }
 /* how a provider bills, plan or pay as you go (EV_John_Liu on X): grey, a fact */
 .badge.bill { background: var(--pill); color: var(--muted); letter-spacing: .02em; text-transform: none; }
 /* a model's credit rate (0.5×): grey, a fact to pick by; a discount's price before it struck through */
@@ -3097,8 +3078,8 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .acc + .acc, .accts .signing { border-top: 1px solid var(--line-2); }
 /* every row of the box ruled off from the one above it, a setting's too
    (the owner, 10-29: Add another sat unruled under Only switch) */
-.accts > :is(.auto-switch, .switch-only, .restart-app, .pool-ends) + .acc { border-top: 1px solid var(--line-2); }
-.editor .accts .switch-only, .editor .accts .restart-app, .editor .accts .pool-ends { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 34px; padding: 6px 11px; font-size: 12px; border-top: 1px solid var(--line-2); }
+.accts > :is(.auto-switch, .switch-only, .pool-ends) + .acc { border-top: 1px solid var(--line-2); }
+.editor .accts .switch-only, .editor .accts .pool-ends { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 34px; padding: 6px 11px; font-size: 12px; border-top: 1px solid var(--line-2); }
 .editor .accts .auto-switch { display: flex; flex-direction: column; gap: 6px; padding: 8px 11px; font-size: 12px; border-top: 1px solid var(--line-2); }
 .editor .accts .auto-switch .as-head { display: flex; text-align: left; padding-top: 0; align-items: center; gap: 8px; min-height: 18px; cursor: pointer; }
 .editor .accts .auto-switch .as-name { flex: 1; min-width: 0; }
@@ -3122,22 +3103,6 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .editor .accts .auto-switch .sign-in-moves { line-height: 1.5; color: var(--fg-2); }
 .editor .accts .auto-switch .as-keep { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--fg-2); }
 .editor .accts .auto-switch .keep-as { max-width: 240px; }
-/* Claude Code's interactive mode or -p, with why (claudeModeRow) */
-.claude-mode { display: contents; }
-.cc-run { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 26px; }
-.cc-pick .opt { flex: none; }
-.cc-said { font-size: 12px; color: var(--muted); }
-.cc-said.bad { color: var(--red); }
-.cc-tip { position: fixed; z-index: 1000; width: min(400px, calc(100vw - 16px)); padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); box-shadow: 0 12px 32px rgba(0, 0, 0, .18); font-size: 12px; line-height: 1.5; color: var(--fg); pointer-events: none; animation: mask-tip .16s var(--ease); }
-.cc-m + .cc-m { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line-2); }
-.cc-m .h { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
-.cc-m .now { padding: 0 6px; border-radius: 5px; background: var(--green-soft); color: var(--green); font-size: 11px; line-height: 17px; }
-.cc-m p { margin: 2px 0 0; color: var(--muted); }
-.cc-m p.good, .cc-m p.bad { padding-left: 14px; text-indent: -14px; color: var(--fg-2); }
-.cc-m p.good::before, .cc-m p.bad::before { display: inline-block; width: 14px; text-indent: 0; content: "+"; color: var(--green); font-weight: 600; }
-.cc-m p.bad::before { content: "−"; color: var(--muted); }
-.cc-tip .foot { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--faint); }
-@media (prefers-reduced-motion: reduce) { .cc-tip { animation: none; } }
 .editor .accts .pool-ends .note { flex-basis: 100%; color: var(--fg-2); }
 .acc .n { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc .plan { color: var(--muted); font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--pill); white-space: nowrap; }
@@ -3562,13 +3527,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 /* a plugin's ways to sign in: the question keeps the row, the choices
    wrap beneath it at whatever length the plugin names them */
 .signing.plugin-ask { flex-wrap: wrap; }
-/* ZCode's site step: the question keeps the row, the sites one group
-   beneath it and the plugin's other ways a line of links under them */
-.signing.site-pick { flex-wrap: wrap; row-gap: 8px; }
-.signing.site-pick .sites, .signing.site-pick .ways { flex-basis: 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.signing.site-pick .ways { gap: 2px 10px; margin: -3px 0 0 -4px; }
-.signing.site-pick .sites button, .signing.site-pick .ways button { height: auto; min-height: 26px; max-width: 100%; white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere; }
-.signing.site-pick .ways .link { color: var(--fg-2); }
+/* Plugin sign-in prompts keep the question above the choices. */
 .signing.plugin-ask .choices { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
 .signing.plugin-ask .choices button { height: auto; min-height: 26px; max-width: 100%; padding: 4px 10px; white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere; }
 /* an import: what is pasted is sign-ins, so it is masked */
@@ -3608,10 +3567,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 /* stepping aside it fades, then goes; back, it is there at once, so the
    focus can go to it as the sheet closes */
 #view-providers .after-list.away { opacity: 0; visibility: hidden; transition: opacity .18s ease, visibility 0s .18s; }
-#movable { margin: 0 0 10px; }
+#accountDiscovery { margin: 0 0 10px; }
 /* a built-in subscription a community plugin can run: an outlined amber
    word, apart from the filled "sponsored" */
-.badge.deprecated { background: transparent; color: var(--amber); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent); }
 /* a vendor's status page says its API is affected (#971): a button, its
    page a click away; red for an outage, amber when degraded */
 .badge.upstream { border: 0; font-family: inherit; cursor: pointer; white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 4px; letter-spacing: .02em; text-transform: none; }
@@ -3632,8 +3590,6 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
   .deprecation { flex-wrap: wrap; }
   .deprecation .dep-acts { flex-basis: 100%; justify-content: flex-end; }
 }
-.move .dep-note { display: flex; align-items: flex-start; gap: 7px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--amber-soft) 55%, transparent); font-size: 11.5px; line-height: 1.5; color: var(--fg-2); }
-.move .dep-note .badge { flex: none; margin-top: 2px; }
 /* and in the add sheet, under the subscriptions */
 /* a deprecated subscription not signed in to: its plugin offered first */
 #fileError { margin: 0 0 10px; }
@@ -3706,24 +3662,13 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .tile .nm { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .tile .n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .nm .badge { flex: none; }
-/* a partner's row carries its tagline on a second, quieter line */
-.tile.two { height: 46px; align-items: flex-start; padding-top: 6px; }
-.tile.two .have, .tile.two .cnt { align-self: center; }
-/* the logo's top on the top of the name's letters, not of its line: the
-   name's half-leading and the room over its letters at 13px are 4.25px
-   for Latin capitals and 3 to 3.5px for CJK. A whole pixel, as the logo
-   is drawn on one (partner-tile-top.test.cjs) */
-.tile.two .ic { width: 22px; height: 22px; margin-top: 4px; }
-.tile .col { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.tile .sub { min-width: 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sheet .grid:has(> .tile.two) { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; }
 .tile .have { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--green); }
 .tile .cnt { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sheet .row-head .custom { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
 .sheet .row-head .custom:hover, .sheet .row-head .custom.on { color: var(--accent); background: var(--accent-soft); }
 .sheet .add-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
 /* the search as wide as its hint (app.js wholeHint) */
-#addSheet .add-tools > .find { width: var(--hint-w, 160px); max-width: 100%; }
+#addSheet .add-tools > .find { box-sizing: border-box; width: var(--hint-w, 160px); min-width: min(100%, var(--hint-w, 160px)); max-width: 100%; }
 /* narrow: the tools on a line of their own */
 @media (max-width: 760px) {
   .sheet .row-head { flex-wrap: wrap; height: auto; row-gap: 8px; }
@@ -3731,11 +3676,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
   .sheet .add-tools { order: 2; flex: 1 1 100%; }
   .sheet .row-head .find { flex: 1; width: auto; min-width: 0; }
 }
-/* phone-wide: the search keeps room for its short hint (app.js wholeHint),
-   and Import… goes to the next line rather than cut it */
+/* In a phone-wide window, the custom button can wrap below the search. */
 @media (max-width: 760px) {
   #addSheet .add-tools:not(.afloat) { flex-wrap: wrap; row-gap: 8px; }
-  #addSheet .add-tools:not(.afloat) > .find { min-width: min(100%, var(--hint-s, 0px)); }
 }
 /* scrolled out of sight beside the sidebar, the tools show in the title
    bar's empty right, where Settings' search is (app.js addToolsFloat) */
@@ -3746,7 +3689,7 @@ body.side-nav #addSheet .add-tools.afloat {
 }
 body.side-nav.mac #addSheet .add-tools.afloat { padding-top: calc(2px / var(--zoom, 1)); }
 body.side-nav #addSheet .add-tools.afloat > * { pointer-events: auto; --wails-draggable: no-drag; flex: none; }
-body.side-nav #addSheet .add-tools.afloat > .find { flex: 0 1 var(--hint-w, 180px); min-width: 120px; }
+body.side-nav #addSheet .add-tools.afloat > .find { flex: 0 0 var(--hint-w, 160px); }
 /* a narrow window has no room in its bar: the sheet's head stays at the
    top while the sheet is under it, as Settings' does */
 body:not(.side-nav) #addSheet > .row-head { position: sticky; top: 0; z-index: 5; }
@@ -3875,11 +3818,6 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .editor .bal-res.ok { color: var(--green); }
 .editor .bal-res.bad { color: var(--red); }
 .editor .bal-res.wait { color: var(--faint); }
-.stepplan .state { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
-.stepplan .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.stepplan .steps .pair { margin-top: 2px; }
-.stepplan .ended { display: block; margin-bottom: 8px; color: var(--fg); }
-.stepplan .bookmarklet { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: var(--pill); text-decoration: none; cursor: grab; white-space: nowrap; }
 .editor input[type="text"], .editor input[type="password"], .editor input[type="url"], .editor input[type="number"], .acc .kf input, .acc input.rename-in {
   height: 27px; padding: 0 9px; border-radius: 7px;
   border: 1px solid var(--line); background: var(--card);
@@ -3901,11 +3839,6 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .editor .side .text { padding: 3px 6px; }
 .editor .headers .pair .side .text { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; }
 .editor .stack { display: flex; flex-direction: column; gap: 6px; }
-.editor .move { align-items: flex-start; font-size: 12px; line-height: 1.5; padding-top: 4px; }
-.editor .move .hint { margin-top: 0; }
-.editor .move .move-why { font-size: 11.5px; line-height: 1.45; color: var(--red); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.editor .move .move-why[hidden] { display: none; }
-.editor .move > button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 27px; }
 .editor .headers { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .editor .headers .pair { width: 100%; }
 .editor .headers .hadds { display: flex; flex-wrap: wrap; gap: 2px 12px; }
@@ -4518,7 +4451,7 @@ input.words.window-in { width: 96px; font-variant-numeric: tabular-nums; }
    sends, who the allow list lets in), a line with a button or link in
    it. A touch screen, with no hover, keeps them all. */
 @media (hover: hover) {
-  :is(#view-settings:not(.set-searching), .editor.roomy .prov-prefs) .row.pref > .who > .sub:not(.err, .bad, .say, .proxy-check, .lib-way, .image-gen-hidden, .sync-sign-in, .no-names, .pv-hits, .feat-why, .vision-not-marked, .video-gen-how, .font-note, .acts, [role="status"], #proxySub, :has(> .warn)):not(#otelSessionsRow *, #allowList *, .disabled-model *) {
+  :is(#view-settings:not(.set-searching), .editor.roomy .prov-prefs) .row.pref > .who > .sub:not(.err, .bad, .say, .proxy-check, .lib-way, .image-gen-hidden, .sync-sign-in, .no-names, .pv-hits, .feat-why, .vision-not-marked, .video-gen-how, .font-note, .acts, [role="status"], #proxySub):not(#otelSessionsRow *, #allowList *, .disabled-model *) {
     --hint: 1; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   /* the line held out of sight stays in its row's box: placed against the
@@ -4897,7 +4830,7 @@ body.panel .modal { padding: 16px 12px; }
   body.web .segs .thumb { border-radius: 6px; }
   body.web .segs .opt { height: 28px; padding: 0 11px; font-size: 13px; }
   body.web .segs .opt::after { content: ""; position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; }
-  body.web :is(.segs.regions, .connect .segs, .pm-bar .segs, .led-bar .segs, .ctx-contents-head .segs, .editor.importapps .approw .segs) { overflow-y: hidden; }
+  body.web :is(.segs.regions, .connect .segs, .pm-bar .segs, .led-bar .segs, .ctx-contents-head .segs) { overflow-y: hidden; }
   body.web .text { padding: 8px 10px; }
   body.web .copy { min-width: 44px; }
   body.web .fields { width: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 124px); }
@@ -5018,49 +4951,6 @@ body.panel .modal { padding: 16px 12px; }
   body.web #gatewayKeys .acc > :is(.key-quotas, .key-conc, .key-tier, .key-routing, .key-redact) { max-width: none !important; padding: 0 7px !important; margin-left: 0 !important; flex-shrink: 0; }
   body.web #gatewayKeys .acc > :is(.key-quotas, .key-conc, .key-tier, .key-routing, .key-redact):not(.set) { box-shadow: inset 0 0 0 1px var(--line) !important; }
 }
-
-/* Import from other apps: a checklist per app */
-.provider-discovery { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-.provider-discovery .who { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.provider-discovery b { font-size: 12.5px; font-weight: 500; }
-.provider-discovery .who > span { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-.provider-discovery .actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-left: auto; }
-#view-providers .after-list { flex-wrap: wrap; }
-.provider-discovery.compact { padding: 0; margin: 0 0 0 auto; border: 0; background: none; }
-.provider-discovery.compact .who { display: none; }
-.editor.importapps { grid-template-columns: minmax(0, 1fr); }
-.editor.importapps .appnote { font-size: 12px; color: var(--muted); line-height: 1.5; }
-.editor.importapps .applist { display: flex; flex-direction: column; gap: 14px; max-height: min(56vh, 460px); overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
-.editor.importapps .apptabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--pill); overflow-x: auto; scrollbar-width: none; }
-.editor.importapps .apptab { flex: 1 1 0; min-width: max-content; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 6px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }
-.editor.importapps .apptab:hover { color: var(--fg); }
-.editor.importapps .apptab.on { background: var(--mark-fill, var(--card)); color: var(--mark); box-shadow: 0 1px 2px rgba(0,0,0,.18); }
-.editor.importapps .apptab.missing .applogo { filter: grayscale(1); opacity: .5; }
-.editor.importapps .apptab .count { min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 10.5px; line-height: 16px; text-align: center; color: var(--fg-2); background: var(--line); }
-.editor.importapps .apptab.missing .count { background: none; color: var(--faint); }
-.editor.importapps .apphead > .applogo, .editor.importapps .apphead > b { display: none; }
-.editor.importapps .apphead { display: flex; align-items: baseline; gap: 8px; padding-bottom: 4px; }
-.editor.importapps .apphead b { font-weight: 600; font-size: 13px; flex: none; }
-.editor.importapps .apphead { align-items: center; }
-.editor.importapps .applogo { width: 18px; height: 18px; flex: none; border-radius: 4px; }
-.editor.importapps .appall { flex: none; display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 400; color: var(--muted); text-align: left; cursor: pointer; padding-right: 6px; }
-.editor.importapps .appall input { margin: 0; accent-color: var(--fg); }
-.editor.importapps .apphead code { flex: 1; min-width: 0; font: var(--code-style, normal) var(--code-weight, 400) 11px var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.editor.importapps .appempty { font-size: 12px; color: var(--muted); padding: 2px 0 4px; }
-.editor.importapps .approw { text-align: left; font-weight: 400; color: var(--fg); display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px; border-radius: 8px; cursor: pointer; }
-.editor.importapps .approw:hover:not(.dim) { background: var(--pill); }
-.editor.importapps .approw.dim { cursor: default; opacity: .55; }
-.editor.importapps .approw input { margin: 3px 0 0; accent-color: var(--fg); flex: none; }
-.editor.importapps .approw .ic { width: 18px; height: 18px; flex: none; margin-top: 1px; }
-.editor.importapps .approw .appwho { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.editor.importapps .approw .name { display: flex; align-items: baseline; gap: 6px; font-size: 13px; }
-.editor.importapps .approw .name .from { font-size: 11px; color: var(--muted); }
-.editor.importapps .approw .sub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-.editor.importapps .approw .segs { margin-top: 3px; max-width: 100%; overflow-x: auto; }
-.editor.importapps .approw input.appname[type="text"] { margin: 3px 0 0; flex: none; width: 100%; max-width: 280px; box-sizing: border-box; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; }
-.editor.importapps .approw .segs .opt { white-space: nowrap; flex: none; }
-.editor.importapps .apptag { flex: none; font-size: 11px; color: var(--fg-2); background: var(--pill); border-radius: 5px; padding: 1px 6px; margin-top: 1px; }
-.editor.importapps .bar .note { font-size: 12px; color: var(--muted); }
 
 /* sync and backup, on the Settings page */
 .prefs .sub.bad { color: var(--red); }

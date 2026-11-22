@@ -3,7 +3,6 @@ package appdir
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 )
@@ -58,21 +57,17 @@ func TestRelativeFolderVariablesIgnoredNotUnset(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", abs)
 	t.Setenv("XDG_DATA_HOME", "data")
 	t.Setenv("CODEX_HOME", "./codex")
-	t.Setenv("HANA_HOME", "~/.hanako")
-	t.Setenv("PI_PROFILE", "work")
-	t.Setenv("MAGPIE_ZED_CONFIG_DIR", "./zedg-config")
-	t.Setenv("MAGPIE_ZED_BIN", "zedg")
-	t.Setenv("MAGPIE_ZED_PROCESS_NAMES", "zedg,ZedG")
-	t.Setenv("KIMI_SHARE_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "~/pi")
+	t.Setenv("WINDSURF_API_SERVER_URL", "http://127.0.0.1:8080")
 	ignored, err := CheckEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(ignored)
-	if want := []string{"CODEX_HOME", "MAGPIE_ZED_CONFIG_DIR", "XDG_DATA_HOME"}; !slices.Equal(ignored, want) {
+	if want := []string{"CODEX_HOME", "XDG_DATA_HOME"}; !slices.Equal(ignored, want) {
 		t.Errorf("ignored %v, want %v", ignored, want)
 	}
-	for v, want := range map[string]string{"XDG_CONFIG_HOME": abs, "HANA_HOME": "~/.hanako", "PI_PROFILE": "work", "MAGPIE_ZED_CONFIG_DIR": "", "MAGPIE_ZED_BIN": "zedg", "MAGPIE_ZED_PROCESS_NAMES": "zedg,ZedG", "XDG_DATA_HOME": "", "CODEX_HOME": ""} {
+	for v, want := range map[string]string{"XDG_CONFIG_HOME": abs, "PI_CODING_AGENT_DIR": "~/pi", "WINDSURF_API_SERVER_URL": "http://127.0.0.1:8080", "XDG_DATA_HOME": "", "CODEX_HOME": ""} {
 		if got := Getenv(v); got != want {
 			t.Errorf("Getenv(%s) = %q, want %q", v, got, want)
 		}
@@ -108,23 +103,10 @@ func TestTildeFolderVariables(t *testing.T) {
 		{"LOCALAPPDATA", "~/AppData/Local", false},
 		{"MAGPIE_BIN_DIR", "~/.local/bin", false},
 		{"CODEX_HOME", "~/.codex", false},
-		{"OPENCODE_CONFIG_DIR", "~/opencode", false},
-		{"OPENCHAMBER_DATA_DIR", "~", false},
+		{"PI_CODING_AGENT_DIR", "~", true},
 		{"PI_CODING_AGENT_DIR", "~/pi", true},
 		{"PI_CODING_AGENT_SESSION_DIR", "~/sessions", true},
-		{"HANA_HOME", "~", true},
-		{"T3CODE_HOME", "~/.t3", true},
-		{"HANA_HOME", "~other/hanako", false},
 		{"PI_CODING_AGENT_DIR", "~other/pi", false},
-		{"PI_CODING_AGENT_DIR", `~\pi`, runtime.GOOS == "windows"},
-		{"PRIME_AGENT_CODING_AGENT_DIR", "~", true},
-		{"PRIME_AGENT_CODING_AGENT_DIR", "~/pa", true},
-		{"PRIME_AGENT_CODING_AGENT_DIR", "~other/pa", false},
-		{"PRIME_AGENT_CODING_AGENT_DIR", `~\pa`, runtime.GOOS == "windows"},
-		{"MU_AGENT_DIR", "~/mu", true},
-		{"KYRN_AGENT_DIR", "~", true},
-		{"MU_CODING_AGENT_DIR", "~other/mu", false},
-		{"KYRN_CODING_AGENT_DIR", "~/kyrn", true},
 	} {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
 			t.Setenv(tc.name, tc.value)
@@ -146,24 +128,5 @@ func TestTildeFolderVariables(t *testing.T) {
 				t.Errorf("environment's %s = %q, want %q kept for children", tc.name, got, tc.value)
 			}
 		})
-	}
-}
-
-// On Windows a path rooted on the current drive is no working-folder path:
-// \Users\x and Git Bash's /c/x are kept.
-func TestRootedOnWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("drive-relative roots are Windows'")
-	}
-	t.Setenv(homeVar(), t.TempDir())
-	for _, v := range []string{`\Users\x\.codex`, "/c/Users/x/.codex"} {
-		t.Setenv("CODEX_HOME", v)
-		if got := Getenv("CODEX_HOME"); got != v {
-			t.Errorf("Getenv(CODEX_HOME) = %q, want %q kept", got, v)
-		}
-	}
-	t.Setenv(homeVar(), `\Users\x`)
-	if _, err := Home(); err != nil {
-		t.Errorf(`a home of \Users\x: %v`, err)
 	}
 }

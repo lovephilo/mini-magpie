@@ -126,7 +126,6 @@ func RefreshEach(ctx context.Context, cards []SubscriptionQuota) {
 // so the cards come from the read itself, not from the caches.
 func RefreshReport(ctx context.Context, provider, user string, now time.Time) []Quota {
 	subs, plans, balances := refreshCards(ctx, provider, user)
-	plans, subs = seatCards(plans, subs)
 	subs = withAccountNames(subs)
 	return withServed(quotaReport(subs, plans, balances, now), LastServed())
 }
@@ -155,18 +154,12 @@ func refreshCards(ctx context.Context, provider, user string) (subs, plans, bala
 	r := cardRefresh{provider, user}
 	ctx = context.WithValue(Asked(ctx), cardRefreshKey{}, r) // a card's refresh is the user asking
 	ctx, seq := quotaReading(ctx)
-	if provider == "claude" {
-		// Claude Code's /usage, run when the user asks (claudeWindows)
-		markClaudeUsageAsked()
-	}
-	// what PlanQuotas and KeyBalances answer of a card read again is
-	// that read's cards alone; kept to the card asked all the same
+	// Refresh only the balance cards named by the request.
 	asked := func(qs []SubscriptionQuota) []SubscriptionQuota {
 		return slices.DeleteFunc(slices.Clone(qs), func(q SubscriptionQuota) bool { return !r.wants(q.Provider, q.User) })
 	}
 	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() { defer wg.Done(); plans = asked(PlanQuotas(ctx)) }()
+	wg.Add(2)
 	go func() { defer wg.Done(); balances = asked(KeyBalances(ctx)) }()
 	go func() {
 		defer wg.Done()
@@ -182,28 +175,6 @@ func refreshCards(ctx context.Context, provider, user string) (subs, plans, bala
 	}()
 	wg.Wait()
 	return subs, plans, balances
-}
-
-// keepCardRead keeps q, an account's card read outside a refresh of it
-// (the keep-alive's run, renewClaude), as refreshCards keeps a card read
-// again: in place of the card, newer reads standing, with its history,
-// and the menu bar told. A card the Usage page doesn't have (hidden, or
-// nothing read yet) isn't added.
-func keepCardRead(q SubscriptionQuota, seq uint64) {
-	out := []SubscriptionQuota{q}
-	c := &subscriptionUsageCache
-	c.Lock()
-	has := slices.ContainsFunc(c.data, func(k SubscriptionQuota) bool {
-		return k.Provider == q.Provider && strings.EqualFold(k.User, q.User)
-	})
-	if has {
-		c.data = cacheCards(c.data, out, seq, true)
-	}
-	c.Unlock()
-	if has {
-		noteQuotaHistory(out, time.Now())
-		toldUsage()
-	}
 }
 
 // cacheCards commits a batch without overwriting cards read by a newer

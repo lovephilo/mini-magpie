@@ -33,7 +33,7 @@ func TestSourceDigestsKeptAcrossStarts(t *testing.T) {
 		sourceDigests.Lock()
 		was := sourceDigestsHashed
 		sourceDigests.Unlock()
-		k, ok := heatSettledKey(d, cut, time.Time{}, Filter{}, nil, [3][]*rowChunk{cs}, heatSum{})
+		k, ok := heatSettledKey(d, cut, time.Time{}, Filter{}, [3][]*rowChunk{cs}, heatSum{})
 		if !ok {
 			t.Fatal("not named")
 		}
@@ -139,7 +139,7 @@ func TestDigestTurnsGoWhenIdle(t *testing.T) {
 		sourceDigests.Lock()
 		was := sourceDigestsHashed
 		sourceDigests.Unlock()
-		k, ok := heatSettledKey(d, cut, time.Time{}, Filter{}, nil, [3][]*rowChunk{{c}}, heatSum{})
+		k, ok := heatSettledKey(d, cut, time.Time{}, Filter{}, [3][]*rowChunk{{c}}, heatSum{})
 		if !ok {
 			t.Fatal("not named")
 		}

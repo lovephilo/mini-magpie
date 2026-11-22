@@ -21,7 +21,7 @@ func TestStepFunLogoIsTheCurrentMark(t *testing.T) {
 			t.Errorf("%s is not StepFun's current mark", name)
 		}
 	}
-	for _, p := range Presets() {
+	for _, p := range presets {
 		if strings.HasPrefix(p.ID, "stepfun") && p.Icon != "stepfun" {
 			t.Errorf("preset %s icon = %q", p.ID, p.Icon)
 		}

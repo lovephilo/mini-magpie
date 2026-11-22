@@ -171,23 +171,3 @@ func TestPastedAddressAndCallbackFinishOnce(t *testing.T) {
 		t.Fatalf("the code was traded %d times", n)
 	}
 }
-
-// Every built-in sign-in that comes back to a port here takes the address
-// pasted instead; one that doesn't come back through the browser's address
-// bar doesn't offer it. Claude's is Claude Code's own (signin_claude_test.go);
-// Command Code's, whose key is posted, is its plugin's (TestLoopbackPorts).
-func TestLoopbackSignInsTakePastedAddress(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
-	claudeHome(t)
-	fakeCodexTokens(t, nil)
-	for _, agent := range []string{"codex", "gemini", "antigravity"} {
-		st, err := StartSignIn(agent)
-		if err != nil {
-			t.Fatalf("%s: %v", agent, err)
-		}
-		CancelSignIn(st.ID)
-		if !st.PasteCallback {
-			t.Errorf("%s: no pasted address", agent)
-		}
-	}
-}

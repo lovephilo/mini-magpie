@@ -125,36 +125,15 @@ magpie.plugin("sessions", (ctx) => {
   // another config folder): such sessions are grouped by that, not under
   // "No folder" with the agent's own (lc on Discord).
   const GW = "\x00gateway";
-  // A session its agent ran with no project of its own, in a folder the
-  // agent made for that one session: ZCode keeps ~/.zcode/workspace/
-  // draft-<id> or <ms>-<uuid> (its host, 3.17.2), one for each session
-  // started without a project.
-  // One "folder" each was 40 folders of one session, and they are no
-  // projects of the reader's (flandern1211_58540 on Discord): one group of
-  // their own, not "No folder", keeps them apart from sessions whose agent
-  // recorded no folder.
-  const DRAFTS = "\x00drafts";
-  const zcodeDraft = (s) => {
-    const home = (data?.home || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    if (!s.cwd) return false;
-    const c = s.cwd.replace(/\\/g, "/");
-    // Codex Desktop makes ~/Documents/Codex/<date>/<name> for every chat
-    // started without a project (its outputs/ and work/), and Codex also
-    // runs in temp folders and worktrees
-    if (s.agent === "codex") return /\/Documents\/Codex\/\d{4}-\d{2}-\d{2}\//i.test(c) || scratch(s.cwd);
-    if (!home || s.agent !== "zcode") return false;
-    return c === home + "/.zcode/workspace" || c.startsWith(home + "/.zcode/workspace/");
-  };
-  const groupOf = (s) => zcodeDraft(s) ? DRAFTS : s.cwd || (s.gateway ? GW : "");
-  const groupName = (k) => k === GW ? t("Seen through the gateway")
-    : k === DRAFTS ? t("Draft sessions") : k ? baseName(k) : t("No folder");
+  const groupOf = (s) => s.cwd || (s.gateway ? GW : "");
+  const groupName = (k) => k === GW ? t("Seen through the gateway") : k ? baseName(k) : t("No folder");
 
   // A folder an app or the system made, not a project of the reader's: the
   // disk's root, a temp folder, or one under a hidden folder of a home
   // (~/.some-agent/…). They go under a fold of their own after the
   // projects (yetone: "/", "T" and folders named by UUIDs led the list).
   const scratch = (k) => {
-    if (!k || k === GW || k === DRAFTS) return false;
+    if (!k || k === GW) return false;
     const p = k.replace(/\\/g, "/").replace(/\/+$/, "");
     return p === "" || /^[a-z]:$/i.test(p)
       || /^\/(private\/)?(tmp|var\/tmp|var\/folders)(\/|$)/.test(p)
@@ -176,7 +155,6 @@ magpie.plugin("sessions", (ctx) => {
   const TRASH = "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4";
   const TERM = "M3 4.5 6 7.5 3 10.5M7.5 11.5h5.5";
   const UNDO = "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7";
-  const MOVE = "M2.5 8h10M9.5 5l3 3-3 3";
 
   // fillIn asks again, while rows are still pending (a file of theirs not
   // read whole yet: their first lines are what shows), for what the read
@@ -369,7 +347,7 @@ magpie.plugin("sessions", (ctx) => {
       const who = el("span", "who");
       const s = { agent: x.agent, id: x.id, title: x.title || x.id };
       who.append(el("span", "name", x.title || t("(no prompt)")),
-        el("span", "sub", [a.name, x.last ? ago(x.last) : "", x.wsl ? "WSL " + x.wsl : "", x.cwd || ""].filter(Boolean).join(" · ")),
+        el("span", "sub", [a.name, x.last ? ago(x.last) : "", x.cwd || ""].filter(Boolean).join(" · ")),
         hitLine(x.hit));
       r.append(icon(a.icon), who);
       r.onclick = (e) => {
@@ -759,7 +737,7 @@ magpie.plugin("sessions", (ctx) => {
       e.append(el("b", "", t("No sessions yet")), el("span", "", data.reads?.gateway
         // gateway mode lists no session of this computer's agents
         ? t("The sessions of agents on other computers that use this gateway show up here, by the folder they ran in.")
-        : t("Claude Code's, Codex's, Hermes's, OpenCode's and Pi's sessions on this computer show up here, by the folder they ran in.")));
+        : t("Sessions are grouped by folder.")));
       box.append(e);
       return box;
     }
@@ -790,146 +768,9 @@ magpie.plugin("sessions", (ctx) => {
     if (!data.reads?.gateway && data.sessions.length && !data.sessions.some((s) => speedOf(s))) {
       box.append(el("p", "usage-note sm-note sm-speed-note", t("Live output speed is measured on requests that go through magpie's gateway. For agents that don't, each call's tokens and time are in Usage › Requests, read from their session files.")));
     }
-    const prov = providerBar();
-    if (prov) box.append(prov);
     box.append(selectBar(), el("div", "sm-tree"));
     queueMicrotask(redrawList);
     return box;
-  }
-
-  // Codex lists in its history only the sessions made with the provider it
-  // uses now; ones made with another (CC Switch's "custom") are there as
-  // files but hidden from it (#887). They can be moved to Codex's provider
-  // here, picked in a dialog first, and the last move undone.
-  const otherProvider = (s) => !s.read_only && s.provider && s.uses_provider && s.provider !== s.uses_provider;
-  let lastMove = null; // { agent, moved: [{ id, from, to }] }
-
-  function providerBar() {
-    if (data.agent !== "codex") return null;
-    // Codex's own threads only: its review and title threads (role
-    // subagent) never show in its history, so they are no conversations
-    // to move
-    const hidden = data.sessions.filter((s) => otherProvider(s) && s.role !== "subagent");
-    const undo = lastMove?.agent === data.agent && lastMove.moved.length ? lastMove : null;
-    if (!hidden.length && !undo) return null;
-    const bar = el("div", "row sm-provider");
-    if (hidden.length) {
-      const from = [...new Set(hidden.map((s) => s.provider))].join(", ");
-      const to = hidden[0].uses_provider;
-      bar.append(el("span", "sm-provider-text", t(hidden.length === 1
-        ? "1 Codex session was made with another provider ({from}): Codex lists only {to}'s sessions in its history now, so it doesn't show there."
-        : "{n} Codex sessions were made with another provider ({from}): Codex lists only {to}'s sessions in its history now, so they don't show there.", { n: hidden.length, from, to })));
-      const go = el("button", "text sm-provider-move", t("Move to {to}…", { to }));
-      go.type = "button";
-      go.onclick = (e) => { e.stopPropagation(); askProvider(hidden); };
-      bar.append(el("span", "grow"), go);
-    } else {
-      bar.append(el("span", "sm-provider-text", t(undo.moved.length === 1 ? "Moved 1 session to {to}" : "Moved {n} sessions to {to}", { n: undo.moved.length, to: undo.moved[0].to })), el("span", "grow"));
-    }
-    if (undo) {
-      const back = el("button", "text sm-provider-undo");
-      back.type = "button";
-      back.append(svg(UNDO, 13, 1.4), el("span", "", t("Undo")));
-      back.onclick = async (e) => {
-        e.stopPropagation();
-        back.disabled = true;
-        const out = await moveProviders(undo.moved.map((m) => ({ id: m.id, to: m.from })));
-        if (!out) { back.disabled = false; return; }
-        lastMove = null;
-        if (!out.refused.length) status(t(out.moved.length === 1 ? "Moved 1 session back" : "Moved {n} sessions back", { n: out.moved.length }), "ok");
-        await load();
-      };
-      bar.append(back);
-    }
-    return bar;
-  }
-
-  // moveProviders posts the moves, says what was refused, and gives the
-  // reply (null when the post failed)
-  async function moveProviders(moves) {
-    let out;
-    try {
-      out = await api("sessions/codex-provider", { moves });
-    } catch (err) {
-      status(err.message, "err");
-      return null;
-    }
-    if (out.refused.length) {
-      const first = out.refused[0], s = data.sessions.find((x) => x.id === first.id);
-      const active = out.refused.filter((r) => r.active);
-      // one that can't move at all says why, and what can be done instead
-      const stuck = out.refused.find((r) => r.stuck), ss = stuck && data.sessions.find((x) => x.id === stuck.id);
-      status(active.length ? t(active.length === 1 ? "{title} is still being written to; close it in {agent} and try again in a minute" : "{n} sessions are still being written to; close them in {agent} and try again in a minute", { title: s?.title || first.id, n: active.length, agent: "Codex" })
-        : stuck ? t("{title} can't be moved: Codex keeps its history by byte and has no record of it in its database to move it by. It stays on {from}, unchanged, and Codex lists it when it uses {from} again. To clear it from here, delete it: it goes to magpie's trash and can be restored.", { title: ss?.title || stuck.id, from: stuck.from })
-        : (s?.title || first.id) + ": " + first.error, "err");
-    }
-    return out;
-  }
-
-  // askProvider: the sessions to move, each ticked, to untick before Move
-  function askProvider(list) {
-    const to = list[0].uses_provider;
-    const chosen = new Set(list.map((s) => s.id));
-    const ed = el("div", "editor sm-ask sm-provider-ask");
-    const h = el("div", "ehead");
-    h.append(icon(current()?.icon || "generic"), el("b", "", t("Move sessions to {to}?", { to })));
-    ed.append(h);
-    const names = el("ul", "sm-ask-list sm-provider-list");
-    const go = el("button", "text primary", t("Move"));
-    // over a longer list: how many are picked, Select all (Deselect all
-    // once all are) and Invert selection (Cyrus on Discord)
-    const pick = el("div", "sm-provider-pick");
-    const n = el("span", "note sm-count");
-    const all = el("button", "text sm-pick-all");
-    const flip = el("button", "text sm-pick-invert", t("Invert selection"));
-    all.type = flip.type = "button";
-    pick.append(n, el("span", "grow"), all, flip);
-    if (list.length > 1) ed.append(pick);
-    const boxes = [];
-    const sync = () => {
-      for (const [c, id] of boxes) c.checked = chosen.has(id);
-      go.disabled = !chosen.size;
-      n.textContent = t("{n} selected", { n: chosen.size });
-      all.textContent = t(chosen.size === list.length ? "Deselect all" : "Select all");
-    };
-    all.onclick = (e) => { e.stopPropagation(); const on = chosen.size < list.length; for (const s of list) on ? chosen.add(s.id) : chosen.delete(s.id); sync(); };
-    flip.onclick = (e) => { e.stopPropagation(); for (const s of list) chosen.has(s.id) ? chosen.delete(s.id) : chosen.add(s.id); sync(); };
-    for (const s of list) {
-      const li = el("li");
-      const lab = el("label");
-      const c = el("input", "sm-check");
-      c.type = "checkbox";
-      c.onchange = () => { c.checked ? chosen.add(s.id) : chosen.delete(s.id); sync(); };
-      boxes.push([c, s.id]);
-      lab.append(c, el("span", "name", s.title || s.id), el("span", "sm-prov", s.provider), el("span", "note", ago(s.last)));
-      li.append(lab);
-      names.append(li);
-    }
-    sync();
-    ed.append(names);
-    ed.append(el("p", "lib-confirm", t("Only the provider each one names is changed, in its files and in Codex's database: its messages, id, title and archive stay as they are. A copy of its files is kept in magpie's trash folder first, and Undo moves them back. A session written to in the last minute is left alone.")));
-    const bar = el("div", "bar");
-    go.type = "button";
-    go.onclick = async (e) => {
-      e.stopPropagation();
-      go.disabled = true;
-      go.classList.add("busy");
-      const out = await moveProviders([...chosen].map((id) => ({ id, to })));
-      if (!out) { go.disabled = false; go.classList.remove("busy"); return; }
-      closeConfirmAsk();
-      lastMove = { agent: data.agent, moved: out.moved };
-      if (!out.refused.length) status(t(out.moved.length === 1 ? "Moved 1 session to {to}" : "Moved {n} sessions to {to}", { n: out.moved.length, to }), "ok");
-      await load();
-    };
-    const cancel = el("button", "text", t("Cancel"));
-    cancel.type = "button";
-    cancel.onclick = (e) => { e.stopPropagation(); closeConfirmAsk(); };
-    bar.append(el("span", "grow"), cancel, go);
-    ed.append(bar);
-    confirmAsk = ed;
-    openModal(ed);
-    $("#modal").classList.add("lib");
-    cancel.focus({ preventScroll: true });
   }
 
   // the bar over the tree while picking: pick every session shown, and
@@ -1011,7 +852,7 @@ magpie.plugin("sessions", (ctx) => {
       openedFor = data.agent;
       opened.clear();
       drawnIn.clear();
-      const first = list.find((s) => !scratch(groupOf(s)) && groupOf(s) !== DRAFTS) || list[0];
+      const first = list.find((s) => !scratch(groupOf(s))) || list[0];
       if (first) opened.add(groupOf(first));
     }
     nest(list);
@@ -1042,15 +883,13 @@ magpie.plugin("sessions", (ctx) => {
     const q = query.trim();
     // the projects in one list, the folders apps and the system made
     // folded under them, and the folders agents made one session each
-    // (DRAFTS) after the projects: they are no projects, but the reader
+    // after the projects: they are no projects, but the reader
     // looks for the sessions in them, so not folded away either
-    const all = [...groups].filter(([k]) => !scratch(k) && k !== DRAFTS);
+    const all = [...groups].filter(([k]) => !scratch(k));
     const rest = [...groups].filter(([k]) => scratch(k));
-    const temp = groups.get(DRAFTS);
-    if (all.length || temp) {
+    if (all.length) {
       const box = el("div", "list sm-folders");
       if (all.length) folderList(box, all, FOLDERS, q);
-      if (temp) box.append(folder(DRAFTS, temp, q));
       tree.append(box);
     }
     if (rest.length) tree.append(othersBox(rest, q));
@@ -1171,7 +1010,7 @@ magpie.plugin("sessions", (ctx) => {
     const fold = el("button", "fold");
     fold.type = "button";
     fold.setAttribute("aria-expanded", String(open));
-    const path = cwd === GW || cwd === DRAFTS ? "" : cwd;
+    const path = cwd === GW ? "" : cwd;
     const line = el("span", "sm-fline");
     line.append(el("span", "name", groupName(cwd)));
     const where = path ? whereOf(path) : "";
@@ -1190,11 +1029,6 @@ magpie.plugin("sessions", (ctx) => {
     when.append(el("span", "note", t(members.length === 1 ? "{n} session" : "{n} sessions", { n: members.length })));
     r.append(fold, when);
     const acts = [];
-    const allInFolder = (data.sessions || []).filter((s) => groupOf(s) === cwd);
-    if (data.agent === "claude" && path && allInFolder.every((s) => !s.read_only && !s.gateway)
-      && new Set(allInFolder.map((s) => s.wsl || "")).size === 1) {
-      acts.push({ name: "Relocate project", icon: MOVE, run: () => askRelocate(cwd, allInFolder[0].wsl || "") });
-    }
     if (current()?.deletable && writable.length) {
       acts.push({ name: "Delete all sessions", icon: TRASH, sep: acts.length > 0, run: () => askDelete(writable.map((s) => s.id), wholeFolder(writable.map((s) => s.id))) });
     }
@@ -1257,7 +1091,7 @@ magpie.plugin("sessions", (ctx) => {
     let l = laneOf.get(list);
     if (!l) {
       const resume = list.some((s) => s.resume);
-      l = { resume, term: resume && !!data.terminal, carry: list.some((s) => s.carry?.length) };
+      l = { resume, term: resume && !!data.terminal };
       laneOf.set(list, l);
     }
     return l;
@@ -1271,12 +1105,6 @@ magpie.plugin("sessions", (ctx) => {
     return b;
   }
   const folderSlot = () => slot("span", "copy sm-folder-slot");
-  // undeletableText is why a session magpie lists can't be deleted
-  function undeletableText(s, a) {
-    if (s.undeletable === "cursor-editor") return t("Cursor's editor keeps this chat in its own database, which it holds open while it runs: delete it in Cursor.");
-    return t("This {agent} session is read only, so magpie can't delete it.", { agent: a.name });
-  }
-
   function item(s, depth = 0) {
     const a = current();
     const wrap = el("div", "sess-item sm-item" + (detail === s.id ? " open" : ""));
@@ -1300,16 +1128,7 @@ magpie.plugin("sessions", (ctx) => {
       s.gateway ? (s.size ? t("{size} recorded", { size: fmtBytes(s.size) }) : "") : fmtBytes(s.size),
       s.title === s.id ? "" : s.id.slice(0, 8)].filter(Boolean).join(" · "));
     if (s.via?.length) sub.title = s.via.map(viaText).join("\n");
-    if (s.wsl) sub.prepend(wslBadge(s), " ");
-    if (otherProvider(s)) {
-      const p = el("span", "sm-prov", s.provider);
-      p.title = t("Made with {from}: Codex's history lists only {to}'s sessions now", { from: s.provider, to: s.uses_provider });
-      sub.prepend(p, " ");
-    }
     who.append(sub);
-    // a draft session's folder is a name its agent made: the row says
-    // nothing of it otherwise (the group of them is one)
-    if (zcodeDraft(s)) r.title = s.cwd;
     const hit = hitOf(s);
     if (hit) who.append(hitLine(hit, s.transcript ? s : null));
     // what it spent, as the Usage page's list shows it
@@ -1351,19 +1170,13 @@ magpie.plugin("sessions", (ctx) => {
       r.append(res);
       if (lane.term) r.append(slot("span", "copy sm-slot-icon"));
     }
-    if (s.carry?.length) r.append(carryPick(s));
-    else if (lane.carry) {
-      const b = slot("button", "sess-pick sm-slot-carry");
-      b.append(el("span", "", t("Continue in")), svg(CHEV, 11, 1.6));
-      r.append(b);
-    }
     // every session of an agent magpie deletes from has a delete; one it
     // can't delete says why on it (ysm119 on Discord: some Cursor rows had
     // none, and every column after it moved)
     if (a?.deletable) {
       const del = el("button", "copy sm-del");
       del.type = "button";
-      const why = s.deletable ? "" : undeletableText(s, a);
+      const why = s.deletable ? "" : t("This {agent} session is read only, so magpie can't delete it.", { agent: a.name });
       del.title = why || t("Delete");
       del.setAttribute("aria-label", why ? t("Delete") + ": " + why : t("Delete"));
       del.append(svg(TRASH, 13, 1.4));
@@ -1488,21 +1301,9 @@ magpie.plugin("sessions", (ctx) => {
       d.append(l);
     };
     line(t("Time"), stamp(s.start || s.last) + " – " + stamp(s.last));
-    if (s.wsl) line("WSL", s.wsl);
     if (s.cwd) line(t("Folder"), s.cwd);
     line(t("Session ID"), s.id, copyBtn(s.id, t("Session id")));
     if (s.resume) line(t("Resume"), el("code", "", s.resume), copyBtn(s.resume, t("Resume command")));
-    for (const c of s.carry || []) {
-      const agent = agentOf(c.agent).name;
-      if (!c.convert) line(t("Continue in {agent}", { agent }), el("code", "", c.command), copyBtn(c.command, t("Command")));
-      else {
-        // made only when asked: a new session of that agent's, this one only read
-        const b = copyBtn("", t("Command"));
-        b.title = t("Convert, then copy the command");
-        b.onclick = (e) => { e.stopPropagation(); carryOver(s, c.agent, false, b); };
-        line(t("Continue in {agent}", { agent }), el("span", "v", t("A new {agent} session is made from this conversation", { agent })), b);
-      }
-    }
     sessUsageDetail(d, s, line);
     if (s.path) line(t("File"), s.path + (s.files > 1 ? " " + t("+{n} more", { n: s.files - 1 }) : ""));
     if (s.transcript) {
@@ -1553,52 +1354,6 @@ magpie.plugin("sessions", (ctx) => {
   // iconItems gives each agent in the menu just opened its icon, as its button has
   const iconItems = (opts) => document.querySelectorAll(".proto-menu .pm-item").forEach((b, i) => opts[i]?.icon && b.firstChild.after(icon(opts[i].icon)));
   const agentOf = (id) => data?.agents.find((x) => x.agent === id) || { agent: id, name: id, icon: id };
-
-  // carryPick is the other agents that can carry a session on (#845):
-  // from its file as it is (oh-my-pi forks a Pi session), or from a new
-  // session of theirs converted from it (Claude Code and Codex), in the
-  // app's menu: copy the command, or open it in the session terminal.
-  function carryPick(s) {
-    const b = el("button", "sess-pick sess-carry");
-    b.type = "button";
-    b.setAttribute("aria-haspopup", "menu");
-    b.setAttribute("aria-expanded", "false");
-    b.title = t("Continue this session in another agent");
-    b.append(el("span", "", t("Continue in")), svg(CHEV, 11, 1.6));
-    b.onclick = (e) => {
-      e.stopPropagation();
-      if (b.classList.contains("open")) return closeProtoMenu();
-      const opts = [];
-      for (const c of s.carry) {
-        const { name, icon: ic } = agentOf(c.agent);
-        const title = c.convert ? t("A new {agent} session is made from this conversation", { agent: name }) : c.command;
-        opts.push({ v: "copy\x01" + c.agent, name, icon: ic, literalName: true, note: c.convert ? "Convert, then copy the command" : "Copy the command", title });
-        if (data.terminal) opts.push({ v: "term\x01" + c.agent, name, icon: ic, literalName: true, note: c.convert ? "Convert, then open in session terminal" : "Open in session terminal", title });
-      }
-      openProtoMenu(b, opts, "", (v) => {
-        b.focus({ preventScroll: true });
-        const [how, to] = v.split("\x01");
-        const c = s.carry.find((x) => x.agent === to);
-        if (!c) return;
-        if (c.convert) carryOver(s, to, how === "term");
-        else if (how === "copy") copy(c.command, t("Command"));
-        else api("sessions/terminal", { agent: s.agent, id: s.id, in: to }).then(() => status(t("Opening in session terminal"), "ok"), (err) => status(err.message, "err"));
-      }, "Continue in another agent", "sess-carry-menu", "right");
-      iconItems(opts);
-    };
-    return b;
-  }
-
-  // carryOver converts a session for another agent (Claude Code's for
-  // Codex, Codex's for Claude Code) when the user picks it, then copies the
-  // line that opens the new one, or opens it in the session terminal
-  function carryOver(s, to, open, btn) {
-    const agent = agentOf(to).name;
-    api("sessions/carry", { agent: s.agent, id: s.id, to, open }).then((r) => {
-      if (open) status(t("Made a new {agent} session from this one, opening in session terminal", { agent }), "ok");
-      else copy(r.command, t("Command"), btn, t("Made a new {agent} session from this one, and copied the command that opens it", { agent }));
-    }, (err) => status(err.message, "err"));
-  }
 
   // drawTalk fills box with what was said in a session, read from the
   // agent's own file when it is first shown (only read, never written)
@@ -1746,69 +1501,6 @@ magpie.plugin("sessions", (ctx) => {
     if (ranges.length) CSS.highlights.set("sess-found", new Highlight(...ranges));
   }
 
-  function askRelocate(from, wsl) {
-    const ed = el("div", "editor sm-ask");
-    const h = el("div", "ehead");
-    h.append(icon("claude"), el("b", "", t("Relocate Claude Code project")));
-    ed.append(h, el("p", "sub sm-ask-path", (wsl ? `WSL ${wsl}: ` : "") + from));
-    ed.append(el("p", "lib-confirm", t("Close Claude Code and its editor sessions first. This moves the entire project's sessions, not just filtered or selected rows. Existing target storage is never overwritten. Desktop-only sessions are not changed.")));
-    const label = el("label", "sm-ask-field", t("New absolute project path"));
-    const input = el("input", "");
-    input.type = "text";
-    input.value = from;
-    input.spellcheck = false;
-    input.autocomplete = "off";
-    input.style.width = "100%";
-    label.append(input);
-    ed.append(label);
-    const info = el("p", "lib-confirm");
-    info.setAttribute("aria-live", "polite");
-    ed.append(info);
-    const bar = el("div", "bar");
-    const cancel = el("button", "text", t("Cancel"));
-    const go = el("button", "text primary", t("Preview relocation"));
-    cancel.type = go.type = "button";
-    let preview = null;
-    input.oninput = () => { preview = null; info.textContent = ""; go.textContent = t("Preview relocation"); };
-    cancel.onclick = () => closeConfirmAsk();
-    go.onclick = async () => {
-      go.disabled = cancel.disabled = input.disabled = true;
-      go.classList.add("busy");
-      try {
-        const out = await api("sessions/relocate-claude", { from, to: input.value, wsl, token: preview?.token || "" });
-        if (out.backup) {
-          info.textContent = t("Relocation complete. Original files and recovery manifest: {dir}", { dir: out.backup });
-          go.hidden = true;
-          input.disabled = true;
-          cancel.textContent = t("Close");
-          picked.clear();
-          opened.add(out.to);
-          await load();
-        } else {
-          preview = out;
-          info.textContent = t("Move {n} sessions ({size}) from {from} to {to}. Originals are retained outside Claude's project list. Historical message text is unchanged.", {
-            n: out.sessions, size: fmtBytes(out.bytes), from: out.from, to: out.to,
-          });
-          go.textContent = t("Confirm relocation");
-        }
-      } catch (err) {
-        preview = null;
-        info.textContent = err.message;
-        go.textContent = t("Preview relocation");
-      } finally {
-        go.disabled = cancel.disabled = false;
-        input.disabled = go.hidden;
-        go.classList.remove("busy");
-      }
-    };
-    bar.append(el("span", "grow"), cancel, go);
-    ed.append(bar);
-    confirmAsk = ed;
-    openModal(ed);
-    $("#modal").classList.add("lib");
-    input.focus({ preventScroll: true });
-  }
-
   // askDelete asks in magpie's dialog before the sessions go to its trash;
   // folder (a cwd, "" for none) when they are every session of one folder
   function askDelete(ids, folder) {
@@ -1827,7 +1519,7 @@ magpie.plugin("sessions", (ctx) => {
       : folders ? t("Delete all {n} sessions in {k} folders?", { n: list.length, k: folders })
       : t("Delete {n} sessions?", { n: list.length })));
     ed.append(h);
-    if (folder && folder !== GW && folder !== DRAFTS) ed.append(el("p", "sub sm-ask-path", folder));
+    if (folder && folder !== GW) ed.append(el("p", "sub sm-ask-path", folder));
     // picked by size: the dialog says by which
     const under = smallUnder(ids);
     if (under) ed.append(el("p", "sm-ask-small", t("Each used fewer than {n} tokens", { n: small(under) })));
@@ -1965,7 +1657,7 @@ magpie.plugin("sessions", (ctx) => {
             status(t("{title} restored", { title: x.title || x.id }), "ok");
           } catch (err) {
             b.disabled = false;
-            status(err.message, "err");
+            status(t(err.message), "err");
             return;
           }
           await load();
@@ -1984,7 +1676,7 @@ magpie.plugin("sessions", (ctx) => {
     }
     out.push(el("p", "usage-note", t("Deleted sessions are kept in {dir} until you erase them here; magpie never erases them by itself.", { dir: data.trashDir })));
     // the recording's promise holds in the trash too
-    if (items.some((x) => x.gateway)) out.push(el("p", "usage-note sm-gw-trash-note", t("Conversations magpie recorded through the gateway still expire after 7 days here, and Delete saved conversations… erases them too.")));
+    if (items.some((x) => x.gateway || x.gateway_sessions?.length)) out.push(el("p", "usage-note sm-gw-trash-note", t("Conversations magpie recorded through the gateway still expire after 7 days here, and Delete saved conversations… erases them too.")));
     return out;
   }
 

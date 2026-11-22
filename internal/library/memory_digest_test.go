@@ -22,7 +22,7 @@ func memSave(t *testing.T, text, kind, scope string) {
 // that can't be read leaves the part as it was (unknown, not empty).
 // NoMemory leaves the digest out.
 func TestMemoryDigestInInstructions(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	shared := "Be brief."
 	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex"}}))
 	codex := filepath.Join(h, ".codex/AGENTS.md")

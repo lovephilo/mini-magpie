@@ -7,7 +7,6 @@ package provider
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -89,10 +88,9 @@ type loginRead struct {
 	e    loginUsageEntry
 }
 
-// loginUsageFor, when set, stands in for LoginUsage's readings (tests),
-// as UsageClaudeVia does for Claude's own. It is held for reading while it
-// runs: Allowances reads in the background and returns without waiting,
-// so a reading it began can outlast the test that set the stand-in.
+// loginUsageFor supplies test readings for LoginUsage. The read lock
+// covers the call because Allowances can start a background read that
+// outlasts the test body.
 var loginUsageFor struct {
 	sync.RWMutex
 	f func(ctx context.Context, agent string) map[string]SubscriptionQuota
@@ -315,7 +313,7 @@ func cachedLoginReading(ctx context.Context, l Login) loginUsageEntry {
 	}
 	entry := func(read SubscriptionQuota) loginUsageEntry {
 		q := read
-		if q.Error != "" && ok && q.Provider != "claude" {
+		if q.Error != "" && ok {
 			q = e.q // a hiccup keeps what was known
 		}
 		return loginUsageEntry{at: time.Now(), q: q, read: read}
@@ -337,7 +335,6 @@ func cachedLoginReading(ctx context.Context, l Login) loginUsageEntry {
 		}
 		c.pending[key] = r
 		ctx, _ = quotaReading(ctx)
-		asked := claudeAskGeneration.Load()
 		go func() {
 			// read for all who wait for it: no one's ctx cuts it short, but
 			// it is bounded as the Usage page's refresh is
@@ -345,17 +342,12 @@ func cachedLoginReading(ctx context.Context, l Login) loginUsageEntry {
 			defer cancel()
 			r.e = entry(keepReading(rctx, readNow(namedFor(l, loginQuota(rctx, l))), l.User))
 			c.Lock()
-			// one dropped meanwhile (StaleAllowance) read too soon, and a
-			// Claude account the user asked to see meanwhile is read again
-			// (AskClaudeUsage), as SubscriptionUsage reads it: neither is kept
 			if c.pending[key] == r {
 				delete(c.pending, key)
-				if l.Agent != "claude" || claudeAskGeneration.Load() == asked {
-					if c.m == nil {
-						c.m = map[string]loginUsageEntry{}
-					}
-					c.m[key] = r.e
+				if c.m == nil {
+					c.m = map[string]loginUsageEntry{}
 				}
+				c.m[key] = r.e
 			}
 			c.Unlock()
 			close(r.done)
@@ -371,37 +363,16 @@ func cachedLoginReading(ctx context.Context, l Login) loginUsageEntry {
 	}
 }
 
-// usageLogins are the accounts whose allowance LoginUsage asks for, each
-// read once a minute as its Agent: a plugin's accounts, asked for by the
-// provider's id or as plugin:<id>, whichever names them, as plugin:<id>.
-// False for an agent that tells none, and for the built-in Grok, read by
-// home.
+// usageLogins lists the accounts LoginUsage can read by subscription ID.
+// A plugin's accounts are read as plugin:<id> under either spelling.
 func usageLogins(agent string) (logins []Login, ok bool) {
 	if pp, ok := pluginOfAgent(agent); ok {
 		return pluginUsageLogins(pp), true
 	}
-	if agent == "grok" {
-		return nil, false
+	if BuiltinSubscription(agent) {
+		return Logins(agent), true
 	}
-	return builtinLogins(agent)
-}
-
-// builtinLogins are the accounts of a built-in subscription whose
-// allowance can be asked; false for an agent that tells none.
-func builtinLogins(agent string) (logins []Login, ok bool) {
-	switch agent {
-	case "claude", "codex":
-		logins = Logins(agent)
-	case "copilot":
-		logins = copilotLoginList()
-	case ChatGPTAPIID:
-		logins = siwcLoginList()
-	case "gemini", "antigravity":
-		logins = googleLoginList(agent)
-	default:
-		return nil, false
-	}
-	return logins, true
+	return nil, false
 }
 
 // loginProvider is the id of the provider l signs in: a plugin's
@@ -419,70 +390,11 @@ func loginQuota(ctx context.Context, l Login) SubscriptionQuota {
 	if strings.HasPrefix(l.Agent, "plugin:") {
 		return pluginLoginQuota(ctx, l)
 	}
-	if l.Agent == "gemini" || l.Agent == "antigravity" {
-		return googleLoginQuota(ctx, l)
-	}
-	if l.Agent == ChatGPTAPIID {
-		// a ChatGPT plan through OpenAI's API (chatgpt_api.go): OpenAI
-		// tells its usage nowhere magpie can ask, only at SIWCUsageURL, so
-		// its row says so and what does show it, the account added as
-		// ChatGPT (danzi002 on Discord: accounts added through the API
-		// show no allowance, ones signed in as ChatGPT do). It used to be
-		// read below as a Codex account: a saved one said "chatgpt-api
-		// accounts can't be used side by side", the one in use read
-		// Codex's own sign-in ("Codex is signed out; run codex login", or
-		// another account's allowance under its name).
-		return SubscriptionQuota{Provider: l.Agent, Plan: l.Plan, Windows: []QuotaWindow{}, Error: siwcNoUsage, SeeAt: SIWCUsageURL}
-	}
-	if l.Agent == "copilot" {
-		for _, c := range copilotLogins(copilotConfigDir()) {
-			if strings.EqualFold(c.User, l.User) {
-				orig := c.app
-				q := copilotSubscriptionUsage(ctx, c.app.Token, c.app.Host)
-				// an editor's stale token, the CLI signed in to the same
-				// account: read as the requests are sent (#1238)
-				if q.Error == http.StatusText(http.StatusUnauthorized) {
-					if cli, ok := copilotStandIn(c.app); ok {
-						copilotRefuse(c.app.Token, http.StatusUnauthorized)
-						c.app = cli
-						q = copilotSubscriptionUsage(ctx, cli.Token, cli.Host)
-					}
-				}
-				// GitHub refused the token, with none in its place: the
-				// account is signed out (echo_ts on Discord)
-				if q.Error == http.StatusText(http.StatusUnauthorized) {
-					copilotRefuse(orig.Token, http.StatusUnauthorized)
-					copilotRefuse(c.app.Token, http.StatusUnauthorized)
-					copilotLapse(orig)
-					q.Error = copilotLapsedText
-				}
-				if q.Error == "" {
-					copilotUnlapse(orig)
-					refreshCopilotEntitlement(c.app, q.Plan, q.AccessSKU)
-				}
-				return q
-			}
-		}
-		return SubscriptionQuota{Provider: l.Agent, Plan: l.Plan, Windows: []QuotaWindow{}, Error: "not signed in"}
-	}
 	q := SubscriptionQuota{Provider: l.Agent, Plan: l.Plan, Windows: []QuotaWindow{}}
-	if l.Agent == "claude" && !l.Active {
-		// a saved account: what Claude Code told of it, or, when its card
-		// is refreshed, its /usage run in the account's own directory
-		ws, err := claudeWindows(ctx, l.User, false)
-		q.Windows = ws
-		if err != nil {
-			q.Error = err.Error()
-		} else {
-			q.ReadAt = claudeReadAt(l.User)
-		}
-		return q
-	}
 	var tok, accountID string
 	var err error
 	var renew codexRenew
 	switch {
-	case l.Agent == "claude": // Claude Code reads its own (claudeWindows)
 	case l.Active && leftAlone(l.Agent):
 		// read for the Codex app's hold alone (codexHoldReading): the
 		// token as Codex keeps it, never renewed nor written by magpie
@@ -500,17 +412,11 @@ func loginQuota(ctx context.Context, l Login) SubscriptionQuota {
 		}
 	}
 	if err == nil {
-		if l.Agent == "claude" {
-			if q.Windows, err = claudeWindows(ctx, l.User, true); err == nil {
-				q.ReadAt = claudeReadAt(l.User)
-			}
-		} else {
-			var plan string
-			if plan, q.Windows, q.Resets, q.Balance, q.Held, err = codexWindowsRenewing(ctx, tok, accountID, renew); plan != "" {
-				q.Plan = plan
-			}
-			q.Until = codexUntil(codexLoginAuth(l), time.Now())
+		var plan string
+		if plan, q.Windows, q.Resets, q.Balance, q.Held, err = codexWindowsRenewing(ctx, tok, accountID, renew); plan != "" {
+			q.Plan = plan
 		}
+		q.Until = codexUntil(codexLoginAuth(l), time.Now())
 	}
 	if l.Agent == "codex" {
 		err = codexSignInRead(l, tok, err)

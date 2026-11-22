@@ -1,35 +1,34 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// #500: the library's MCP servers could only be given to agents user-wide.
-// The MCP tab now lists the projects (the same ones Skills has) under "In
-// projects": a project's card opens to each server with chips for the agents
-// that read a project's own servers (.mcp.json, .codex/config.toml…), and a
-// chip posts that project's agents for the server to projects/server. An
-// agent with no project file has no chip; Codex's is greyed out for an SSE
-// server. The clicks scroll nothing; in English and Chinese. No backend: the
-// API is faked here.
+// The MCP tab gives a project its own servers through .pi/mcp.json.
+// Pi's project file rejects SSE. Clicks are queued in order while a write
+// is pending and leave the viewport in place. Returning to the tab shows
+// the saved selection. In English and Chinese.
+// No backend: the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { reach } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/emo";
 const DIR = HOME + "/code/app";
-const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, ...more });
-const sv = (name, transport) => ({ name, transport, command: transport === "stdio" ? name : "", url: transport === "stdio" ? "" : "http://localhost:9/" + name, agents: [] });
 const lib = (servers) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   agents: [
-    agent("claude", "Claude Code", { projectSkills: ".claude/skills", projectMCP: ".mcp.json" }),
-    agent("codex", "Codex", { noSSE: true, projectSkills: ".agents/skills", projectMCP: ".codex/config.toml" }),
-    agent("goose", "Goose"),
+    { id: "pi", name: "Pi", icon: "pi", skills: `${HOME}/.pi/agent/skills`, mcp: `${HOME}/.pi/agent/mcp-adapter.json`,
+      mcpVia: "pi-mcp-adapter", projectSkills: ".agents/skills", projectMCP: ".pi/mcp.json", projectNoSSE: true },
+    { id: "goose", name: "Goose", skills: `${HOME}/.agents/skills`, mcp: `${HOME}/.config/goose/config.yaml` },
   ],
-  instructions: { agents: [] }, servers: [sv("fs", "stdio"), sv("web", "sse")], skills: [], foundServers: [], foundSkills: [],
+  instructions: { agents: [] }, servers: [
+    { name: "fs", transport: "stdio", command: "fs", agents: [] },
+    { name: "web", transport: "sse", url: "http://localhost:9/web", agents: [] },
+  ], skills: [], foundServers: [], foundSkills: [],
   projects: [{ dir: DIR, name: "app", copy: false, skills: {}, placed: [], servers, wrote: {} }],
 });
 
-function server(lang, posts) {
+function server(lang, writes) {
   let servers = {};
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
@@ -39,8 +38,8 @@ function server(lang, posts) {
     if (url.pathname === "/api/library") return route.fulfill({ json: lib(servers) });
     if (url.pathname === "/api/library/projects/server") {
       const b = req.postDataJSON();
-      posts.push(b);
-      if (posts.hold) await posts.hold;
+      writes.posts.push(b);
+      if (writes.hold) await writes.hold;
       servers = { ...servers, [b.name]: b.agents };
       if (!b.agents.length) delete servers[b.name];
       return route.fulfill({ json: { ...lib(servers), result: { changed: [], problems: [] } } });
@@ -57,28 +56,13 @@ function server(lang, posts) {
 }
 
 const scrolled = (page) => page.evaluate(() => [window.scrollX, window.scrollY, ...[...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => `${e.className}:${e.scrollTop},${e.scrollLeft}`)].join(" "));
-// a click where the element is, as the reader's: Playwright's own click
-// first scrolls it into view
-const press = async (page, loc) => {
-  const b = await loc.boundingBox();
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-};
-// a chip: the chips fan out under the pointer first, as a reader's hand
-// does, and the chip is pressed where it is then
-const chip = async (page, loc) => {
-  const a = await loc.boundingBox();
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-  await page.waitForTimeout(350);
-  await press(page, loc);
-};
-
 const words = {
-  en: { head: "Project servers", none: "No servers yet", one: "fs is in app for Claude Code", on: "fs is in app for Claude Code, Codex", off: "fs is out of app", foot: "Written into .mcp.json, .codex/config.toml of the project" },
-  zh: { head: "项目服务器", none: "还没有服务器", one: "fs 已写入 app，供 Claude Code 使用", on: "fs 已写入 app，供 Claude Code, Codex 使用", off: "fs 已从 app 移除", foot: "写入项目的 .mcp.json, .codex/config.toml" },
+  en: { head: "Project servers", none: "No servers yet", on: "fs is in app for Pi", off: "fs is out of app", foot: "Written into .pi/mcp.json of the project" },
+  zh: { head: "项目服务器", none: "还没有服务器", on: "fs 已写入 app，供 Pi 使用", off: "fs 已从 app 移除", foot: "写入项目的 .pi/mcp.json" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": a project's MCP servers, agent by agent", async (t) => {
+  test(engine + ": Pi project MCP server selection queues writes", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     const errors = [];
@@ -87,15 +71,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await browser.close();
     });
     for (const lang of ["en", "zh"]) {
-      await t.test(lang, async () => {
-        const w = words[lang], posts = [];
+      await t.test(lang, async (t) => {
+        const w = words[lang], writes = { posts: [], hold: null };
         const ctx = await browser.newContext({ viewport: { width: 860, height: 700 } });
+        t.after(() => ctx.close());
         await ctx.addInitScript(() => { try { localStorage.setItem("magpie.libTab", "mcp"); } catch {} });
         const page = await ctx.newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
         page.on("pageerror", (e) => errors.push(e.message));
-        await page.route("**/*", server(lang, posts));
+        await page.route("**/*", server(lang, writes));
         await page.goto("http://magpie.test/");
         await page.locator('button[data-view="library"]').click();
         const card = page.locator("#view-library .lib-project");
@@ -104,49 +89,55 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // the section says what it holds, never "In projects" (the owner, 11-12)
         assert.ok((await page.locator("#view-library .row-head .label").allTextContents()).includes(w.head));
 
-        await card.locator(".lib-projhead").scrollIntoViewIfNeeded();
-        const before = await scrolled(page);
-        await press(page, card.locator(".lib-projhead"));
+        const head = card.locator(".lib-projhead");
+        await reach(page, head);
+        const beforeOpen = await scrolled(page);
+        await head.click();
         const rows = card.locator(".lib-projserver");
         await rows.first().waitFor();
+        assert.equal(await scrolled(page), beforeOpen, "opening the project scrolls nothing");
         assert.equal(await rows.count(), 2);
         const fsRow = rows.filter({ hasText: "fs" }).first(), webRow = rows.filter({ hasText: "web" }).first();
-        assert.deepEqual(await fsRow.locator(".lib-ag").evaluateAll((cs) => cs.map((c) => c.dataset.agent)), ["claude", "codex"], "Goose reads no project file");
-        assert.equal(await webRow.locator('.lib-ag[data-agent="codex"]').isDisabled(), true, "Codex can't reach SSE");
-        assert.match(await card.textContent(), new RegExp(w.foot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+        const pi = fsRow.locator('.lib-ag[data-agent="pi"]');
+        assert.deepEqual(await fsRow.locator(".lib-ag").evaluateAll((cs) => cs.map((c) => c.dataset.agent)), ["pi"]);
+        assert.equal(await webRow.locator('.lib-ag[data-agent="pi"]').getAttribute("aria-disabled"), "true");
+        assert.ok((await card.textContent()).includes(w.foot));
 
-        await chip(page, fsRow.locator('.lib-ag[data-agent="claude"]'));
-        await page.waitForFunction(() => document.querySelectorAll('#view-library .lib-projserver .lib-ag.on[data-agent="claude"]').length === 1);
-        // the next chip is pressed once the row is drawn again
-        await page.waitForFunction((s) => document.querySelector("#status").textContent.trim() === s, w.one);
-        await chip(page, card.locator('.lib-projserver').first().locator('.lib-ag[data-agent="codex"]'));
-        await page.waitForFunction(() => document.querySelectorAll('#view-library .lib-projserver .lib-ag.on').length === 2);
-        await page.waitForFunction((s) => document.querySelector("#status").textContent.trim() === s, w.on);
-        assert.deepEqual(posts, [{ dir: DIR, name: "fs", agents: ["claude"] }, { dir: DIR, name: "fs", agents: ["claude", "codex"] }]);
-
-        // two clicks before magpie answers the first: the second counts
-        // from the first, and the last wins
-        const at = async (id) => { const b = await card.locator('.lib-projserver').first().locator(`.lib-ag[data-agent="${id}"]`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
-        // the chips fan out under the pointer: they're measured fanned
-        await page.mouse.move(...(await at("claude")));
-        await page.waitForTimeout(350);
-        const [cl, cx] = [await at("claude"), await at("codex")];
-        // magpie holds its answer to the first till the second is in
+        await reach(page, pi);
+        const before = await scrolled(page);
         let answer;
-        posts.hold = new Promise((r) => { answer = r; });
-        const n = posts.length;
-        await page.mouse.click(...cl);
-        await page.waitForFunction(() => !document.querySelector('#view-library .lib-projserver .lib-ag.on[data-agent="claude"]'));
-        await page.mouse.click(...cx);
-        assert.equal(posts.length, n + 1, "one write at a time");
-        posts.hold = null;
-        answer();
-        await page.waitForFunction(() => !document.querySelector('#view-library .lib-projserver .lib-ag.on'));
+        writes.hold = new Promise((resolve) => { answer = resolve; });
+        try {
+          const write = page.waitForRequest((req) => req.url().endsWith("/api/library/projects/server"));
+          await pi.click();
+          await write;
+          assert.equal(await pi.getAttribute("aria-pressed"), "true");
+          await pi.click();
+          assert.equal(await pi.getAttribute("aria-pressed"), "false");
+          assert.equal(writes.posts.length, 1, "only the first write has reached the API");
+        } finally {
+          writes.hold = null;
+          answer();
+        }
         await page.waitForFunction((s) => document.querySelector("#status").textContent.trim() === s, w.off);
-        assert.deepEqual(posts.at(-1), { dir: DIR, name: "fs", agents: [] });
+        assert.deepEqual(writes.posts, [
+          { dir: DIR, name: "fs", agents: ["pi"] },
+          { dir: DIR, name: "fs", agents: [] },
+        ]);
+        await pi.click();
+        await page.waitForFunction((s) => document.querySelector("#status").textContent.trim() === s, w.on);
+        assert.equal(await pi.getAttribute("aria-pressed"), "true");
         assert.equal(await scrolled(page), before, "the clicks scroll nothing");
+        assert.deepEqual(writes.posts.at(-1), { dir: DIR, name: "fs", agents: ["pi"] });
+
+        const tabs = page.locator("#view-library .lib-tabs");
+        await tabs.locator('[data-seg="skills"]').click();
+        await rows.first().waitFor({ state: "detached" });
+        await tabs.locator('[data-seg="mcp"]').click();
+        await pi.waitFor();
+        assert.equal(await pi.getAttribute("aria-pressed"), "true");
+        assert.equal(writes.posts.length, 3, "navigation sends no new project writes");
         assert.deepEqual(errors, []);
-        await ctx.close();
       });
     }
   });

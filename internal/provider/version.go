@@ -10,11 +10,11 @@ import (
 	"github.com/yetone/magpie/internal/lazyre"
 )
 
-// claudeSemverRE finds a version (1.2.3) in a CLI's --version, and
-// compareClaudeVersion orders two of them.
-var claudeSemverRE = lazyre.New(`\d+\.\d+\.\d+`)
+// cliSemver finds a version (1.2.3) in a CLI's --version, and
+// compareCLIVersion orders two of them.
+var cliSemver = lazyre.New(`\d+\.\d+\.\d+`)
 
-func compareClaudeVersion(a, b string) int {
+func compareCLIVersion(a, b string) int {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < 3; i++ {
 		var av, bv int

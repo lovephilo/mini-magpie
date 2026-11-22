@@ -132,11 +132,6 @@ func (m model) updateProviders(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.flash, m.flashOK = trf("%s is a signed-in account: its key is the agent's sign-in", p.Name), false
 			return m, nil
 		}
-		if p.IsVertex() {
-			// its token is minted from the user's Google credentials
-			m.flash, m.flashOK = trf("%s takes no key · magpie provider set %s credentials=… impersonate=… changes its Google credentials", p.Name, p.ID), false
-			return m, nil
-		}
 		in := newInput(tr("the API key"))
 		in.EchoMode = textinput.EchoPassword
 		in.EchoCharacter = '•'
@@ -146,10 +141,6 @@ func (m model) updateProviders(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return saveProvider(p.ID, func(p *provider.Provider) { p.Key = v; provider.ForgetBalances() }, trf("%s key %s", p.Name, provider.Mask(v)))
 			}})
 	case "w":
-		if p.IsVertex() {
-			m.flash, m.flashOK = trf("%s is asked at your Google Cloud project · magpie provider set %s project=… location=… changes it", p.Name, p.ID), false
-			return m, nil
-		}
 		pr := provider.Preset(p.Preset)
 		if pr != nil && pr.Kind == provider.KindLocal {
 			id, name := p.ID, p.Name
@@ -442,80 +433,36 @@ func (m *model) openProviderModels(id string) {
 // kindNote is what a preset is, beside its name in the add list: another
 // computer's magpie is said to be one, not filed under the relays (Avalon
 // on Discord didn't find it there).
-func kindNote(k provider.Kind) string {
-	if k == provider.KindRemote {
-		return tr("another computer's magpie, shared on its network")
-	}
-	switch k {
-	case provider.KindVendor:
-		return tr("vendor")
-	case provider.KindRelay:
-		return tr("relay")
-	case provider.KindLocal:
-		return tr("local")
-	case provider.KindPartner:
-		return tr("partner")
-	}
-	return string(k)
-}
-
-// openPresets picks a vendor magpie knows, then asks for its key, or for
-// Google Vertex AI the project it takes in place of one.
+// openPresets offers a remote Magpie or an API address of the user's own.
 func (m *model) openPresets() {
-	var items []agent.Option
-	var shown []string
-	for _, d := range provider.Partners() {
-		items = append(items, agent.Option{Value: d.ID, Note: d.Name + " · " + tr("partner (sponsor)")})
-		shown = append(shown, d.ID)
-	}
-	go func() {
-		provider.CountPartner(provider.PartnerShown, shown...)
-		provider.NoticePartners(shown...)
-	}()
-	for _, d := range provider.Presets() {
-		items = append(items, agent.Option{Value: d.ID, Note: d.Name + " · " + kindNote(d.Kind)})
+	presets := provider.AddablePresets()
+	items := make([]agent.Option, 0, len(presets)+len(customAPIs))
+	for _, d := range presets {
+		items = append(items, agent.Option{Value: d.ID, Note: d.Name + " · " + tr("another computer's magpie, shared on its network")})
 	}
 	for _, c := range customAPIs {
 		items = append(items, agent.Option{Value: c.id, Note: trf("your own · %s API, at its address", tr(c.name))})
 	}
 	m.pk = picker{
 		crumbs: []string{tr("providers"), tr("add")},
-		input:  newInput(tr("a vendor magpie knows, or custom for your own API")),
+		input:  newInput(tr("Find a provider")),
 		items:  items,
 		onPick: func(id string) tea.Cmd {
 			if i := slices.IndexFunc(customAPIs, func(c customAPI) bool { return c.id == id }); i >= 0 {
 				return func() tea.Msg { return askMsg{customURLAsk(customAPIs[i])} }
 			}
 			return func() tea.Msg {
-				p, err := provider.FromPreset(id)
+				p, err := provider.FromAddablePreset(id)
 				if err != nil {
 					return flashMsg{text: err.Error()}
 				}
-				if p.IsVertex() {
-					return askMsg{vertexProjectAsk(p)}
-				}
-				// a vendor reached at the user's own address (a remote
-				// magpie, Azure OpenAI) has none of the preset's: it is
-				// asked for first, as the app's editor asks it
-				if pr := provider.Preset(id); pr != nil && pr.Endpoint != "" {
-					return askMsg{endpointAsk(*pr, []string{tr("providers"), tr("add"), p.Name, tr("address")}, "", func(addr string) tea.Cmd {
-						return func() tea.Msg {
-							p.Chat, p.Responses = addr, addr
-							return askMsg{addKeyAsk(p)}
-						}
-					})}
-				}
-				// a local server can listen on another port, or be another
-				// computer's: asked first, Enter alone keeping the preset's
-				if pr := provider.Preset(id); pr != nil && pr.Kind == provider.KindLocal {
-					return askMsg{localAddressAsk(*pr, []string{tr("providers"), tr("add"), p.Name, tr("address")}, "", func(addr string) tea.Cmd {
-						return func() tea.Msg {
-							_ = p.AtAddress(addr)
-							return askMsg{addKeyAsk(p)}
-						}
-					})}
-				}
-				return askMsg{addKeyAsk(p)}
+				pr := provider.Preset(p.Preset)
+				return askMsg{endpointAsk(*pr, []string{tr("providers"), tr("add"), p.Name, tr("address")}, "", func(addr string) tea.Cmd {
+					return func() tea.Msg {
+						p.Chat, p.Responses = addr, addr
+						return askMsg{addKeyAsk(p)}
+					}
+				})}
 			}
 		},
 	}
@@ -652,21 +599,6 @@ func addKeyAsk(p provider.Provider) ask {
 		}}
 }
 
-// vertexProjectAsk asks for the Google Cloud project of p, a Google Vertex
-// AI provider, and adds it there. It takes no key: its requests are signed
-// with the user's Google credentials, whose file and service account are
-// set from the CLI, as its location is. Nothing typed is said to be needed,
-// as Save says it.
-func vertexProjectAsk(p provider.Provider) ask {
-	return ask{crumbs: []string{tr("providers"), tr("add"), p.Name, tr("project")}, input: newInput(tr("your Google Cloud project's id")), empty: true,
-		hint: tr("no key: signed with gcloud's Application Default Credentials (gcloud auth application-default login)") + "\n" +
-			trf("magpie provider set %s location=… credentials=… impersonate=… changes the rest", provider.FreeID(p.ID)),
-		onEnter: func(project string) tea.Cmd {
-			p.Vertex = &provider.Vertex{Project: project}
-			return addCmd(p)
-		}}
-}
-
 // addCmd adds p, a preset's provider, and says what came of asking its
 // vendor for its models.
 func addCmd(p provider.Provider) tea.Cmd {
@@ -770,15 +702,6 @@ func (m model) viewProviders() string {
 			r.key = "○ " + trf("%s is signed out", p.AccountShown(p.Account.User))
 		case p.Account != nil:
 			r.key = "● " + p.AccountShown(p.Account.User)
-		case p.IsVertex() && !p.Ready():
-			r.key = "○ " + tr("needs a project")
-		case p.IsVertex():
-			// no key: a token minted from the user's Google credentials,
-			// as magpie providers says it
-			r.key = "● " + tr("Google credentials")
-			if p.Vertex != nil && p.Vertex.Impersonate != "" {
-				r.key += " " + trf("as %s", p.Vertex.Impersonate)
-			}
 		case p.Key != "":
 			r.key = "● " + provider.Mask(p.Key)
 		case p.Ready():
@@ -857,7 +780,7 @@ type quotaMsg struct {
 }
 
 // The Usage page reads as the app's does (loadQuotas in app.js): opening
-// it is asking (an asked read, Claude Code's /usage run) unless the last
+// it requests a refresh unless the last
 // ask was within quotasOpenGap, and an answer given while a read is under
 // way is asked for again every quotasAgain, quotasTries times at most,
 // until the new one has landed (#959). The terminal asked only once a
@@ -875,12 +798,11 @@ const quotasTries = 20
 var readQuotas = func(asked bool) ([]provider.SubscriptionQuota, bool) {
 	ctx := context.Background()
 	if asked {
-		provider.AskClaudeUsage() // the page opened, or r pressed
 		ctx = provider.Asked(ctx)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	// a WorkBuddy (China) account's line says how its daily check-in went,
+	// an account's line says how its daily check-in went,
 	// as its card in the app does
 	qs := provider.InProviderOrder(provider.WithCheckins(provider.Quotas(ctx)))
 	return qs, provider.SubscriptionUsageReading()
@@ -920,74 +842,24 @@ func (m *model) gotQuotas(msg quotaMsg) tea.Cmd {
 	return tea.Tick(quotasAgain, func(time.Time) tea.Msg { return quotasCmd(false, gen)() })
 }
 
-// checkinMsg is what came of c, WorkBuddy's daily check-in pressed now.
+// checkinMsg is what came of c, the plugins' check-ins pressed now.
 type checkinMsg struct {
 	text string
 	ok   bool
 }
 
-// The check-in; vars so tests can stand in for WorkBuddy and Trae CN.
+// The check-in; vars so tests can stand in for check-in plugins.
 var (
-	checkinHere  = provider.CheckInWorkBuddy
-	hasWorkBuddy = provider.HasWorkBuddy
-	checkinTrae  = provider.CheckInTrae
-	hasTrae      = provider.HasTrae
-	checkinMM    = provider.CheckInMiniMax
-	hasMiniMax   = provider.HasMiniMax
-	checkinQd    = provider.CheckInQoder
-	hasQoder     = provider.HasQoder
-	checkinPl    = func(ctx context.Context) []provider.WorkBuddyCheckin { return provider.CheckInPlugins(ctx) }
-	hasPlugin    = provider.HasPluginCheckin
+	checkinPl = func(ctx context.Context) []provider.CheckinResult { return provider.CheckInPlugins(ctx) }
+	hasPlugin = provider.HasPluginCheckin
 )
 
-// checkinCmd presses WorkBuddy's daily check-in (签到) now for every
-// WorkBuddy (China) account signed in here not in yet today, all at once,
-// as the app's Usage card's "Check in now" and magpie accounts checkin do:
-// the built-in's or the plugin's (akic404 on Discord: the TUI had no way
-// to); and Trae CN's (每日签到) for each Trae CN account (#694), and
-// MiniMax Code's for each MiniMax Code account (#811), and Qoder's daily
-// credits for each Qoder account, and each plugin's own check-in
-// (auth.checkin) for its accounts. It says
-// how each account stands: the credits and streak, in
-// already today, or why not. A shared magpie's accounts are checked in
-// on that magpie, from its own app, TUI or CLI.
+// checkinCmd runs daily check-in for each plugin implementing auth.checkin.
 func checkinCmd() tea.Msg {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var parts []string
 	failed := 0
-	if hasWorkBuddy() {
-		for _, r := range checkinHere(ctx) {
-			if r.Outcome == provider.CheckinFailed {
-				failed++
-			}
-			parts = append(parts, checkinWords(r))
-		}
-	}
-	if hasTrae() {
-		for _, r := range checkinTrae(ctx) {
-			if r.Outcome == provider.CheckinFailed {
-				failed++
-			}
-			parts = append(parts, checkinWords(r))
-		}
-	}
-	if hasMiniMax() {
-		for _, r := range checkinMM(ctx) {
-			if r.Outcome == provider.CheckinFailed {
-				failed++
-			}
-			parts = append(parts, checkinWords(r))
-		}
-	}
-	if hasQoder() {
-		for _, r := range checkinQd(ctx) {
-			if r.Outcome == provider.CheckinFailed {
-				failed++
-			}
-			parts = append(parts, checkinWords(r))
-		}
-	}
 	if hasPlugin() {
 		for _, r := range checkinPl(ctx) {
 			if r.Outcome == provider.CheckinFailed {
@@ -997,31 +869,19 @@ func checkinCmd() tea.Msg {
 		}
 	}
 	if len(parts) == 0 {
-		return checkinMsg{text: tr("no WorkBuddy (China), Trae CN, MiniMax Code, Qoder or check-in plugin account is signed in · only they have the daily check-in")}
+		return checkinMsg{text: tr("no check-in plugin account is signed in")}
 	}
 	return checkinMsg{text: strings.Join(parts, "; "), ok: failed == 0}
 }
 
 // checkinWords is how an account's check-in stands, in a few words.
-func checkinWords(r provider.WorkBuddyCheckin) string {
+func checkinWords(r provider.CheckinResult) string {
 	who := r.User
 	switch {
-	case r.By == "trae" && who == "":
-		who = "Trae CN"
-	case r.By == "trae":
-		who = "Trae CN " + who
-	case r.By == "minimax" && who == "":
-		who = "MiniMax Code"
-	case r.By == "minimax":
-		who = "MiniMax Code " + who
-	case r.By == "qoder" && who == "":
-		who = "Qoder"
-	case r.By == "qoder":
-		who = "Qoder " + who
 	case r.Vendor != "":
 		who = strings.TrimSpace(r.Vendor + " " + who)
 	case who == "":
-		who = "WorkBuddy"
+		who = tr("the vendor")
 	}
 	switch r.Outcome {
 	case provider.CheckinDone, provider.CheckinInactive, provider.CheckinIneligible:
@@ -1062,7 +922,7 @@ func checkinWords(r provider.WorkBuddyCheckin) string {
 // checkinWhy is why an inactive or ineligible check-in had nothing to
 // claim, in the vendor's or plugin's own words, set after its label: a
 // bare "no check-in event now" left the user guessing (plugins#304).
-func checkinWhy(r provider.WorkBuddyCheckin) string {
+func checkinWhy(r provider.CheckinResult) string {
 	switch r.Outcome {
 	case provider.CheckinInactive, provider.CheckinIneligible:
 		if m := strings.TrimSpace(r.Msg); m != "" {
@@ -1072,9 +932,9 @@ func checkinWhy(r provider.WorkBuddyCheckin) string {
 	return ""
 }
 
-// againWords is a provisional answer (WorkBuddyCheckin.Again) in words:
+// againWords is a provisional answer (CheckinResult.Again) in words:
 // it may be the vendor's day before, so magpie asks again later (#3326).
-func againWords(r provider.WorkBuddyCheckin) string {
+func againWords(r provider.CheckinResult) string {
 	switch r.Outcome {
 	case provider.CheckinDone:
 		return tr("says already checked in · its day may not have turned, magpie asks again later")
@@ -1085,41 +945,30 @@ func againWords(r provider.WorkBuddyCheckin) string {
 }
 
 // ownAppName is the vendor whose own app alone gets r's check-in credits.
-func ownAppName(r provider.WorkBuddyCheckin) string {
-	switch {
-	case r.By == "trae":
-		return "Trae CN"
-	case r.Vendor != "":
+func ownAppName(r provider.CheckinResult) string {
+	if r.Vendor != "" {
 		return r.Vendor
-	case r.By == "":
-		return "WorkBuddy"
 	}
 	return tr("the vendor")
 }
 
 // ownAppWords says a check-in the vendor pays only to its own app is to
-// be done in that app. Trae CN's (9074, #808) says what is known: Trae CN
-// refused it; that only its app is paid isn't so (#1920).
-func ownAppWords(r provider.WorkBuddyCheckin) string {
-	if r.By == "trae" {
-		return tr(provider.TraeRefusedWords)
-	}
+// be done in that app.
+func ownAppWords(r provider.CheckinResult) string {
 	name := ownAppName(r)
 	return trf("%[1]s only gives check-in credits to its own app; check in in the %[1]s app", name)
 }
 
 // whyHint points an inactive or ineligible check-in's line to c when its
 // answer says why: c asks again and says the reason.
-func whyHint(r provider.WorkBuddyCheckin) string {
+func whyHint(r provider.CheckinResult) string {
 	if checkinWhy(r) == "" {
 		return ""
 	}
 	return " · " + tr("c says why")
 }
 
-// checkinCell is a WorkBuddy (China) or Trae CN account's check-in on its
-// line: today's
-// done, with the credits, or not yet; empty for an account without one.
+// checkinCell shows an account's latest plugin check-in.
 func checkinCell(q provider.SubscriptionQuota, now time.Time) string {
 	if !q.Checkins {
 		return ""
@@ -1151,9 +1000,6 @@ func checkinCell(q provider.SubscriptionQuota, now time.Time) string {
 	case provider.CheckinCaptcha:
 		return sMuted.Render(tr("签到 needs a captcha · check in in its app"))
 	case provider.CheckinOwnApp:
-		if r.By == "trae" {
-			return sMuted.Render(tr("签到 refused by Trae CN (9074) · check in in its app"))
-		}
 		return sMuted.Render(trf("签到 only in %s's own app · check in there", ownAppName(*r)))
 	}
 	return sBad.Render(tr("签到 failed")) + sMuted.Render(" · "+tr("c tries again"))
@@ -1173,7 +1019,7 @@ func (m model) updateUsage(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "c":
-		// WorkBuddy's daily check-in, as the app's "Check in now"
+		// Run the plugins' daily check-ins.
 		m.flash, m.flashOK = tr("checking in…"), true
 		return m, checkinCmd
 	case "l", "right":
@@ -1211,55 +1057,38 @@ func fmtTokens(n int) string {
 	return fmt.Sprint(n)
 }
 
-// costCurrency is Settings' currency choice and the CNY-per-USD rate to
-// show costs at when one is in yuan (internal/fx), with, for the choice
-// "provider", the providers that sell in yuan, refreshed at most once a
-// second so a page redrawn on every keypress doesn't reread the settings
-// file or touch the rate's own cache for each row fmtCost renders.
+// costCurrency caches the display currency and exchange rate for a second
+// so a redraw can format every row without rereading settings or FX.
 var (
 	costMu      sync.Mutex
 	costAt      time.Time
-	costSet     settings.Settings
+	costUnit    string
 	costRateVal float64
-	costYuan    map[string]bool
 )
 
-func costCurrency() (settings.Settings, float64, map[string]bool) {
+func costCurrency() (string, float64) {
 	costMu.Lock()
 	defer costMu.Unlock()
 	if time.Since(costAt) < time.Second {
-		return costSet, costRateVal, costYuan
+		return costUnit, costRateVal
 	}
-	costSet = settings.Load()
-	costRateVal, costYuan = 0, nil
-	if costSet.Currency == settings.CurrencyByProvider {
-		costYuan = provider.YuanPricedSet()
-	}
-	if costSet.Currency != "usd" && costSet.Currency != "" {
+	costUnit = settings.Load().TotalCostIn()
+	costRateVal = 0
+	if costUnit == "cny" {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		costRateVal = fx.Get(ctx).CNYPerUSD
 		cancel()
 	}
 	costAt = time.Now()
-	return costSet, costRateVal, costYuan
+	return costUnit, costRateVal
 }
 
-// fmtCost is a sum of several providers' costs, in the currency Settings
-// shows a total in.
-func fmtCost(t usage.Totals) string { return fmtCostOf(t, "") }
-
-// fmtCostOf is one provider's cost, in the currency Settings shows it in
-// (its own, with the choice "provider"); "" is a sum of several.
-func fmtCostOf(t usage.Totals, providerID string) string {
+func fmtCost(t usage.Totals) string {
 	if t.Cost == 0 && t.Unpriced > 0 {
 		return tr("no price")
 	}
-	st, rate, yuan := costCurrency()
-	cncy := st.TotalCostIn()
-	if providerID != "" && providerID != usage.UnknownProvider {
-		cncy = st.CostIn(yuan[providerID])
-	}
-	s := usage.FormatCost(t.Cost, cncy, rate)
+	currency, rate := costCurrency()
+	s := usage.FormatCost(t.Cost, currency, rate)
 	if t.Unpriced > 0 {
 		s += "+"
 	}
@@ -1372,7 +1201,7 @@ func (m model) usageBlock(b *strings.Builder, s usage.Summary, room int, names m
 				break
 			}
 			share := fmt.Sprintf("%3.0f%%", 100*float64(g.Tokens())/float64(max(1, s.Tokens())))
-			b.WriteString(pad + "  " + sText.Render(padRight(name(g), w)) + "  " + sMuted.Render(share) + "  " + sText.Render(padRight(fmtTokens(g.Tokens()), 7)) + "  " + sFaint.Render(padRight(trf("%d call%s", g.Calls, plural(g.Calls)), 10)) + "  " + sOK.Render(fmtCostOf(g.Totals, g.Provider)) + sMuted.Render(credits(g.Totals)) + "\n")
+			b.WriteString(pad + "  " + sText.Render(padRight(name(g), w)) + "  " + sMuted.Render(share) + "  " + sText.Render(padRight(fmtTokens(g.Tokens()), 7)) + "  " + sFaint.Render(padRight(trf("%d call%s", g.Calls, plural(g.Calls)), 10)) + "  " + sOK.Render(fmtCost(g.Totals)) + sMuted.Render(credits(g.Totals)) + "\n")
 		}
 		b.WriteString("\n")
 	}
@@ -1438,7 +1267,7 @@ func quotaLines(qs []provider.SubscriptionQuota, asked, left bool, width int, no
 			t = sName.Render(trunc(p, tw))
 		}
 		line := padRight(t, tw)
-		// a WorkBuddy (China) account's check-in, after whatever else
+		// an account's check-in, after whatever else
 		ci := checkinCell(q, now)
 		if ci != "" {
 			ci = "   " + ci

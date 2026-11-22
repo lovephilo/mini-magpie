@@ -42,7 +42,9 @@ func readDistill() (*distillView, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.Done = nil // the marks are the run's, not the page's
+	// The marks are the run's, not the page's.
+	st.Done, st.GatewayGroups, st.GatewaySources = nil, nil, nil
+	st.GatewayInitialized = false
 	v := &distillView{State: st, Auto: distillAuto(), Models: []modelRef{}, Running: memdistill.Running() && !memdistill.Dreaming(), Dreaming: memdistill.Dreaming(), Ranges: memdistill.Ranges}
 	if v.Running {
 		v.Doing, v.Of = memdistill.Progress()

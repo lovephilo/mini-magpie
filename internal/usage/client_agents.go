@@ -1,6 +1,9 @@
 package usage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -35,8 +38,17 @@ func readClientAgents() *clientMap {
 	return c
 }
 
-// clientAgentsKey is what the caches of counted records key on.
-func clientAgentsKey() string { return readClientAgents().key }
+// ClientAgentsKey changes when client mappings or plugin identities change
+// how existing ledger records are grouped.
+func ClientAgentsKey() string {
+	key := readClientAgents().key
+	if PluginAgents == nil {
+		return key
+	}
+	b, _ := json.Marshal(PluginAgents())
+	sum := sha256.Sum256(b)
+	return key + "|" + hex.EncodeToString(sum[:])
+}
 
 // ReportedAs is the agent the Usage and Sessions pages count a client's
 // calls under: AgentOf's, unless the user counts that client as an agent

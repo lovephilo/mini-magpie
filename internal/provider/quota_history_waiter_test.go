@@ -19,7 +19,7 @@ import (
 // before any note runs. A note that runs inside the reading's goroutine
 // before that close holds both callers, which is what this test is for.
 func TestHistoryWriteHoldsNoReadingWaiter(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	writeFile(t, filepath.Join(os.Getenv("HOME"), ".codex", "auth.json"), map[string]any{
 		"auth_mode": "chatgpt",
 		"tokens": map[string]any{
@@ -114,7 +114,7 @@ func TestHistoryWriteHoldsNoReadingWaiter(t *testing.T) {
 // A batch of cached readings notes nothing new: noting it again must not
 // read and parse the history file (#1358).
 func TestCachedBatchNoteSkipsTheRead(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	writeFile(t, filepath.Join(os.Getenv("HOME"), ".codex", "auth.json"), map[string]any{
 		"auth_mode": "chatgpt",
 		"tokens": map[string]any{

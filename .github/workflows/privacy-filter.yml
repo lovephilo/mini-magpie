@@ -27,7 +27,6 @@ jobs:
           # the oldest glibc a runner has, so the program runs on older systems too
           - { target: linux-amd64, os: ubuntu-22.04 }
           - { target: linux-arm64, os: ubuntu-22.04-arm }
-          - { target: windows-amd64, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,14 +37,11 @@ jobs:
         # no glslc in Ubuntu 22.04: build.sh takes LunarG's
         if: startsWith(matrix.target, 'linux')
         run: sudo apt-get update && sudo apt-get install -y ninja-build libvulkan-dev xz-utils zip
-      - name: tools (Windows, cross)
-        if: matrix.target == 'windows-amd64'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build mingw-w64 glslc zip
       - name: build
         run: native/privacy-filter/build.sh ${{ matrix.target }} pf-serve-${{ matrix.target }}.zip
       - name: starts
         # each program the runner can start runs to its usage line
-        if: matrix.target != 'windows-amd64' && matrix.target != 'darwin-amd64'
+        if: matrix.target != 'darwin-amd64'
         run: |
           mkdir t && cd t && unzip -q ../pf-serve-${{ matrix.target }}.zip
           for p in pf-serve pf-serve-vulkan pf-serve-base; do

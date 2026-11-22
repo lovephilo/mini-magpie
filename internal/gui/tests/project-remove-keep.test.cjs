@@ -19,7 +19,6 @@ const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.
 const lib = (projects) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   agents: [
-    agent("claude", "Claude Code", { projectSkills: ".claude/skills", projectMCP: ".mcp.json" }),
     agent("pi", "Pi", { projectSkills: ".agents/skills", projectMCP: ".pi/mcp.json", projectNoSSE: true }),
   ],
   instructions: { agents: [] }, servers: [{ name: "fs", transport: "stdio", command: "fs", url: "", agents: [] }],
@@ -27,7 +26,7 @@ const lib = (projects) => ({
   projects,
 });
 const projects = () => [
-  { dir: APP, name: "app", copy: false, skills: {}, placed: [], servers: { fs: ["claude", "pi"] }, wrote: { ".mcp.json": ["fs"], ".pi/mcp.json": ["fs"] } },
+  { dir: APP, name: "app", copy: false, skills: {}, placed: [], servers: { fs: ["pi"] }, wrote: { ".pi/mcp.json": ["fs"] } },
   { dir: BARE, name: "bare", copy: false, skills: {}, placed: [], servers: {}, wrote: {} },
 ];
 

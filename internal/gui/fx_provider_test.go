@@ -4,19 +4,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/yetone/magpie/internal/fx"
-	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// Currency "By provider" (onkashiko on X): the window is told which
-// providers sell in yuan, beside the rate, and the menu bar's totals — a
-// sum of every provider — go in the currency picked for totals.
-func TestFXByProvider(t *testing.T) {
+func TestFXAndTrayCurrency(t *testing.T) {
 	h := t.TempDir()
 	t.Setenv("HOME", h)
 	t.Setenv("USERPROFILE", h)
@@ -32,43 +27,18 @@ func TestFXByProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.Reset()
-	for _, p := range []provider.Provider{
-		{ID: "deepseek", Name: "DeepSeek", Preset: "deepseek", Key: "k", Chat: "https://api.deepseek.com/v1"},
-		{ID: "zai", Name: "Z.ai", Preset: "zai", Key: "k", Chat: "https://api.z.ai/api/paas/v4"},
-		{ID: "openai", Name: "OpenAI", Preset: "openai", Key: "k", Chat: "https://api.openai.com/v1"},
-	} {
-		if err := provider.Save(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	if err := settings.Save(settings.Settings{Currency: "cny"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := state().FX; got.Yuan != nil {
-		t.Fatalf("cny: no provider list needed, got %v", got.Yuan)
-	}
-
-	if err := settings.Save(settings.Settings{Currency: settings.CurrencyByProvider}); err != nil {
-		t.Fatal(err)
-	}
 	for _, got := range []fxJSON{state().FX, settingsState().FX} {
-		if got.Rate != 7.25 || !slices.Contains(got.Yuan, "deepseek") || slices.Contains(got.Yuan, "zai") || slices.Contains(got.Yuan, "openai") {
-			t.Fatalf("by provider: FX = %+v, want the rate and deepseek alone in yuan", got)
+		if got.Rate != 7.25 || got.At == nil || got.Stale {
+			t.Fatalf("FX = %+v, want a fresh rate of 7.25", got)
 		}
 	}
-	if c, _ := trayCurrency(); c != "usd" {
-		t.Fatalf("by provider, totals unset: menu bar in %s, want usd", c)
-	}
-	if err := settings.Save(settings.Settings{Currency: settings.CurrencyByProvider, TotalCurrency: "cny"}); err != nil {
-		t.Fatal(err)
-	}
 	if c, rate := trayCurrency(); c != "cny" || rate != 7.25 {
-		t.Fatalf("by provider, totals in cny: menu bar in %s at %v", c, rate)
+		t.Fatalf("menu bar follows CNY display currency, got %s at %v", c, rate)
 	}
-	// the menu bar set apart from the totals (onkashiko on X), and the
-	// daily Bark message, a total, still in the totals'
-	if err := settings.Save(settings.Settings{Currency: settings.CurrencyByProvider, TotalCurrency: "cny", TrayCurrency: "usd"}); err != nil {
+	if err := settings.Save(settings.Settings{Currency: "cny", TrayCurrency: "usd"}); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := trayCurrency(); c != "usd" {

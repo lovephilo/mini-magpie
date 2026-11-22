@@ -1,13 +1,9 @@
 // Package uninstall takes magpie off this computer: `magpie uninstall` and
 // Settings › Uninstall magpie.
 //
-// Jevik_AI on X deleted magpie's folders by hand, and Codex's config.toml
-// kept openai_base_url on 127.0.0.1:3425: every Codex turn failed with a
-// 502, with nothing left that knew why. Deleting magpie's files never puts
-// an agent back, so uninstalling does that first, the way each agent's
-// Disconnect does (what magpie changed goes back, what the user changed
-// by hand since stays theirs), then removes what magpie registered with
-// the system, then its own files.
+// Uninstalling uses each connected agent's Disconnect before removing
+// magpie's data, so the agent gets its settings back and keeps any edits
+// the user made since connecting.
 //
 // What it leaves: the magpie executable itself (a running program can't
 // delete itself everywhere, and the user put it there), and the Library's
@@ -29,13 +25,10 @@ import (
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/autostart"
-	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/daemon"
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/pii"
 	"github.com/yetone/magpie/internal/proc"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/shortcut"
 	"github.com/yetone/magpie/internal/update"
 )
 
@@ -52,9 +45,6 @@ type Report struct {
 	Data   []Done `json:"data"`
 	// Kept are folders left on purpose, each with why
 	Kept []Done `json:"kept,omitempty"`
-	// CodexApp: a Codex app still on the config it read before, which
-	// the user quits and opens
-	CodexApp bool `json:"codexApp,omitempty"`
 	// Exe is the magpie executable, left where it is
 	Exe string `json:"exe"`
 }
@@ -73,31 +63,21 @@ func (r *Report) Failed() bool {
 
 // what Run asks of the system; the tests put fakes in
 var (
-	agents          = agent.All
-	endFailover     = agent.EndCodexFailover
-	endLeftovers    = agent.TakeCodexLeftovers
-	portRollouts    = agent.PortCodexRollouts
-	restartCodexApp = provider.RestartCodexAppWhenIdle
-	removeService   = func() error {
+	agents        = agent.All
+	removeService = func() error {
 		err := daemon.Uninstall()
 		if errors.Is(err, daemon.ErrUnsupported) {
 			return nil
 		}
 		return err
 	}
-	autostartOff   = func() error { return autostart.Set(false) }
-	removeShortcut = shortcut.Remove
-	removeScheme   = unregisterScheme
-	endPII         = pii.Remove
-	forgetInstall  = update.ForgetInstallDir
-	executable     = os.Executable
-	wired          = (*agent.Agent).Wired
-	disconnectOne  = disconnect
+	autostartOff  = func() error { return autostart.Set(false) }
+	removeScheme  = unregisterScheme
+	endPII        = pii.Remove
+	executable    = os.Executable
+	wired         = (*agent.Agent).Wired
+	disconnectOne = disconnect
 )
-
-// codexAppWait is how long Run waits for a running Codex turn to end
-// before it restarts the Codex app's app-server.
-var codexAppWait = 30 * time.Second
 
 // Connected are the agents magpie is in now, which Run disconnects.
 func Connected() []*agent.Agent {
@@ -112,12 +92,7 @@ func Connected() []*agent.Agent {
 
 // Agents disconnects every agent magpie is in: the first half of
 // uninstalling, which the app does while it still runs.
-func Agents(ctx context.Context, r *Report) {
-	// failover first: it is a provider in Codex's config too
-	if _, err := endFailover(); err != nil {
-		r.Agents = append(r.Agents, Done{What: "Codex account failover", Err: err.Error()})
-	}
-	codex := false
+func Agents(_ context.Context, r *Report) {
 	for _, a := range Connected() {
 		err := disconnectOne(a)
 		d := Done{What: a.Name}
@@ -125,29 +100,6 @@ func Agents(ctx context.Context, r *Report) {
 			d.Err = err.Error()
 		}
 		r.Agents = append(r.Agents, d)
-		codex = codex || a.ID == "codex"
-	}
-	// what no Disconnect could name: an agent whose config points at
-	// magpie's gateway with the marks magpie kept gone (its folder deleted
-	// by hand, a fresh install beside an old config) reads as not
-	// connected, and Codex left on that address knocks on a port nothing
-	// answers any more (#3866)
-	took, err := endLeftovers()
-	if took || err != nil {
-		d := Done{What: "Codex's leftover settings"}
-		if err != nil {
-			d.Err = err.Error()
-		}
-		r.Agents = append(r.Agents, d)
-		codex = true
-	}
-	// the threads Codex ran on magpie's models open without magpie
-	portRollouts(10 * time.Second)
-	if codex {
-		// the Codex app read the old config as its app-server started
-		if _, left, err := restartCodexApp(ctx, codexAppWait); left || err != nil {
-			r.CodexApp = true
-		}
 	}
 }
 
@@ -176,12 +128,8 @@ func System(r *Report) {
 	}{
 		{"background service", removeService},
 		{"open at login", autostartOff},
-		{"Start menu shortcut", func() error { return removeShortcut(exe) }},
 		{"magpie:// links", func() error { return removeScheme(exe) }},
 		{"privacy model's helper", endPII},
-		// Windows: the folder chosen to install in, so a download opened
-		// after this asks again
-		{"install folder record", forgetInstall},
 	} {
 		d := Done{What: s.what}
 		if err := s.do(); err != nil {
@@ -210,7 +158,6 @@ func Folders() (remove []string, keep string) {
 		add(c)
 	}
 	add(appdir.WebView())
-	add(claudecode.Root())
 	for _, p := range webData() {
 		add(p)
 	}
@@ -288,9 +235,9 @@ func removeAllBut(dir, keep string) error {
 	return errors.Join(errs...)
 }
 
-// Run uninstalls magpie: agents, then the system, then its files. The
-// app runs Data itself once it has quit (WebView2 holds its folder open
-// while it runs), so it calls Agents and System only.
+// Run removes the system registrations, disconnects the agents, and
+// then removes magpie's files. The app runs Data after it quits, so it
+// calls System and Agents first.
 func Run(ctx context.Context) *Report {
 	r := &Report{}
 	// the service first: one still serving would put magpie back
@@ -304,9 +251,8 @@ func Run(ctx context.Context) *Report {
 // KeepData is Run without Data: every agent put back as it was and
 // magpie's service, login item and shortcuts removed, with its settings,
 // providers and usage kept for a magpie installed again. install.sh
-// --uninstall runs it, so an agent never stays pointed at a gateway the
-// script took away (whimsical_wolf_15477 on Discord: Codex after
-// uninstalling).
+// --uninstall runs it to put back the connected agents' settings before
+// taking the gateway away.
 func KeepData(ctx context.Context) *Report {
 	r := &Report{}
 	System(r)

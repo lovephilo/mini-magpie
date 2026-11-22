@@ -154,8 +154,7 @@ func TestImageMCPModelHeldToTheKey(t *testing.T) {
 // generate_video takes the model too: one listed reaches the vendor, one
 // that isn't is an error naming those that are.
 func TestImageMCPVideoModelAsked(t *testing.T) {
-	grokSignedIn(t)
-	g := newGrokMedia(t)
+	g := newMediaUpstream(t)
 	s := New()
 	h := lanGuard(s.Handler())
 	was, wasPoll := imageMCPWithin, imageMCPPoll
@@ -163,21 +162,16 @@ func TestImageMCPVideoModelAsked(t *testing.T) {
 	imageMCPWithin, imageMCPPoll = time.Minute, time.Millisecond
 	const here = "127.0.0.1:5000"
 	enum, _ := mcpModelProp(t, h, here, GenerateVideoTool)
-	if len(enum) == 0 || !strings.HasPrefix(enum[0], "grok/") {
+	if len(enum) == 0 || !strings.HasPrefix(enum[0], mediaPluginID+"/") {
 		t.Fatalf("video enum %v", enum)
 	}
-	m := readImageReply(t, imagePost(h, here, imageToolCall(GenerateVideoTool, map[string]any{"prompt": "a kite", "model": "grok/nope-video"})))
-	if txt := m.Result.Content[0].Text; !m.Result.IsError || !strings.Contains(txt, enum[0]) || g.body("/v1/videos/generations", 0) != "" {
+	m := readImageReply(t, imagePost(h, here, imageToolCall(GenerateVideoTool, map[string]any{"prompt": "a kite", "model": mediaPluginID + "/nope-video"})))
+	if txt := m.Result.Content[0].Text; !m.Result.IsError || !strings.Contains(txt, enum[0]) || g.body("/v1/videos", 0) != "" {
 		t.Fatalf("unknown video model: %+v", m)
 	}
 	m = readImageReply(t, imagePost(h, here, imageToolCall(GenerateVideoTool, map[string]any{"prompt": "a kite", "model": enum[0]})))
 	_, id, _ := strings.Cut(enum[0], "/")
-	if sent := g.body("/v1/videos/generations", 0); m.Result.IsError || !strings.Contains(sent, `"model":"`+id+`"`) {
+	if sent := g.body("/v1/videos", 0); m.Result.IsError || !strings.Contains(sent, `"model":"`+id+`"`) {
 		t.Fatalf("video %s: %+v, sent %s", enum[0], m, sent)
-	}
-	// a newer model of the family Grok serves, before magpie lists it
-	m = readImageReply(t, imagePost(h, here, imageToolCall(GenerateVideoTool, map[string]any{"prompt": "a kite", "model": "grok/grok-imagine-video-9"})))
-	if sent := g.body("/v1/videos/generations", 1); m.Result.IsError || !strings.Contains(sent, `"model":"grok-imagine-video-9"`) {
-		t.Fatalf("a newer video model: %+v, sent %s", m, sent)
 	}
 }

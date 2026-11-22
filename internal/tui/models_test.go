@@ -149,17 +149,15 @@ func openModelPicker(t *testing.T, m model, view string) (model, string) {
 		m.page = pageGroups
 		m.openClassifier(provider.Group{ID: "test", Name: "Test"})
 	case "agent":
-		a, err := agent.Find("codex")
+		a, err := agent.Find("pi")
 		if err != nil {
 			t.Fatal(err)
 		}
 		m.agents = []*agent.Agent{a}
 		m.reload()
 		m.openFieldPicker()
-		// Codex has no list of its own here (no models_cache.json), so the
-		// models magpie serves on its ChatGPT account are offered via magpie
-		// (codexViaMagpieFor)
-		return m, "codex/gpt-6-luna"
+		// Pi sees the ChatGPT account through its magpie provider.
+		return m, "magpie/codex/gpt-6-luna"
 	default:
 		m.page = pageGroups
 		m.openMemberPicker(pickMsg{newGroup: "Test"})

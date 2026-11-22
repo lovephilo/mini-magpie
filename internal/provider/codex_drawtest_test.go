@@ -19,7 +19,7 @@ import (
 // fields as chatgpt.com sent them, the picture cut short) is a pass. Any
 // gpt-image-* name goes, as the backend takes any (drawsFamily).
 func TestChatGPTAccountTestsGPTImageByDrawing(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	type asked struct {
 		path, accept, imagegen, turn, auth, account string
 		body                                        map[string]any

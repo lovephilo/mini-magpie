@@ -78,10 +78,9 @@ func GroupEndpoints(ms []Member) []string {
 
 // GroupAPI is the API an agent that asks each model on one API is wired
 // to ask a routing group on, "" for Chat. It is Responses when a member
-// is served best there (a ChatGPT sign-in, GPT on OpenAI's API or
-// Copilot's, a relay given as a Responses URL) and every other member
+// is served best there (a ChatGPT sign-in, GPT on OpenAI's API, a relay given as a Responses URL) and every other member
 // takes a Responses request as it is too, or translates every request
-// anyway (a Claude Code subscription): no member is then translated that
+// anyway (a Code Assist plugin): no member is then translated that
 // Chat would have relayed, and the ones best on Responses are relayed
 // instead of translated from Chat (zyh6036 on X: a group of
 // subscriptions that all serve Responses was asked on Chat, as only a

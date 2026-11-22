@@ -3,45 +3,60 @@ package gui
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// A Jev preset saved with the endpoint its gateway's docs give keeps it —
-// Cloudflare's names the account — and one saved without keeps the preset's.
+// A saved decision provider can keep or change its endpoint and be copied.
+// Its preset metadata describes the existing editor only.
 func TestProviderSaveDecideEndpoint(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", os.Getenv("HOME"))
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	sandboxHome(t)
+	const id = "cloudflare-jev"
+	legacy, err := provider.FromPreset(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Key, legacy.Decide = "fixture-key", "http://127.0.0.1:1/client/v4/accounts/previous/ai/run"
+	if err := provider.Save(legacy); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	providerRoutes(mux, nil)
-	post := func(body string) {
+	post := func(body string, want int) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/provider/save", strings.NewReader(body)))
-		if w.Code != 200 {
-			t.Fatalf("%d %s", w.Code, w.Body)
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provider/save", strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("save: %d %s, want %d", w.Code, w.Body, want)
 		}
 	}
-	const own = "http://127.0.0.1:1/client/v4/accounts/abc123/ai/run"
-	post(`{"id":"cloudflare-jev","preset":"cloudflare-jev","key":"k","decide":"` + own + `/ ","new":true}`)
-	p, err := provider.Find("cloudflare-jev")
-	if err != nil || p.Decide != own {
-		t.Fatalf("%v %q", err, p.Decide)
+	check := func(id, endpoint string) {
+		t.Helper()
+		p, err := provider.Find(id)
+		if err != nil || p.Preset != legacy.Preset || p.Key != legacy.Key || p.Decide != endpoint {
+			t.Fatalf("%s: %+v %v", id, p, err)
+		}
 	}
-	// saved again without one, as a key-only edit from before: the preset's
-	post(`{"id":"cloudflare-jev","from":"cloudflare-jev","preset":"cloudflare-jev"}`)
-	pr, _ := provider.FromPreset("cloudflare-jev")
-	if p, _ := provider.Find("cloudflare-jev"); p.Decide != pr.Decide {
-		t.Fatalf("%q, want %q", p.Decide, pr.Decide)
+	var got providersJSON
+	getJSON(t, mux, "/api/providers", &got)
+	isLegacy := func(p presetJSON) bool { return p.ID == id }
+	if slices.ContainsFunc(got.Presets, isLegacy) || !slices.ContainsFunc(got.SavedPresets, isLegacy) {
+		t.Fatalf("legacy preset exposed for adding or missing from saved metadata: %+v %+v", got.Presets, got.SavedPresets)
 	}
-	// a preset with no decision API isn't given one
-	post(`{"id":"deepseek","preset":"deepseek","key":"k","decide":"` + own + `","new":true}`)
-	if p, _ := provider.Find("deepseek"); p.Decide != "" {
-		t.Fatalf("deepseek got %q", p.Decide)
+	post(`{"id":"cloudflare-jev","preset":"cloudflare-jev"}`, http.StatusOK)
+	check(id, legacy.Decide)
+	const endpoint = "http://127.0.0.1:1/client/v4/accounts/updated/ai/run"
+	post(`{"id":"cloudflare-jev","preset":"cloudflare-jev","decide":"`+endpoint+`/ "}`, http.StatusOK)
+	check(id, endpoint)
+	post(`{"id":"new-jev","preset":"cloudflare-jev","new":true,"key":"another"}`, http.StatusBadRequest)
+	post(`{"id":"new-jev","preset":"cloudflare-jev","new":true,"from":"cloudflare-jev","key":"another"}`, http.StatusBadRequest)
+	if _, err := provider.Find("new-jev"); err == nil {
+		t.Fatal("a refused add wrote to the provider list")
 	}
+	post(`{"id":"new-jev","name":"Workspace copy","preset":"cloudflare-jev","new":true,"copyOf":"cloudflare-jev"}`, http.StatusOK)
+	check("new-jev", endpoint)
+	check(id, endpoint)
 }

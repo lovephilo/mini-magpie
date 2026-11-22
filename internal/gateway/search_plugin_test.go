@@ -13,22 +13,17 @@ import (
 )
 
 // The tool point's web search with plugins/search on and off, for a user
-// with a search API and a Kimi Code plan that searches by itself. On,
+// with a search API and a provider that searches by itself. On,
 // magpie offers its web_search to a model that can't search and answers
-// it with the API or the plan's own search service. Off, it offers none,
+// it with the API or the provider's search tool. Off, it offers none,
 // the request goes to the vendor without it, and a search asked of magpie
 // anyway (the search MCP server, Codex's in ChatGPT's place) says the
-// plugin is off without asking the API or the plan. A vendor that
+// plugin is off without asking the API or the provider. A vendor that
 // searches by itself is sent its own web_search either way.
 func TestSearchOnAndOff(t *testing.T) {
 	fresh(t)
 	relay, seen := relayOfEvery(t)
-	kimi := newKimiPlan(t)
-	plan := provider.Provider{ID: "kimi", Name: "Kimi Code", Preset: "kimi-code-cn", Key: "sk-kimi",
-		Chat: kimi.URL + "/coding/v1", Models: []string{"kimi-for-coding"}}
-	if err := provider.Save(plan); err != nil {
-		t.Fatal(err)
-	}
+	searcher, upstream := newOwnSearchTestProvider(t)
 	f := newSearchAPIs(t)
 	if err := provider.SetSearchAPI(f.api("tavily", "tvly-k")); err != nil {
 		t.Fatal(err)
@@ -65,7 +60,7 @@ func TestSearchOnAndOff(t *testing.T) {
 	}
 
 	// on
-	if !CanSearch() || !canSearchFor(provider.Provider{}) || !searchesOwn(plan) {
+	if !CanSearch() || !canSearchFor(provider.Provider{}) || !searchesOwn(searcher) {
 		t.Fatal("on: magpie's search not offered")
 	}
 	if !strings.Contains(ask(false), "web_search") {
@@ -77,22 +72,23 @@ func TestSearchOnAndOff(t *testing.T) {
 	if _, err := mcp(); err != nil {
 		t.Errorf("on: MCP search: %v", err)
 	}
-	if _, _, err := s.webSearch(searchingOn(context.Background(), plan), "latest go"); err != nil {
-		t.Errorf("on: the plan's own search: %v", err)
+	if _, _, err := s.apiSearch(context.Background(), "latest go"); err != nil {
+		t.Errorf("on: API search: %v", err)
+	}
+	if _, _, err := s.webSearch(searchingOn(context.Background(), searcher), "latest go"); err != nil {
+		t.Errorf("on: provider search: %v", err)
 	}
 	f.mu.Lock()
 	asked := len(f.asked)
 	f.mu.Unlock()
-	kimi.mu.Lock()
-	searched := len(kimi.searched)
-	kimi.mu.Unlock()
+	searched := upstream.asks.Load()
 	if asked == 0 || searched == 0 {
-		t.Fatalf("on: the API was asked %d times, the plan %d", asked, searched)
+		t.Fatalf("on: the API was asked %d times, the provider %d", asked, searched)
 	}
 
 	// off
 	withoutSearch(t)
-	if CanSearch() || canSearchFor(provider.Provider{}) || canSearchFor(plan) || searchesOwn(plan) {
+	if CanSearch() || canSearchFor(provider.Provider{}) || canSearchFor(searcher) || searchesOwn(searcher) {
 		t.Error("off: magpie's search still offered")
 	}
 	if sent := ask(false); strings.Contains(sent, "web_search") {
@@ -104,17 +100,15 @@ func TestSearchOnAndOff(t *testing.T) {
 	if _, err := mcp(); err == nil || !strings.Contains(err.Error(), "Plugins › Built-in") {
 		t.Errorf("off: MCP search said %v, not that the plugin is off", err)
 	}
-	for _, ctx := range []context.Context{context.Background(), searchingOn(context.Background(), plan)} {
+	for _, ctx := range []context.Context{context.Background(), searchingOn(context.Background(), searcher)} {
 		if _, _, err := s.webSearch(ctx, "latest go"); !errors.Is(err, errSearchOff) {
 			t.Errorf("off: search said %v", err)
 		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	kimi.mu.Lock()
-	defer kimi.mu.Unlock()
-	if len(f.asked) != asked || len(kimi.searched) != searched {
-		t.Errorf("off: the API was asked %v, the plan %v", f.asked[asked:], kimi.searched[searched:])
+	if len(f.asked) != asked || upstream.asks.Load() != searched {
+		t.Errorf("off: API calls %d, provider calls %d", len(f.asked)-asked, upstream.asks.Load()-searched)
 	}
 }
 

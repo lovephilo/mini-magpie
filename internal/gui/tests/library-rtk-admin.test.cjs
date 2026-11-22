@@ -18,12 +18,12 @@ const UPGRADE = "winget upgrade --id rtk-ai.rtk --exact --silent --accept-packag
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 const lib = () => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("codex", "Codex")],
+  agents: [agent("pi", "Pi")],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
 const rtkView = (admin) => ({
   path: `${DIR}\\rtk.exe`, version: "0.43.0", latest: "0.51.0", upgrade: UPGRADE, url: "https://www.rtk-ai.app", ...(admin ? { admin: DIR } : {}),
-  agents: [{ id: "codex", name: "Codex", icon: "", on: true }],
+  agents: [{ id: "pi", name: "Pi", icon: "", on: true }],
 });
 const base = { error: "RTK is installed in …", code: "needs_admin", agent: "RTK", prefix: DIR, command: UPGRADE, via: "winget" };
 

@@ -42,22 +42,14 @@ func TestCmdVarsPerAgent(t *testing.T) {
 		want []string
 	}{
 		{"claude, codebuddy, workbuddy", mcpFile{Format: fmtClaude}, keep(dollar)},
-		{"droid", mcpFile{Format: fmtClaude, NoCmdRefs: true}, put},
 		{"grok", mcpFile{Format: fmtGrok}, keep(dollar)},
 		{"gemini", mcpFile{Format: fmtGemini}, keep(dollar)},
 		{"omp, qoder, atomcode", mcpFile{Format: fmtOmp}, keep(dollar)},
 		{"opencode", mcpFile{Format: fmtOpenCode}, keep(func(n string) string { return "{env:" + n + "}" })},
 		{"cursor", mcpFile{Format: fmtCursor}, keep(func(n string) string { return "${env:" + n + "}" })},
 		{"codex", mcpFile{Format: fmtCodex}, put},
-		{"kiro", mcpFile{Format: fmtKiro}, put},
 		{"copilot", mcpFile{Format: fmtCopilot}, put},
-		{"claude desktop", mcpFile{Format: fmtDesktop}, put},
 		{"pi-mcp-extension", mcpFile{Format: fmtPi, Literal: true}, put},
-		// in WSL: the distro's home, and no variable of magpie's
-		{"codex in WSL", mcpFile{Format: fmtCodex, WSL: true, Home: "/home/me"},
-			[]string{"/home/me/bin/x", "--notes", "/home/me/notes", "${MAGPIE_T_SET}", "$MAGPIE_T_UNSET", "$1", "a~/b", "/home/me"}},
-		{"claude in WSL", mcpFile{Format: fmtClaude, WSL: true, Home: "/home/me"},
-			[]string{"${HOME}/bin/x", "--notes", "/home/me/notes", "${MAGPIE_T_SET}", "${MAGPIE_T_UNSET}", "$1", "a~/b", "/home/me"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := c.f.withCmdVars(s)
@@ -79,7 +71,7 @@ func TestCmdVarsPerAgent(t *testing.T) {
 // ${HOME}/bin/x (${USERPROFILE}/bin/x on Windows), Codex's this home's
 // path, and a second sync rewrites neither.
 func TestCmdVarsSync(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	s := Server{Name: "mine", Transport: "stdio", Command: "$HOME/bin/x", Args: []string{"~/notes"},
 		Agents: []string{"claude", "codex"}}
 	if r, err := SaveServer("", s); err != nil || len(r.Problems) != 0 {
@@ -186,10 +178,6 @@ func TestCmdVarsUserProfile(t *testing.T) {
 			[]string{`{env:HOME}\AppData\Local\Programs\Pinky\pinky.exe`, h + `\x`, "{env:HOME}/y", `%MAGPIE_T_AD%\z`, "{env:HOME}", "%Y%", "100%", "%20"}},
 		{"linux", "codex", mcpFile{Format: fmtCodex},
 			[]string{h + `\AppData\Local\Programs\Pinky\pinky.exe`, h + `\x`, h + "/y", `%MAGPIE_T_AD%\z`, h, "%Y%", "100%", "%20"}},
-		// an agent in WSL, from Windows: the distro's HOME, no variable of
-		// Windows'
-		{"windows", "claude in WSL", mcpFile{Format: fmtClaude, WSL: true, Home: "/home/me"},
-			[]string{`${HOME}\AppData\Local\Programs\Pinky\pinky.exe`, `/home/me\x`, "${HOME}/y", `%MAGPIE_T_AD%\z`, "${HOME}", "%Y%", "100%", "%20"}},
 	} {
 		t.Run(c.os+" "+c.name, func(t *testing.T) {
 			cmdOS = c.os
@@ -197,12 +185,8 @@ func TestCmdVarsUserProfile(t *testing.T) {
 			if have := append([]string{got.Command}, got.Args...); !slices.Equal(have, c.want) {
 				t.Errorf("got  %q\nwant %q", have, c.want)
 			}
-			want := env
-			if c.f.WSL {
-				want = map[string]string{"CFG": `/home/me\c`, "D": "/home/me/d", "T": "${TOKEN}", "P": "50%"}
-			}
-			if !maps.Equal(got.Env, want) {
-				t.Errorf("env %q, want %q", got.Env, want)
+			if !maps.Equal(got.Env, env) {
+				t.Errorf("env %q, want %q", got.Env, env)
 			}
 		})
 	}

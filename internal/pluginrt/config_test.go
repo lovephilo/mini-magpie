@@ -60,9 +60,8 @@ func TestCompose(t *testing.T) {
 	}
 }
 
-// Every install is written All; the file there is never written over by
-// Settle once settled; Set keeps the other rows and the preset, and the
-// file it replaces is kept beside it.
+// A new install is written All; an existing configuration is kept; Set
+// keeps the other rows and the preset, and the file it replaces is kept beside it.
 func TestSettleAndSet(t *testing.T) {
 	home(t)
 	if wrote, err := Settle(); err != nil || !wrote {
@@ -107,31 +106,45 @@ func TestSettleAndSet(t *testing.T) {
 	}
 }
 
-// The Essentials a new install was written before settled 1 becomes
-// All on the next start, and what the user turned off stays off.
-func TestSettleBringsUpAnEssentialsInstall(t *testing.T) {
-	home(t)
-	if err := os.MkdirAll(filepath.Dir(Path()), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	old := "preset: essentials\nplugins:\n  - id: extra\n    enabled: false\n"
-	if err := os.WriteFile(Path(), []byte(old), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if wrote, err := Settle(); err != nil || !wrote {
-		t.Fatalf("settle: %v %v", wrote, err)
-	}
-	f, _, err := Load()
-	if err != nil || f.Preset != PresetAll || f.Settled != settled {
-		t.Fatalf("after settle: %+v %v", f, err)
-	}
-	for _, c := range Compose(three, f) {
-		if c.Enabled != (c.ID != "extra") {
-			t.Fatalf("%s: %+v", c.ID, c)
-		}
-	}
-	if b, _ := os.ReadFile(Path() + ".bak"); string(b) != old {
-		t.Fatalf("the old file not kept: %q", b)
+// An existing preset may have been chosen by its user, even when an older
+// file has no settled marker. Starting magpie must leave it byte-for-byte
+// unchanged and compose the same plugin choices.
+func TestSettlePreservesExistingConfigs(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		file      string
+		preset    string
+		libraryOn bool
+	}{
+		{"old essentials", "preset: essentials\n# Keep this user's choice.\nplugins:\n  - id: extra\n    enabled: false\n", PresetEssentials, false},
+		{"old all", "preset: all\n", PresetAll, true},
+		{"no preset", "plugins: []\n", "", true},
+		{"settled essentials", "preset: essentials\nsettled: 1\n", PresetEssentials, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home(t)
+			if err := os.MkdirAll(filepath.Dir(Path()), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(Path(), []byte(tc.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if wrote, err := Settle(); err != nil || wrote {
+				t.Fatalf("settle existing file: wrote=%v err=%v", wrote, err)
+			}
+			b, err := os.ReadFile(Path())
+			if err != nil || string(b) != tc.file {
+				t.Fatalf("existing config changed: %q, %v", b, err)
+			}
+			f, _, err := Load()
+			if err != nil || f.Preset != tc.preset {
+				t.Fatalf("loaded config: %+v, %v", f, err)
+			}
+			cs := byID(Compose([]Manifest{{ID: "library"}, {ID: "routing", Essential: true}}, f))
+			if cs["library"].Enabled != tc.libraryOn || !cs["routing"].Enabled {
+				t.Fatalf("plugin choices changed: %+v", cs)
+			}
+		})
 	}
 }
 

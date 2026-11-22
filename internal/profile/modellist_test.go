@@ -3,7 +3,6 @@ package profile
 import (
 	"encoding/json"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,26 +13,16 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// modelsHome is the sandbox with a provider of three models and Codex set up
-// with magpie as its provider, whose model list magpie writes into
-// magpie-models.json, and the agents' files following a change of the
-// catalog as they do in magpie (main sets catalog.Changed).
-func modelsHome(t *testing.T) (catalogFile string) {
+// modelsHome configures Pi with a local custom endpoint and enables the
+// same catalog sync the app uses when changing an agent's model list.
+func modelsHome(t *testing.T) string {
 	t.Helper()
 	h := sandbox(t)
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1", "m2", "m3"}}); err != nil {
 		t.Fatal(err)
 	}
-	catalogFile = filepath.Join(h, ".codex", "magpie-models.json")
-	// the catalog named as magpie names it: by its full path, and on
-	// Windows relative to config.toml (#816). A C:/ spelling isn't one
-	// magpie writes or takes for its own list, so on Windows Codex's list
-	// was never written and these tests failed there (#1517).
-	ref := "'" + catalogFile + "'"
-	if runtime.GOOS == "windows" {
-		ref = `"magpie-models.json"`
-	}
-	write(t, filepath.Join(h, ".codex", "config.toml"), "model = \"relay/m1\"\nmodel_provider = \"magpie\"\nmodel_catalog_json = "+ref+"\n\n[model_providers.magpie]\nname = \"magpie\"\nbase_url = \"http://127.0.0.1:1/v1\"\nwire_api = \"responses\"\n")
+	catalogFile := filepath.Join(h, ".pi", "agent", "models.json")
+	setModel(t, "pi", "magpie/relay/m1")
 	was := catalog.Changed
 	catalog.Changed = agent.SyncCatalog
 	t.Cleanup(func() { catalog.Changed = was })
@@ -41,7 +30,7 @@ func modelsHome(t *testing.T) (catalogFile string) {
 	return catalogFile
 }
 
-// lists is which of the relay's models magpie-models.json gives Codex.
+// lists is which of the relay's models models.json gives Pi.
 func lists(t *testing.T, file string) []string {
 	t.Helper()
 	var out []string
@@ -54,9 +43,9 @@ func lists(t *testing.T, file string) []string {
 }
 
 // A profile keeps each agent's model list beside its fields (#1368):
-// switching profiles switches which models Codex lists — the ones taken
+// switching profiles switches which models Pi lists — the ones taken
 // out, the mode of showing only the ones picked, the order — and writes
-// Codex's model list again, as a pick made by hand on the Agents page does.
+// Pi's model list again, as a pick made by hand on the Agents page does.
 func TestProfileSwitchesModelList(t *testing.T) {
 	file := modelsHome(t)
 	if got := lists(t, file); len(got) != 3 {
@@ -64,28 +53,28 @@ func TestProfileSwitchesModelList(t *testing.T) {
 	}
 
 	// 家里: two taken out
-	if err := provider.SetHiddenModels("codex", []string{"relay/m2", "relay/m3"}); err != nil {
+	if err := provider.SetHiddenModels("pi", []string{"relay/m2", "relay/m3"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := Save("home", must[Profile](t)(Snapshot())); err != nil {
 		t.Fatal(err)
 	}
 	// 公司: every one shown, put in an order
-	if err := provider.SetHiddenModels("codex", nil); err != nil {
+	if err := provider.SetHiddenModels("pi", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.SetModelOrder("codex", []string{"relay/m3"}); err != nil {
+	if err := provider.SetModelOrder("pi", []string{"relay/m3"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := Save("work", must[Profile](t)(Snapshot())); err != nil {
 		t.Fatal(err)
 	}
-	// only the ones picked: m2, and m1 Codex is on, which the Agents page
+	// only the ones picked: m2, and m1 Pi is on, which the Agents page
 	// keeps among them
-	if err := provider.SetOnlyPicked("codex", true); err != nil {
+	if err := provider.SetOnlyPicked("pi", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.SetPickedModels("codex", []string{"relay/m1", "relay/m2"}); err != nil {
+	if err := provider.SetPickedModels("pi", []string{"relay/m1", "relay/m2"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := Save("picked", must[Profile](t)(Snapshot())); err != nil {
@@ -98,31 +87,31 @@ func TestProfileSwitchesModelList(t *testing.T) {
 		t.Error("applying home changed nothing")
 	}
 	s := settings.Load()
-	if _, only := s.PickedModels["codex"]; only || !slices.Equal(s.HiddenModels["codex"], []string{"relay/m2", "relay/m3"}) || len(s.OrderedModels["codex"]) != 0 {
+	if _, only := s.PickedModels["pi"]; only || !slices.Equal(s.HiddenModels["pi"], []string{"relay/m2", "relay/m3"}) || len(s.OrderedModels["pi"]) != 0 {
 		t.Fatalf("home: hidden %v picked %v order %v", s.HiddenModels, s.PickedModels, s.OrderedModels)
 	}
 	if got := lists(t, file); !slices.Equal(got, []string{"relay/m1"}) {
-		t.Fatalf("home: Codex lists %v\n%s", got, read(t, file))
+		t.Fatalf("home: Pi lists %v\n%s", got, read(t, file))
 	}
 
 	must[Applied](t)(Apply(ps["work"]))
 	s = settings.Load()
-	if len(s.HiddenModels["codex"]) != 0 || !slices.Equal(s.OrderedModels["codex"], []string{"relay/m3"}) {
+	if len(s.HiddenModels["pi"]) != 0 || !slices.Equal(s.OrderedModels["pi"], []string{"relay/m3"}) {
 		t.Fatalf("work: hidden %v order %v", s.HiddenModels, s.OrderedModels)
 	}
 	if got := lists(t, file); len(got) != 3 {
-		t.Fatalf("work: Codex lists %v\n%s", got, read(t, file))
+		t.Fatalf("work: Pi lists %v\n%s", got, read(t, file))
 	}
 	if b := read(t, file); strings.Index(b, `"relay/m3"`) > strings.Index(b, `"relay/m1"`) {
 		t.Errorf("work: m3 not put first\n%s", b)
 	}
 
 	must[Applied](t)(Apply(ps["picked"]))
-	if on, only := provider.PickedModels("codex"); !only || len(on) != 2 || !on["relay/m1"] || !on["relay/m2"] {
+	if on, only := provider.PickedModels("pi"); !only || len(on) != 2 || !on["relay/m1"] || !on["relay/m2"] {
 		t.Fatalf("picked: %v %v", on, only)
 	}
 	if got := lists(t, file); !slices.Equal(got, []string{"relay/m1", "relay/m2"}) {
-		t.Fatalf("picked: Codex lists %v", got)
+		t.Fatalf("picked: Pi lists %v", got)
 	}
 
 	// applied again, nothing to change in the list
@@ -134,7 +123,7 @@ func TestProfileSwitchesModelList(t *testing.T) {
 	for name, want := range map[string]Models{"home": {Hidden: 2}, "work": {}, "picked": {Only: true, Picked: 2}} {
 		var got *Models
 		for _, g := range Details(ps[name]) {
-			if g.ID == "codex" {
+			if g.ID == "pi" {
 				got = g.Models
 			}
 		}
@@ -149,7 +138,7 @@ func TestProfileSwitchesModelList(t *testing.T) {
 // shown every model, nor any hidden.
 func TestOldProfileKeepsModelList(t *testing.T) {
 	file := modelsHome(t)
-	if err := provider.SetHiddenModels("codex", []string{"relay/m2"}); err != nil {
+	if err := provider.SetHiddenModels("pi", []string{"relay/m2"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := provider.SetOnlyPicked("claude", true); err != nil {
@@ -157,7 +146,7 @@ func TestOldProfileKeepsModelList(t *testing.T) {
 	}
 	old := `{
   "work": {
-    "codex.model": "relay/m1"
+    "pi.model": "magpie/relay/m1"
   }
 }
 `
@@ -168,14 +157,14 @@ func TestOldProfileKeepsModelList(t *testing.T) {
 	}
 	must[Applied](t)(Apply(ps["work"]))
 	s := settings.Load()
-	if !slices.Equal(s.HiddenModels["codex"], []string{"relay/m2"}) {
-		t.Errorf("codex's hidden: %v", s.HiddenModels["codex"])
+	if !slices.Equal(s.HiddenModels["pi"], []string{"relay/m2"}) {
+		t.Errorf("pi's hidden: %v", s.HiddenModels["pi"])
 	}
 	if _, only := s.PickedModels["claude"]; !only {
 		t.Errorf("claude's only-picked lost: %v", s.PickedModels)
 	}
 	if got := lists(t, file); !slices.Equal(got, []string{"relay/m1", "relay/m3"}) {
-		t.Errorf("Codex lists %v", got)
+		t.Errorf("Pi lists %v", got)
 	}
 	// and written back as it was, with no lists made up for it
 	if err := store(ps); err != nil {
@@ -185,7 +174,7 @@ func TestOldProfileKeepsModelList(t *testing.T) {
 		t.Errorf("written back as\n%s", b)
 	}
 	// a profile naming one agent's list leaves the others' alone
-	p := Profile{Fields: map[string]string{}, Models: map[string]provider.ModelList{"codex": {}}}
+	p := Profile{Fields: map[string]string{}, Models: map[string]provider.ModelList{"pi": {}}}
 	b, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
@@ -196,10 +185,10 @@ func TestOldProfileKeepsModelList(t *testing.T) {
 	}
 	must[Applied](t)(Apply(back))
 	s = settings.Load()
-	if len(s.HiddenModels["codex"]) != 0 {
-		t.Errorf("codex kept %v", s.HiddenModels["codex"])
+	if len(s.HiddenModels["pi"]) != 0 {
+		t.Errorf("pi kept %v", s.HiddenModels["pi"])
 	}
 	if _, only := s.PickedModels["claude"]; !only {
-		t.Errorf("claude's list changed by a profile naming only codex's: %v", s.PickedModels)
+		t.Errorf("claude's list changed by a profile naming only pi's: %v", s.PickedModels)
 	}
 }

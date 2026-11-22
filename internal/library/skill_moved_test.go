@@ -139,7 +139,7 @@ func TestOldImportFollowsHighestVersion(t *testing.T) {
 // library's own, and a link to a folder the user deleted, which shows as
 // missing rather than being pointed at something else.
 func TestMovedSkillsLeaveTheRest(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	src := filepath.Join(h, "code/notes")
 	skill(t, src, "notes", "Mine")
 	agentLink(t, h, "notes", src)

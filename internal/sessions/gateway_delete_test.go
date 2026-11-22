@@ -78,8 +78,8 @@ func TestGatewayPurgeKeepsItHidden(t *testing.T) {
 	if err := Purge(tr.Key); err != nil {
 		t.Fatal(err)
 	}
-	if files, _ := gatewayTrashFiles(); len(files) != 0 || HasGatewayConversations() {
-		t.Fatal("purged text still kept")
+	if files, err := gatewayTrashFiles(); err != nil || len(files) != 0 || HasGatewayConversations() {
+		t.Fatalf("purged text still kept: %v, %v", files, err)
 	}
 	if !GatewayHidden()("claude", "s2", last) {
 		t.Fatal("purged, listed again")

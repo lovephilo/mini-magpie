@@ -35,8 +35,6 @@ import (
 	"github.com/yetone/magpie/internal/autostart"
 	"github.com/yetone/magpie/internal/bark"
 	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/codexcat"
-	"github.com/yetone/magpie/internal/desktopiso"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/fonts"
 	"github.com/yetone/magpie/internal/fx"
@@ -251,34 +249,12 @@ type agentJSON struct {
 	// StaleCopies: those copies, each with what it is and when it
 	// started, for the opened row to say which is left to reopen and how
 	StaleCopies []agent.StaleCopy `json:"staleCopies,omitempty"`
-	// AppRestart: its desktop app (Claude Desktop, WorkBuddy) running on
-	// what it read before magpie's last change, for the row's Restart
-	// (agent.AppBehind)
-	AppRestart *agent.AppRun `json:"appRestart,omitempty"`
-	// Isolated: Claude Desktop's Claude Magpie app (#5671), only where it
-	// can be (macOS): whether it is on, and the app
-	Isolated *agent.DesktopIsolated `json:"isolated,omitempty"`
-	// TwinCode: this Claude Code folder is Claude Magpie's Code tab's,
-	// which is on magpie through Claude Magpie (agent.DesktopTwinCode)
-	TwinCode bool `json:"twinCode,omitempty"`
 	// Telemetry: the agent's own telemetry to its vendor, where magpie
 	// knows the switch for it (agent/telemetry.go)
 	Telemetry *agent.TelemetryState `json:"telemetry,omitempty"`
 	// Joined: connected with its own models still in its list (Codex
 	// signed in with ChatGPT, agent.Agent.Join)
 	Joined bool `json:"joined,omitempty"`
-	// AppOut: magpie is Codex's provider while the ChatGPT account it is
-	// signed in to is used up (agent.Agent.AppOut), which turns the Codex
-	// app's ChatGPT side off until the reset
-	AppOut *appOutJSON `json:"appOut,omitempty"`
-	// AppBack: magpie gave Codex back its ChatGPT account at the reset
-	// and left the Codex app on the app-server it started while magpie
-	// was its provider, which shows no account or usage till it restarts
-	// (provider.CodexAppBack), for the row's Restart
-	AppBack bool `json:"appBack,omitempty"`
-	// AppSnag: the Codex app showed its error page after magpie restarted
-	// its app-server and magpie couldn't reopen it (provider.CodexAppSnagged)
-	AppSnag bool `json:"appSnag,omitempty"`
 	// Failover: not connected, yet its requests go through magpie for
 	// account failover alone (agent.Agent.FailingOver, #1385)
 	Failover bool `json:"failover,omitempty"`
@@ -291,17 +267,15 @@ type agentJSON struct {
 	// copies; Terminal: and opens in a terminal, this system having one
 	Command  string `json:"command,omitempty"`
 	Terminal bool   `json:"terminal,omitempty"`
-	// OpenApp: its row menu opens the desktop app, not only a terminal
-	// (Codex, by the setting codexOpen, Yink88564391 on X)
-	OpenApp bool `json:"openApp,omitempty"`
 }
 
 // clientJSON is an agent, or another client the gateway knows, as a
 // request from it is drawn.
 type clientJSON struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Icon string `json:"icon"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Icon  string `json:"icon"`
+	Agent bool   `json:"agent,omitempty"`
 }
 
 type profileJSON struct {
@@ -413,19 +387,6 @@ type fxJSON struct {
 	Rate  float64    `json:"rate"`
 	At    *time.Time `json:"at,omitempty"`
 	Stale bool       `json:"stale"`
-	// Yuan, with the currency "provider", are the providers whose costs
-	// are shown in yuan, as they sell in it (provider.PricesInYuan)
-	Yuan []string `json:"yuan,omitempty"`
-}
-
-// costFX is currentFX with, for the currency "provider", which providers'
-// costs are in yuan.
-func costFX(s settings.Settings) fxJSON {
-	out := currentFX()
-	if s.Currency == settings.CurrencyByProvider {
-		out.Yuan = provider.YuanPriced()
-	}
-	return out
 }
 
 // currentFX is the rate known now, never waited for: a stale one is asked
@@ -490,9 +451,6 @@ type settingsJSON struct {
 	// Log is the log the desktop app writes (applog), as shown; "" for a
 	// magpie writing none (magpie web)
 	Log string `json:"log,omitempty"`
-	// WSL is whether there is WSL to look in for agents (Windows), for
-	// Settings' Detect agents in WSL (#1264)
-	WSL bool `json:"wsl,omitempty"`
 	// Rekeyed is what an agent beyond loopback, given the sharing key,
 	// couldn't be set again with when sharing changed (agent.Rekey)
 	Rekeyed string `json:"rekeyed,omitempty"`
@@ -626,45 +584,9 @@ type settingsJSON struct {
 	LANPublic []string `json:"lanPublic,omitempty"`
 	// when the Codex warm-up last started an account's window
 	CodexWarmed *time.Time `json:"codexWarmed,omitempty"`
-	// and the Claude warm-up
-	ClaudeWarmed *time.Time `json:"claudeWarmed,omitempty"`
 	// the ChatGPT accounts signed in, each of which can have a daily
 	// warm-up time of its own (#957)
 	CodexUsers []string `json:"codexUsers,omitempty"`
-	// and the Claude accounts, which Warm up now picks from
-	ClaudeUsers []string `json:"claudeUsers,omitempty"`
-	// the Codexes here that kept the background compaction's table (and
-	// its share) out of the config at the last sync: too old for it
-	// (before 0.163.0-alpha.8), or of no known version (codex_async.go)
-	CodexAsyncHeld []agent.CodexReader `json:"codexAsyncHeld,omitempty"`
-	// the keys this machine's Codex config has that Codex reads before
-	// Long conversations (model_context_window,
-	// model_auto_compact_token_limit; agent.CodexCompactHeld), written
-	// as the row names them: "[profiles.p] key = value, ..."
-	CodexCompactKeys string `json:"codexCompactKeys,omitempty"`
-	// Claude Code's two prompt-cache lifetimes as it reads them
-	// (agent.TuneRead): the rows beside its compaction in its settings
-	ClaudeCache []claudeCacheJSON `json:"claudeCache,omitempty"`
-	// ClaudeAttribution: whether Claude Code adds its Co-Authored-By trailer
-	// ("on", "off", or "custom" for the user's own text)
-	ClaudeAttribution string `json:"claudeAttribution,omitempty"`
-	// the magpie model Codex's config runs, when its own window is no
-	// larger than Long conversations' threshold: Codex compacts it at 90%
-	// of that window (codexWindowUnder)
-	CodexWindow *codexRunWindow `json:"codexWindow,omitempty"`
-	// whether a WorkBuddy (China) account is signed in, and each one's
-	// last daily check-in
-	WorkBuddy         bool                        `json:"workbuddy"`
-	WorkBuddyCheckins []provider.WorkBuddyCheckin `json:"workbuddyCheckins,omitempty"`
-	// and a Trae CN account (its plugin's), and theirs (#694)
-	Trae         bool                        `json:"trae"`
-	TraeCheckins []provider.WorkBuddyCheckin `json:"traeCheckins,omitempty"`
-	// and a MiniMax Code (China) account (its plugin's), and theirs (#811)
-	MiniMax         bool                        `json:"minimax"`
-	MiniMaxCheckins []provider.WorkBuddyCheckin `json:"minimaxCheckins,omitempty"`
-	// and a Qoder or Qoder CN account (its plugin's), and theirs
-	Qoder         bool                        `json:"qoder"`
-	QoderCheckins []provider.WorkBuddyCheckin `json:"qoderCheckins,omitempty"`
 	// every account each vendor's daily check-in reaches, and whether the
 	// user left it out (#1902)
 	CheckinAccounts []provider.CheckinAccount `json:"checkinAccounts,omitempty"`
@@ -722,9 +644,6 @@ type searchChoiceJSON struct {
 	Small     string     `json:"small"`
 	SmallName string     `json:"smallName,omitempty"`
 	Models    []modelRef `json:"models"`
-	// Service is a Kimi Code plan, which searches by its search service:
-	// named by itself, with no model
-	Service bool `json:"service,omitempty"`
 	// Own is a Google sign-in or an AI Studio key, which searches for its
 	// own models first
 	Own bool `json:"own,omitempty"`
@@ -797,7 +716,7 @@ func searchState(s *settingsJSON) {
 	s.SearchChoices = []searchChoiceJSON{}
 	for _, c := range gateway.Searchers() {
 		p := c.Provider
-		j := searchChoiceJSON{ID: p.ID, Name: p.Name, Icon: p.Icon, Small: c.Small, SmallName: names[p.ID+"/"+c.Small], Models: []modelRef{}, Service: c.Service, Own: c.Own, Search: c.Search}
+		j := searchChoiceJSON{ID: p.ID, Name: p.Name, Icon: p.Icon, Small: c.Small, SmallName: names[p.ID+"/"+c.Small], Models: []modelRef{}, Own: c.Own, Search: c.Search}
 		for _, m := range c.Models {
 			id := p.ID + "/" + m.ID
 			j.Models = append(j.Models, modelRef{ID: id, Name: cmp.Or(names[id], m.Name, m.ID), Provider: p.ID, PName: p.Name, Icon: p.Icon})
@@ -828,61 +747,6 @@ type searchFailedJSON struct {
 // it. A var for the tests: the real one asks the user's own system.
 var loginState = autostart.Enabled
 
-// codexRunWindow is a model and the window magpie tells Codex it has.
-type codexRunWindow struct {
-	Model  string `json:"model"`
-	Window int    `json:"window"`
-	// Size is Window as the page writes a window (contextsText): 128K, 1M;
-	// "n" is its slot in the row's words, which take the struct whole
-	Size string `json:"n"`
-}
-
-func tokensSize(n int) string {
-	switch {
-	case n%1_000_000 == 0:
-		return strconv.Itoa(n/1_000_000) + "M"
-	case n%1000 == 0:
-		return strconv.Itoa(n/1000) + "K"
-	}
-	return strconv.Itoa(n)
-}
-
-// codexKeysText names Codex's config keys as the Long conversations row
-// shows them, each with its profile and value.
-func codexKeysText(hs []agent.CodexCompactHold) string {
-	var b []string
-	for _, h := range hs {
-		k := h.Key + " = " + h.Value
-		if h.Profile != "" {
-			k = "[profiles." + h.Profile + "] " + k
-		}
-		b = append(b, k)
-	}
-	return strings.Join(b, ", ")
-}
-
-// codexWindowUnder is model's window when Long conversations' threshold
-// doesn't come below it, so Codex compacts at 90% of the window instead
-// (zgjfjfl on Discord, 10-31: a relay's gpt-6-A at 128K, Long
-// conversations at 544K, compacting near 128K). Under Full window, or
-// with a threshold set on the model or its provider, it is nil: the row
-// says what the user chose. A provider's model is looked up at its
-// provider alone (ServedEntryOf), a group in the catalog, since this is
-// read on every settings read.
-func codexWindowUnder(st settings.Settings, model string) *codexRunWindow {
-	if model == "" || st.FullContext {
-		return nil
-	}
-	e, ok := provider.ServedEntryOf(model)
-	if !ok && strings.HasPrefix(model, provider.GroupPrefix) {
-		e, ok = provider.EntryOf(model)
-	}
-	if !ok || e.Context <= 0 || provider.CompactFor(st, e, provider.GroupFinder()) > 0 || codexcat.Working(st, e.ID, e.Context) < e.Context {
-		return nil
-	}
-	return &codexRunWindow{Model: model, Window: e.Context, Size: tokensSize(e.Context)}
-}
-
 func settingsState() settingsJSON {
 	s := settingsJSON{Settings: settings.Load(), Version: Version, Dir: tilde(settings.Dir()), Portable: settings.Portable() != "", Gateway: gateway.URL()}
 	s.AddrEnv = os.Getenv("MAGPIE_ADDR")
@@ -903,7 +767,6 @@ func settingsState() settingsJSON {
 		s.PublicURL = gateway.PublicURL()
 		s.PublicKind = gateway.URLKind(s.PublicURL)
 	}
-	s.WSL = runtime.GOOS == "windows"
 	s.Web = webPage.Load()
 	s.GatewayOn, s.GatewayWhy = gatewayMode(s.Web)
 	s.GatewayPaused = pausedNow()
@@ -926,7 +789,7 @@ func settingsState() settingsJSON {
 		}
 		s.TerminalDefault = found.Default
 	}
-	s.FX = costFX(s.Settings)
+	s.FX = currentFX()
 	if (s.UsageAlert > 0 || s.BalanceAlert > 0 || s.ResetReminder > 0 || s.TurnDoneAlert > 0 || s.MaskAlert) && notifyProblem != nil {
 		s.NotifyProblem = notifyProblem()
 	}
@@ -946,17 +809,8 @@ func settingsState() settingsJSON {
 		s.LANLazyCat, s.LANLazyCatBox = gateway.LazyCatURL(), gateway.LazyCatBox()
 		s.LANPublic = gateway.PublicURLs(s.LANURLs)
 	}
-	s.CodexWarmed, s.ClaudeWarmed = latest(provider.CodexWarmed()), latest(provider.ClaudeWarmed())
-	s.CodexUsers, s.ClaudeUsers = loginUsers("codex"), loginUsers("claude")
-	s.CodexAsyncHeld = agent.CodexAsyncHeld()
-	s.CodexCompactKeys = codexKeysText(agent.CodexCompactHeld(""))
-	s.ClaudeCache = claudeCacheState()
-	s.ClaudeAttribution = agent.ClaudeAttribution("")
-	s.CodexWindow = codexWindowUnder(s.Settings.ForAgent("codex"), agent.CodexModel(""))
-	s.WorkBuddy, s.WorkBuddyCheckins = provider.HasWorkBuddy(), provider.WorkBuddyCheckins()
-	s.Trae, s.TraeCheckins = provider.HasTrae(), provider.TraeCheckins()
-	s.MiniMax, s.MiniMaxCheckins = provider.HasMiniMax(), provider.MiniMaxCheckins()
-	s.Qoder, s.QoderCheckins = provider.HasQoder(), provider.QoderCheckins()
+	s.CodexWarmed = latest(provider.CodexWarmed())
+	s.CodexUsers = loginUsers("codex")
 	s.CheckinPlugins = provider.PluginCheckins()
 	s.CheckinAccounts = provider.CheckinAccounts()
 	s.VisionAuto, s.VisionModels, s.VisionMissing = gateway.AutoVision(), []modelRef{}, gateway.VisionMissing()
@@ -1054,13 +908,6 @@ func settingsState() settingsJSON {
 			}
 			s.VideoGenModels = append(s.VideoGenModels, modelRef{ID: p.ID + "/" + m.ID, Name: cmp.Or(m.Name, m.ID), Provider: p.ID, PName: p.Name, Icon: p.Icon})
 		}
-	}
-	// the Codex subagents row's warning: magpie's multi-agent V1 doesn't reach
-	// Codex where its own multi_agent_v2 is on in the config magpie routes, and
-	// magpie writes nothing there — the setting is the user's to turn off
-	// (#141). Shown on every read, so the row carries it after a reload too.
-	if s.CodexAgentsV1 {
-		s.Notice = agent.CodexSubAgentsV1Warning()
 	}
 	return s
 }
@@ -1499,38 +1346,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		writeJSON(rw, c)
 	})
-	// quits the agent's desktop app and opens it again, so it reads what
-	// magpie wrote: the row's Restart, after the user said yes to it
-	// Claude Desktop's Claude Magpie app on or off (#5671): the app made or
-	// taken away, and a Desktop on magpie moved into its folder or back
-	mux.HandleFunc("POST /api/settings/desktop-isolated", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		home, _ := os.UserHomeDir()
-		if _, err := agent.SetDesktopIsolated(home, in.On); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, state())
-	})
-	// its Code tab's Claude Code on a folder of its own, or back on
-	// ~/.claude (#6459): the app made again with the folder or without
-	mux.HandleFunc("POST /api/settings/desktop-isolated-claude", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		home, _ := os.UserHomeDir()
-		if err := agent.SetDesktopIsolatedClaude(home, in.On); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, state())
-	})
 	// an agent's own telemetry off, or back (agent/telemetry.go)
 	mux.HandleFunc("POST /api/agents/telemetry/{id}", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct{ Off bool }
@@ -1544,20 +1359,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		if err := a.SetTelemetry(in.Off); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, state())
-	})
-	mux.HandleFunc("POST /api/agents/restart/{id}", func(rw http.ResponseWriter, r *http.Request) {
-		a, err := agent.Find(r.PathValue("id"))
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-		defer cancel()
-		if err := a.RestartApp(ctx); err != nil {
 			fail(rw, err)
 			return
 		}
@@ -1774,7 +1575,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		// which of each subscription's windows, and the language the tooltip
 		// is in (yi_time), and the currency its totals' cost is in
 		if (!slices.Equal(settings.Load().TrayUsages, cur.TrayUsages) || in.TrayUsageEvery != cur.TrayUsageEvery ||
-			in.TrayNoLogos != cur.TrayNoLogos || in.TrayAnthropicMark != cur.TrayAnthropicMark || in.TrayNoBird != cur.TrayNoBird || in.TrayNoNumber != cur.TrayNoNumber || in.TrayPace != cur.TrayPace ||
+			in.TrayNoLogos != cur.TrayNoLogos || in.TrayNoBird != cur.TrayNoBird || in.TrayNoNumber != cur.TrayNoNumber || in.TrayPace != cur.TrayPace ||
 			in.TrayNoCost != cur.TrayNoCost || !maps.EqualFunc(in.TrayWindows, cur.TrayWindows, slices.Equal) || in.Lang != cur.Lang || in.ChineseUnits != cur.ChineseUnits ||
 			in.TrayCostIn() != cur.TrayCostIn()) && onTrayUsage != nil {
 			onTrayUsage()
@@ -2031,28 +1832,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		writeJSON(rw, settingsState())
 	})
-	// whether Claude Desktop lists a model of 1M or more once, by its 1M id
-	// (settings.DesktopLongest, #1272): it reads the list as it starts
-	mux.HandleFunc("POST /api/settings/desktop-longest", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		s := settings.Load()
-		was := s.DesktopLongest
-		s.DesktopLongest = in.On
-		if err := settings.Save(s); err != nil {
-			fail(rw, err)
-			return
-		}
-		// a model listed by its 1M id leaves the window Claude Code is
-		// told for Desktop's others, or joins it (#1458)
-		if was != in.On {
-			catalog.Touched()
-		}
-		writeJSON(rw, settingsState())
-	})
 	// whether Codex and Claude Code are told a model's whole context window
 	// or the working one (settings.FullContext): their lists are written
 	// again
@@ -2168,15 +1947,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		writeJSON(rw, settingsState())
 	})
-	// takes out of Codex's config the keys it reads before Long
-	// conversations (agent.CodexCompactHeld), on the user's click
-	mux.HandleFunc("POST /api/settings/codex-compact-held/drop", func(rw http.ResponseWriter, r *http.Request) {
-		if err := agent.DropCodexCompactHolds(""); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, settingsState())
-	})
 	// Codex's background compaction (#2490): on or off, and the share of
 	// a model's window it starts at (0: Codex's own, 65), written into the
 	// config Codex is routed through
@@ -2287,7 +2057,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	// Settings › Proxy's Test (#2076): the address Cloudflare sees a request
 	// from through the proxy in force, and without it
 	mux.HandleFunc("POST /api/proxy/check", handleProxyCheck)
-	mux.HandleFunc("POST /api/egress/check", handleEgressCheck)
 	proxyRoutes(mux)
 	mux.HandleFunc("POST /api/pipelines/check", handlePipelineCheck)
 	mux.HandleFunc("POST /api/relay-check", handleRelayCheck)
@@ -2523,68 +2292,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		writeJSON(rw, settingsState())
 	})
-	// whether WorkBuddy's daily check-in is pressed each day, the Usage
-	// card's toggle (#694), set on its own as Settings' is
-	mux.HandleFunc("POST /api/settings/workbuddy-checkin", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		s := settings.Load()
-		s.WorkBuddyCheckin = in.On
-		if err := settings.Save(s); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, settingsState())
-	})
-	// and Trae CN's (#694)
-	mux.HandleFunc("POST /api/settings/trae-checkin", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		s := settings.Load()
-		s.TraeCheckin = in.On
-		if err := settings.Save(s); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, settingsState())
-	})
-	// and MiniMax Code's (#811)
-	mux.HandleFunc("POST /api/settings/minimax-checkin", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		s := settings.Load()
-		s.MiniMaxCheckin = in.On
-		if err := settings.Save(s); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, settingsState())
-	})
-	// and Qoder's daily credits
-	mux.HandleFunc("POST /api/settings/qoder-checkin", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		s := settings.Load()
-		s.QoderCheckin = in.On
-		if err := settings.Save(s); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, settingsState())
-	})
-	// and a plugin's own daily check-in, by its provider
+	// a plugin's own daily check-in, by its provider
 	mux.HandleFunc("POST /api/settings/plugin-checkin", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Provider string
@@ -2851,8 +2559,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			fail(rw, err)
 			return
 		}
-		// the agents reaching the gateway now: one in a WSL distro under NAT
-		// is given the sharing key, which this changes
+		// Keep the agents that need a new key when sharing changes.
 		on := agent.OnGateway()
 		if err := access.ConfigureLAN(in.On, in.NewKey); err != nil {
 			fail(rw, err)
@@ -3412,7 +3119,7 @@ func state() stateJSON {
 	// network fetch once every TTL — is only worth its rare latency when
 	// cny is actually chosen; usd never looks at it
 	if s.Settings.Currency != "usd" {
-		s.FX = costFX(s.Settings)
+		s.FX = currentFX()
 	}
 	s.Unlisted = unlistedModels()
 	s.CLIBehind = cliBehind()
@@ -3427,8 +3134,12 @@ func state() stateJSON {
 		}
 	}
 	all := heldAgents()
+	agents := make(map[string]bool, len(all))
+	for _, a := range all {
+		agents[a.ID] = true
+	}
 	for _, a := range agent.ClientsIn(all) {
-		s.Clients = append(s.Clients, clientJSON{ID: a.ID, Name: a.Name, Icon: a.Icon})
+		s.Clients = append(s.Clients, clientJSON{ID: a.ID, Name: a.Name, Icon: a.Icon, Agent: agents[a.ID]})
 	}
 	detected := agent.DetectedIn(all)
 	now := make(map[string]map[string]string, len(detected))
@@ -3448,34 +3159,9 @@ func state() stateJSON {
 			aj.StaleCopies = a.StaleCopies()
 			aj.Stale = len(aj.StaleCopies)
 			aj.Joined = a.Joined != nil && a.Joined()
-			if a.AppOut != nil && a.AppOut() {
-				aj.AppOut = codexAppOut()
-			} else if a.ID == "codex" && a.WSL == "" {
-				aj.AppBack = provider.CodexAppBack()
-			}
 		} else {
 			aj.Source = a.Source()
 			aj.Failover = a.FailingOver != nil && a.FailingOver()
-		}
-		if a.ID == "codex" && a.WSL == "" {
-			aj.AppSnag = provider.CodexAppSnagged()
-		}
-		aj.AppRestart = a.AppBehind()
-		if a.ID == "claude-desktop" && a.WSL == "" {
-			if iso, ok := agent.DesktopIsolatedHere(); ok {
-				aj.Isolated = &iso
-				// while Claude Magpie is on, the row's switch wires it
-				// alone (desktopSets) and the user's own Desktop stays
-				// signed in with Anthropic: the row is Claude Magpie's.
-				// Named Claude Desktop, it read as if their own Desktop
-				// had been connected (xMopf7RF on X, 0.1.4111)
-				if iso.On {
-					aj.Name = desktopiso.Name
-				}
-			}
-		}
-		if !aj.Wired && agent.DesktopTwinCode(a) {
-			aj.TwinCode = true
 		}
 		if a.Telemetry != nil {
 			// Settings › Privacy's switch for every agent reaches one
@@ -3513,16 +3199,25 @@ func state() stateJSON {
 		// as agentCommand makes it, Launch asked once
 		aj.Command = agentLine(a, aj.Launch, runtime.GOOS)
 		aj.Terminal = terminalHere() && aj.Command != ""
-		aj.OpenApp = a.ID == "codex" && codexOpensApp()
 		if a.Native != nil {
 			native := a.Native.Read()
 			aj.Native = &native
 		}
 		s.Agents = append(s.Agents, aj)
 	}
-	if ps, err := profile.Load(); err == nil {
+	if ps, err := profile.Load(); err == nil && len(ps) > 0 {
+		clientByID := make(map[string]clientJSON, len(s.Clients))
+		for _, client := range s.Clients {
+			clientByID[client.ID] = client
+		}
 		for _, n := range profile.Names(ps) {
 			pj := profileJSON{Name: n, Summary: profile.Summary(ps[n]), Agents: profile.DetailsIn(ps[n], all), InUse: profile.InUse(ps[n], detected, now)}
+			for i := range pj.Agents {
+				row := &pj.Agents[i]
+				if client, ok := clientByID[row.ID]; row.Name == row.ID && ok {
+					row.Name, row.Icon = client.Name, client.Icon
+				}
+			}
 			if l := ps[n].Library; l != nil {
 				servers, skills := l.On()
 				pj.Library = &profileLibraryJSON{Servers: servers, Skills: skills, Instructions: l.GivesInstructions()}
@@ -3943,14 +3638,18 @@ func countClient(m map[string]string, client, as string) (map[string]string, err
 		delete(out, strings.ToLower(client))
 		return out, nil
 	}
-	if usage.IsAgent(client) || client == "other" || usage.AgentOf(client) == "magpie" || strings.HasPrefix(strings.ToLower(client), "magpie") {
+	known := usage.AgentOf(client)
+	if usage.IsAgent(known) || client == "other" || known == "magpie" || strings.HasPrefix(strings.ToLower(client), "magpie") {
 		return nil, fmt.Errorf("%s is counted on its own", client)
 	}
-	if !usage.IsAgent(as) || as == "magpie" {
-		return nil, fmt.Errorf("%s is not an agent magpie knows", as)
+	target := usage.AgentOf(as)
+	for _, a := range agent.All() {
+		if a.ID == target {
+			out[strings.ToLower(client)] = a.ID
+			return out, nil
+		}
 	}
-	out[strings.ToLower(client)] = as
-	return out, nil
+	return nil, fmt.Errorf("%s is not an agent magpie knows", as)
 }
 
 // bunSaid is what the page says for a bun that can't start, by why: an
@@ -3976,27 +3675,4 @@ var unreachableSaid = map[bool]string{
 var linkSaid = map[bool]string{
 	false: "Nothing on this computer opens {app}'s links, so {app} didn't open: open {app} once or install it again, then click Add magpie again",
 	true:  "Nothing on this computer opens {app}'s links, so {app} didn't open: open {app} once or install it again, then click Add magpie again ({exe})",
-}
-
-// appOutJSON is Codex on magpie while its ChatGPT account is used up: the
-// account, when it has room again (zero when the reading doesn't say), and
-// whether a Codex app is left on the account, its app-server not
-// restarted (provider.CodexAppStuck), for the user to reopen it.
-type appOutJSON struct {
-	User  string     `json:"user,omitempty"`
-	Until *time.Time `json:"until,omitempty"`
-	Stuck bool       `json:"stuck,omitempty"`
-}
-
-func codexAppOut() *appOutJSON {
-	o := &appOutJSON{Stuck: provider.CodexAppStuck()}
-	for _, l := range provider.Logins("codex") {
-		if l.Active {
-			o.User = l.User
-		}
-	}
-	if u := provider.CodexOutUntil(); !u.IsZero() {
-		o.Until = &u
-	}
-	return o
 }

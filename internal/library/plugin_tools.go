@@ -155,7 +155,7 @@ func (l *Library) hubAgents() []string {
 	}
 	for _, s := range l.MCP {
 		for _, a := range s.Agents {
-			if inHub(s, a) && !slices.Contains(out, a) {
+			if inHub(s) && !slices.Contains(out, a) {
 				out = append(out, a)
 			}
 		}
@@ -267,8 +267,7 @@ func PluginServerOn(pluginName string, on bool) (*Result, error) {
 		}
 		var to []string
 		for _, a := range want {
-			// one kept from before goes back as it was: its distro may be
-			// stopped, or its file unread just now
+			// Restore the saved selection even if an agent is unavailable.
 			if len(s.Paused) > 0 || r.takes(a, s) {
 				to = append(to, a)
 			}

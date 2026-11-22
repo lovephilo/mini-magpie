@@ -133,12 +133,10 @@ func TestMCPProxyStaysHere(t *testing.T) {
 	}
 }
 
-// A WSL agent under NAT, at Windows' address, is lent the sign-in with the
-// key the gateway is shared with as its Authorization (library's through),
-// which the server never sees: it gets magpie's token. Without the key the
-// call is a 401, which an MCP client takes for the server asking it to
-// sign in.
-func TestMCPProxyFromWSLWithLANKey(t *testing.T) {
+// A client on the LAN may use magpie's MCP sign-in with an enabled gateway
+// key. The MCP server receives its own access token and the gateway only
+// uses the LAN key to authenticate the client.
+func TestMCPProxyFromLANWithKey(t *testing.T) {
 	fresh(t)
 	if err := access.ConfigureLAN(true, false); err != nil {
 		t.Fatal(err)
@@ -149,8 +147,8 @@ func TestMCPProxyFromWSLWithLANKey(t *testing.T) {
 	h := lanGuard(New().Handler())
 	call := func(auth string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/mcp/neon", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
-		r.RemoteAddr = "172.20.0.5:40000"
-		r.Host = "172.20.0.1:3425"
+		r.RemoteAddr = "192.168.1.9:40000"
+		r.Host = "192.168.1.5:3425"
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		if auth != "" {

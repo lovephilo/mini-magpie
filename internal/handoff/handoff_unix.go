@@ -85,8 +85,7 @@ func Open(dir, exe string) (*Offer, error) {
 	return o, nil
 }
 
-// Dir is a folder of the Offer's own, only this user's, for another unix
-// socket beside it (Meta.Callbacks); it is removed with the Offer.
+// Dir is the private folder removed when the offer closes.
 func (o *Offer) Dir() string { return o.dir }
 
 // Close takes the Offer back: its pointer and sockets are removed.

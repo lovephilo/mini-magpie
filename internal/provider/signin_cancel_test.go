@@ -3,7 +3,6 @@ package provider
 import (
 	"bytes"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -121,61 +120,4 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
-}
-
-// A device-code sign-in (Copilot's) canceled once GitHub has given the
-// token and said whose account it is, before magpie keeps it, adds no
-// account (#2054).
-func TestCanceledDeviceSignInAddsNoAccount(t *testing.T) {
-	signIn(t)
-	copilotFlowServer(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"access_token":"gho_late"}`)
-	}, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"login":"late-user"}`)
-	})
-	h := &heldReply{base: http.DefaultTransport, path: "/copilot_internal/user",
-		entered: make(chan struct{}), release: make(chan struct{})}
-	let := sync.OnceFunc(func() { close(h.release) })
-	t.Cleanup(let)
-	old := http.DefaultClient.Transport
-	http.DefaultClient.Transport = h
-	t.Cleanup(func() { http.DefaultClient.Transport = old })
-	var logged syncBuffer
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-	st, err := StartSignInAt("copilot", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer CancelSignIn(st.ID)
-	select {
-	case <-h.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("GitHub was never asked whose account it is")
-	}
-	CancelSignIn(st.ID)
-	let()
-	// the flow's goroutine ends either keeping the account or saying it
-	// failed; wait for one of the two
-	added := func() bool {
-		for _, l := range Logins("copilot") {
-			if strings.Contains(l.User, "late-user") {
-				return true
-			}
-		}
-		return false
-	}
-	for i := 0; !added() && !strings.Contains(logged.String(), "sign-in on github.com failed"); i++ {
-		if i > 3000 {
-			t.Fatalf("the sign-in never ended; log: %s", logged.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if added() {
-		t.Error("the canceled sign-in added late-user")
-	}
-	if cur, _ := SignInStatus(st.ID); cur.State != "canceled" {
-		t.Errorf("state: %+v", cur)
-	}
 }

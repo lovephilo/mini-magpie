@@ -7,22 +7,13 @@ import (
 	"github.com/yetone/magpie/internal/gateway"
 )
 
-// A restart that hands the gateway over waits only for the bridge's
-// Claude Code turns, which can't go on in another process; one that
-// doesn't waits for every request, as before (#577). The page is told
-// which it is.
-func TestRestartWaitsForWhatAHandoverCantCarry(t *testing.T) {
-	at := time.Now().Add(-time.Second)
-	b := gateway.Busy{Requests: 3, Tools: 1, Last: time.Now(), Bridge: 1, BridgeLast: at}
+func TestRestartInPlaceWaitsForRequests(t *testing.T) {
+	b := gateway.Busy{Requests: 3, Last: time.Now()}
 	if got := blocking(b, false); got != b {
 		t.Fatalf("without a handover: %+v", got)
 	}
-	got := blocking(b, true)
-	if got.Requests != 1 || got.Tools != 1 || !got.Last.Equal(at) {
-		t.Fatalf("handing over, waits for %+v; want the bridge's turn and the parked tool", got)
-	}
-	if blocking(gateway.Busy{Requests: 4, Last: time.Now()}, true).Any() {
-		t.Fatal("handing over, waits for requests that the old one finishes after it")
+	if got := blocking(b, true); got.Any() {
+		t.Fatalf("handover waited for requests the old process can finish: %+v", got)
 	}
 
 	oldBusy, oldHands := gatewayBusy, handsOver

@@ -20,3 +20,19 @@ func TestAPIErrorBareStatusMessageGivesItsFields(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsupportedModelReply(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		refused bool
+	}{
+		{`{"error":{"message":"The requested model is not supported.","code":"model_not_supported","param":"model","type":"invalid_request_error"}}`, true},
+		{`{"error":{"message":"The requested model is not supported."}}`, true},
+		{`{"error":{"message":"model gpt-4o is not accessible via the /chat/completions endpoint","code":"unsupported_api_for_model"}}`, false},
+		{`{"error":{"message":"Requested model not available for session","code":""}}`, false},
+	} {
+		if got := IsUnsupportedModelReply([]byte(tc.body)); got != tc.refused {
+			t.Errorf("IsUnsupportedModelReply(%s) = %t, want %t", tc.body, got, tc.refused)
+		}
+	}
+}

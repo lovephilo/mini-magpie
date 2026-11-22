@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,7 +48,7 @@ type traceHeaderCache struct {
 var TraceIdentityTTL = 2 * time.Second
 
 func (x *TraceSessionIndex) Visible(agent, id string) bool {
-	if agent != "codex" && agent != "pi" {
+	if agent != "pi" {
 		return false
 	}
 	snapshot := x.snapshot.Load()
@@ -70,7 +69,7 @@ func (x *TraceSessionIndex) Visible(agent, id string) bool {
 // a request's first attempt. Join an in-progress scan rather than trusting a
 // cached miss; normal request-start checks remain nonblocking and cached.
 func (x *TraceSessionIndex) VisibleFresh(agent, id string) bool {
-	if (agent != "codex" && agent != "pi") || id == "" {
+	if agent != "pi" || id == "" {
 		return false
 	}
 	x.refresh.Lock()
@@ -96,7 +95,7 @@ func (x *TraceSessionIndex) update(files []file) *traceIdentitySnapshot {
 	snapshot := &traceIdentitySnapshot{at: time.Now(), sessions: map[TraceSession]bool{}}
 	headers := make(map[string]traceHeaderCache, len(files))
 	for _, f := range files {
-		if f.agent != "codex" && f.agent != "pi" {
+		if f.agent != "pi" {
 			continue
 		}
 		cached, exists := x.headers[f.path]
@@ -118,7 +117,7 @@ func (x *TraceSessionIndex) update(files []file) *traceIdentitySnapshot {
 func (r *TraceReader) SetSessionIndex(index *TraceSessionIndex) { r.identities = index }
 
 func traceSessionHeader(f file) (TraceSession, bool) {
-	if f.agent != "codex" && f.agent != "pi" || !f.main || strings.HasSuffix(f.path, zstSuffix) {
+	if f.agent != "pi" || !f.main {
 		return TraceSession{}, false
 	}
 	h, err := os.Open(f.path)
@@ -126,55 +125,25 @@ func traceSessionHeader(f file) (TraceSession, bool) {
 		return TraceSession{}, false
 	}
 	defer h.Close()
-	// Codex includes full base_instructions in session_meta (often > 22 KiB).
-	// Keep a generous bound; incomplete/oversized/invalid headers retain gateway
-	// tracing. Unmarshalling selects identity only and never exports instructions.
 	line, err := bufio.NewReader(io.LimitReader(h, 256<<10)).ReadBytes('\n')
 	if err != nil {
 		return TraceSession{}, false
 	}
 	var header struct {
 		Type, ID string
-		Payload  struct{ ID string }
 	}
 	if json.Unmarshal(line, &header) != nil {
 		return TraceSession{}, false
 	}
-	id := ""
-	if f.agent == "codex" && header.Type == "session_meta" {
-		id = header.Payload.ID
-	}
-	if f.agent == "pi" && header.Type == "session" {
-		id = header.ID
-	}
-	return TraceSession{f.agent, id}, id != ""
+	return TraceSession{f.agent, header.ID}, header.Type == "session" && header.ID != ""
 }
 
 // VisibleSessions is refreshed on Poll; old transcripts only contribute their
 // identity, not completed historical operations.
 func (r *TraceReader) VisibleSessions() []TraceSession { return r.visible }
 
-// Main stores and Claude children each have a bounded quota, so a burst of
-// children cannot evict Codex/Pi readiness. Preserve recency order for the
-// unchanged shared 8 MiB polling budget.
+// traceRecentFiles keeps the most recently active files within the polling limit.
 func traceRecentFiles(files []file) []file {
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
-	recent := make([]file, 0, min(len(files), 2*Limit))
-	main, children := 0, 0
-	for _, f := range files {
-		child := !f.main && (f.agent == "claude" || f.agent == "claude-desktop")
-		if child {
-			if children >= Limit {
-				continue
-			}
-			children++
-		} else {
-			if main >= Limit {
-				continue
-			}
-			main++
-		}
-		recent = append(recent, f)
-	}
-	return recent
+	return files[:min(len(files), Limit)]
 }

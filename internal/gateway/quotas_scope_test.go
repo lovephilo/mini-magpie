@@ -247,7 +247,6 @@ func seedKeptBalances(t *testing.T) {
 	}
 	provider.ForgetKeptCardsForTest()
 	provider.ForgetBalances()
-	provider.ForgetPlanQuotas()
 
 }
 

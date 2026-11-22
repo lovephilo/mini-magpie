@@ -224,7 +224,7 @@ func TestLongConversationCut(t *testing.T) {
 	for i := range 200 {
 		parts = append(parts, sessions.Part{Role: "user", Kind: "text", Text: fmt.Sprintf("turn %d 用中文回答", i)}, sessions.Part{Role: "assistant", Kind: "text", Text: strings.Repeat("长", 3000)})
 	}
-	s, turns := transcript(sessions.Transcript{Parts: parts})
+	s, turns, _ := transcript(sessions.Transcript{Parts: parts})
 	if turns != 200 || len(s) > budget+20 || !strings.Contains(s, "turn 0 ") || !strings.Contains(s, "turn 199 ") || !strings.Contains(s, "[…]") || !strings.ContainsRune(s, '长') {
 		t.Fatalf("%d %d", turns, len(s))
 	}

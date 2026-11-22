@@ -46,7 +46,7 @@ func TestNative(t *testing.T) {
 		{"anthropic only", Provider{ID: "anthropic", Anthropic: "https://api.anthropic.com"}, "claude-sonnet-5", Anthropic},
 		{"Copilot GPT", copilot, "gpt-5.5", Responses},
 		{"Copilot Claude", copilot, "claude-sonnet-5", Anthropic},
-		{"Claude Code", Provider{ID: "claude", Anthropic: "https://api.anthropic.com", Account: &Account{Agent: "claude"}}, "claude-sonnet-5", ""},
+		{"Code Assist plugin", PluginAtForTest("code-assist", "code-assist", ""), "gemini-4-argon", ""},
 		{"nothing", Provider{ID: "none"}, "m", ""},
 	} {
 		if got := c.p.Native(c.model); got != c.want {

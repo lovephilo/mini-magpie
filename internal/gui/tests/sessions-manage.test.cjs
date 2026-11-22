@@ -33,6 +33,7 @@ function fixture() {
 
 function serve(lang, calls) {
   const store = fixture();
+  let firstRestore = true;
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -72,6 +73,10 @@ function serve(lang, calls) {
     if (url.pathname === "/api/sessions/restore") {
       const body = route.request().postDataJSON();
       calls.push({ path: "restore", body });
+      if (firstRestore) {
+        firstRestore = false;
+        return route.fulfill({ status: 400, json: { error: "this deleted session contains additional recovery data; use a compatible magpie version or recover the files manually" } });
+      }
       const x = store.trash.find((y) => y.key === body.key);
       store.trash = store.trash.filter((y) => y !== x);
       store.claude.push(sess(x.id, x.cwd, x.title, 30));
@@ -90,6 +95,7 @@ const words = {
     askOne: "Delete this session?", askTwo: "Delete 2 sessions?", moved: "2 sessions moved to magpie's trash",
     active: "still running is still being written to; close it in Claude Code and try again in a minute",
     restored: "fix the login form restored", picked: "2 selected", filter: "Search sessions",
+    restoreFailed: "this deleted session contains additional recovery data; use a compatible magpie version or recover the files manually",
     cant: "magpie can list OpenCode's sessions and resume them, but not delete them: they aren't kept as files of their own.",
     hermesNote: "These Hermes sessions are read only; magpie can list them, but cannot resume or delete them.",
     codexNote: "Some Codex sessions are read only and cannot be deleted.",
@@ -100,6 +106,7 @@ const words = {
     askOne: "删除这个会话？", askTwo: "删除这 2 个会话？", moved: "2 个会话已移到 magpie 的回收站",
     active: "「still running」仍在写入；请在 Claude Code 中关闭它，一分钟后再试",
     restored: "已恢复「fix the login form」", picked: "已选 2 个", filter: "搜索会话",
+    restoreFailed: "这个已删除的会话包含额外的恢复数据；请使用兼容的 magpie 版本，或手动恢复文件",
     cant: "可列出并继续 OpenCode 的会话，但无法删除：它们没有独立文件。",
     hermesNote: "这些 Hermes 会话只读：可列出，但无法继续或删除。",
     codexNote: "部分 Codex 会话为只读，无法删除。",
@@ -236,6 +243,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await r0.getByRole("button", { name: w.restore }).click();
       for (let i = 0; i < 60 && calls.length < 3; i++) await page.waitForTimeout(50);
       assert.deepEqual(calls[2], { path: "restore", body: { key: "claude/20261001-a-old" } });
+      await said(w.restoreFailed);
+      assert.equal(await trashed.count(), 2, "a refused restore keeps the trash entry");
+      assert(await r0.getByRole("button", { name: w.restore }).isEnabled(), "a refused restore can be retried");
+      await r0.getByRole("button", { name: w.restore }).click();
+      for (let i = 0; i < 60 && calls.length < 4; i++) await page.waitForTimeout(50);
+      assert.deepEqual(calls[3], calls[2]);
       await said(w.restored);
       await page.waitForFunction(() => document.querySelectorAll("#view-sessions .sm-trash .row").length === 1);
 

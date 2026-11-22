@@ -189,28 +189,28 @@ func TestLedgerWithSessionLogCalls(t *testing.T) {
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
 	// the gateway's: an answered request of session s1 that began at -10m and
 	// took 20 s, and a failure of another with what the vendor said
-	Append(Record{Time: now.Add(-10 * time.Minute), Agent: "claude", Provider: "claude", Model: "claude-sonnet-5", Input: 5, Output: 5,
+	Append(Record{Time: now.Add(-10 * time.Minute), Agent: "pi", Provider: "claude", Model: "claude-sonnet-5", Input: 5, Output: 5,
 		Millis: 20000, Status: 200, Session: "s1", RequestID: "req_gw", Endpoint: "/v1/messages"})
-	Append(Record{Time: now.Add(-5 * time.Minute), Agent: "codex", Provider: "relay", Model: "sol", Millis: 40, Status: 429, Session: "s9",
+	Append(Record{Time: now.Add(-5 * time.Minute), Agent: "pi", Provider: "relay", Model: "sol", Millis: 40, Status: 429, Session: "s9",
 		Error: "Relay: slow down", ErrType: "rate_limit_error", RequestID: "req_bad", Endpoint: "/v1/responses"})
 
 	calls := []sessions.Call{
 		// in s1, 8 s into the request the gateway logged: the same call
-		{Time: now.Add(-10*time.Minute + 8*time.Second), Agent: "claude", Session: "s1", Model: "claude-sonnet-5", RequestID: "req_gw", Tokens: sessions.Tokens{Input: 5, Output: 5}},
+		{Time: now.Add(-10*time.Minute + 8*time.Second), Agent: "pi", Session: "s1", Model: "claude-sonnet-5", RequestID: "req_gw", Tokens: sessions.Tokens{Input: 5, Output: 5}},
 		// in s1 an hour on: a call the gateway didn't see
-		{Time: now.Add(-1 * time.Hour), Agent: "claude-desktop", Session: "s1", Model: "claude-sonnet-5", RequestID: "req_log",
+		{Time: now.Add(-1 * time.Hour), Agent: "pi", Session: "s1", Model: "claude-sonnet-5", RequestID: "req_log",
 			Tokens: sessions.Tokens{Input: 1000, Output: 200, CacheRead: 4000, CacheWrite: 500}},
 		// a failure the file tells
-		{Time: now.Add(-2 * time.Hour), Agent: "claude-desktop", Session: "s2", Error: "rate_limit", ErrorText: "You've hit your limit", RequestID: "req_lim"},
-		// a Codex turn of a session the gateway never saw, a month ago
-		{Time: now.Add(-20 * 24 * time.Hour), Agent: "codex", Session: "s3", Model: "gpt-6-luna", Tokens: sessions.Tokens{Input: 10, Output: 2}, TTFT: 700, Millis: 2100},
+		{Time: now.Add(-2 * time.Hour), Agent: "pi", Session: "s2", Error: "rate_limit", ErrorText: "You've hit your limit", RequestID: "req_lim"},
+		// a call in a session the gateway never saw, a month ago
+		{Time: now.Add(-20 * 24 * time.Hour), Agent: "pi", Session: "s3", Model: "gpt-6-luna", Tokens: sessions.Tokens{Input: 10, Output: 2}, TTFT: 700, Millis: 2100},
 	}
 	old := LogCalls
 	LogCalls = func(time.Time) []sessions.Call { return calls }
 	t.Cleanup(func() { LogCalls = old })
 
 	rows, sum, agents := Ledger(Month, Filter{})
-	if len(rows) != 5 || sum.Calls != 5 || sum.Errors != 2 || strings.Join(agents, ",") != "claude,claude-desktop,codex" {
+	if len(rows) != 5 || sum.Calls != 5 || sum.Errors != 2 || strings.Join(agents, ",") != "pi" {
 		t.Fatalf("rows %d, %+v, agents %v", len(rows), sum, agents)
 	}
 	// newest first, the two logs interleaved by time
@@ -225,37 +225,32 @@ func TestLedgerWithSessionLogCalls(t *testing.T) {
 		t.Fatalf("gateway failure %+v", rows[0])
 	}
 	lg := rows[2]
-	if lg.Source != "log" || lg.Status != 0 || lg.Agent != "claude-desktop" || lg.Provider != UnknownProvider || !lg.Priced || lg.Failed() {
+	if lg.Source != "log" || lg.Status != 0 || lg.Agent != "pi" || lg.Provider != UnknownProvider || !lg.Priced || lg.Failed() {
 		t.Fatalf("logged call %+v", lg)
 	}
 	if want := (1000*3 + 200*15 + 4000*0.3 + 500*3.75) / 1e6; lg.Cost != want {
 		t.Fatalf("cost %v, want %v", lg.Cost, want)
 	}
-	// Claude Code's file names the model the API answered with; a swap is
-	// told against what was asked for, which it doesn't say
+	// Pi's file names the model and has no separate requested model.
 	if lg.Served != "claude-sonnet-5" || lg.Requested != "" || lg.Swapped {
-		t.Fatalf("Claude's model is the served one: %+v", lg)
+		t.Fatalf("wrong model on the Pi row: %+v", lg)
 	}
 	lim := rows[3]
 	if lim.Source != "log" || !lim.Failed() || lim.Error != "You've hit your limit" || lim.ErrType != "rate_limit" || lim.Priced {
 		t.Fatalf("failure the file tells %+v", lim)
 	}
-	// Codex's file names the model it asked for, and none that answered
-	if cx := rows[4]; cx.Requested != "gpt-6-luna" || cx.Served != "" || cx.Swapped {
-		t.Fatalf("Codex's model is the requested one: %+v", cx)
-	}
 	if cx := rows[4]; cx.Provider != UnknownProvider || cx.TTFT != 700 || cx.Millis != 2100 || cx.Priced {
-		t.Fatalf("codex call %+v", cx)
+		t.Fatalf("older call %+v", cx)
 	}
 
 	if rows, s, _ := Ledger(Month, Filter{Failed: true}); len(rows) != 2 || s.Calls != 2 || s.Errors != 2 {
 		t.Fatalf("failed filter: %d rows, %+v", len(rows), s)
 	}
-	if rows, _, _ := Ledger(Month, Filter{Agent: "claude-desktop"}); len(rows) != 2 {
+	if rows, _, _ := Ledger(Month, Filter{Agent: "pi"}); len(rows) != 5 {
 		t.Fatalf("agent filter: %+v", rows)
 	}
 	if rows, _, _ := Ledger(Today, Filter{}); len(rows) != 4 {
-		t.Fatalf("today: %d", len(rows)) // the month-old Codex turn is out of it
+		t.Fatalf("today: %d", len(rows)) // the older call is out of it
 	}
 	var b strings.Builder
 	if err := WriteCSV(&b, rows[2:4]); err != nil {
@@ -426,46 +421,6 @@ func TestLedgerByProvider(t *testing.T) {
 	}
 }
 
-// A call read from a session file has the model asked for, the one sent (as
-// asked, with nothing between, less the size of the context Claude Code names it
-// by) and the one that answered: the 1M-context model answered under its plain
-// name is no swap, another model is; Codex's file has the model asked for only.
-func TestLedgerLogModels(t *testing.T) {
-	now := time.Now()
-	logs := []sessions.Call{
-		{Time: now.Add(-time.Minute), Agent: "claude-desktop", Session: "a", Model: "claude-opus-5", Requested: "claude-opus-5[1m]", Tokens: sessions.Tokens{Input: 1, Output: 1}, Millis: 4200},
-		{Time: now.Add(-2 * time.Minute), Agent: "claude", Session: "b", Model: "claude-sonnet-5-5", Requested: "claude-opus-5-5", Tokens: sessions.Tokens{Input: 1, Output: 1}},
-		{Time: now.Add(-3 * time.Minute), Agent: "claude", Session: "c", Model: "claude-opus-5-5", Tokens: sessions.Tokens{Input: 1, Output: 1}}, // no note before it
-		{Time: now.Add(-4 * time.Minute), Agent: "codex", Session: "d", Model: "gpt-6-luna", Tokens: sessions.Tokens{Input: 1, Output: 1}},
-	}
-	rows, _, _, _ := ledgerWith(now.Add(-time.Hour), Filter{}, nil, logs)
-	type m struct {
-		req, sent, served string
-		swapped           bool
-	}
-	var got []m
-	for _, r := range rows {
-		got = append(got, m{r.Requested, r.Model, r.Served, r.Swapped})
-	}
-	want := []m{
-		{"claude-opus-5[1m]", "claude-opus-5", "claude-opus-5", false},
-		{"claude-opus-5-5", "claude-opus-5-5", "claude-sonnet-5-5", true},
-		{"", "claude-opus-5-5", "claude-opus-5-5", false},
-		{"gpt-6-luna", "gpt-6-luna", "", false},
-	}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("got  %v\nwant %v", got, want)
-	}
-	if rows[0].Millis != 4200 {
-		t.Fatalf("the time the file's stamps tell is kept: %+v", rows[0])
-	}
-	for _, c := range [][2]string{{"claude-opus-5[1m]", "claude-opus-5"}, {"Claude-Opus-5[200K]", "claude-opus-5"}, {"claude-opus-5", "claude-opus-5-20261001"}} {
-		if Swapped(c[0], c[1]) {
-			t.Errorf("%s answered as %s is the same model", c[0], c[1])
-		}
-	}
-}
-
 // A call is counted at the price the user set for that provider and model,
 // all four token tiers included: the ledger is where a wrong price becomes a
 // wrong number, and a tier left at the catalogue's price would not show in
@@ -582,40 +537,40 @@ func TestLedgerConfiguredPricesAndRefresh(t *testing.T) {
 // level by its own id, which is the very name the reply names back. Read
 // against the family instead, every level of it reads as another model
 // having swapped in — in a report a user sets beside a bill.
-func TestLedgerJudgesAnAntigravityCallByTheVariantItWentOutUnder(t *testing.T) {
+func TestLedgerJudgesAnEffortVariantCallByTheVariantItWentOutUnder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	// Antigravity's ids of one model at three levels, as its fetch left them
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example.com/v1", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
 	var raw []catalog.Model
 	for _, id := range []string{"flash-9-low", "flash-9-medium", "flash-9-high"} {
 		raw = append(raw, catalog.Model{ID: id})
 	}
-	if err := catalog.SaveLive("antigravity", "", raw); err != nil {
+	if err := catalog.SaveLive("relay", "", raw); err != nil {
 		t.Fatal(err)
 	}
 	catalog.Reset()
 	t.Cleanup(catalog.Reset)
-	if err := settings.Save(settings.Settings{ModelWires: map[string]string{"antigravity/*": "vendor-c/*"}}); err != nil {
+	if err := settings.Save(settings.Settings{ModelWires: map[string]string{"relay/*": "vendor-c/*"}}); err != nil {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Dir(Path()), 0o755)
 	now := time.Now()
 	for i, c := range []struct{ effort, level string }{
 		{"high", "high"}, {"low", "low"},
-		// with no effort asked for the family thinks at its default, which is
-		// the highest of it
-		{"", "high"},
+		{"", "medium"},
 	} {
-		Append(Record{Time: now.Add(time.Duration(i) * time.Minute), Provider: "antigravity",
-			Host: "antigravity.example", Model: "flash-9", Effort: c.effort,
+		Append(Record{Time: now.Add(time.Duration(i) * time.Minute), Provider: "relay",
+			Host: "relay.example.com", Model: "flash-9", Effort: c.effort,
 			Served: "vendor-c/flash-9-" + c.level, Input: 10, Output: 1, Status: 200})
 	}
 	// a level the call did not go out at is another model answering
-	Append(Record{Time: now.Add(4 * time.Minute), Provider: "antigravity",
-		Host: "antigravity.example", Model: "flash-9", Effort: "high",
+	Append(Record{Time: now.Add(4 * time.Minute), Provider: "relay",
+		Host: "relay.example.com", Model: "flash-9", Effort: "high",
 		Served: "vendor-c/flash-9-low", Input: 10, Output: 1, Status: 200})
 
 	rows, sum, _ := Ledger(All, Filter{})
@@ -639,22 +594,20 @@ func TestLedgerJudgesAnAntigravityCallByTheVariantItWentOutUnder(t *testing.T) {
 	}
 }
 
-// Antigravity answers a call that went out as a level of a model with the
-// model's own name in modelVersion (#462: gemini-3.8-flash at medium went
-// out as gemini-3.8-flash-medium and the reply named gemini-3.8-flash),
-// which is the model asked for at the level asked for, not another one
-// swapped in; a reply naming another level still is.
-func TestLedgerAntigravityReplyNamingTheFamilyIsNoSwap(t *testing.T) {
+func TestLedgerEffortVariantReplyNamingTheFamilyIsNoSwap(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example.com/v1", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
 	var raw []catalog.Model
-	for _, id := range []string{"flash-9-low", "flash-9-medium", "flash-9-high", "flash-9-extra-low"} {
+	for _, id := range []string{"flash-9-low", "flash-9-medium", "flash-9-high", "flash-9-minimal"} {
 		raw = append(raw, catalog.Model{ID: id})
 	}
-	if err := catalog.SaveLive("antigravity", "", raw); err != nil {
+	if err := catalog.SaveLive("relay", "", raw); err != nil {
 		t.Fatal(err)
 	}
 	catalog.Reset()
@@ -665,8 +618,8 @@ func TestLedgerAntigravityReplyNamingTheFamilyIsNoSwap(t *testing.T) {
 		{"medium", "flash-9"}, {"minimal", "flash-9"}, {"", "models/flash-9"}, {"low", "flash-9-low"},
 		{"medium", "flash-9-high"}, // another level answered: a swap
 	} {
-		Append(Record{Time: now.Add(time.Duration(i) * time.Minute), Provider: "antigravity",
-			Host: "antigravity.example", Model: "flash-9", Effort: c.effort,
+		Append(Record{Time: now.Add(time.Duration(i) * time.Minute), Provider: "relay",
+			Host: "relay.example.com", Model: "flash-9", Effort: c.effort,
 			Served: c.served, Input: 10, Output: 1, Status: 200})
 	}
 	rows, _, _ := Ledger(All, Filter{})

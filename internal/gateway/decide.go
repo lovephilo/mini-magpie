@@ -536,7 +536,6 @@ func (s *Server) postDecideSent(ctx context.Context, p provider.Provider, model 
 		req.Header.Set("User-Agent", "magpie/"+Version)
 		passOnCaller(ctx, req)
 	}
-	p.DecideHeaders(req.Header)
 	if via == provider.ViaVercelEval {
 		// what the AI SDK's gateway provider sends with an evaluation
 		req.Header.Set("ai-gateway-protocol-version", "0.0.1")
@@ -938,7 +937,7 @@ func withModelEffort(proto provider.Protocol, body []byte, model, effort string,
 
 // withGeminiEffort asks a Gemini request's generationConfig.thinkingConfig
 // for effort, as model takes it, keeping includeThoughts as asked: a
-// Gemini 2.5 a budget in its range (vertexBudgets; it turns a level away),
+// Gemini 2.5 a budget in its range (geminiBudgets),
 // a Gemini 3 a level of low..high (none takes xhigh or max, and it can't
 // stop thinking, so none is low; above high only where the model or catalog
 // lists it, Gemini 4 Hydrogen's xhigh), a Gemini before 2.5 nothing, as it
@@ -997,7 +996,7 @@ func withGeminiEffortFor(body []byte, model, effort string, efforts []string) []
 	if l := effortOf(level); l != "" && level != "none" && level != "minimal" {
 		level = l
 	}
-	switch off, least, most, ok := vertexBudgets(m); {
+	switch off, least, most, ok := geminiBudgets(m); {
 	case ok && level == "none":
 		// asked to think no more than it can help: thoughts aren't asked
 		// for where thinking is off ("include_thoughts is only enabled

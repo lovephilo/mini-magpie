@@ -23,11 +23,6 @@ import (
 // Row is one call as the ledger lists it.
 type Row struct {
 	Record
-	// SessionRole is the query-time Codex actor classification. Unknown is
-	// explicit so a shared session header cannot make an unpaired call look
-	// like its root thread.
-	SessionRole string `json:"session_role,omitempty"`
-	codexActor  string
 	// Cost is the call's effective price in USD, when its model's is known
 	// (Priced); Swapped: the reply named another model than Model
 	Cost    float64 `json:"cost"`
@@ -163,7 +158,7 @@ func (f Filter) keepsRow(r *Row) bool {
 	if f.Through != "" && SourceOf(*r) != f.Through {
 		return false
 	}
-	return f.keepsRecord(&r.Record, r.SessionRole != "", r.Subagent, r.ParentAgent)
+	return f.keepsRecord(&r.Record)
 }
 
 // OtherComputers is the Filter.Computer of every other computer's calls.
@@ -183,7 +178,7 @@ func (f Filter) computer(r *Record) bool {
 }
 
 func (f Filter) keeps(r Record) bool {
-	return f.keepsRecord(&r, false, "", "")
+	return f.keepsRecord(&r)
 }
 
 // sameGroupModel is whether a record's model is the found routing group
@@ -195,7 +190,7 @@ func sameGroupModel(recorded, filtered string) bool {
 		provider.CanonicalRef(recorded) == filtered
 }
 
-func (f Filter) keepsRecord(r *Record, codexIdentity bool, subagent, parentAgent string) bool {
+func (f Filter) keepsRecord(r *Record) bool {
 	if f.Day != "" {
 		var day [len(time.DateOnly)]byte
 		if string(r.Time.In(f.loc()).AppendFormat(day[:0], time.DateOnly)) != f.Day {
@@ -233,9 +228,6 @@ func (f Filter) keepsRecord(r *Record, codexIdentity bool, subagent, parentAgent
 		return false
 	}
 	if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
-		if codexIdentity && (strings.Contains(strings.ToLower(subagent), q) || strings.Contains(strings.ToLower(parentAgent), q)) {
-			return true
-		}
 		return slices.ContainsFunc([]string{r.Requested, r.Model, r.Served, r.Upstream, r.Provider, r.Host, r.Session, r.Effort, r.SessionProvider, r.SessionAccount, r.ProviderKeyID, r.ProviderKeyName, r.Account(), r.CallerKeyID, r.CallerKeyName}, func(s string) bool {
 			return strings.Contains(strings.ToLower(s), q)
 		})
@@ -388,72 +380,39 @@ func ledger(since time.Time, f Filter, recs []Record) (rows []Row, sum Totals, a
 }
 
 // UnknownProvider groups local session calls without claiming a supplier.
-// Recorded provider IDs and matched creator identities stay in their own fields.
+// The provider stated in a native file is stored separately.
 const UnknownProvider = "session-unknown"
 
-// logRecord is a call read from a session file, as a record: the upstream is
-// unknown, and what the file doesn't say is left out. Nothing
-// stood between the agent and the vendor, so what was sent is what the agent
-// asked for. Claude Code's file names the model it asked for (as it runs) and
-// the one the API answered with, which is the served model; Codex's and
-// OpenCode's name only the one they asked for (OpenCode's reply keeps the
-// model it was sent to, never the one the response named) (#680).
+// logRecord converts a local session call to the common usage format. The
+// Pi source ID occupies the native-session slot only during matching; it is
+// cleared from displayed local rows, which have no recorded request headers.
 func logRecord(c sessions.Call) Record {
-	r := Record{Time: c.Time, Agent: c.Agent, Provider: UnknownProvider, Model: c.Model, Served: c.Model, Requested: c.Requested,
-		Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, Reasoning: c.Reasoning, Effort: c.Effort,
-		Millis: c.Millis, TTFT: c.TTFT, Session: c.Session, RequestID: c.RequestID, MessageID: c.Msg, Error: c.ErrorText, ErrType: c.Error, Subagent: sessions.SubagentOf(c.File), ParentAgent: sessions.SubagentParent(c.File),
-		Credits: c.Credits}
-	if c.Agent == "codex" {
-		r.ResponseID = c.ResponseID
-		r.Compaction = codexCompactionOf(c)
-	}
-	if c.Agent == "codex" || c.Agent == "opencode" {
-		r.Requested, r.Served = c.Model, ""
-	}
-	if r.Requested != "" {
-		// sent as asked, less the size of its context Claude Code names it by
-		r.Model = contextTail.ReplaceAllString(r.Requested, "")
-	}
-	return r
+	return Record{Time: c.Time, Agent: c.Agent, Provider: UnknownProvider, SessionProvider: c.Upstream,
+		Model: c.Model, Served: c.Model, Input: c.Input, Output: c.Output, CacheRead: c.CacheRead,
+		CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, Reasoning: c.Reasoning, Effort: c.Effort,
+		Millis: c.Millis, TTFT: c.TTFT, Session: c.Session, NativeSession: c.SourceSession, RequestID: c.RequestID, MessageID: c.Msg,
+		Error: c.ErrorText, ErrType: c.Error, Credits: c.Credits}
 }
 
-// gatewayMatches correlates IDs first, then native session, equal token counts
-// and an end within 2s. Fallback matches must be unique in both logs: an
-// ambiguous direct call stays visible. One gateway entry consumes one file call.
+// gatewayMatches correlates request IDs first, then session ID, tokens and end time.
 func gatewayMatches(recs []Record, logs []sessions.Call) map[int]bool {
-	matched, _, _, _ := gatewayMatchesDetails(recs, logs)
-	return matched
-}
-
-func gatewayMatchesDetails(recs []Record, logs []sessions.Call) (map[int]bool, map[int]int, map[int]string, map[int]*bool) {
 	gateway, local := &rowChunk{}, &rowChunk{}
 	for i, r := range recs {
-		r.Agent = ReportedAs(r.Agent)
-		gateway.add(Row{Record: r}, "", int64(i), false)
+		gateway.add(Row{Record: r, Source: r.Source}, "", int64(i), false)
 	}
 	for i, c := range logs {
-		r := logRecord(c)
-		r.Agent = c.Agent // the native log already names its agent
-		local.add(Row{Record: r, codexActor: codexActor(c)}, c.Msg, int64(i), c.Error != "")
+		local.add(Row{Record: logRecord(c)}, c.Msg, int64(i), c.Error != "")
 	}
-	duplicates, actors, compactions := duplicateCodexCalls(logs)
-	pairs := codexResponseMatches(recs, logs, duplicates)
-	deduplicate := refSet{}
-	for index := range duplicates {
-		deduplicate.add(rowRef{local, index})
-	}
-	responsePairs := make(map[rowRef]rowRef, len(pairs))
-	for record, call := range pairs {
-		responsePairs[rowRef{gateway, record}] = rowRef{local, call}
-	}
+	chunks := []*rowChunk{local}
+	skip := visibleLocal(chunks)
 	matched := map[int]bool{}
-	for ref := range matchedBlocks([]*rowChunk{gateway}, []*rowChunk{local}, deduplicate, responsePairs, time.Time{}, false).all() {
+	for ref := range skip.all() {
 		matched[ref.Index] = true
 	}
-	for index := range duplicates {
-		matched[index] = true
+	for ref := range matchedBlocks([]*rowChunk{gateway}, chunks, skip, time.Time{}, false).all() {
+		matched[ref.Index] = true
 	}
-	return matched, pairs, actors, compactions
+	return matched
 }
 
 func ledgerWith(since time.Time, f Filter, recs []Record, logs []sessions.Call) (rows []Row, sum Totals, agents, providers []string) {
@@ -464,25 +423,22 @@ func ledgerWith(since time.Time, f Filter, recs []Record, logs []sessions.Call) 
 // priced and judged here as this computer's are, and none from until on (a
 // picked range's end, #1492; zero for none).
 func ledgerWithShared(since, until time.Time, f Filter, recs []Record, logs []sessions.Call, others []SharedCall) (rows []Row, sum Totals, agents, providers []string) {
-	logs = ownCalls(logs)
-	matched, pairs, actors, compactions := gatewayMatchesDetails(recs, logs)
-	return ledgerMatched(since, until, f, recs, logs, others, matched, pairs, actors, compactions)
+	matched := gatewayMatches(recs, logs)
+	return ledgerMatched(since, until, f, recs, logs, others, matched)
 }
 
 // ledgerMatched is ledgerWithShared with the session files' calls the
 // gateway saw already told (matched, by their index in logs).
-func ledgerMatched(since, until time.Time, f Filter, recs []Record, logs []sessions.Call, others []SharedCall, matched map[int]bool, pairs map[int]int, actors map[int]string, compactions map[int]*bool) (rows []Row, sum Totals, agents, providers []string) {
+func ledgerMatched(since, until time.Time, f Filter, recs []Record, logs []sessions.Call, others []SharedCall, matched map[int]bool) (rows []Row, sum Totals, agents, providers []string) {
 	renamed := provider.UsageRenames()
 	// the upstream names in force now, read once for the lot: a row is
 	// judged by the names standing today, which is what Ledger says, and
 	// the rows here are what a reader compares a bill against
 	wires := settings.Load().Wires()
 	priceOf := Pricer()
-	codexIdentities := sessions.CodexIdentities()
 	rows = make([]Row, 0, len(recs)+len(logs))
 	agents, providers = []string{}, []string{}
-	identities := newSessionResolver(logs)
-	add := func(r Record, pr *catalog.Price, source, actor string) {
+	add := func(r Record, pr *catalog.Price, source string) {
 		if a := ReportedAs(r.Agent); !slices.Contains(agents, a) {
 			agents = append(agents, a)
 		}
@@ -493,7 +449,7 @@ func ledgerMatched(since, until time.Time, f Filter, recs []Record, logs []sessi
 		if source == "" {
 			sent = provider.SentNameIn(wires, r.Provider, r.Model, r.Effort)
 		}
-		row := codexIdentityRow(Row{Record: r, Swapped: r.Served != "" && Swapped(sent, r.Served) && !ListedAs(r.Provider, r.Model, r.Served), Routed: GroupRouted(sent, r.Served), Source: source}, actor, codexIdentities)
+		row := Row{Record: r, Swapped: r.Served != "" && Swapped(sent, r.Served) && !ListedAs(r.Provider, r.Model, r.Served), Routed: GroupRouted(sent, r.Served), Source: source}
 		if !f.keepsRow(&row) {
 			return
 		}
@@ -512,34 +468,15 @@ func ledgerMatched(since, until time.Time, f Filter, recs []Record, logs []sessi
 			continue
 		}
 		r.renameBy(renamed)
-		actor := ""
-		if call, ok := pairs[i]; ok && call >= 0 && call < len(logs) {
-			actor = logs[call].ThreadID
-			if override, ok := actors[call]; ok {
-				actor = override
-			}
-			r.Compaction = compactions[call]
-		}
-		add(r, priceOf(r), r.Source, actor)
+		add(r, priceOf(r), r.Source)
 	}
 	for i, c := range logs {
 		if (!since.IsZero() && c.Time.Before(since)) || after(until, c.Time) || matched[i] {
 			continue
 		}
-		// Session identity does not establish a billing provider; price the
-		// record through the same lookup without inferring one from the account.
 		r := logRecord(c)
-		if metadata, ok := compactions[i]; ok {
-			r.Compaction = metadata
-		}
-		actor := codexActor(c)
-		if override, ok := actors[i]; ok {
-			actor = override
-		}
-		r.SessionAccount = identities.resolve(c)
-		r.SessionOfficialLogin = identities.officialLogin(c, r.SessionAccount)
-		r.SessionProvider = c.Upstream
-		add(r, priceOf(r), "log", actor)
+		r.NativeSession = ""
+		add(r, priceOf(r), "log")
 	}
 	for _, c := range others {
 		r := c.Record
@@ -547,7 +484,7 @@ func ledgerMatched(since, until time.Time, f Filter, recs []Record, logs []sessi
 			continue
 		}
 		r.renameBy(renamed)
-		add(r, priceOf(r), c.Source, "")
+		add(r, priceOf(r), c.Source)
 	}
 	// the two logs, by when each call began
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Time.After(rows[j].Time) })
@@ -586,7 +523,7 @@ var ownPrice catalog.Price
 // one whose other models alone would stand for this call's, prices
 // nothing (#4278).
 func Pricer() func(Record) *catalog.Price {
-	prices := map[[8]string]*catalog.Price{}
+	prices := map[[7]string]*catalog.Price{}
 	// each provider's rate windows as the same read of the prices saw
 	// them: the windows are held once (BasePriceIn), each record's rate
 	// read at its own time (provider.RateAt), so a window that opens
@@ -607,12 +544,11 @@ func Pricer() func(Record) *catalog.Price {
 		// its calls apart from the provider's other keys
 		key := r.ProviderKeyID
 		tier := r.billedTier()
-		agy := r.Provider == UnknownProvider && agyLocal(r.Agent)
-		k := [8]string{id, r.Model, served, r.SessionProvider, r.Effort, key, r.tierKey(tier, served), strconv.FormatBool(agy)}
+		k := [7]string{id, r.Model, served, r.SessionProvider, r.Effort, key, r.tierKey(tier, served)}
 		if pr, ok := prices[k]; ok {
 			return atWindow(pr, windows[id], r.Time)
 		}
-		a := priceAsk{ID: id, Model: r.Model, Served: served, SessionProvider: r.SessionProvider, Effort: r.Effort, Key: key, Unknown: r.Provider == UnknownProvider, Agy: agy}
+		a := priceAsk{ID: id, Model: r.Model, Served: served, SessionProvider: r.SessionProvider, Effort: r.Effort, Key: key, Unknown: r.Provider == UnknownProvider}
 		pr, ws := basePriceIn(s, wires, a)
 		noteAsk(a.ask(), priceAnswer(pr, ws))
 		if pr != nil {
@@ -698,10 +634,6 @@ func (r Record) billedTier() string {
 type priceAsk struct {
 	ID, Model, Served, SessionProvider, Effort, Key string
 	Unknown                                         bool
-	// Agy is a call of the agy CLI's or the Antigravity app's own session
-	// log, which Antigravity counts Gemini 4 Carbon and Argon at their
-	// original price for (provider.AgyPriced)
-	Agy bool
 }
 
 // basePriceIn is a's price before its time's rate window, and the
@@ -748,10 +680,6 @@ func basePriceIn(s settings.Settings, wires map[string]string, a priceAsk) (*cat
 			// not the session provider's: none holds for this price
 			ws = nil
 		}
-	}
-	if pr != nil && a.Agy {
-		v := provider.AgyPriced(a.Model, *pr)
-		pr = &v
 	}
 	return pr, ws
 }
@@ -984,12 +912,6 @@ func (t *Totals) addRow(r Row) {
 			t.Rates = t.Rates.withSpeed(n, w)
 		}
 	}
-	if n, ms := r.Floor(); ms > 0 {
-		t.FloorOut += n
-		t.FloorMs += ms
-		t.FloorN++
-		t.Rates = t.Rates.withFloor(n, ms)
-	}
 	t.count(r.Record)
 	t.Input += r.Input
 	t.Output += r.Output
@@ -1033,102 +955,8 @@ func (t *Totals) plus(d *Totals) {
 	t.DecodeMs += d.DecodeMs
 	t.DecodeOut += d.DecodeOut
 	t.DecodeN += d.DecodeN
-	t.FloorOut += d.FloorOut
-	t.FloorMs += d.FloorMs
-	t.FloorN += d.FloorN
 	t.Rates = t.Rates.plus(d.Rates)
 	t.plusBytes(d)
-}
-
-// FloorAgents are the agents whose session files time a call from what
-// asked for it to its reply's end, never from inside it: Claude Code's and
-// Claude Desktop's from the line that asked, written before it was sent;
-// Codex's call in a turn of several from what the model had last been given
-// before the call's first output item, to its last (sessions' codexTiming).
-// Their calls' tokens over that time are a floor of how fast the reply
-// wrote. OpenCode's isn't checked against real sessions, so it tells none.
-// app.js's LED_FLOOR_AGENTS has the same.
-var FloorAgents = map[string]bool{"claude": true, "claude-desktop": true, "codex": true}
-
-// A Codex turn of one call read from its session file is timed by the
-// turn's time_to_first_token_ms and its end, and that window can be one
-// network push, not the writing: Fallmonkey on Discord had a reply whose
-// first token came at 6.8 s, the model working, and the rest 0.2 s later
-// in one go, read as thousands of tok/s. Such a row's window after the first
-// token tells a speed only when it is CodexWindowMs or more and its tokens
-// (its answer, for one that reasoned) CodexBodyTokens or more; else it tells
-// the least it wrote at over the whole turn (Row.Floor). app.js's ledDecode
-// and ledFloor_ have the same.
-const (
-	CodexWindowMs   = 1000
-	CodexBodyTokens = 100
-)
-
-// codexTurn is whether r is a Codex turn of one call read from its session
-// file, the turn's first token known.
-func (r Row) codexTurn() bool {
-	return r.Source == "log" && r.Agent == "codex" && r.TTFT > 0
-}
-
-// Decode is the row's DecodeOf, a Codex turn of one call from its session
-// file held to CodexWindowMs and CodexBodyTokens.
-func (r Row) Decode() (tokens int, w int64) {
-	n, w := r.Record.Decode()
-	if w > 0 && r.codexTurn() && (w < CodexWindowMs || n < CodexBodyTokens) {
-		return 0, 0
-	}
-	return n, w
-}
-
-// Floor is the tokens and ms a row read from a session file tells the least
-// its reply wrote at by, when its speed wasn't measured. 0, 0 when it tells
-// none. app.js's ledFloorSpeed is the same rule for one row.
-//
-// Mostly it is its output over its whole time, the wait for the first token
-// in it, for a reply of 1,000 tokens or more over a second or more (a
-// shorter one's wait is too much of it to tell anything; against Claude
-// Code's own stream a floor read 2-5% under for 1,400 tokens or more, 11-33%
-// for a shorter one) and no faster than MaxDecodeSpeed. A count of tokens
-// is what bounds the share the wait can be, not a duration: a 5 s reply can
-// be 4 s of wait (Fallmonkey on Discord asked for 5 s instead).
-//
-// A Codex turn of one call that reasoned has its first token from the turn's
-// end, but not its first text, so DecodeOf tells no speed. Its answer, its
-// output less the reasoning, was all written after the first token, so the
-// answer over the time from the first token to the end is a floor of the
-// answer's speed, the reasoning written after the first token counted in
-// its time. Its output over that time, as Fallmonkey asked, would count the
-// reasoning written before the first token too and read high: a gateway
-// reply of 496 tokens, 224 of them reasoning, 827 ms after a 10.2 s first
-// token, reads 600 tok/s so, its measured answer 415, and this 329. That
-// window is held to what a measured one is (CodexWindowMs, CodexBodyTokens):
-// 827 ms can be one push as well.
-//
-// A Codex turn of one call that tells neither, its window after the first
-// token too short or its body too small, tells its output over the whole
-// turn, the wait for the first token in it, by the same rule as any other
-// such floor: 1,000 tokens or more over a second or more. It is the same
-// formula, so it has the same gate: under 1,000 tokens the wait is too much
-// of the time to tell anything (Fallmonkey on Discord: 11 tokens in 2.75 s
-// read ≥4 tok/s while an 815-token Claude Code reply told nothing).
-func (r Row) Floor() (tokens int, ms int64) {
-	if r.Source != "log" || !FloorAgents[r.Agent] || !r.Answered() {
-		return 0, 0
-	}
-	if _, w := r.Decode(); w > 0 {
-		return 0, 0
-	}
-	if r.codexTurn() {
-		if n := r.Output - r.Reasoning; r.Reasoning > 0 && n >= CodexBodyTokens {
-			if w := DecodeWindow(n, r.Millis, r.TTFT); w >= CodexWindowMs {
-				return n, w
-			}
-		}
-	}
-	if r.Output < 1000 || r.Millis < 1000 || int64(r.Output)*1000 > MaxDecodeSpeed*r.Millis {
-		return 0, 0
-	}
-	return r.Output, r.Millis
 }
 
 // Dimensions are what calls are told apart by: the provider they went to,

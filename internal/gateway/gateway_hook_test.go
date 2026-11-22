@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -304,12 +303,11 @@ func TestAsyncGatewayOrigin(t *testing.T) {
 	if mine == "" || mine == key {
 		t.Fatalf("no default sharing key: %q", mine)
 	}
-	// this computer's own network address, and a WSL distro's NAT network
-	oldOwn, oldNets := ownAddr, WSLNets
+	// A direct request from this computer's network address has the same
+	// provenance as one from loopback.
+	oldOwn := ownAddr
 	ownAddr = func(a netip.Addr) bool { return a == netip.MustParseAddr("192.168.50.7") }
-	_, wslNet, _ := net.ParseCIDR("172.28.80.1/20")
-	WSLNets = func() []*net.IPNet { return []*net.IPNet{wslNet} }
-	t.Cleanup(func() { ownAddr, WSLNets = oldOwn, oldNets })
+	t.Cleanup(func() { ownAddr = oldOwn })
 	abs := filepath.Join(t.TempDir(), "origin.hooks.mjs")
 	script := `export function onRequest(body,ctx){ctx.state.origin=ctx.origin;body.origin=ctx.origin;return body}
 export async function onResponse(reply,ctx){await fetch(ctx.options.url,{method:"POST",body:JSON.stringify({origin:ctx.origin,before:ctx.state.origin}),signal:ctx.signal})}`
@@ -339,7 +337,6 @@ export async function onResponse(reply,ctx){await fetch(ctx.options.url,{method:
 		{"friend-own-value", "10.0.0.1:1234", "", friend, "0", "gateway-key"},
 		{"magpie-key-loopback", "127.0.0.1:1234", "", mine, "0", "magpie-key"},
 		{"magpie-key-own-address", "192.168.50.7:1234", "", mine, "0", "magpie-key"},
-		{"magpie-key-wsl-nat", "172.28.80.9:1234", "", mine, "0", "magpie-key"},
 		// the same key copied to another computer (Gateway keys' Copy) or
 		// handed to a friend is not the owner's own agent
 		{"magpie-key-elsewhere", "10.0.0.1:1234", "", mine, "0", "gateway-key"},

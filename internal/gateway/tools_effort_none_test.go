@@ -75,8 +75,35 @@ func toolsEffortOn(t *testing.T, id, model string, up http.Handler) {
 	}
 }
 
+const (
+	codexToolsBody = `{"model":"%s","stream":true,"reasoning":{"effort":"high"},"tools":[{"type":"function","name":"shell","parameters":{"type":"object","properties":{}}}],"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`
+	chatToolsBody  = `{"model":"%s","stream":true,"reasoning_effort":"high","tools":[{"type":"function","function":{"name":"shell","parameters":{"type":"object","properties":{}}}}],"messages":[{"role":"user","content":"hi"}]}`
+)
+
 func codexToolsAt(model, effort string) string {
 	return strings.Replace(fmt.Sprintf(codexToolsBody, model), `"effort":"high"`, `"effort":"`+effort+`"`, 1)
+}
+
+// A Chat-only endpoint that refuses tools with reasoning is asked again
+// with reasoning_effort "none" for translated and relayed requests.
+func TestToolsEffortRefusedOnChat(t *testing.T) {
+	fresh(t)
+	up := &toolsEffortChat{okEffort: "none", noneOK: true, model: "gpt-6-luna"}
+	toolsEffortOn(t, "relay", "gpt-6-luna", up)
+	for _, tc := range []struct{ name, path, body string }{
+		{"codex", "/v1/responses", fmt.Sprintf(codexToolsBody, "relay/gpt-6-luna")},
+		{"chat client", "/v1/chat/completions", fmt.Sprintf(chatToolsBody, "relay/gpt-6-luna")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, body := post(t, tc.path, tc.body)
+			if code != 200 || !strings.Contains(body, "ok from relay") {
+				t.Fatalf("status %d: %s", code, body)
+			}
+			if got := up.asked(); !slices.Equal(got, []string{"high", "none"}) {
+				t.Fatalf("asked %v, want high then none", got)
+			}
+		})
+	}
 }
 
 // A relay with a Chat URL alone that refuses tools with reasoning (#176)

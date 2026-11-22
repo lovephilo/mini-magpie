@@ -1,26 +1,19 @@
 package provider
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/codexcat"
 	"github.com/yetone/magpie/internal/plugin"
-	"github.com/yetone/magpie/internal/testenv"
 )
 
 // fakeJWT is a token whose payload is the given claims; nobody checks the
@@ -69,33 +62,16 @@ func signIn(t *testing.T) string {
 	return home
 }
 
-// isolate keeps tests off the machine's own Claude Code Keychain
+// isolate keeps tests off the machine's own Codex Keychain
 // logins and forgets anything a previous test cached.
 func isolate(t testing.TB) {
 	t.Helper()
 	// nor a read a test before it left running, though it isolated nothing
 	endReadsOut(t, "before the test")
-	oldKeychain, oldBase, oldExe := claudeKeychain, claudeBase, claudeExecutable
-	oldDevin := DevinExecutable
 	// a read this test leaves running ends with it (#3174): registered
 	// first, this runs after every other cleanup, with the test's fakes
 	// let go
 	t.Cleanup(func() { endReadsOut(t, "after the test") })
-	claudeKeychain = false
-	claudeExecutable = func() string { return "" }
-	// a Claude sign-in with no Claude Code downloads one: never in a test
-	oldDownload := downloadClaudeCode
-	downloadClaudeCode = func(context.Context) error { return errors.New("no Claude Code download in tests") }
-	t.Cleanup(func() { downloadClaudeCode = oldDownload })
-	// the machine's own devin, if it has one, is no test's
-	DevinExecutable = func() string { return "" }
-	// nor the login shell's Gemini key (agy's, import_agy.go)
-	oldAgyEnv := agyLoginEnv
-	agyLoginEnv = func(string) string { return "" }
-	t.Cleanup(func() { agyLoginEnv = oldAgyEnv })
-	forgetClaudeCredential()
-	forgetClaudeStatus()
-	devinStatus.forget()
 	// nor Codex's keychain item (#2367): a test's has nothing in it,
 	// whatever the system
 	oldCodexKeychain, oldCodexHere := codexKeychain, codexKeychainHere
@@ -110,27 +86,17 @@ func isolate(t testing.TB) {
 	loginUsageCache.Lock()
 	loginUsageCache.m, loginUsageCache.pending = nil, nil
 	loginUsageCache.Unlock()
-	// nor what Copilot refused an account, or its sessions and picks: they
-	// are kept by GitHub token, and every test signed in (signIn) has the
-	// same one
-	ForgetCopilotForTest()
-	// nor the plans' and keys' cards: PlanQuotas and KeyBalances keep them
+	// nor the key balance cards: KeyBalances keeps them
 	// a minute, and CachedCards hands them on whatever their age
-	forgetPlanQuotas()
 	ForgetBalances()
 	// nor when another test asked a saved account's list
 	codexSavedAsked.Lock()
 	codexSavedAsked.m = map[string]time.Time{}
 	codexSavedAsked.Unlock()
 	t.Cleanup(func() {
-		claudeKeychain, claudeBase, claudeExecutable = oldKeychain, oldBase, oldExe
-		DevinExecutable = oldDevin
 		codexKeychain, codexKeychainHere = oldCodexKeychain, oldCodexHere
 		keychainHold = oldHold
 		resetCodexKeychain()
-		forgetClaudeCredential()
-		forgetClaudeStatus()
-		devinStatus.forget()
 	})
 }
 
@@ -141,9 +107,8 @@ func TestAccountsAreProviders(t *testing.T) {
 	if !ok || codex.Account == nil || codex.Account.User != "me@example.com" || codex.Account.Plan != "pro" || !codex.Ready() {
 		t.Fatalf("codex: %+v", codex)
 	}
-	copilot, ok := find(all, "copilot")
-	if !ok || copilot.Account == nil || copilot.Account.User != "octocat" || copilot.Chat == "" {
-		t.Fatalf("copilot: %+v", copilot)
+	if _, ok := find(all, "copilot"); ok {
+		t.Fatal("the Copilot editor's sign-in was listed as a provider")
 	}
 	var ids []string
 	for _, e := range Catalog() {
@@ -266,16 +231,139 @@ func TestAccountsAreProviders(t *testing.T) {
 	codex.HiddenDrawers = nil
 	Save(codex)
 
-	// signed out: gone, and a stale picks entry is not a provider
-	Save(Provider{ID: "copilot", Models: []string{"gpt-5.5"}})
-	os.Remove(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "github-copilot", "apps.json"))
-	if _, ok := find(All(), "copilot"); ok {
-		t.Fatal("copilot still listed after sign-out")
-	}
+}
 
-	// no Claude credential in this home: no claude provider
-	if _, ok := find(All(), "claude"); ok {
-		t.Fatal("claude listed without credentials")
+const oldChatGPTAPIID = "chatgpt-api"
+
+func TestLegacyNativeAccountsStayDormant(t *testing.T) {
+	home := signIn(t)
+	claudePath := claudeSignIn(t, home, time.Now().Add(time.Hour))
+	claudeAuth, err := os.ReadFile(claudePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGeminiLogin(t, "")
+	legacy := []savedLogin{
+		{Agent: "claude", User: "saved@example.com", Auth: claudeAuth, On: true},
+		{Agent: oldChatGPTAPIID, User: "api@example.com", Plan: "plus", Auth: json.RawMessage(`{"clientId":"app_1","access":"saved-access","refresh":"saved-refresh"}`), On: true},
+		{Agent: "dimagent", User: "retired@example.com", Auth: json.RawMessage(`{"refreshToken":"old"}`), On: true},
+	}
+	writeFile(t, loginsPath(), legacy)
+	loginsSeenAt.Store(0)
+	var ids []string
+	for _, p := range Accounts() {
+		ids = append(ids, p.ID)
+	}
+	if !slices.Equal(ids, []string{"codex"}) {
+		t.Fatalf("Accounts = %v, want only Codex", ids)
+	}
+	if ls := Logins(""); len(ls) != 1 || ls[0].Agent != "codex" || !ls[0].Active {
+		t.Fatalf("Logins = %+v, want one active Codex account", ls)
+	}
+	for _, id := range []string{"claude", "copilot", "gemini", "antigravity", oldChatGPTAPIID} {
+		if BuiltinSubscription(id) || len(Logins(id)) != 0 || len(LoginUsage(t.Context(), id)) != 0 {
+			t.Errorf("legacy subscription %q is available", id)
+		}
+		if st, err := StartSignIn(id); err == nil {
+			CancelSignIn(st.ID)
+			t.Errorf("legacy subscription %q can sign in", id)
+		}
+	}
+	if !BuiltinSubscription("codex") {
+		t.Error("Codex is missing from the built-in subscription list")
+	}
+	for _, old := range legacy {
+		if err := SetLoginOn(old.Agent, old.User, false); err == nil {
+			t.Errorf("turned off an unregistered %s account", old.Agent)
+		}
+		if err := SwitchLogin(old.Agent, old.User); err == nil {
+			t.Errorf("switched to an unregistered %s account", old.Agent)
+		}
+		if err := ForgetLogin(old.Agent, old.User); err == nil {
+			t.Errorf("forgot an unregistered %s account", old.Agent)
+		}
+	}
+	if rs := RenewLogins(t.Context(), 0); len(rs) != 0 {
+		t.Fatalf("renewed an ineligible login: %+v", rs)
+	}
+	if err := SetOff("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if qs := fetchSubscriptionUsage(t.Context()); len(qs) != 0 {
+		t.Fatalf("read legacy subscription usage: %+v", qs)
+	}
+	var stored []savedLogin
+	if !readJSON(loginsPath(), &stored) {
+		t.Fatal("failed reading logins.json")
+	}
+	for _, old := range legacy {
+		if !slices.ContainsFunc(stored, func(l savedLogin) bool {
+			return l.Agent == old.Agent && l.User == old.User && l.On && sameAuth(l.Auth, old.Auth)
+		}) {
+			t.Errorf("lost the stored %s account", old.Agent)
+		}
+	}
+}
+
+func TestLegacyLoginFieldsSurviveCodexWrite(t *testing.T) {
+	signIn(t)
+	legacy := map[string]any{
+		"agent": "claude", "user": "old@example.com",
+		"auth":      map[string]any{"accessToken": "old-token"},
+		"profile":   map[string]any{"emailAddress": "old@example.com", "organizationUuid": "old-org"},
+		"accessSku": "old-sku", "project": "old-project", "held": true, "heldAs": "old-owner",
+	}
+	writeFile(t, loginsPath(), []map[string]any{legacy})
+	codex, ok := liveLogin("codex")
+	if !ok {
+		t.Fatal("missing Codex login")
+	}
+	if err := writeLogins(upsertLogin(readLogins(), codex)); err != nil {
+		t.Fatal(err)
+	}
+	var stored []map[string]any
+	if !readJSON(loginsPath(), &stored) {
+		t.Fatal("failed reading logins.json")
+	}
+	for _, account := range stored {
+		if account["agent"] != "claude" {
+			continue
+		}
+		for key, want := range legacy {
+			if !reflect.DeepEqual(account[key], want) {
+				t.Errorf("legacy field %s = %v, want %v", key, account[key], want)
+			}
+		}
+		return
+	}
+	t.Fatal("legacy account was removed")
+}
+
+func TestSaveKeepsStoredEndpointsWithSubscriptionIDs(t *testing.T) {
+	signIn(t)
+	writeFile(t, Path(), file{Providers: []Provider{
+		{ID: "codex", Name: "Relay", Chat: "https://relay.example/v1", Key: "relay-key", Preset: "deepseek"},
+		{ID: "kiro", Name: "Local", Responses: "http://127.0.0.1:12345/v1", Key: "local-key"},
+	}})
+	for _, id := range []string{"codex", "kiro"} {
+		p, err := Find(id)
+		if err != nil || p.Account != nil {
+			t.Fatalf("%s: want a stored endpoint, got %v", id, err)
+		}
+		p.Name += " updated"
+		if err := Save(*p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Find(id)
+		if err != nil || got.Account != nil || got.Name != p.Name || got.Chat != p.Chat || got.Responses != p.Responses || got.Preset != p.Preset || got.Key != p.Key {
+			t.Fatalf("%s: saved endpoint, key, or preset changed: %v", id, err)
+		}
+		added := *p
+		added.Key += "-different"
+		newID, err := Add(added)
+		if err != nil || newID != id+"-2" {
+			t.Fatalf("Add beside %s: %q, %v", id, newID, err)
+		}
 	}
 }
 
@@ -335,7 +423,6 @@ func claudeHome(t *testing.T) string {
 	// none is up before, and the one this test starts ends with it
 	stopPluginHost()
 	t.Cleanup(stopPluginHost)
-	forgetClaudeCredential()
 	return home
 }
 
@@ -347,359 +434,18 @@ func stopPluginHost() {
 	}
 }
 
-func TestClaudeAccountIsProvider(t *testing.T) {
-	home := claudeHome(t)
-	creds := claudeSignIn(t, home, time.Now().Add(time.Hour))
-
-	// Claude's models are the catalog's: magpie asks Anthropic nothing with
-	// the account's sign-in, not even its model list
-	asked := false
-	anthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = true
-		w.WriteHeader(500)
-	}))
-	defer anthropic.Close()
-	claudeBase = anthropic.URL
-	os.MkdirAll(filepath.Dir(catalog.CachePath()), 0o755)
-	if err := os.WriteFile(catalog.CachePath(), []byte(`{"anthropic": {"models": {
-	  "claude-sonnet-5": {"id":"claude-sonnet-5","name":"Claude Sonnet 5","modalities":{"input":["text"],"output":["text"]}},
-	  "claude-opus-5-5": {"id":"claude-opus-5-5","name":"Claude Opus 5.5","modalities":{"input":["text"],"output":["text"]}}}}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	catalog.Reset()
-	t.Cleanup(catalog.Reset)
-
-	p, ok := find(All(), "claude")
-	if !ok || p.Account == nil || p.Account.User != "Claude Max" || !p.Account.Unnamed() || p.Account.Plan != "max" || !p.Ready() {
-		t.Fatalf("claude: %+v %v", p, ok)
-	}
-	if p.Anthropic != claudeBase || p.Chat != "" || p.Responses != "" || p.Host() == "" {
-		t.Fatalf("endpoints: %+v", p)
-	}
-
-	if got := len(p.Available()); got != 2 {
-		t.Fatalf("available before a fetch: %d", got)
-	}
-	if ms, err := p.Fetch(context.Background()); err != nil || len(ms) != 2 || asked {
-		t.Fatalf("fetch: %v %v asked Anthropic: %v", ms, err, asked)
-	}
-	p, _ = find(All(), "claude")
-	if at, ok := p.Fetched(); !ok || time.Since(at) > time.Minute {
-		t.Fatalf("not marked fetched: %v %v", at, ok)
-	}
-	var ids []string
-	for _, e := range Catalog() {
-		ids = append(ids, e.ID)
-	}
-	if !contains(ids, "claude/claude-opus-5-5") {
-		t.Fatalf("catalog: %v", ids)
-	}
-	if rp, model, ok := Resolve("claude/claude-opus-5-5"); !ok || rp.ID != "claude" || model != "claude-opus-5-5" {
-		t.Fatalf("resolve: %+v %q %v", rp, model, ok)
-	}
-
-	// picks are saved, the login never is
-	if err := Save(Provider{ID: "claude", Name: "x", Models: []string{"claude-opus-5-5"}}); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(Path())
-	if strings.Contains(string(b), "sk-ant-") || !strings.Contains(string(b), `"claude-opus-5-5"`) {
-		t.Fatalf("stored: %s", b)
-	}
-	p, _ = find(All(), "claude")
-	if p.Account == nil || len(p.Exposed()) != 1 || p.Exposed()[0].ID != "claude-opus-5-5" {
-		t.Fatalf("picks: %+v", p.Exposed())
-	}
-
-	// nothing goes to the API in Claude Code's name: the account is used
-	// by running Claude Code, so a direct request is refused unsigned and
-	// a body is sent as written
-	req, _ := http.NewRequest("POST", p.Anthropic+"/v1/messages", nil)
-	if err := p.Sign(context.Background(), req, Anthropic, nil); !errors.Is(err, errClaudeViaCLI) || req.Header.Get("Authorization") != "" {
-		t.Fatalf("signed a direct request: %v %v", err, req.Header)
-	}
-	if body := `{"model":"claude-sonnet-5","messages":[]}`; string(p.Prepare([]byte(body))) != body {
-		t.Fatalf("prepare: %s", p.Prepare([]byte(body)))
-	}
-
-	// signing out of Claude Code removes the provider
-	os.Remove(creds)
-	forgetClaudeCredential()
-	if _, ok := find(All(), "claude"); ok {
-		t.Fatal("claude still listed after sign-out")
-	}
-}
-
-func TestCopilotSignAndModels(t *testing.T) {
-	signIn(t)
-	var mu sync.Mutex
-	var enabled []string
-	var api *httptest.Server
-	api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer sess" || r.Header.Get("Copilot-Integration-Id") == "" {
-			w.WriteHeader(401)
-			return
-		}
-		if r.URL.Path == "/models" {
-			io := `{"data":[
-			  {"id":"gpt-5.5","name":"GPT-5.5","model_picker_enabled":true,"capabilities":{"type":"chat","supports":{"reasoning_effort":["low","high"]}}},
-			  {"id":"claude-sonnet-5","name":"Claude Sonnet 5","model_picker_category":"versatile","policy":{"state":"disabled","terms":"Enable access"},"capabilities":{"type":"chat"}},
-			  {"id":"claude-opus-5","name":"Claude Opus 5","model_picker_category":"powerful","policy":{"state":"disabled"},"capabilities":{"type":"chat"}},
-			  {"id":"gpt-4.1","name":"GPT-4.1","model_picker_category":"versatile","policy":{"state":"enabled"},"capabilities":{"type":"chat"}},
-			  {"id":"gpt-4.1-2025-04-14","name":"GPT-4.1","policy":{"state":"enabled"},"capabilities":{"type":"chat"}},
-			  {"id":"mai-code-2-flash","name":"MAI-Code-2-Flash","vendor":"Experimental","model_picker_enabled":true,"model_picker_category":"lightweight","policy":{"state":"enabled"},"supported_endpoints":["/chat/completions","/responses"],"capabilities":{"type":"chat","supports":{"reasoning_effort":["high"]}}},
-			  {"id":"kimi-k3-base","name":"Kimi K3 (GitHub)","vendor":"Experimental","model_picker_category":"powerful","policy":{"state":"enabled"},"capabilities":{"type":"chat"}},
-			  {"id":"exec-agent-a","name":"Exec","model_picker_enabled":true,"capabilities":{"type":"chat"}},
-			  {"id":"text-embedding-3-small","name":"Emb","model_picker_enabled":true,"capabilities":{"type":"embeddings"}}]}`
-			w.Write([]byte(io))
-			return
-		}
-		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/policy") {
-			b, _ := io.ReadAll(r.Body)
-			mu.Lock()
-			enabled = append(enabled, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/policy")+" "+string(b))
-			mu.Unlock()
-			return
-		}
-		w.Write([]byte(`{"path":"` + r.URL.Path + `","initiator":"` + r.Header.Get("X-Initiator") + `"}`))
-	}))
-	defer api.Close()
-	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "token gho_x" {
-			w.WriteHeader(401)
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"token": "sess", "expires_at": time.Now().Add(time.Hour).Unix(), "endpoints": map[string]string{"api": api.URL}})
-	}))
-	defer tokens.Close()
-	old := CopilotTokenURL
-	CopilotTokenURL = tokens.URL
-	defer func() { CopilotTokenURL = old }()
-	copilotSessions = map[string]copilotSession{}
-
-	p, _ := find(All(), "copilot")
-	ms, err := p.Fetch(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, m := range ms {
-		ids = append(ids, m.ID)
-	}
-	// an Experimental vendor's the picker offers stays listed (#4343), one
-	// it doesn't (kimi-k3-base) stays out
-	if strings.Join(ids, ",") != "gpt-5.5,claude-sonnet-5,gpt-4.1,mai-code-2-flash,auto" || len(ms[0].Efforts) != 2 {
-		t.Fatalf("models: %v %+v", ids, ms)
-	}
-	p, _ = find(All(), "copilot")
-	if got := p.Available(); len(got) != 5 || got[0].ID != "gpt-5.5" {
-		t.Fatalf("available after fetch: %+v", got)
-	}
-
-	body := []byte(`{"model":"gpt-5.5","messages":[{"role":"user","content":"hi"},{"role":"tool","content":"x"}]}`)
-	req, _ := http.NewRequest("POST", p.Chat+"/chat/completions", nil)
-	if err := p.Sign(context.Background(), req, Chat, body); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(req.URL.String(), api.URL) || req.URL.Path != "/chat/completions" || req.Header.Get("X-Initiator") != "agent" {
-		t.Fatalf("signed: %s %v", req.URL, req.Header)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]string
-	json.NewDecoder(res.Body).Decode(&got)
-	if got["path"] != "/chat/completions" || got["initiator"] != "agent" {
-		t.Fatalf("api saw %v", got)
-	}
-	if len(enabled) != 0 {
-		t.Fatalf("enabled an enabled model: %v", enabled)
-	}
-
-	// a model whose terms wait has them accepted on its first request only
-	for range 2 {
-		req, _ = http.NewRequest("POST", p.Chat+"/chat/completions", nil)
-		if err := p.Sign(context.Background(), req, Chat, []byte(`{"model":"claude-sonnet-5","messages":[]}`)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(enabled) != 1 || enabled[0] != `claude-sonnet-5 {"state":"enabled"}` {
-		t.Fatalf("enabled: %v", enabled)
-	}
-
-	// after a restart the list is asked again before a first request
-	copilotTerms = map[string]map[string]bool{}
-	enabled = nil
-	req, _ = http.NewRequest("POST", p.Chat+"/chat/completions", nil)
-	if err := p.Sign(context.Background(), req, Chat, []byte(`{"model":"claude-sonnet-5","messages":[]}`)); err != nil {
-		t.Fatal(err)
-	}
-	if len(enabled) != 1 {
-		t.Fatalf("enabled after restart: %v", enabled)
-	}
-}
-
-// Copilot lists GPT-4.1, GPT-4o and the models before them with no
-// supported_endpoints, and serves them on chat completions alone: asked on
-// /v1/messages, Copilot answers "no model endpoints available given user
-// constraints", which read as the plan's refusal (#754: an Education
-// account's copilot/gpt-4o from Claude Code). They are asked on Chat, a
-// model the list names for no picker (gpt-4o) too.
-func TestCopilotModelsWithoutEndpointsOnChat(t *testing.T) {
-	signIn(t)
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/models" {
-			w.Write([]byte(`{"data":[
-			  {"id":"claude-haiku-4.5","name":"Claude Haiku 4.5","model_picker_enabled":true,"model_picker_category":"lightweight","policy":{"state":"enabled"},"supported_endpoints":["/chat/completions","/v1/messages"],"capabilities":{"type":"chat"}},
-			  {"id":"gpt-4.1","name":"GPT-4.1","model_picker_enabled":false,"model_picker_category":"versatile","policy":{"state":"enabled"},"capabilities":{"type":"chat"}},
-			  {"id":"gpt-4o","name":"GPT-4o","model_picker_enabled":false,"capabilities":{"type":"chat"}},
-			  {"id":"text-embedding-3-small","name":"Emb","model_picker_enabled":false,"capabilities":{"type":"embeddings"}}]}`))
-			return
-		}
-		w.WriteHeader(404)
-	}))
-	defer api.Close()
-	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"token": "sess", "expires_at": time.Now().Add(time.Hour).Unix(), "endpoints": map[string]string{"api": api.URL}})
-	}))
-	defer tokens.Close()
-	old := CopilotTokenURL
-	CopilotTokenURL = tokens.URL
-	defer func() { CopilotTokenURL = old }()
-	copilotSessions = map[string]copilotSession{}
-	copilotSeenMu.Lock()
-	copilotSeen = map[string][]string{}
-	copilotSeenMu.Unlock()
-
-	p, _ := find(All(), "copilot")
-	if _, err := p.Fetch(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	p, _ = find(All(), "copilot")
-	for model, want := range map[string]string{
-		"claude-haiku-4.5": "chat anthropic",
-		"gpt-4.1":          "chat", // listed
-		"gpt-4o":           "chat", // not listed, and asked for by hand
-	} {
-		var got []string
-		for _, a := range p.APIs(model) {
-			got = append(got, string(a))
-		}
-		if strings.Join(got, " ") != want {
-			t.Errorf("APIs(%s) = %v, want %s", model, got, want)
-		}
-	}
-	// what Copilot's /v1/messages said is kept, and said not to be the plan
-	msg := p.Explain("Copilot: 400 Bad Request: no model endpoints available given user constraints", 400, []byte("no model endpoints available given user constraints\n"))
-	if !strings.Contains(msg, "no model endpoints available given user constraints") || !strings.Contains(msg, "Anthropic's Messages API") {
-		t.Errorf("explained: %s", msg)
-	}
-	if got := p.Explain("Copilot: 400", 400, []byte(`{"error":{"code":"model_not_supported"}}`)); got != "Copilot: 400" {
-		t.Errorf("a refusal of the model was explained as the API's: %s", got)
-	}
-}
-
-// Logging out of Claude Code can leave its credentials behind; what the CLI
-// says wins, so a signed-out account is not a provider.
-func TestClaudeSignedOut(t *testing.T) {
-	shellFakes(t)
-	home := claudeHome(t)
-	claudeSignIn(t, home, time.Now().Add(time.Hour))
-	status := `{"loggedIn": true, "email": "me@example.com", "subscriptionType": "max"}`
-	exe := filepath.Join(home, "claude")
-	fake := func() {
-		testenv.Program(t, exe, "#!/bin/sh\ncat <<'X'\n"+status+"\nX\n")
-		forgetClaudeStatus()
-	}
-	claudeExecutable = func() string { return exe }
-	fake()
-	if p, ok := find(All(), "claude"); !ok || p.Account.User != "me@example.com" {
-		t.Fatalf("signed in: %+v %v", p, ok)
-	}
-	status = `{"loggedIn": false, "authMethod": "none"}`
-	fake()
-	if _, ok := find(All(), "claude"); ok {
-		t.Fatal("claude listed after sign-out")
-	}
-}
-
-func TestLastRole(t *testing.T) {
-	for body, want := range map[string]string{
-		`{"messages":[{"role":"system"},{"role":"user"}]}`: "user",
-		`{"messages":[{"role":"user"},{"role":"tool"}]}`:   "tool",
-		`{"input":"hi"}`: "user",
-		`{"input":[{"role":"user","content":"hi"}]}`:                                                                       "user",
-		`{"input":[{"role":"user"},{"type":"function_call_output","call_id":"c","output":"x"}]}`:                           "",
-		`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}]}`:                "tool",
-		`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t"},{"type":"text","text":"and"}]}]}`: "user",
-		`{"messages":[{"role":"user","content":"hi"}]}`:                                                                    "user",
-		`not json`: "",
-	} {
-		if got := lastRole([]byte(body)); got != want {
-			t.Errorf("lastRole(%s) = %q, want %q", body, got, want)
-		}
-	}
-}
-
-func TestCopilotAPIs(t *testing.T) {
-	got := copilotAPIs([]string{"/responses", "ws:/responses", "/v1/messages", "/chat/completions", "/embeddings"})
-	if strings.Join(got, " ") != "responses anthropic chat" {
-		t.Errorf("copilotAPIs = %v", got)
-	}
-	// a model listed with no supported_endpoints (GPT-4.1, GPT-4o) is
-	// served on chat completions alone (#754)
-	for _, none := range [][]string{nil, {}} {
-		if got := copilotAPIs(none); strings.Join(got, " ") != "chat" {
-			t.Errorf("copilotAPIs(%#v) = %v, want chat", none, got)
-		}
-	}
-}
-
-// A sign-in magpie wrote on several lines comes back from `security -w` as
-// hex; it is read, and written on one line so Claude Code can read it (#70).
+// The macOS keychain may return a multiline Codex sign-in as hex.
 func TestKeychainText(t *testing.T) {
-	c := claudeCredentials{OAuth: claudeAuth{AccessToken: "a", RefreshToken: "r", Scopes: []string{"user:inference"}}}
-	indented, _ := c.marshal()
-	b, wasHex := keychainText([]byte(hex.EncodeToString(indented)))
-	if !wasHex {
-		t.Fatal("hex not recognised")
+	plain := []byte(`{"tokens":{"access_token":"a"}}`)
+	indented := []byte("{\n\t\"tokens\": {\"access_token\": \"a\"}\n}")
+	if b, wasHex := keychainText([]byte(hex.EncodeToString(indented))); !wasHex || string(b) != string(indented) {
+		t.Fatalf("hex JSON was not decoded: %q (%v)", b, wasHex)
 	}
-	if got, ok := parseClaudeCredentials(b); !ok || got.OAuth.AccessToken != "a" {
-		t.Fatalf("parsed %+v %v", got, ok)
-	}
-	plain := []byte(`{"claudeAiOauth":{"accessToken":"a"}}`)
 	if b, wasHex := keychainText(plain); wasHex || string(b) != string(plain) {
 		t.Fatal("plain JSON changed")
 	}
 	if _, wasHex := keychainText([]byte("abcd")); wasHex {
 		t.Fatal("hex that isn't JSON taken")
-	}
-}
-
-// The cached credentials are handed out by value, but their raw blob is one
-// map: marshal is called on it from several goroutines at once (the
-// gateway's limitHeaders beside a run's own read, CI's -race on 01e66e0f),
-// so it must not write into it.
-func TestClaudeCredentialsMarshalLeavesTheBlob(t *testing.T) {
-	c, ok := parseClaudeCredentials([]byte(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-a","refreshToken":"sk-ant-ort01-a","expiresAt":1},"mcpOAuth":{"x":{"accessToken":"m"}}}`))
-	if !ok {
-		t.Fatal("not parsed")
-	}
-	c.OAuth.AccessToken, c.OAuth.SubscriptionType = "sk-ant-oat01-b", "max"
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if b, err := c.marshal(); err != nil || !strings.Contains(string(b), "sk-ant-oat01-b") || !strings.Contains(string(b), "mcpOAuth") {
-				t.Errorf("marshal %s %v", b, err)
-			}
-		}()
-	}
-	wg.Wait()
-	if o := c.raw["claudeAiOauth"].(map[string]any); o["accessToken"] != "sk-ant-oat01-a" || o["subscriptionType"] != nil {
-		t.Fatalf("the blob was written into: %v", o)
 	}
 }
 

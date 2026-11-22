@@ -54,7 +54,7 @@ A memory is one short text (`MaxText` runes) with:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `scope` | `global`, `project:<key>`, `agent:<id>` | where it holds. A project is the git repository, keyed by its remote (`ProjectOf`, `RemoteKey`), so every clone and worktree shares it. An agent id has no `@wsl:…` suffix. |
+| `scope` | `global`, `project:<key>`, `agent:<id>` | where it holds. A project is the git repository, keyed by its remote (`ProjectOf`, `RemoteKey`), so every clone and worktree shares it. |
 | `kind` | profile, preference, rule, reference, fact, procedure, episode | how long it stays true and where it goes in the digest. A field of its own, not a tag. |
 | `tags` | free words (`CleanTags`) | the user's own grouping. |
 | `origin` | user, agent, imported, inferred | who wrote it. An agent's save never changes text the user wrote (`TestUsersMemoryNotChangedByAnAgentsSave`). |
@@ -238,8 +238,12 @@ further (`State.Since`), unless a range is picked.
   conversation's mark is dropped once it is before `Since`, or older
   than 30 days and past the oldest conversation listed; before that a
   conversation older than 30 days was read again every hour
-  (`TestOldConversationReadOnce`). It is written through temp-and-rename
-  under a file lock; an unreadable file runs nothing
+  (`TestOldConversationReadOnce`). Gateway source marks remain for at
+  least 30 days even if the selected range is shortened, because a later
+  mapping can join that source to a newer conversation without changing
+  its own timestamp. Marks for sources still in an eligible listed group
+  are retained longer as needed. The state is written through
+  temp-and-rename under a file lock; an unreadable file runs nothing
   (`TestUnreadableStateRunsNothing`).
 - `Keep` runs 5 minutes after the GUI backend starts, then hourly
   (`keepDistilling` in `internal/gui/memory_distill.go`). `Run` takes at
@@ -247,15 +251,39 @@ further (`State.Since`), unless a range is picked.
   least two turns, and skips subagent sessions and its own agent
   (`memory`). One run at a time, in this process and across processes
   (`.run` lock).
-- The conversations are those the Sessions page lists (`listed`): the
-  agents' own files, read-only ones included (the Antigravity app's,
-  Cursor's editor's), and the sessions only the gateway recorded
-  (`usage.ListedGateway`, as the page lists them), each read where it is
-  kept (`transcriptOf`, `sessions.GatewayTranscript` for a gateway-only
-  one). Before, only the files were read, and an agent seen only through
-  the gateway was never learnt from (bxgz233 on X: 1000+ WorkBuddy
-  sessions; `TestGatewayOnlySessionsRead`, `TestReadOnlySessionsRead`). A
-  gateway session with nothing recorded has no turns and is passed over.
+- The conversations are those the Sessions page lists (`listed`): Pi's
+  own files and gateway-only sessions from Pi, plugin agents, or other
+  clients (`usage.ListedGateway`). A gateway session is read from its
+  visible original recording identities (`sessions.GatewayTranscriptOf`);
+  deleted sources are excluded. A session with nothing recorded has no
+  turns and is passed over (`TestGatewayOnlySessionsRead`).
+- Gateway learning progress is kept per original recording identity, not
+  just the Agent a client is counted under. When a mapping or plugin
+  identity joins an older, unread source to an already read conversation,
+  only the unread source is sent; text already sent from the other sources
+  is removed from it. The state keeps SHA-256 fingerprints of text at least
+  partly sent to the model, rather than copies of that text, to recognize
+  shared history. Identical user or assistant lines are treated as shared,
+  even if a client independently repeated the same words. Splitting the
+  mapping does not send a source again. A source already read that later
+  gets new requests is read whole, as before.
+  Sources inspected without enough turns remain pending and can be sent
+  together after regrouping once they reach the minimum
+  (`TestGatewayLearningFollowsOriginalSources`,
+  `TestGatewayLearningCombinesPreviouslyUnsentShortSources`,
+  `TestGatewayLearningCombinesShortSourcesAfterRemapping`,
+  `TestMemoryGatewayLearningAfterClientRemapping`).
+- Older `Done` marks do not say which sources a previously merged gateway
+  session contained. On first observing such a group, its currently visible
+  sources are conservatively treated as read up to the old mark. If an
+  older source was actually missed before this upgrade, that ambiguity
+  can leave it unlearned; the app does not automatically resend previously
+  read conversations to resolve it. A source newly joined to such a group
+  is also treated as read without sending it, because older recordings may
+  no longer contain everything the model saw. The run reports the ambiguity;
+  a later new request to that source can make it eligible to be read whole
+  (`TestGatewayLearningConservativelyKeepsLegacyMarks`,
+  `TestGatewayLearningStopsWhenLegacyHistoryCannotBeCompared`).
 - What is sent: the conversation's user and assistant text only (no
   tools, no reasoning), cut to 24k characters keeping the head and the
   tail, plus the memories already kept for that project, under neutral
@@ -278,9 +306,10 @@ further (`State.Since`), unless a range is picked.
   (letters and digits compared, `bare`) is dropped: on real
   conversations those were the assistant's own instructions said back. A text the user deleted or archived is never proposed
   again (`memory.Dismissed`, `TestDeletedNotProposedAgain`).
-- A failed request stops the run, records the error for the row, and
-  leaves the conversation to be read again next time
-  (`TestFailureAndCap`).
+- A failed model request or gateway recording read stops the run, records
+  the error for the row, and leaves the conversation to be read again next
+  time (`TestFailureAndCap`, `TestGatewayLearningRetriesNewSourceAfterFailure`,
+  `TestGatewayLearningRetriesUnreadableRecording`).
 - Routes: `GET /api/memory/distill`, `POST /api/memory/distill`
   `{on, model, effort?, days?}` (switching on, a new model, or a longer
   range reads at once; a bad level or range is a 400,

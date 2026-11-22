@@ -41,12 +41,9 @@ type lastWindow struct {
 
 func lastQuotasPath() string { return filepath.Join(filepath.Dir(Path()), "quotas.json") }
 
-// passing is an error that says nothing about the account: the vendor
-// rate limiting, failing or out of reach, or a Claude account's usage not
-// read this time (errClaudeNotAsked, errClaudeSaved), or one a setup-token
-// can't read at all (errClaudeSetupToken). A sign-in gone bad
-// is not one.
-var passing = lazyre.New(`(?i)not read yet|a setup-token can't read|doesn't read a saved account|rate.?limit|too many requests|429|internal server error|bad gateway|service unavailable|gateway timeout|deadline exceeded|timeout|timed out|connection (refused|reset)|no such host|network is unreachable|EOF|asks again|fetch failed|unable to connect|ECONN[A-Z]+|ENOTFOUND|EAI_AGAIN|socket hang up|HTTP 5\d\d`)
+// passing matches temporary failures and historical unknown-usage messages.
+// Such an error allows the last good reading to stand.
+var passing = lazyre.New(`(?i)not read yet|rate.?limit|too many requests|429|internal server error|bad gateway|service unavailable|gateway timeout|deadline exceeded|timeout|timed out|connection (refused|reset)|no such host|network is unreachable|EOF|asks again|fetch failed|unable to connect|ECONN[A-Z]+|ENOTFOUND|EAI_AGAIN|socket hang up|HTTP 5\d\d`)
 
 // keyTag names a key's card among the last readings, by what it is (a
 // plan's windows, a balance) and a digest of the key, never the key: a
@@ -99,18 +96,10 @@ func keepLast(q SubscriptionQuota, user string) SubscriptionQuota {
 		}
 		return q
 	}
-	if q.Provider == "claude" && claudeDenied(q.Error) {
+	if !passing.MatchString(q.Error) {
 		return q
 	}
-	claudeUnavailable := q.Provider == "claude" && claudeUsageUnknown.MatchString(q.Error)
-	if !claudeUnavailable && !passing.MatchString(q.Error) {
-		return q
-	}
-	read := c.reading
-	if claudeUnavailable {
-		read = c.reported // keep the reported values, even after their reset
-	}
-	out, ok := read(key)
+	out, ok := c.reading(key)
 	if !ok {
 		return q
 	}
@@ -140,14 +129,12 @@ func hadReading(provider, user string) bool {
 	return ok
 }
 
-// readDeferred is whether err says no read was made this time (allowances
-// read only when asked, a Claude account's /usage not run) rather than a
-// read that failed. A read held back by holdUnasked fails inside the
+// readDeferred reports that an allowance was not read this time. A read held back by holdUnasked fails inside the
 // vendor's HTTP call, so its error carries errNotAsked wrapped: "Get
 // \"https://…\": not read yet: …".
 func readDeferred(err string) bool {
-	for _, e := range []error{errNotAsked, errClaudeNotAsked, errClaudeSaved, errLeftAlone} {
-		if strings.Contains(err, e.Error()) {
+	for _, text := range []string{errNotAsked.Error(), errLeftAlone.Error()} {
+		if strings.Contains(err, text) {
 			return true
 		}
 	}

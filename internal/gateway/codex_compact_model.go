@@ -34,3 +34,23 @@ func codexCompactTo(r *http.Request, asked string, native bool, nativeOf func(st
 	}
 	return to
 }
+
+// compactRefused says why a compaction can't be put on to, a model or
+// routing group: disabled, not served by that exact id, or not the
+// gateway key's to use; "" when it can.
+func compactRefused(r *http.Request, to string) string {
+	if _, off := idOff(to); off {
+		return "it is disabled in magpie"
+	}
+	if w := provider.Unserved(to); w != "" {
+		return w
+	}
+	if who, held := keyHolds(r); held || withGatewayKey(r) {
+		g, ms, isGroup := provider.FindGroup(to)
+		p, model, ok := provider.Resolve(to)
+		if isGroup && !groupGiven(r, who, held, g, ms) || held && !isGroup && (!ok || !modelAllowed(who, p, model)) {
+			return "the gateway key may not use it"
+		}
+	}
+	return ""
+}

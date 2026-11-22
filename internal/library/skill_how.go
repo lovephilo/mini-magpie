@@ -27,7 +27,7 @@ const (
 )
 
 // copies is whether the agent of t gets copies of its skills: one that
-// can only take copies (in a WSL distro), else its own way, else the
+// can only take copies, else its own way, else the
 // library's. Agents reading the very same folder (sharers) get copies when
 // any of them is to, so that they don't undo each other's.
 func (l *Library) copies(t *Target, sharers []string) bool {
@@ -41,17 +41,6 @@ func (l *Library) copies(t *Target, sharers []string) bool {
 // (AgentView.CopyWhy), so the page can say so rather than leave a
 // copy-only row unexplained (4kT1FohCTP97031 on X).
 const (
-	// Claude Desktop's Cowork leaves out a skill whose entry is a link: it
-	// lstats each one and skips a symbolic link (Claude 2.7032 app.asar),
-	// and it runs a skill in its own sandbox, which can't read past the
-	// plugin's folder (desktop_skills.go)
-	copyDesktop = "desktop"
-	// K-brain refuses a link anywhere in a skill's path (liveagent.go)
-	copyLiveAgent = "liveagent"
-	// an agent in WSL whose skills folder, or the distro's store, is on a
-	// Windows drive, where the distro can't make a link Windows follows
-	// (wslStored)
-	copyWSL = "wsl"
 	// on Windows, an agent that skips a skill behind a junction
 	// (junctionBlind)
 	copyJunction = "junction"
@@ -66,12 +55,6 @@ const (
 // of those given copies, for copyShared.
 func (l *Library) copyWhy(t *Target, sharers []*Target) (why string, with []string) {
 	switch {
-	case t.Desktop != nil:
-		return copyDesktop, nil
-	case t.Copy && t.Agent.ID == "liveagent":
-		return copyLiveAgent, nil
-	case t.Copy && t.Agent.WSL != "":
-		return copyWSL, nil
 	case t.Copy && skipsJunctions(t.Agent.ID):
 		return copyJunction, nil
 	case t.Copy:
@@ -175,7 +158,7 @@ func relink(agent, p, name string) (bool, error) {
 func (l *Library) behind(targets []*Target) map[string][]string {
 	out := map[string][]string{}
 	for _, t := range targets {
-		if t.Skills == "" || t.Desktop != nil || t.Agent.WSL != "" || l.howOf(t.Agent.ID) != HowCopy && !skipsJunctions(t.Agent.ID) {
+		if t.Skills == "" || l.howOf(t.Agent.ID) != HowCopy && !skipsJunctions(t.Agent.ID) {
 			continue
 		}
 		for _, s := range l.Skills {

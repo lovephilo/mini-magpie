@@ -73,10 +73,7 @@ func hintsOf(chunks []*rowChunk, rows *chunkRows) []*chunkHints {
 			if p.Tokens[0]+p.Tokens[1]+p.Tokens[2]+p.Tokens[3] == 0 && p.Flags&16 == 0 {
 				continue
 			}
-			session := open.Strings[open.text(p, 13)]
-			if a := open.Strings[open.text(p, 0)]; agyLocal(a) || session == "" && agyGateway(a) {
-				session = agyMatchSession
-			}
+			session := localMatchSession(open, p)
 			if s := matchHash(session); len(h.sessions) == 0 || h.sessions[len(h.sessions)-1] != s {
 				h.sessions = append(h.sessions, s)
 			}

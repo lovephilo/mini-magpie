@@ -28,10 +28,9 @@ const providers = [
     models: [{ id: "claude-sonnet-5", name: "", on: true }, { id: "claude-haiku-5", name: "", on: true }],
     account: { agent: "kiro", agentName: "Kiro", user: "k@example.com", plan: "PRO", logins: [{ user: "k@example.com", plan: "PRO", active: true, on: true }] },
   },
-  // a System One provider (OpenRouter's) with a model typed in by hand
-  // (ARNO on Discord), and Workers AI, whose models can't each be asked
+  // A custom System One provider with a hand-picked model, and Workers AI.
   {
-    ...base, id: "or-decide", name: "Deciders", decide: "https://openrouter.ai/api/v1", decideTest: true, chosen: ["respan/span-01"],
+    ...base, id: "deciders", name: "Deciders", decide: "https://decide.example.com/v1", decideTest: true, chosen: ["respan/span-01"],
     models: [{ id: "liquid/d1", name: "", on: true }, { id: "respan/span-01", name: "", on: true }], key: { set: true, masked: "sk-…one" },
   },
   {
@@ -187,7 +186,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert(await item.isEnabled(), "the decision model can be tested");
       await item.click();
       for (let i = 0; i < 60 && !tests.length; i++) await page.waitForTimeout(50);
-      assert.deepEqual({ id: tests[0]?.id, test: tests[0]?.test }, { id: "or-decide", test: ["respan/span-01"] });
+      assert.deepEqual({ id: tests[0]?.id, test: tests[0]?.test }, { id: "deciders", test: ["respan/span-01"] });
       await c.locator(".tdot.ok").waitFor();
       const all = page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true });
       assert(await all.isEnabled(), "Test models is offered");

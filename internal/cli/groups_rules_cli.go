@@ -61,8 +61,8 @@ const ruleUsage = `usage:
   tz       the time zone time and days are in, an IANA name: tz=Asia/Shanghai, or
            time=09:00-18:00@Asia/Shanghai. Without it, this computer's zone ($TZ, or the system's),
            so magpie on a server in another zone keeps your hours
-  folders  the agent works in one of these folders, or a folder inside one (~/work/acme, ~/oss;
-           C:\work, which is /mnt/c/work in WSL): a project, or every project under a folder. The
+  folders  the agent works in one of these folders, or a folder inside one (~/work/acme, ~/oss):
+           a project, or every project under a folder. The
            folder is the one the agent tells its model in the request (Claude Code, Codex, OpenCode,
            Pi); a request that doesn't tell it matches no folder. Quote a folder with a space:
            folders="~/My Project,~/oss"

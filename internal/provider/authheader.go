@@ -21,9 +21,8 @@ const (
 var AuthChoices = []string{AuthBoth, AuthXAPIKey, AuthBearer}
 
 // BothAuth says p's Anthropic requests carry its key in both x-api-key and
-// Authorization, as they do by default to a third-party Anthropic API: the
-// ones AuthHeader can narrow to one. Anthropic's, Bedrock's, Azure's and
-// Vertex AI's never do, nor a signed-in account's.
+// Authorization, the default for a third-party Anthropic endpoint using
+// an API key. AuthHeader can select a single header for those endpoints.
 func (p Provider) BothAuth() bool {
 	if p.Account != nil || p.Anthropic == "" {
 		return false

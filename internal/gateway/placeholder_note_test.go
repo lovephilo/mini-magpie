@@ -110,16 +110,14 @@ func TestPlaceholderNotePlaces(t *testing.T) {
 	}
 }
 
-// A Claude subscription (run through the Claude Code binary) and Codex's
-// ChatGPT sign-in are never told; nor a Responses turn on a stored one.
+// ChatGPT keeps its own instructions and resumed Responses requests
+// keep the note from their earlier input.
 func TestPlaceholderNoteNotOnClientPaths(t *testing.T) {
 	plain := []byte(`{"input":[]}`)
-	for _, agent := range []string{"claude", "codex"} {
-		p := provider.Provider{ID: agent, Account: &provider.Account{Agent: agent}}
-		for _, from := range []provider.Protocol{provider.Anthropic, provider.Chat, provider.Responses, provider.Gemini} {
-			if notesPlaceholders(p, from, plain) {
-				t.Errorf("%s on %s is told", agent, from)
-			}
+	p := provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex"}}
+	for _, from := range []provider.Protocol{provider.Anthropic, provider.Chat, provider.Responses, provider.Gemini} {
+		if notesPlaceholders(p, from, plain) {
+			t.Errorf("ChatGPT on %s was told", from)
 		}
 	}
 	key := provider.Provider{ID: "k", Key: "k"}
@@ -129,7 +127,7 @@ func TestPlaceholderNoteNotOnClientPaths(t *testing.T) {
 	if notesPlaceholders(key, provider.Responses, []byte(`{"previous_response_id":"resp_1","input":[]}`)) {
 		t.Error("a turn on a stored response is told")
 	}
-	if !notesPlaceholders(provider.Provider{ID: "c", Account: &provider.Account{Agent: "copilot"}}, provider.Chat, plain) {
+	if !notesPlaceholders(provider.PluginForTest("c", "c"), provider.Chat, plain) {
 		t.Error("another sign-in isn't told")
 	}
 }

@@ -115,13 +115,6 @@ func SettleReads() *settings.SessionReads {
 	return r
 }
 
-// forgetSettled is for tests that settle again in a new HOME.
-func forgetSettled() {
-	settled.Lock()
-	settled.r, settled.done = nil, false
-	settled.Unlock()
-}
-
 // readBefore is whether this install read sessions before SessionReads
 // existed: it kept a sessions cache, or a call cache of any version.
 func readBefore() bool {
@@ -210,7 +203,6 @@ func allowed(fs []file) []file {
 
 // Found is the agents with a session store on this computer, by a look at
 // their folders only (nothing in them is read): those the consent lists.
-// WSL distros are not looked into; allow all covers them.
 func Found() []string {
 	// gateway mode reads none of them, so it asks about none (OwnOff)
 	if ownOff() {
@@ -232,58 +224,6 @@ func Found() []string {
 			}
 		}
 	}
-	var claude []string
-	for _, d := range ClaudeDirs() {
-		claude = append(claude, filepath.Join(d, "projects"))
-	}
-	add("claude", claude...)
-	var desktop []string
-	for _, d := range callDesktopDirs() {
-		desktop = append(desktop, filepath.Join(d, "local-agent-mode-sessions"), filepath.Join(d, "claude-code-sessions"))
-	}
-	add("claude-desktop", desktop...)
-	var codex []string
-	for _, h := range CodexDirs() {
-		codex = append(codex, filepath.Join(h, "sessions"), filepath.Join(h, "archived_sessions"))
-	}
-	add("codex", codex...)
-	add("opencode", OpenCodeDir())
 	add("pi", PiDir())
-	add("raft", filepath.Join(SlockDir(), "agents"))
-	add("cindy", cindySessionDirs()...)
-	add("zcode", zcodeDB())
-	add("dsh", filepath.Join(DshDir(), "sessions"))
-	add("cline", ClineSessionDir())
-	add("qoder", filepath.Join(QoderDir("qoder"), "projects"))
-	add("qoder-cn", filepath.Join(QoderDir("qoder-cn"), "projects"))
-	add("grok", filepath.Join(GrokDir(), "sessions"))
-	add("workbuddy", filepath.Join(WorkBuddyDir(), "projects"))
-	add("workbuddy-ai", filepath.Join(WorkBuddyAIDir(), "projects"))
-	add("codebuddy", filepath.Join(CodeBuddyDir(), "projects"))
-	add("omp", filepath.Join(OmpDir(), "sessions"))
-	add("droid", filepath.Join(FactoryDir(), "sessions"))
-	add("cursor", filepath.Join(CursorDir(), "chats"), filepath.Join(cursorDataDir(), "projects"), cursorEditorDB())
-	add("hermes", HermesDirs()...)
-	add("alma", almaDB())
-	add("openmausbot", ombDB())
-	add("liveagent", liveagentSessions())
-	add("minimax-code", minimaxSessions())
-	kimi := []string{kimiSessions()}
-	for _, sh := range kimiWorkShares() {
-		kimi = append(kimi, filepath.Join(kimiWorkRuntime(sh), "home", "sessions"))
-	}
-	add("kimi", kimi...)
-	var agy []string
-	for _, d := range agyDataDirs() {
-		agy = append(agy, filepath.Join(d, "brain"))
-	}
-	add("agy", agy...)
-	add("antigravity", antigravityConversations(), filepath.Join(AntigravityInsidersDir(), "conversations"))
-	add("gemini", geminiTmpDir())
-	var devin []string
-	for _, d := range DevinCLIDirs() {
-		devin = append(devin, filepath.Join(d, "sessions.db"), filepath.Join(d, "sessions"))
-	}
-	add("devin", devin...)
 	return out
 }

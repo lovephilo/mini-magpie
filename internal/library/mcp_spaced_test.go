@@ -70,7 +70,7 @@ func TestSpacedProgram(t *testing.T) {
 // argument with its spaces in the library and in each agent's file,
 // Claude Code's JSON and Codex's TOML.
 func TestSpacedProgramSaved(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	exe := spacedApp(t)
 	s, err := ServerOf("hud", strings.Fields(exe+" --mcp"))
 	if err != nil {

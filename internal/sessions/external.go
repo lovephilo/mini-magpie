@@ -67,14 +67,13 @@ func EachMerged(native []Session, external []ExternalSession, each func(*Session
 		}
 	}
 	slices.SortStableFunc(added, func(a, b int) int { return external[b].Last.Compare(external[a].Last) })
-	names := desktopExternalTitles(external)
 	// a merge of the two, natives first among equals, as SliceStable over
 	// native then added gives
 	i, j := 0, 0
 	for i < len(native) || j < len(added) {
 		var s *Session
 		if j < len(added) && (i == len(native) || external[added[j]].Last.After(native[i].Last)) {
-			row := externalSession(external[added[j]], names)
+			row := externalSession(external[added[j]])
 			s, j = &row, j+1
 		} else {
 			s, i = &native[i], i+1
@@ -111,59 +110,25 @@ func externalAdded(native []Session, external []ExternalSession) []Session {
 // externalSessions are external's sessions as a list shows them, those
 // with an agent and an id, in external's order.
 func externalSessions(external []ExternalSession) []Session {
-	names := desktopExternalTitles(external)
 	var out []Session
 	for _, e := range external {
 		if e.Agent == "" || e.ID == "" {
 			continue
 		}
-		out = append(out, externalSession(e, names))
+		out = append(out, externalSession(e))
 	}
 	return out
 }
 
-// externalSession is e as a list shows it; names are
-// desktopExternalTitles'.
-func externalSession(e ExternalSession, names map[string]string) Session {
-	name := ""
-	if len(names) > 0 {
-		name = names[e.Agent+"|"+e.ID]
-	}
-	s := Session{ReadOnly: true, Gateway: true, Transcript: true, Agent: e.Agent, ID: e.ID, Title: cmp.Or(name, e.Title, e.ID), Start: e.Start, Last: e.Last, Models: []Model{}, Unpriced: e.Unpriced}
+// externalSession is e as a list shows it.
+func externalSession(e ExternalSession) Session {
+	s := Session{ReadOnly: true, Gateway: true, Transcript: true, Agent: e.Agent, ID: e.ID, Title: cmp.Or(e.Title, e.ID), Start: e.Start, Last: e.Last, Models: []Model{}, Unpriced: e.Unpriced}
 	for _, m := range e.Models {
 		s.Models = append(s.Models, Model{Model: m.Model, Tokens: m.Tokens, Cost: m.Cost, Priced: m.Priced})
 		s.Tokens.add(m.Tokens)
 	}
 	s.Cost = e.Cost
 	return s
-}
-
-// desktopExternalTitles are the names an app saved for its sessions among
-// external, by Agent|ID: Claude Desktop's (DesktopTitles), PI-Desktop's
-// (PIDesktopTitles, #1967). They come before the gateway's recorded first
-// prompt.
-func desktopExternalTitles(external []ExternalSession) map[string]string {
-	var ids, pi []string
-	for _, e := range external {
-		if e.Agent == "claude-desktop" {
-			ids = append(ids, e.ID)
-		} else if isPIDesktop(e.Agent) {
-			pi = append(pi, e.ID)
-		}
-	}
-	out := map[string]string{}
-	for id, name := range DesktopTitles(ids) {
-		out["claude-desktop|"+id] = name
-	}
-	if len(pi) > 0 {
-		names := PIDesktopTitles(pi)
-		for _, e := range external {
-			if name := names[e.ID]; name != "" && isPIDesktop(e.Agent) {
-				out[e.Agent+"|"+e.ID] = name
-			}
-		}
-	}
-	return out
 }
 
 // MergeExternalStats appends external daily usage and session summaries to a
@@ -224,14 +189,13 @@ func MergeExternalStats(st Stats, days []ExternalDayUsage, external []ExternalSe
 			d.Usage = append(d.Usage, Usage{Agent: u.Agent, Cwd: u.Cwd, Model: u.Model, Tokens: u.Tokens, Cost: u.Cost, Priced: u.Priced})
 		}
 	}
-	names := desktopExternalTitles(external)
 	// the gateway's go beside Sessions, not into a copy of them (#2278)
 	st.gateway = slices.Clip(st.gateway)
 	for _, e := range external {
 		if e.ID == "" || e.Agent == "" {
 			continue
 		}
-		s := Summary{Key: e.Agent + ":" + e.ID, Agent: e.Agent, ID: e.ID, Title: cmp.Or(names[e.Agent+"|"+e.ID], e.Title), Gateway: true, Last: e.Last, Tokens: e.Tokens, Cost: e.Cost, Priced: true, Models: []string{}, Days: []int{}}
+		s := Summary{Key: e.Agent + ":" + e.ID, Agent: e.Agent, ID: e.ID, Title: e.Title, Gateway: true, Last: e.Last, Tokens: e.Tokens, Cost: e.Cost, Priced: true, Models: []string{}, Days: []int{}}
 		perDay := map[int]*summaryDay{}
 		for _, u := range e.Daily {
 			day, err := time.ParseInLocation(time.DateOnly, u.Date, time.Local)

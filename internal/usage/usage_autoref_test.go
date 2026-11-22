@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/sessions"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -66,31 +65,3 @@ func TestUsageFoundGroupNames(t *testing.T) {
 
 // Codex's model/effort rows are attached after the native session is listed.
 // They use the same names and keep the cost of both original ids.
-func TestCodexEffortFoundGroupNames(t *testing.T) {
-	resetUsageTest(t)
-	for _, id := range []string{"ds-a", "ds-b"} {
-		if err := provider.Save(provider.Provider{ID: id, Name: id, Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"deepseek-flash"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	in := map[string][]sessions.ModelEffort{"thread": {
-		{Model: "group/auto-deepseek-flash", Effort: "high", Tokens: sessions.Tokens{Input: 10}, Reasoning: 3, Cost: 2, Priced: true},
-		{Model: "auto/deepseek-flash", Effort: "high", Tokens: sessions.Tokens{Input: 20}, Reasoning: 5, Cost: 7, Priced: false},
-		{Model: "auto/deepseek-flash", Effort: "low", Tokens: sessions.Tokens{Input: 4}, Cost: 1, Priced: true},
-	}}
-	got := namedModelEffort(in, provider.UsageAlias())["thread"]
-	if len(got) != 2 {
-		t.Fatalf("effort rows split: %+v", got)
-	}
-	for _, row := range got {
-		if row.Model != "auto/deepseek-flash" {
-			t.Fatalf("effort's group: %+v", row)
-		}
-		if row.Effort == "high" && (row.Input != 30 || row.Reasoning != 8 || row.Cost != 9 || row.Priced) {
-			t.Fatalf("effort totals changed: %+v", row)
-		}
-	}
-	if len(in["thread"]) != 3 || in["thread"][0].Model != "group/auto-deepseek-flash" {
-		t.Fatal("kept effort was changed")
-	}
-}

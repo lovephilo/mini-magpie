@@ -54,30 +54,6 @@ func TestParseScutil(t *testing.T) {
 	}
 }
 
-func TestParseWindows(t *testing.T) {
-	for server, want := range map[string]string{
-		"127.0.0.1:7890":                     "http://127.0.0.1:7890",
-		"http=127.0.0.1:1;https=127.0.0.1:2": "http://127.0.0.1:2",
-		"socks=127.0.0.1:1080":               "socks5://127.0.0.1:1080",
-		"":                                   "",
-	} {
-		if got := parseWindows(server, "").URL; got != want {
-			t.Errorf("%q: %q, want %q", server, got, want)
-		}
-	}
-	// reqwest reads ProxyServer as one address: a list per protocol isn't one
-	if p := parseWindows("127.0.0.1:7890", ""); p.HTTP != "http://127.0.0.1:7890" {
-		t.Fatalf("one for all: %+v", p)
-	}
-	if p := parseWindows("http=127.0.0.1:1;https=127.0.0.1:2;socks=127.0.0.1:3", ""); p.HTTP != "" || p.SOCKS != "socks5://127.0.0.1:3" {
-		t.Fatalf("per protocol: %+v", p)
-	}
-	p := parseWindows("127.0.0.1:7890", "*.corp;<local>")
-	if !bypassed("git.corp", p.Bypass) || !bypassed("intranet", p.Bypass) || bypassed("chatgpt.com", p.Bypass) {
-		t.Fatalf("bypass: %+v", p.Bypass)
-	}
-}
-
 func TestFor(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)

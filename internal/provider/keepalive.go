@@ -10,20 +10,7 @@ package provider
 // account an hour, never all of them at once. The account the agent is signed in to is the
 // agent's own to refresh, and is left to it.
 //
-// A saved Claude account goes the same way, on or off, but is never
-// refreshed by magpie, nor is Anthropic asked anything with its sign-in
-// (9bf6d4352): Claude Code refreshes it whenever it runs on it
-// (claude_dirs.go), so the keep-alive runs Claude Code's /usage once in the
-// account's own config directory, as its card's refresh does, and keeps
-// what Claude Code made of the sign-in (syncSavedClaude) and the reading
-// (its card's, as a refresh keeps it). One switched on
-// to stand behind Claude Code's own but not needed for weeks
-// (switch-only) otherwise had nothing run on it, and was found signed out
-// only when the switch reached it (#4532). How long Anthropic keeps an idle
-// Claude refresh token isn't known, so it is run as often as a ChatGPT
-// one is renewed, every eight days. One switched off is kept too, as a
-// ChatGPT one is: it is a sign-in the user kept for later, and found
-// signed out when turned on again it was no reserve (#4532).
+// Plugin sign-ins are renewed by KeepPluginsSignedIn.
 
 import (
 	"context"
@@ -99,9 +86,8 @@ type Renewal struct {
 	Lapsed  bool   `json:"lapsed,omitempty"`
 }
 
-// RenewLogins renews the saved ChatGPT and Claude sign-ins not in the
-// agent's hands that have gone every or longer without it; every 0 renews
-// all of them, one that failed lately too.
+// RenewLogins renews saved ChatGPT sign-ins that are due. An interval of
+// zero renews every eligible sign-in, including ones that failed recently.
 func RenewLogins(ctx context.Context, every time.Duration) []Renewal {
 	return renewLogins(ctx, every, 0)
 }
@@ -116,23 +102,13 @@ func renewLogins(ctx context.Context, every time.Duration, atOnce int) []Renewal
 	}
 	rememberLogins(false)
 	loginsMu.Lock()
-	active := map[string]string{}
-	for _, a := range loginAgents {
-		if l, ok := liveLogin(a); ok {
-			active[a] = l.User
-		}
-	}
+	active, signedIn := liveLogin("codex")
 	ls := readLogins()
 	loginsMu.Unlock()
-	if _, ok := active["claude"]; !ok && claudeSignInUnsure() {
-		// Claude Code's own still, its sign-in read mid-write
-		active["claude"] = claudeHeldUser(ls)
-	}
 	out := []Renewal{}
 	tried := 0
 	for _, l := range ls {
-		// nor one kept access token only, whose sign-in magpie never renews
-		if l.Agent != "codex" && !claudeKeptAlive(l) || l.AccessOnly || strings.EqualFold(active[l.Agent], l.User) || leftAlone(l.Agent) {
+		if !BuiltinSubscription(l.Agent) || l.AccessOnly || signedIn && strings.EqualFold(active.User, l.User) || leftAlone(l.Agent) {
 			continue
 		}
 		r := Renewal{Agent: l.Agent, User: l.User}
@@ -141,12 +117,6 @@ func renewLogins(ctx context.Context, every time.Duration, atOnce int) []Renewal
 			continue
 		}
 		tried++
-		if l.Agent == "claude" {
-			r = renewClaude(ctx, r)
-			noteRenewal(r)
-			out = append(out, r)
-			continue
-		}
 		why := ctx
 		if every > 0 {
 			why = refreshingFor(ctx, codexRefreshScheduled)
@@ -162,122 +132,6 @@ func renewLogins(ctx context.Context, every time.Duration, atOnce int) []Renewal
 		out = append(out, r)
 	}
 	return out
-}
-
-// claudeKeptAlive says the saved Claude login l is one the keep-alive
-// runs Claude Code on: one with a sign-in Claude Code refreshes (a
-// setup-token has none, and lasts a year), and not signed out already,
-// which its row says. Switched off or not: off, it is still a sign-in
-// kept for when it is turned on.
-func claudeKeptAlive(l savedLogin) bool {
-	return l.Agent == "claude" && claudeSetupToken(l.Auth) == "" && claudeSignedOut(l) == ""
-}
-
-// keepAliveRun is the keep-alive's run of Claude Code's /usage for one
-// saved account (renewClaude), as the reading it goes through tells it:
-// whether it ran, and how it failed.
-type keepAliveRun struct {
-	user string
-	mu   sync.Mutex
-	ran  bool
-	err  error
-}
-
-type keepAliveRunKey struct{}
-
-// keepingAlive is ctx for the keep-alive's reading of the saved Claude
-// account user: claudeWindows runs Claude Code for it, as for a refresh
-// of its card, and tells run what came of it.
-func keepingAlive(ctx context.Context, user string) (context.Context, *keepAliveRun) {
-	run := &keepAliveRun{user: user}
-	return context.WithValue(ctx, keepAliveRunKey{}, run), run
-}
-
-// keepAliveOf is the keep-alive's run ctx reads user for, or nil.
-func keepAliveOf(ctx context.Context, user string) *keepAliveRun {
-	run, _ := ctx.Value(keepAliveRunKey{}).(*keepAliveRun)
-	if run == nil || !strings.EqualFold(run.user, user) {
-		return nil
-	}
-	return run
-}
-
-func (k *keepAliveRun) done(err error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.ran, k.err = true, err
-}
-
-func (k *keepAliveRun) result() (bool, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.ran, k.err
-}
-
-// errKeepAliveNotRun is a keep-alive whose reading ran no Claude Code:
-// another reading of the account was running, or had just run.
-var errKeepAliveNotRun = errors.New("Claude Code wasn't run: the account was being read already")
-
-// renewClaude has Claude Code keep the saved Claude account r.User signed
-// in: its /usage run once in the account's config directory, where Claude
-// Code refreshes the sign-in when it is due, and what it made of it kept in
-// logins.json. The run is the account's reading, read and kept as its
-// card's refresh reads it (loginReading, keepCardRead): under switch-only
-// it is the one a saved account has. A run that went through is the account's renewal, refreshed
-// or not (a sign-in Claude Code needn't refresh yet is a live one); one
-// whose sign-in Claude Code was refused is marked as needing a new one, on
-// the account's row, as a request's refusal is (NoteClaudeSignInFailure).
-func renewClaude(ctx context.Context, r Renewal) Renewal {
-	version := ClaudeLoginVersion(r.User)
-	l := Login{Agent: "claude", User: r.User}
-	for _, x := range Logins("claude") {
-		if !x.Active && strings.EqualFold(x.User, r.User) {
-			l = x
-		}
-	}
-	// asked for, as a card's refresh is: nothing of it is held back
-	ctx, run := keepingAlive(Asked(ctx), r.User)
-	ctx, seq := quotaReading(ctx)
-	forgetLoginReading(l)
-	face := accountCard("claude")
-	q := loginReading(ctx, l).read
-	q.Name, q.Icon, q.User = face.name, face.icon, l.User
-	ran, err := run.result()
-	if ran {
-		keepCardRead(q, seq)
-	} else {
-		err = errKeepAliveNotRun
-	}
-	if err != nil {
-		NoteClaudeSignInFailure(r.User, version, err.Error())
-	}
-	loginsMu.Lock()
-	defer loginsMu.Unlock()
-	ls := readLogins()
-	for i := range ls {
-		if ls[i].Agent != "claude" || !strings.EqualFold(ls[i].User, r.User) {
-			continue
-		}
-		if why := claudeSignedOut(ls[i]); why != "" {
-			r.Lapsed, r.Err = true, why
-			return r
-		}
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		ls[i].Renewed = time.Now().UTC().Truncate(time.Second)
-		if werr := writeLogins(ls); werr != nil {
-			r.Err = werr.Error()
-			return r
-		}
-		r.Renewed = true
-		return r
-	}
-	if err != nil {
-		r.Err = err.Error()
-	}
-	return r
 }
 
 // renewalDue says whether a saved sign-in has gone every without being

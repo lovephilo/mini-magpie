@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -143,65 +142,14 @@ func cliMarked(md map[string]any) bool {
 	return md["cli"] == true || md["cli"] == "true"
 }
 
-// pluginOwn says a plugin sign-in is the agent's own (its CLI's, its
-// app's), which the plugin reads where the agent keeps it. The movers mark
-// it so (migrate_side.go, migrate_kiro.go, migrate_workbuddy.go,
-// migrate_zcode.go), as the plugins' own "CLI's sign-in" ways do.
-func pluginOwn(id string, auth map[string]any) bool {
+// pluginOwn says a plugin sign-in is the agent's own (its CLI's, its app's).
+func pluginOwn(_ string, auth map[string]any) bool {
 	md, _ := auth["metadata"].(map[string]any)
-	switch id {
-	case "devin", CommandCodePlanID:
-		return cliMarked(md)
-	case "grok":
-		return samePath(str(auth["refresh"]), GrokHome())
-	case "cursor":
-		return str(auth["refresh"]) == cursorCLIMark
-	case "kiro", "workbuddy", WorkBuddyAIID:
-		return str(auth["source"]) != ""
-	case "zcode":
-		var s struct{ Source string }
-		_ = json.Unmarshal([]byte(str(auth["refresh"])), &s)
-		return s.Source == "zcode"
-	}
-	return false
+	return cliMarked(md)
 }
 
-// pluginOwnUser is who the agent itself is signed in to now, "" when it
-// can't be told: the own account is named after it, as the built-in's
-// was, so the name follows a switch made in the agent.
-var pluginOwnUser = func(id string) string {
-	switch id {
-	case "devin":
-		if u, _, ok := devinIdentity(); ok {
-			return u
-		}
-	case "grok":
-		if c, ok := readGrokCredential(GrokHome()); ok {
-			return c.Email
-		}
-	case CommandCodePlanID:
-		if u, _, ok := cmdOwn(); ok {
-			return u
-		}
-	case "cursor":
-		if CursorExecutable() != "" && !cursorSignedOut() {
-			if u, _, ok := cursorIdentity(); ok {
-				return u
-			}
-		}
-	case "kiro":
-		return kiroOwnUser()
-	case "zcode":
-		if u, _, ok := zcodeOwn(); ok {
-			return u
-		}
-	case "workbuddy", WorkBuddyAIID:
-		if u, _, ok := wbOwn(wbSiteOf(id)); ok {
-			return u
-		}
-	}
-	return ""
-}
+// pluginOwnUser is who an external CLI is signed in to, "" when not known.
+var pluginOwnUser = func(string) string { return "" }
 
 // pluginLoginLocks counts the times pluginLogins took loginsMu (a test
 // reads it).
@@ -379,9 +327,7 @@ func forgetPluginLogin(pp plugin.Provider, user string) error {
 	return signOutPlugin(pp, key)
 }
 
-// firstGoes says the account in use first can be removed, the next taking
-// its place, as the built-in let it (Qoder's).
-func firstGoes(id string) bool { return id == "qoder" || id == QoderCNID }
+func firstGoes(string) bool { return false }
 
 func signOutPlugin(pp plugin.Provider, key string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

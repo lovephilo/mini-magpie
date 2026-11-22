@@ -80,7 +80,7 @@ func candidateNames(p *SubagentProbe) map[string]SubagentCandidate {
 // out by its name. The keys magpie doesn't model (color, emoji, vibe,
 // tools, author) go nowhere.
 func TestSubagentsFromAgencyAgents(t *testing.T) {
-	h := sandbox(t)
+	sandbox(t)
 	agencyRepo(t)
 	p := probeSubagents(t, agency)
 	got := candidateNames(p)
@@ -102,13 +102,13 @@ func TestSubagentsFromAgencyAgents(t *testing.T) {
 		t.Errorf("left %+v", p.Left)
 	}
 
-	r := ok(t)(ImportSubagents(agency, []string{want["paid-media-auditor"], want["unity-architect"]}, []string{"claude", "nobody"}))
+	r := ok(t)(ImportSubagents(agency, []string{want["paid-media-auditor"], want["unity-architect"]}, []string{"pi", "nobody"}))
 	if r.Subagents == nil || !slices.Equal(r.Subagents.Added, []string{"paid-media-auditor", "unity-architect"}) {
 		t.Fatalf("imported %+v", r.Subagents)
 	}
 	l := loaded(t)
 	s := l.subagent("paid-media-auditor")
-	if s == nil || !slices.Equal(s.Agents, []string{"claude"}) || !strings.HasPrefix(s.Prompt, "# Paid Media Auditor Agent") ||
+	if s == nil || len(s.Agents) != 0 || !strings.HasPrefix(s.Prompt, "# Paid Media Auditor Agent") ||
 		!strings.HasPrefix(s.Description, "Comprehensive paid media auditor") {
 		t.Fatalf("%+v", s)
 	}
@@ -118,15 +118,15 @@ func TestSubagentsFromAgencyAgents(t *testing.T) {
 	if l.subagent("backend-architect") != nil {
 		t.Error("one not picked was imported")
 	}
-	b := read(t, filepath.Join(h, ".claude/agents/paid-media-auditor.md"))
+	b := read(t, filepath.Join(Dir(), "subagents/paid-media-auditor.md"))
 	head, _, _ := strings.Cut(strings.TrimPrefix(b, "---\n"), "\n---")
 	for _, k := range []string{"color", "tools", "emoji", "vibe", "author"} {
 		if strings.Contains(head, k+":") {
-			t.Errorf("%s went to Claude Code:\n%s", k, head)
+			t.Errorf("%s was imported into the Library file:\n%s", k, head)
 		}
 	}
 	if !strings.Contains(head, `name: "paid-media-auditor"`) {
-		t.Errorf("claude's file:\n%s", head)
+		t.Errorf("Library file:\n%s", head)
 	}
 }
 
@@ -135,7 +135,7 @@ func TestSubagentsFromAgencyAgents(t *testing.T) {
 func TestSubagentImportLeavesTheUsersOwn(t *testing.T) {
 	sandbox(t)
 	agencyRepo(t)
-	mine := Subagent{Name: "backend-architect", Description: "Mine", Prompt: "My own prompt.", Agents: []string{"claude"}}
+	mine := Subagent{Name: "backend-architect", Description: "Mine", Prompt: "My own prompt."}
 	ok(t)(SaveSubagent("", mine))
 	mine.Name = "backend-architect-2"
 	ok(t)(SaveSubagent("", mine))
@@ -157,15 +157,23 @@ func TestSubagentImportLeavesTheUsersOwn(t *testing.T) {
 }
 
 // Importing the same repository again adds none twice: one still as it
-// came is updated to what it says now, keeping the agents it was given,
-// one the same is had, and one changed here is left as it is, from the
-// whole repository's link or its folder's alike.
+// came is updated to what it says now and keeps its saved settings.
+// A changed definition stays as it is, and a repository, folder or file
+// URL finds the same source.
 func TestSubagentImportAgainUpdates(t *testing.T) {
 	sandbox(t)
 	edit := agencyRepo(t)
 	probeSubagents(t, agency)
-	ok(t)(ImportSubagents(agency, nil, []string{"claude"}))
-	ok(t)(SubagentAgentsSet("unity-architect", []string{"codex"}))
+	ok(t)(ImportSubagents(agency, nil, nil))
+	const legacyAgent = "codex"
+	ok(t)(change(func(l *Library) error {
+		u := l.subagent("unity-architect")
+		u.Agents = []string{legacyAgent}
+		u.Model = "review-model"
+		u.Skills = []string{"tdd"}
+		u.MCP = []string{"docs"}
+		return nil
+	}))
 	s := *loaded(t).subagent("paid-media-auditor")
 	s.Prompt += "\n\nAlways in euros."
 	ok(t)(SaveSubagent("paid-media-auditor", s))
@@ -179,7 +187,7 @@ func TestSubagentImportAgainUpdates(t *testing.T) {
 	if states["unity-architect"] != "update" || states["paid-media-auditor"] != "edited" || states["backend-architect"] != "have" {
 		t.Fatalf("states %v", states)
 	}
-	r := ok(t)(ImportSubagents(agency, nil, []string{"claude"}))
+	r := ok(t)(ImportSubagents(agency, nil, nil))
 	if !slices.Equal(r.Subagents.Updated, []string{"unity-architect"}) || !slices.Equal(r.Subagents.Kept, []string{"paid-media-auditor"}) ||
 		len(r.Subagents.Added) != 0 || len(r.Subagents.Had) != 2 {
 		t.Fatalf("%+v", r.Subagents)
@@ -188,7 +196,8 @@ func TestSubagentImportAgainUpdates(t *testing.T) {
 	if len(l.Subagents) != 4 {
 		t.Fatalf("%d subagents", len(l.Subagents))
 	}
-	if u := l.subagent("unity-architect"); !strings.Contains(u.Prompt, "(v2)") || !slices.Equal(u.Agents, []string{"codex"}) {
+	if u := l.subagent("unity-architect"); u == nil || !strings.Contains(u.Prompt, "(v2)") || !slices.Equal(u.Agents, []string{legacyAgent}) ||
+		u.Model != "review-model" || !slices.Equal(u.Skills, []string{"tdd"}) || !slices.Equal(u.MCP, []string{"docs"}) {
 		t.Errorf("%+v", u)
 	}
 	if p := l.subagent("paid-media-auditor"); strings.Contains(p.Prompt, "(v2)") || !strings.HasSuffix(p.Prompt, "Always in euros.") {

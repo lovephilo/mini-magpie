@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,9 +26,8 @@ func TestUsageScale(t *testing.T) {
 	}
 	home := sandboxHome(t)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	t.Setenv("OPENAI_BASE_URL", "")
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 	sessions.Reset()
 	catalog.Reset()
 	t.Cleanup(func() { sessions.Reset(); catalog.Reset() })
@@ -41,13 +41,7 @@ func TestUsageScale(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		at := now.AddDate(0, 0, -(i % 90))
 		sid := fmt.Sprintf("scale-%04d", i)
-		path := filepath.Join(sessions.ClaudeDir(), "projects", "scale", sid+".jsonl")
-		if i%4 == 1 {
-			path = filepath.Join(sessions.DesktopDataDirs()[0], "local-agent-mode-sessions", "account", "org", "local_"+sid, ".claude", "projects", "scale", sid+".jsonl")
-		}
-		if i%4 == 3 {
-			path = filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30", "rollout-2026-09-30T00-00-00-"+sid+".jsonl")
-		}
+		path := filepath.Join(sessions.PiDir(), "sessions", "--work-scale--", "2026-01-01_"+sid+".jsonl")
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -56,24 +50,14 @@ func TestUsageScale(t *testing.T) {
 			t.Fatal(err)
 		}
 		w := bufio.NewWriter(f)
-		if i%4 == 3 {
-			fmt.Fprintf(w, `{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"cwd":"/work/scale"}}`+"\n", at.Format(time.RFC3339), sid)
-			fmt.Fprintln(w, `{"type":"turn_context","payload":{"model":"gpt-6.1-sol","effort":"high"}}`)
-		} else {
-			fmt.Fprintf(w, `{"type":"user","timestamp":%q,"message":{"role":"user","content":"Synthetic scale fixture"},"sessionId":%q}`+"\n", at.Format(time.RFC3339), sid)
-		}
+		fmt.Fprintf(w, `{"type":"session","version":3,"id":%q,"timestamp":%q,"cwd":"/work/scale"}`+"\n", sid, at.Format(time.RFC3339Nano))
 		count := 150
 		if active && i%90 == 0 && len(activePaths) < 4 {
 			count = 20000
 			activePaths = append(activePaths, path)
 		}
 		for j := 0; j < count; j++ {
-			stamp := at.Add(time.Duration(j+1) * time.Second).Format(time.RFC3339)
-			if i%4 == 3 {
-				fmt.Fprintf(w, `{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"cached_input_tokens":%d,"output_tokens":%d},"last_token_usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":10}}}}`+"\n", stamp, (j+1)*100, (j+1)*20, (j+1)*10)
-			} else {
-				fmt.Fprintf(w, `{"type":"assistant","timestamp":%q,"sessionId":%q,"requestId":"r-%d-%d","message":{"id":"m-%d-%d","model":"claude-sonnet-5","content":[{"type":"text","text":"Synthetic reply"}],"usage":{"input_tokens":80,"cache_read_input_tokens":20,"output_tokens":10}}}`+"\n", stamp, sid, i, j, i, j)
-			}
+			writeScalePiCall(w, fmt.Sprintf("m-%d-%d", i, j), at.Add(time.Duration(j+1)*time.Second))
 		}
 		if err := w.Flush(); err != nil {
 			t.Fatal(err)
@@ -95,7 +79,7 @@ func TestUsageScale(t *testing.T) {
 	w := bufio.NewWriter(f)
 	enc := json.NewEncoder(w)
 	for i := 0; i < 50_000; i++ {
-		if err := enc.Encode(usage.Record{Time: now.AddDate(0, 0, -(i % 90)), Agent: "opencode", Provider: "relay", Model: "gpt-6.1-sol", Input: 80, Output: 10, Status: 200}); err != nil {
+		if err := enc.Encode(usage.Record{Time: now.AddDate(0, 0, -(i % 90)), Agent: "plugin-agent", Provider: "relay", Model: "gpt-6.1-sol", Input: 80, Output: 10, Status: 200}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,7 +141,7 @@ func TestUsageScale(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				fmt.Fprintf(file, `{"type":"assistant","timestamp":%q,"sessionId":"active","requestId":"active-%d-%d","message":{"id":"active-%d-%d","model":"claude-sonnet-5","usage":{"input_tokens":80,"output_tokens":10,"cache_read_input_tokens":20}}}`+"\n", time.Now().Format(time.RFC3339Nano), i, tick, i, tick)
+				writeScalePiCall(file, fmt.Sprintf("active-%d-%d", i, tick), time.Now())
 				file.Close()
 			}
 			stop := scaleMemory()
@@ -186,6 +170,10 @@ func TestUsageScale(t *testing.T) {
 		after := scaleShardBytes(t)
 		t.Logf("4 active 20k-call sessions, 12 refreshes: mean %s, peak HeapInuse %.2f MiB, shard growth %.3f MiB, cache writes %.3f MiB/min (5s cadence)", elapsed/12, float64(peak)/(1<<20), float64(after-before)/(1<<20), float64(written)/(1<<20))
 	}
+}
+
+func writeScalePiCall(w io.Writer, id string, at time.Time) {
+	fmt.Fprintf(w, `{"type":"message","id":%q,"parentId":null,"timestamp":%q,"message":{"role":"assistant","provider":"relay","model":"gpt-6.1-sol","usage":{"input":80,"cacheRead":20,"output":10}}}`+"\n", id, at.Format(time.RFC3339Nano))
 }
 
 func scaleShardBytes(t *testing.T) int64 {

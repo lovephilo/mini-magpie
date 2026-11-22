@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,35 +11,40 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// Every Claude Code subagent's turn, Desktop's or a terminal's, moved, kept
-// or neither, keeps the id it was sent with, as the trace's subagentId the
-// Routing page tags. Kind stays empty. The lead's turns, a subagent's
-// tool-less helper calls and a blank id carry none.
+// Every Claude Code subagent's turn, Desktop's or a terminal's, keeps the
+// id it was sent with, as the trace's subagentId the Routing page tags.
+// Kind stays empty. The lead's turns, a subagent's tool-less helper calls
+// and a blank id carry none.
 func TestSubagentTurnTagged(t *testing.T) {
 	for _, tc := range []struct {
-		name, key, sub, model, effort string
-		tools                         bool
-		want                          string
+		name, key, sub string
+		tools          bool
+		want           string
 	}{
-		{"desktop", "claude-desktop", "worker", "", "", true, "worker"},
-		{"desktop moved", "claude-desktop", "worker", "fake/m2", "", true, "worker"},
-		{"desktop kept", "claude-desktop", "worker", "fake/missing", "", true, "worker"},
-		{"desktop effort", "claude-desktop", "worker", "", "high", true, "worker"},
-		{"terminal", "claude", "worker", "", "", true, "worker"},
-		{"trimmed", "claude", "  worker  ", "", "", true, "worker"},
-		{"lead", "claude-desktop", "", "fake/m2", "high", true, ""},
-		{"helper", "claude-desktop", "worker", "fake/m2", "high", false, ""},
-		{"terminal helper", "claude", "worker", "", "", false, ""},
-		{"blank", "claude-desktop", " ", "fake/m2", "high", true, ""},
+		{"desktop", "claude-desktop", "worker", true, "worker"},
+		{"terminal", "claude", "worker", true, "worker"},
+		{"trimmed", "claude", "  worker  ", true, "worker"},
+		{"lead", "claude-desktop", "", true, ""},
+		{"helper", "claude-desktop", "worker", false, ""},
+		{"terminal helper", "claude", "worker", false, ""},
+		{"blank", "claude-desktop", " ", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			desktopSubagentSetup(t)
-			desktopSubagentSet(t, tc.model)
-			if err := provider.SetDesktopSubagentEffort(tc.effort); err != nil {
-				t.Fatal(err)
-			}
+			setup(t, provider.Anthropic, &fake{t: t, reply: ccRelayReply, ctype: "text/event-stream"})
 			s := New()
-			desktopSubagentAsk(t, s, Token+"-"+tc.key, "fake/m1", tc.sub, "/v1/messages", tc.tools)
+			request := map[string]any{"model": "fake/m1", "max_tokens": 200, "messages": []map[string]any{{"role": "user", "content": "hi"}}}
+			if tc.tools {
+				request["tools"] = []map[string]any{{"name": "Bash", "input_schema": map[string]any{"type": "object"}}}
+			}
+			encoded, _ := json.Marshal(request)
+			req := httptest.NewRequest("POST", "/v1/messages", bytes.NewReader(encoded))
+			req.Header.Set("x-api-key", TokenFor(tc.key))
+			req.Header.Set("x-claude-code-agent-id", tc.sub)
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
 			r := lastRoute(s)
 			if r.SubagentID != tc.want || r.Kind != "" {
 				t.Fatalf("subagentId %q kind %q, want %q and no kind", r.SubagentID, r.Kind, tc.want)
@@ -57,13 +63,11 @@ func TestSubagentTurnTagged(t *testing.T) {
 // A call that names a kind keeps its own tag: the subagent id on it adds
 // none.
 func TestSubagentTurnKindFirst(t *testing.T) {
-	desktopSubagentSetup(t)
-	desktopSubagentSet(t, "fake/m2")
+	setup(t, provider.Anthropic, &fake{t: t, reply: ccRelayReply, ctype: "text/event-stream"})
 	s := New()
 	req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(
 		`{"model":"fake/m1","max_tokens":200,"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"Bash","input_schema":{"type":"object"}}]}`))
 	req.Header.Set("x-api-key", Token+"-claude-desktop")
-	req.Header.Set("User-Agent", desktopCodeUA)
 	req.Header.Set("x-claude-code-agent-id", "worker")
 	req.Header.Set("x-openai-subagent", "review")
 	rec := httptest.NewRecorder()
@@ -90,44 +94,17 @@ func TestHistoryKeepsSubagentID(t *testing.T) {
 	}
 }
 
-// A turn a Desktop pick or effort found is trusted, and a request with no
-// agent id is left alone, so neither decodes the body: past reading the
-// headers, the tag allocates nothing.
+// A request without a subagent ID does not need to parse its tools.
 func TestSubagentTurnDoesNotDecode(t *testing.T) {
 	tools := []byte(`{"tools":[{"name":"Bash"}]}`)
-	lead := httptest.NewRequest("POST", "/v1/messages", nil)
-	sub := httptest.NewRequest("POST", "/v1/messages", nil)
-	sub.Header.Set("x-claude-code-agent-id", "worker")
-	for _, tc := range []struct {
-		name  string
-		r     *http.Request
-		body  []byte
-		known bool
-		want  string
-	}{
-		{"lead", lead, tools, false, ""},
-		{"known", sub, tools, true, "worker"},
-		// trusted without a look at the body
-		{"known without tools", sub, []byte(`{}`), true, "worker"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			headers := testing.AllocsPerRun(10, func() { subagentOf(tc.r.Header) })
-			allocs := testing.AllocsPerRun(10, func() {
-				if got := subagentTurnOf(tc.r, "claude-desktop", "", tc.body, tc.known); got != tc.want {
-					t.Fatalf("got %q, want %q", got, tc.want)
-				}
-			})
-			if allocs > headers {
-				t.Fatalf("allocated %g times, reading the headers %g", allocs, headers)
-			}
-		})
-	}
-	// the decode the cases above leave out shows in the count
-	if got := subagentTurnOf(sub, "claude-desktop", "", tools, false); got != "worker" {
-		t.Fatalf("unknown turn with tools: %q", got)
-	}
-	headers := testing.AllocsPerRun(10, func() { subagentOf(sub.Header) })
-	if n := testing.AllocsPerRun(10, func() { subagentTurnOf(sub, "claude-desktop", "", tools, false) }); n <= headers {
-		t.Fatalf("reading an unknown turn's tools allocated %g times, its headers %g", n, headers)
+	r := httptest.NewRequest("POST", "/v1/messages", nil)
+	headers := testing.AllocsPerRun(10, func() { subagentOf(r.Header) })
+	allocs := testing.AllocsPerRun(10, func() {
+		if got := subagentTurnOf(r, "", tools); got != "" {
+			t.Fatalf("unexpected subagent %q", got)
+		}
+	})
+	if allocs > headers {
+		t.Fatalf("allocated %g times, reading the headers %g", allocs, headers)
 	}
 }

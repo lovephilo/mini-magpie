@@ -12,7 +12,7 @@ import (
 // gone all the same. One brought in from an agent goes back to it as it
 // had it (BeiWeiji on X), not to the backups.
 func TestRemoveSkills(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	skill(t, filepath.Join(src, "xlsx"), "xlsx", "Sheets")

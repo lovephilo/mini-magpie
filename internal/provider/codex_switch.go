@@ -35,7 +35,9 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"math"
 	"os"
@@ -47,25 +49,16 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/dirent"
 	"github.com/yetone/magpie/internal/lastgood"
 )
-
-// ClaudeThroughMagpie is set by the agent package: whether Claude Code's
-// settings send its requests to magpie's gateway (ANTHROPIC_BASE_URL),
-// whatever its model and however it signs in there. NextLogin then never
-// moves its sign-in off a spent account. false until it is set, and in a
-// process without the agent package.
-var ClaudeThroughMagpie = func() bool { return false }
 
 // loginSwitchEvery is how often the account each agent is on is looked at.
 const loginSwitchEvery = 5 * time.Minute
 
-// codexNearOutEvery is how often the account Codex is signed in to is read
-// while it is near out (codexNearOut) or out: the Codex app greys its Send
-// from its own reading, and magpie takes the turns over only once its
-// reading says the account is out too, so five minutes apart left Send
-// grey for up to five (Ethereal499 on X). Read again as soon after the
-// reset, magpie gives the app its ChatGPT side back as soon.
+// codexNearOutEvery is how often the active ChatGPT account is read while
+// its allowance is nearly spent or exhausted. The shorter interval picks
+// up quota exhaustion and resets sooner.
 const codexNearOutEvery = time.Minute
 
 // codexNearShare is the share of a window past which the account counts
@@ -129,31 +122,6 @@ func codexEveryAt(every time.Duration, now time.Time) (time.Duration, bool) {
 	return every, false
 }
 
-// CodexOutUntil is when the ChatGPT account Codex is signed in to has room
-// again, as last read: the latest reset of the windows used up. Zero when
-// it isn't out or the reading doesn't say.
-func CodexOutUntil() time.Time { return codexOutUntil(knownLoginUsage("codex")) }
-
-// codexOutUntil is CodexOutUntil over the readings u.
-func codexOutUntil(u map[string]SubscriptionQuota) time.Time {
-	var until time.Time
-	for _, l := range Logins("codex") {
-		q, ok := u[l.User]
-		if !l.Active || !ok || q.Error != "" || !q.Held {
-			continue
-		}
-		for _, w := range q.Windows {
-			if w.Unlimited || w.Text || w.Used < 100 || w.ResetsAt == nil {
-				continue
-			}
-			if w.ResetsAt.After(until) {
-				until = *w.ResetsAt
-			}
-		}
-	}
-	return until
-}
-
 // SpentShare is the share of an allowance past which an account is all
 // but used up: Smart routing keeps it for when no other can take a
 // request, and the agent signed in to it is signed in to another.
@@ -213,9 +181,6 @@ func returnsToFirst(agent string) bool {
 // off is signed back in to: no longer low, as Smart counts it (the
 // gateway's lowShare), so it doesn't go back and forth at the edge.
 const backShare = 90
-
-// switchedAgents are the agents whose account magpie moves on.
-var switchedAgents = []string{"codex", "claude"}
 
 // usedUp reports whether an account's allowance is used up at now: a
 // window that stops the account, for every model, at 100%.
@@ -277,17 +242,11 @@ func usedPast(q SubscriptionQuota, share float64, now time.Time) bool {
 // one it is on: the account magpie moved it off, once that has room again
 // (back); else, when the one it is on is spent, the first of its other
 // accounts that are on in magpie, in the order they were saved, whose
-// allowance is known and not spent, or, when every one is past its line
-// too, the one with the most room left (roomLeft). A saved Claude account
-// not read yet is read then (readSpare). ok is false when the agent should
-// stay.
+// allowance is known and not spent, or, when all are past their limit,
+// the one with the most room left (roomLeft). The result is false when
+// the account should stay as it is.
 func NextLogin(ctx context.Context, agent string) (from, to string, back, ok bool) {
-	if leftAlone(agent) {
-		return "", "", false, false // magpie has no say in its sign-in, or was told to leave it be
-	}
-	if agent == "claude" && claudeTokenInUse() != "" {
-		// on a setup-token the user switched it to, whose allowance can't
-		// be read: it stays there till they switch it again
+	if !BuiltinSubscription(agent) || leftAlone(agent) {
 		return "", "", false, false
 	}
 	var spares []Login
@@ -349,18 +308,6 @@ func NextLogin(ctx context.Context, agent string) (from, to string, back, ok boo
 			return from, first.User, true, true
 		}
 	}
-	// Claude Code sending its requests to the gateway: the gateway moves
-	// them on to an account with room by itself, so the sign-in moved off
-	// a spent account served nothing and only took away what Claude Code
-	// has as that account, its claude.ai connectors (MCP) among them. The
-	// user set Claude Code back to their main account over and over, and
-	// magpie moved it to their quota account again each time (oreoft on
-	// Discord). It stays where the user put it then; moving it is all
-	// magpie is asked to do under SwitchOnly, whose accounts the gateway
-	// doesn't serve.
-	if agent == "claude" && ClaudeThroughMagpie() && !SwitchOnly(agent) {
-		return "", "", false, false
-	}
 	// kept on the first, it stays there however little that has left; and
 	// it moves on at the share its routing counts the account spent at.
 	// A window whose reset has passed counts as started again (usedPast),
@@ -369,7 +316,7 @@ func NextLogin(ctx context.Context, agent string) (from, to string, back, ok boo
 	if keep || !known || q.Error != "" || !q.Held && !usedPast(q, share, now) && !capped(from, q) {
 		return "", "", false, false
 	}
-	if agent == "codex" && !q.Held && !capped(from, q) && spendsFirst(from, q) {
+	if !q.Held && !capped(from, q) && spendsFirst(from, q) {
 		// set to spend its credits before another account, and holding
 		// some: Codex stays on it (jojonas_xyz on X)
 		return "", "", false, false
@@ -390,12 +337,6 @@ func NextLogin(ctx context.Context, agent string) (from, to string, back, ok boo
 	}
 	for _, l := range spares {
 		q, known := u[l.User]
-		if agent == "claude" && (!known || unreadSpare(q)) {
-			// a saved Claude account magpie has no reading of: read now,
-			// by Claude Code's /usage in its own directory, one account at
-			// a time and only till one has room
-			q, known = readSpare(ctx, l)
-		}
 		if !known || q.Error != "" || q.Held {
 			continue
 		}
@@ -457,8 +398,8 @@ func roomLeft(q SubscriptionQuota, share float64, caps WindowCaps, now time.Time
 // off, and next passed over it (StringKe, #4532). The automatic switch
 // (NextLogin) still takes only accounts that are on.
 func NextInOrder(ctx context.Context, agent string) (to string, over bool, err error) {
-	if !slices.Contains(loginAgents, agent) {
-		return "", false, fmt.Errorf("next switches Claude Code's and Codex's accounts; name the %s account to switch to", agent)
+	if !BuiltinSubscription(agent) {
+		return "", false, fmt.Errorf("next switches ChatGPT accounts; name the %s account to switch to", agent)
 	}
 	ls := Logins(agent)
 	at := slices.IndexFunc(ls, func(l Login) bool { return l.Active })
@@ -482,9 +423,6 @@ func NextInOrder(ctx context.Context, agent string) (to string, over bool, err e
 	best, most := "", math.Inf(-1)
 	for _, l := range order {
 		q, known := u[l.User]
-		if agent == "claude" && (!known || unreadSpare(q)) {
-			q, known = readSpare(ctx, l)
-		}
 		if !known || q.Error != "" || q.Held {
 			continue
 		}
@@ -502,22 +440,6 @@ func NextInOrder(ctx context.Context, agent string) (to string, over bool, err e
 	return best, true, nil
 }
 
-// unreadSpare says q, a saved Claude account's reading, has nothing to go
-// by: never read (a /usage not run), or a read that failed for a reason
-// not the account's own. Its /usage is then run (readSpare).
-func unreadSpare(q SubscriptionQuota) bool {
-	return q.Error != "" && (readDeferred(q.Error) || !claudeDenied(q.Error))
-}
-
-// readSpare is the reading of the saved Claude account l, its /usage run
-// now when claudeWindows allows (spareRead: once, then again only after a
-// wait), rather than the minute's cached "not read yet".
-func readSpare(ctx context.Context, l Login) (SubscriptionQuota, bool) {
-	forgetLoginReading(l)
-	q, known := someLoginUsage(readingSpare(ctx), l.Agent, l.User)[l.User]
-	return q, known
-}
-
 // SwitchWhenSpent signs agent in to the next of its accounts when the one
 // it is on is spent, or back to the one it moved off once that has room
 // (NextLogin), and answers the account it signed it in to, "" when it
@@ -529,7 +451,7 @@ func SwitchWhenSpent(ctx context.Context, agent string) (string, error) {
 	}
 	// the first moved off, not one moved to on the way
 	r, _ := loginReturnOf(agent, from)
-	if err := switchLoginBy(agent, to, true); err != nil {
+	if err := switchLogin(agent, to); err != nil {
 		return "", err
 	}
 	if back {
@@ -547,20 +469,6 @@ func SwitchWhenSpent(ctx context.Context, agent string) (string, error) {
 		setLoginReturn(agent, r)
 		share, _ := loginSwitching(agent)
 		log.Printf("%s: %s has used %g%% or more of its allowance; signed it in to %s", agent, from, share, to)
-		if agent == "codex" {
-			codexAppSwitched(true, true)
-		}
-	}
-	if agent == "codex" {
-		if was := CodexAppStale(); was != "" {
-			// a switch off a spent account restarts it either way: left on
-			// that account, the app greys Send for every model
-			if codexRestartsApp() || !back {
-				log.Printf("codex: the Codex app is still signed in to %s, and shows its limits, until its app-server is restarted once no Codex turn runs", was)
-			} else {
-				log.Printf("codex: the Codex app is still signed in to %s, and shows its limits, until it is restarted: magpie restarts it for a switch back only with \"Restart the Codex app to follow\" on", was)
-			}
-		}
 	}
 	// the models the agent is offered are the new account's plan's
 	catalog.Touched()
@@ -631,30 +539,18 @@ func setLoginReturn(agent string, r loginReturn) {
 // (CodexUsedUp) at the last look.
 var codexWasUsedUp atomic.Bool
 
-// noteCodexUsedUp tells the agents' files when the account Codex is signed
-// in to runs out (CodexUsedUp: of its allowance and its credits), or has
-// room again: the Codex app sends nothing at all for an account that is
-// out, a magpie model's turn included, so the agent package then makes
-// magpie Codex's provider, and puts it back beside the sign-in after
-// (#540). Only a change is told: from the last look's answer, or from
-// known, what CodexUsedUpKnown said before this look read again, which
-// is what the sync last went by. Codex signed in by hand to an account
-// whose kept reading said held made magpie its provider at that sync,
-// and the look's fresh "room" was the same as its last answer (for the
-// account Codex was on before), so nothing told the sync again.
+// noteCodexUsedUp invalidates the catalog when the active ChatGPT account
+// runs out or has room again. Compare the new reading with both the last
+// polling result and the cached status (known), since the active sign-in
+// can change between polls.
 func noteCodexUsedUp(known, now bool) {
 	if codexWasUsedUp.Swap(now) != now || known != now {
 		catalog.Touched()
 	}
 }
 
-// KeepOnAnAccountWithRoom runs SwitchWhenSpent for Codex and Claude Code a
-// minute after it starts and every loginSwitchEvery after that (Codex's
-// codexLookEvery), until ctx ends, and keeps Claude Code's proxy that of
-// its account (SyncClaudeProxyEnv). Between those looks Claude's sign-in is
-// looked at every claudeLookEvery when claudeLookDue: Claude Code asks
-// Anthropic itself, and an account burnt fast was out minutes before the
-// next look (#4443).
+// KeepOnAnAccountWithRoom switches ChatGPT accounts as their allowances
+// come due, until ctx ends.
 func KeepOnAnAccountWithRoom(ctx context.Context) {
 	t := time.NewTimer(firstSignInLook)
 	defer t.Stop()
@@ -664,9 +560,8 @@ func KeepOnAnAccountWithRoom(ctx context.Context) {
 			codexLiveChecks.Add(-1)
 		}
 	}()
-	var full time.Time // when the next full look is due; zero: now
-	// when a full look next reads Codex's accounts (zero: the first), and
-	// whether the last that did found Codex idle
+	// when the next look needs to read Codex's accounts (zero: the first)
+	// and whether the last reading found Codex idle
 	var codexNext time.Time
 	codexWasIdle := false
 	for {
@@ -682,32 +577,12 @@ func KeepOnAnAccountWithRoom(ctx context.Context) {
 			live = true
 			codexLiveChecks.Add(1)
 		}
-		claudeDue := claudeLookDue()
-		if time.Now().Before(full) {
-			if claudeDue {
-				lookAtSignIn(ctx, "claude")
-			}
-			signInsLooked(false)
-			t.Reset(min(time.Until(full), claudeLookEvery))
-			continue
-		}
-		now := time.Now()
-		readCodex := codexDue(now, codexNext, codexWasIdle)
-		// what the sync last went by, before this look reads again
-		known := readCodex && CodexUsedUpKnown()
-		for _, agent := range switchedAgents {
-			if agent == "codex" && !readCodex {
-				continue
-			}
-			lookAtSignIn(ctx, agent)
-		}
-		// a sign-in made in Claude Code itself, or a proxy picked since,
-		// takes its account's proxy too (#1807)
-		syncClaudeProxyEnvNow()
-		if readCodex {
+		if codexDue(time.Now(), codexNext, codexWasIdle) {
+			// what the sync last went by, before this look reads again
+			known := CodexUsedUpKnown()
+			lookAtSignIn(ctx, "codex")
 			c, cancel := context.WithTimeout(ctx, time.Minute)
 			noteCodexUsedUp(known, CodexUsedUp(c))
-			restartCodexAppLeftOnSpent(c)
 			cancel()
 			var codexEvery time.Duration
 			codexEvery, codexWasIdle = codexEveryAt(codexLookEvery(knownLoginUsage("codex")), time.Now())
@@ -715,51 +590,10 @@ func KeepOnAnAccountWithRoom(ctx context.Context) {
 		}
 		// Codex's own sign-in refused for good, or signed in again since
 		noteCodexGoneNow()
-		every := min(loginSwitchEvery, max(time.Until(codexNext), 0))
-		full = time.Now().Add(every)
 		signInsLooked(true)
-		t.Reset(min(every, claudeLookEvery))
+		t.Reset(min(loginSwitchEvery, max(time.Until(codexNext), 0)))
 	}
 }
-
-// restartCodexAppLeftOnSpent has the Codex app's app-server restarted, as
-// a switch off a used-up account has it (codexAppSwitched spent), when it
-// is still on an account Codex was switched off (CodexAppStale) and that
-// account is now held (codexHeld). magpie's switch back to the first, or to
-// the account Codex is kept signed in to, leaves the app running unless
-// RestartApp is on, and the app-server keeps the account it started on:
-// once that one ran out, the app greyed Send for every model, magpie's and
-// another provider's too, while magpie read only the account Codex is
-// signed in to, which had room, and never restarted it (nb5p on Discord:
-// B first in magpie, the app on A). Once for each app-server left.
-func restartCodexAppLeftOnSpent(ctx context.Context) {
-	was := CodexAppStale()
-	if was == "" {
-		return
-	}
-	codexDaemonMu.Lock()
-	left := codexAppLeft
-	done := left == codexAppLeftRestarted
-	codexDaemonMu.Unlock()
-	if done || !strings.EqualFold(left.user, was) {
-		return
-	}
-	for user, q := range someLoginUsage(ctx, "codex", was) {
-		if !strings.EqualFold(user, was) || q.Error != "" || !q.Held {
-			continue
-		}
-		codexDaemonMu.Lock()
-		codexAppLeftRestarted = left
-		codexDaemonMu.Unlock()
-		log.Printf("codex: the Codex app is still signed in to %s, which is used up; its app-server is restarted once no Codex turn runs, for the app to read the account Codex is signed in to", was)
-		codexAppSwitched(true, false)
-		return
-	}
-}
-
-// codexAppLeftRestarted is the app-server left on an account that
-// restartCodexAppLeftOnSpent last had restarted. codexDaemonMu is held.
-var codexAppLeftRestarted leftDaemon
 
 // firstSignInLook is when KeepOnAnAccountWithRoom first looks. A var so
 // tests can say.
@@ -776,4 +610,80 @@ func lookAtSignIn(ctx context.Context, agent string) {
 	if _, err := SwitchWhenSpent(c, agent); err != nil {
 		log.Printf("%s: switching to an account with room: %v", agent, err)
 	}
+}
+
+var codexSessionsQuiet = codexSessionsQuietFor
+
+// codexSessionsQuietFor reports whether the Codex session files under home
+// have gone at least d without writes. An unreadable folder keeps the
+// normal allowance polling interval.
+func codexSessionsQuietFor(home string, now time.Time, d time.Duration) bool {
+	dir := filepath.Join(home, "sessions")
+	if quiet, ok := codexSessionsQuietListed(dir, now, d); ok {
+		return quiet
+	}
+	quiet := true
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			return nil
+		}
+		// Lstat reads the live timestamp of a file held open on Windows.
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if now.Sub(info.ModTime()) < d {
+			quiet = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return quiet && err == nil
+}
+
+// codexSessionsQuietListed reads timestamps in bulk, one listing per folder.
+// The caller walks the tree if bulk reads are unavailable.
+func codexSessionsQuietListed(dir string, now time.Time, d time.Duration) (quiet, ok bool) {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return true, true
+	}
+	quiet = true
+	since := now.Add(-d).UnixNano()
+	var in func(dir string) bool
+	in = func(dir string) bool {
+		var sub []string // folders, read after this one's listing is done
+		if !dirent.Each(dir, func(name string, s dirent.Stat) bool {
+			switch {
+			case s.Mode == fs.ModeDir:
+				sub = append(sub, filepath.Join(dir, name))
+			case s.Mod > since && strings.HasSuffix(name, ".jsonl"):
+				quiet = false
+			}
+			return quiet
+		}) {
+			return false
+		}
+		for _, f := range sub {
+			if !quiet {
+				break
+			}
+			if !in(f) {
+				return false
+			}
+		}
+		return true
+	}
+	if !in(dir) {
+		return false, false
+	}
+	return quiet, true
 }

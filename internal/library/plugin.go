@@ -640,8 +640,18 @@ func serversOf(doc map[string]any, sub func(string) string) ([]*Server, []Plugin
 	return out, left
 }
 
-// claudeEvents are Claude Code's hook events that a portable event of
-// the library's stands for.
+// These names are accepted when importing a plugin's hook definitions.
+var claudePluginHookEvents = []string{"PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Notification",
+	"UserPromptSubmit", "UserPromptExpansion", "SessionStart", "SessionEnd", "Stop", "StopFailure", "SubagentStart",
+	"SubagentStop", "PreCompact", "PostCompact", "PreModelSwitch", "PostModelSwitch", "PermissionRequest",
+	"PermissionDenied", "Setup", "TeammateIdle", "TaskCreated", "TaskCompleted", "Elicitation", "ElicitationResult",
+	"ConfigChange", "WorktreeCreate", "WorktreeRemove", "InstructionsLoaded", "CwdChanged", "FileChanged",
+	"DirectoryAdded", "MessageDisplay"}
+
+var codexPluginHookEvents = []string{"PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "SessionStart", "SessionEnd",
+	"UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop", "Interrupt"}
+
+// claudeEvents maps imported Claude hook events to their portable names.
 var claudeEvents = map[string]string{"Stop": "turn-end", "PostToolUse": "after-tool", "PreToolUse": "before-tool",
 	"UserPromptSubmit": "prompt", "SessionStart": "session-start"}
 
@@ -664,18 +674,14 @@ func toolKind(m string) (string, bool) {
 	return "", false
 }
 
-// plHooksOf reads a hooks.json: {"hooks": {Event: [...]}} or the map itself.
-// A hook whose event and matcher are another agent's the same moment too
-// is the portable one; any other is given to Claude Code alone, as
-// written.
+// plHooksOf reads a plugin's hook definitions. Portable events and matchers
+// use the Library's names. Other events keep their Claude namespace.
 func plHooksOf(doc map[string]any, bundle, root string, sub func(string) string, n *int) ([]*Hook, []PluginLeft) {
 	return plHooksOfAgent(doc, bundle, root, sub, n, "")
 }
 
-// plHooksOfAgent is plHooksOf for a hooks file one agent's own manifest
-// names: agent is that agent ("codex"), and each hook keeps its event and
-// matcher as the file wrote them, as that agent's own event, which no other
-// agent is given. "" is the portable reading.
+// plHooksOfAgent keeps a named plugin format's event and matcher in its
+// own namespace. An empty agent selects the portable reading.
 func plHooksOfAgent(doc map[string]any, bundle, root string, sub func(string) string, n *int, agent string) ([]*Hook, []PluginLeft) {
 	m, _ := doc["hooks"].(map[string]any)
 	if m == nil {
@@ -716,7 +722,7 @@ func plHooksOfAgent(doc map[string]any, bundle, root string, sub func(string) st
 					x.Timeout = int(t)
 				}
 				if agent == "codex" {
-					if !slices.Contains(codexHookSpec("").native, ev) {
+					if !slices.Contains(codexPluginHookEvents, ev) {
 						left = append(left, PluginLeft{What: ev + " hook", Why: "Codex has no event called " + ev})
 						*n--
 						continue
@@ -731,7 +737,7 @@ func plHooksOfAgent(doc map[string]any, bundle, root string, sub func(string) st
 					}
 				}
 				if x.Event == "" && agent == "" {
-					if !slices.Contains(claudeHookEvents, ev) {
+					if !slices.Contains(claudePluginHookEvents, ev) {
 						left = append(left, PluginLeft{What: ev + " hook", Why: "Claude Code has no event called " + ev})
 						*n--
 						continue
@@ -1331,15 +1337,12 @@ func (l *Library) givePlugin(b *Plugin) {
 	}
 	for _, n := range b.Hooks {
 		if h := l.hook(n); h != nil {
-			h.Agents = orNone(slices.DeleteFunc(slices.Clone(agents), func(a string) bool { return !hookTakes(h, a) }))
+			h.Agents = []string{}
 		}
 	}
 	for _, n := range b.Subagents {
 		if s := l.subagent(n); s != nil {
-			s.Agents = orNone(slices.DeleteFunc(slices.Clone(agents), func(a string) bool {
-				base, _, _ := strings.Cut(a, "@wsl:")
-				return !slices.Contains(SubagentAgents, base)
-			}))
+			s.Agents = []string{}
 		}
 	}
 }
@@ -1464,12 +1467,14 @@ type PluginView struct {
 	// Missing are parts the user took out one by one since
 	Missing []string `json:"missing,omitempty"`
 	Dir     string   `json:"dir"`
+	// ProjectBlocked identifies a bundle with only retired project parts.
+	ProjectBlocked bool `json:"projectBlocked,omitempty"`
 }
 
 func (l *Library) pluginsView() []PluginView {
 	out := []PluginView{}
 	for _, b := range l.Plugins {
-		v := PluginView{Plugin: b, Dir: pluginDir(b.Name)}
+		v := PluginView{Plugin: b, Dir: pluginDir(b.Name), ProjectBlocked: b.checkProjectParts() != nil}
 		// the parts the user took out one by one aren't listed as its
 		c := *b
 		c.Skills = slices.DeleteFunc(slices.Clone(b.Skills), func(n string) bool {

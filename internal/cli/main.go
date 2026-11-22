@@ -19,11 +19,6 @@ import (
 	"github.com/yetone/magpie/internal/backup"
 	"github.com/yetone/magpie/internal/browsermcp"
 	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/ccswitchlink"
-	"github.com/yetone/magpie/internal/claudebridge"
-	"github.com/yetone/magpie/internal/claudecode"
-	"github.com/yetone/magpie/internal/claudetui"
-	"github.com/yetone/magpie/internal/codexrelay"
 	"github.com/yetone/magpie/internal/davsync"
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/imagemcp"
@@ -37,7 +32,6 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sessions"
 	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/shortcut"
 	"github.com/yetone/magpie/internal/tui"
 	"github.com/yetone/magpie/internal/update"
 )
@@ -54,16 +48,16 @@ const usage = `magpie — one place to pick every agent's model
   magpie autostart [on|off]       open magpie (in the menu bar) when you log in, or say whether it does
   magpie tui                      the same thing, in the terminal (serves the gateway while open when no magpie does)
   magpie web [--addr host:port] [--lan] [--no-open] [--gateway] [--tls-cert <file> --tls-key <file>]
-                                  the app's window in a browser, with the gateway (no desktop needed: WSL, a server over SSH)
+                                  the app's window in a browser, with the gateway (no desktop needed)
                                   a new key each run; MAGPIE_WEB_KEY (16+ letters, digits, - . _ ~) keeps one, signed in for 400 days
                                   behind a reverse proxy, MAGPIE_WEB_URL=https://<the page there> prints the link through it
                                   --gateway: gateway mode, no Agents, Sessions or Library (on by itself with no agents here; Settings › General turns it off)
                                   --tls-cert/--tls-key: the page and the gateway over https:// to other computers
   magpie ls                       list detected agents and their settings
   magpie <agent>                  show one agent
-  magpie <agent> <model>          set an agent's model   e.g. magpie claude deepseek/deepseek-chat
-  magpie <agent> <field>          show one field   e.g. magpie codex effort
-  magpie <agent> <field> <value>  set another field   e.g. magpie codex effort high
+  magpie <agent> <model>          set an agent's model   e.g. magpie pi codex/<model>
+  magpie <agent> <field>          show one field   e.g. magpie pi effort
+  magpie <agent> <field> <value>  set another field   e.g. magpie pi effort high
   magpie <agent> default          take magpie out: the agent back on what it had before
   magpie <agent> <field> default  that field back to the agent's own default
   magpie <command> --help         what a command or an agent takes; -h or --help anywhere does nothing else
@@ -88,9 +82,9 @@ const usage = `magpie — one place to pick every agent's model
   magpie library [sync|instructions|mcp|skill]   the instructions, MCP servers and skills written into every agent (magpie library help)
 
   magpie providers                list your providers: host, key, models, who uses them
-  magpie presets                  the vendors magpie knows: add one with just a key
-  magpie provider add <preset> <key>   e.g. magpie provider add deepseek sk-…
-  magpie provider add <name> k=v…      a custom vendor (magpie provider for the fields)
+  magpie presets                  show the Remote magpie preset
+  magpie provider add remote-magpie <key> url=<address>   use another computer's magpie
+  magpie provider add <name> k=v…      a custom provider (magpie provider for the fields)
   magpie provider key|models|test|rm <id>
   magpie provider fallback <id> <provider/model>…   use these when it's out of quota or down
   magpie import [-y] <link>       add the provider a magpie://import?… link describes
@@ -105,26 +99,20 @@ const usage = `magpie — one place to pick every agent's model
   magpie groups                   routing groups: several models agents pick as one, group/<id>
   magpie group add <name> models=<m1>,<m2> [routing=smart|order|rotate|usage|pace|weight|free|fast|cheap|drain|expiring|fit] [stays=auto|session|turn|off]
   magpie group <id> | set <id> k=v… | rm <id>   show, change or remove one (magpie group help for more)
-  magpie accounts [agent] [--json]  every subscription magpie knows, with each one's allowance used and when it resets
-  magpie accounts add <agent>     sign in to one more Claude, ChatGPT or Google (Gemini CLI, Antigravity) subscription
-  magpie accounts add copilot [--host <name>.ghe.com]   one more Copilot account, on github.com or an enterprise's GHE.com
-  magpie accounts discovery [on|off]   read agents' sign-ins (default on; MAGPIE_NO_ACCOUNTS=1 disables too)
-  magpie accounts import <codex|claude|antigravity|factory|<plugin>> <file>... [--yes]   bring in accounts from other tools' files (Codex's auth.json, Cockpit Tools, CLIProxyAPI, Sub2API, claude-swap, a plugin's own); the tool a ChatGPT or Claude file came from is signed out of it
-  magpie accounts export <codex|claude> [<email>...] [--format sub2api|cliproxyapi] [--to <folder>] [--yes]   write accounts as a file Sub2API, CLIProxyAPI or magpie imports (0600; holds live sign-ins)
-  magpie accounts import codex <file>... --access-only   keep each ChatGPT account with its access token only: never renewed, so the tool it came from stays signed in
-  magpie accounts access-only codex <email> [on|off]   keep a ChatGPT account access token only, or let magpie renew its sign-in again
-  magpie accounts switch <agent> <email|name>   sign the agent in to another of them, by its email or the name you gave it
-  magpie accounts switch <claude|codex> next   to the next account in order with room, or the one with the most left
-  magpie accounts refresh         renew the saved ChatGPT and Claude sign-ins now (the gateway does it every 8 days)
-  magpie accounts checkin         WorkBuddy's daily check-in (签到) for each WorkBuddy account, now (Settings can do it daily)
-  magpie accounts project <gemini|antigravity> <email> <project>   the Google Cloud project a Google account's requests go to
-  magpie accounts alias <agent> <email> [<name>|--clear]   a name of your own for an account, shown on its card, in the menu bar and in magpie quota
-  magpie accounts switch-only codex [on|off]   only switch Codex's own sign-in to an account with room; its requests go straight to OpenAI, never through magpie
-  magpie accounts switch-only claude [on|off]  only switch Claude Code's own sign-in to an account with room; magpie serves no requests on the Claude accounts
-  magpie claude-code [install [--yes]|remove]   the Claude Code a Claude subscription runs; install downloads Anthropic's own build, checked against its manifest, for a server or container without one
+  magpie accounts [codex|<plugin>] [--json]   list ChatGPT and plugin accounts and their allowance
+  magpie accounts add codex                  sign in with a ChatGPT subscription
+  magpie accounts discovery [on|off]         read saved sign-ins (default on, MAGPIE_NO_ACCOUNTS=1 turns it off)
+  magpie accounts import <codex|plugin> <file>... [--yes]   import an account from a file
+  magpie accounts export codex [<email>...] [--format sub2api|cliproxyapi] [--to <folder>] [--yes]
+  magpie accounts import codex <file>... --access-only   keep the access token without renewing the imported sign-in
+  magpie accounts access-only codex <email> [on|off]
+  magpie accounts switch|forget <codex|plugin> <email|name>
+  magpie accounts switch codex next          use the next account with room, or the one with the most left
+  magpie accounts refresh                    renew saved ChatGPT sign-ins
+  magpie accounts checkin                    run the installed plugins' daily check-in
+  magpie accounts alias <codex|plugin> <email> [<name>|--clear]
   magpie plugin [add <package>|rm|update|on|off|login <provider>|logout <provider>]
-                                  OpenCode provider plugins and pi packages: subscriptions signed in to, and served, through a plugin
-  magpie plugin move|migrate <subscription>   run a built-in subscription's accounts on its community plugin
+                                  manage Agent and Provider plugins, including OpenCode plugins and Pi packages
 
   magpie serve [--web[=host:port]] [--tls-cert <file> --tls-key <file>]
                                   run the gateway alone (the app runs it too); --web serves magpie web's page too, from the same process (127.0.0.1:3430 unless told);
@@ -173,7 +161,7 @@ const usage = `magpie — one place to pick every agent's model
   magpie usage [today|7d|30d|all] tokens and cost per agent, model and subscription account (30d)
   magpie usage --csv [--account <name>] [today|7d|30d|all]   every request as CSV (or one account's): the model asked for, sent and served, tokens, cost, time, status, account
   magpie usage [--csv [--account <name>]] --last <dur>|--days <n>   the same for a window ending now (24h, 90m, 1.5 days), not from a midnight
-  magpie sessions [--model <m>] [--folder <f>] [--json]   the latest Claude Code, Codex, OpenCode and Pi sessions, with what each cost
+  magpie sessions [--model <m>] [--folder <f>] [--json]   the latest sessions and what each cost
   magpie sessions --days N|today|all [--model <m>] [--folder <f>] [--json]
                                   what every session spent, day by day, with the top models and folders (7 days)
   magpie sessions read [on|off all|<agent>…]   which agents' session history magpie may read (none until allowed)
@@ -186,7 +174,6 @@ const usage = `magpie — one place to pick every agent's model
                                   block until that subscription (any of its accounts) or account has allowance again
   magpie quota history [<provider|account>] [--days N] [--json]
                                   each window's readings over time, kept 45 days
-  magpie statusline [<provider|account>]   one line for Claude Code's status line: the session's model and each account's windows
   magpie sync                     refresh the model catalog and vendor model lists
   magpie agents                   list every supported agent
   magpie settings [list|get <key>|set <key> <value>|reset <key>] [--json]
@@ -207,7 +194,7 @@ const usage = `magpie — one place to pick every agent's model
                                   it downloads one at once or only says it is out (notify: for metered networks)
   magpie licenses                 the third-party notices of what magpie is built with
 
-agents: claude (cc), codex, gemini, opencode (oc), mimocode, deveco, pi, goose, cursor, zed, copilot, crush, aside
+Built-in Agent: Pi. Use magpie agents to list Pi and enabled Agent plugins.
 `
 
 var (
@@ -252,10 +239,6 @@ func Main(v string) {
 	slices.Sort(ignored)
 	for _, v := range ignored {
 		fmt.Fprintf(os.Stderr, "magpie: ignoring %s: not an absolute path (the programs magpie starts still get it)\n", v)
-	}
-	if provider.TookOpenedURL(os.Args[1:]) {
-		// Claude Code, signing in for magpie, handed over the page to open
-		return
 	}
 	endProbesOnSignal()
 	gateway.Version = version
@@ -319,7 +302,7 @@ var startUp = func() {
 	update.AwaitPredecessor()
 	makeDirs()
 	settings.Migrate()
-	// every built-in plugin starts on (plugins.yml), on a new install too
+	// A new install starts with all built-in plugins on; existing choices stay.
 	if _, err := pluginrt.Settle(); err != nil {
 		fmt.Fprintf(os.Stderr, "magpie: plugins.yml: %v\n", err)
 	}
@@ -335,8 +318,6 @@ var startUp = func() {
 	// the moves below look at (a write among them reads them again)
 	release := provider.Hold()
 	agent.RenameLegacy()
-	agent.MoveCursorEfforts()
-	agent.MoveAntigravityEfforts()
 	agent.MoveOffAccountIDs()
 	release()
 }
@@ -373,19 +354,10 @@ func run(args []string) error {
 		catalog.Changed = was
 		plugin.ListInBackground(listed)
 	}()
-	// claude-magpie (claude_launch_cli.go): every argument after run is
-	// claude's, --help too
-	if ok, err := claudeLaunchCmd(args); ok {
-		return err
-	}
 	// what a shell's agy, or another agent's function, runs
 	// (start_cli.go): every argument after run is the agent's, --help
 	// too, and nothing is moved or started first
 	if ok, err := startCmd(args); ok {
-		return err
-	}
-	// Claude Magpie.app (claude_desktop_launch_cli.go), --help too
-	if ok, err := claudeDesktopLaunchCmd(args); ok {
 		return err
 	}
 	// before anything is read, moved or started: --help on any command
@@ -406,12 +378,6 @@ func run(args []string) error {
 			fmt.Print(notices.Text)
 			return nil
 		}
-	}
-	// a ccswitch:// link an older magpie's claim on CC Switch's scheme
-	// handed over (Windows, Linux): CC Switch opens it and has its scheme
-	// back (ccswitchlink), and nothing here is read, moved or started
-	if len(args) > 0 && ccswitchlink.Is(args[0]) {
-		return ccswitchlink.Forward(args[0])
 	}
 	if len(args) > 0 && args[0] == "healthcheck" {
 		return healthcheck(args[1:]) // every few seconds in a container: nothing else
@@ -476,22 +442,10 @@ func run(args []string) error {
 				return browsermcp.RunSessions(args[2:])
 			}
 			return imagemcp.Run(args[1:])
-		case "claude-mcp-helper": // internal: stdio MCP subprocess spawned by Claude Code
-			return claudebridge.RunMCP(args[1:])
-		case claudetui.Command: // internal: Claude Code's interactive mode for the bridge
-			// it ends its Claude Code and removes its files on SIGINT,
-			// SIGTERM and SIGHUP itself: magpie dying of the signal first
-			// left them behind
-			leaveSignals()
-			return claudetui.Run(args[1:])
-		case "statusline":
-			return statuslineCmd(args)
 		case "tools":
 			return toolsCmd(args[1:])
 		case "tool":
 			return toolCmd(args[1:])
-		case codexrelay.Command: // internal: what a quitting magpie leaves for Codex's open threads
-			return codexrelay.Main(args[1:], gateway.CodexRelay())
 		case "data": // where magpie's files are, and moving them: before anything is made in them
 			return dataCmd(args[1:])
 		case "uninstall":
@@ -520,56 +474,19 @@ func run(args []string) error {
 	// the model lists agents keep in files of their own, behind the save
 	// that changed it (agent.SyncCatalogSoon)
 	syncAgentsOnChange()
-	// a model Claude Code names that magpie doesn't serve goes to the one
-	// it is set to use for that tier
-	gateway.StandIn = agent.StandIn
 	// a bare name an agent asks for goes to its own subscription, unless
 	// magpie set the agent to the group magpie found by that name
 	gateway.SetToGroup = agent.SetToGroup
-	// and its auto mode classifier, on a sonnet tier that follows a main
-	// model /model has moved, to the model it moved to
-	gateway.ClassifierStandIn = agent.ClassifierStandIn
-	// a Codex that reaches magpie for account failover alone is handed
-	// only its own models (#1385)
-	gateway.CodexOwnOnly = agent.CodexOwnOnly
 	// what magpie writes into an agent's TOML, YAML or dotenv config says
 	// so in a comment, for whoever reads it once magpie is gone
 	agent.MarkWritten()
-	// the Codex app's titles, descriptions and summaries, which it asks
-	// for on a model of its own, on the model of magpie's picked beside
-	// its ChatGPT sign-in rather than on that account (atom_Ray on X)
-	gateway.CodexSideModel = agent.CodexSideModel
-	gateway.CodexModelNow = agent.CodexModelNow
-	gateway.CodexSideSet = agent.CodexSideSet
-	// the list the Codex app reads from a file beside the ChatGPT sign-in,
-	// its picker showing magpie's models only so (laddieyao on Discord),
-	// written again when the backend's list changes
-	agent.CodexDesktopList = gateway.CodexDesktopCatalog
-	gateway.CodexDesktopChanged = agent.SyncCatalogSoon
 	// the setup kept the same on every computer, by whichever serves
 	gateway.WhileServing = append(gateway.WhileServing, davsync.Run)
 	// and the setup backed up into a folder here by itself (jwaitq)
 	gateway.WhileServing = append(gateway.WhileServing, backup.RunAuto)
-	// and dsh's patch lists, which dsh reads live: a route left behind by
-	// something else writing the file fails every session there until
-	// magpie writes its own list again
-	gateway.WhileServing = append(gateway.WhileServing, agent.KeepDshWired)
-	// and Cursor Private Inference's variables, which the Mac's launchd
-	// forgets at a restart, for the gateway's address now
-	gateway.WhileServing = append(gateway.WhileServing, agent.KeepCursorLocalEnv)
-	// and magpie's models in OpenMausBot's engine, which OpenMausBot
-	// writes back as it held them when an engine is changed in it
-	gateway.WhileServing = append(gateway.WhileServing, agent.KeepOpenMausBotListed)
-	// and Claude Science's daemon, which a restart of the computer ends,
-	// started on the gateway again while it is connected
-	gateway.WhileServing = append(gateway.WhileServing, agent.KeepClaudeScience)
 	// and every agent's own telemetry off while Settings › Privacy says so,
 	// an agent found since too
 	gateway.WhileServing = append(gateway.WhileServing, agent.KeepTelemetryAllOff)
-	// and the Claude Code magpie downloaded for a machine with none (a
-	// server's, a container's), at Claude Code's newest release: its runs
-	// turn its own updater off
-	gateway.WhileServing = append(gateway.WhileServing, claudecode.KeepCurrent)
 	// and the library's skills from GitHub and git repositories, fetched
 	// again by themselves when that is switched on (0xYaCo on X)
 	gateway.WhileServing = append(gateway.WhileServing, library.KeepSkillsCurrent)
@@ -694,11 +611,6 @@ func run(args []string) error {
 	case "restore":
 		return restoreCmd(args[1:])
 	case "uninstall":
-		// Windows' Installed apps: the app's window asks (shortcut.UninstallArgs)
-		if hasGUI && slices.Equal(args, shortcut.UninstallArgs) {
-			gateway.Serves = "app"
-			return runUninstallWindow()
-		}
 		return uninstallCmd(args[1:])
 	case "webdav", "dav":
 		return webdavCmd(args[1:])
@@ -708,8 +620,6 @@ func run(args []string) error {
 		return s3Cmd(args[1:])
 	case "github":
 		return githubCmd(args[1:])
-	case "claude-code":
-		return claudeCodeCmd(args[1:])
 	case "settings":
 		return settingsCmd(args[1:])
 	}
@@ -741,12 +651,7 @@ func run(args []string) error {
 			// handed over only when something here opens it, or nothing
 			// opens and nothing says so (sungt, 10-29)
 			openApp := func(u string) error { return appLink(u, func(u string) error { openInBrowser(u); return nil }) }
-			handOver := openApp
-			if a.ID == "lody" {
-				// Lody on Linux is run with the link (agent.OpenLody)
-				handOver = func(u string) error { return agent.OpenLody(u, openApp) }
-			}
-			if err := handOver(link); err != nil {
+			if err := openApp(link); err != nil {
 				return fmt.Errorf("%w. Open %s once or install it again, then run this again", err, a.Name)
 			}
 			fmt.Println(green.Render("✓"), bold.Render(a.Name), muted.Render("opened to add magpie — confirm it there"))

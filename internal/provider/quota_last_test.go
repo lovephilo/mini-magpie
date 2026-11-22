@@ -15,7 +15,7 @@ func TestKeepLast(t *testing.T) {
 	restart()
 	defer restart()
 	later := time.Now().Add(time.Hour)
-	good := SubscriptionQuota{Provider: "claude", Name: "Claude Code", User: "A@x.com", Windows: []QuotaWindow{
+	good := SubscriptionQuota{Provider: "codex", Name: "ChatGPT", User: "A@x.com", Windows: []QuotaWindow{
 		{Name: "5 hours", Used: 40, ResetsAt: &later, Span: 5 * time.Hour},
 		{Name: "7 days · Opus", Used: 10, Model: "opus", Span: 7 * 24 * time.Hour},
 	}}
@@ -24,21 +24,21 @@ func TestKeepLast(t *testing.T) {
 	}
 	restart() // what was read is on disk
 
-	limited := SubscriptionQuota{Provider: "claude", Name: "Claude Code", User: "a@x.com", Windows: []QuotaWindow{},
-		Error: errClaudeNotAsked.Error()}
+	limited := SubscriptionQuota{Provider: "codex", Name: "ChatGPT", User: "a@x.com", Windows: []QuotaWindow{},
+		Error: errNotAsked.Error()}
 	q := keepLast(limited, "")
 	if q.Error != "" || q.AsOf == nil || len(q.Windows) != 2 || q.Windows[0].Used != 40 || q.Windows[1].Model != "opus" || q.Windows[0].Span != 5*time.Hour {
 		t.Fatalf("not asked: %+v", q)
 	}
 
 	// the same through LoginUsage, which knows the user but not the name
-	q = keepLast(SubscriptionQuota{Provider: "claude", Windows: []QuotaWindow{}, Error: "Too Many Requests"}, "a@x.com")
-	if q.Error != "" || q.Name != "Claude Code" || q.Windows[0].Used != 40 {
+	q = keepLast(SubscriptionQuota{Provider: "codex", Windows: []QuotaWindow{}, Error: "Too Many Requests"}, "a@x.com")
+	if q.Error != "" || q.Name != "ChatGPT" || q.Windows[0].Used != 40 {
 		t.Fatalf("login: %+v", q)
 	}
 
 	// a sign-in gone bad is said, not covered up
-	if q := keepLast(SubscriptionQuota{Provider: "claude", User: "a@x.com", Error: "Claude Code's sign-in has expired"}, ""); q.Error == "" {
+	if q := keepLast(SubscriptionQuota{Provider: "codex", User: "a@x.com", Error: "ChatGPT's sign-in has expired"}, ""); q.Error == "" {
 		t.Fatalf("expired: %+v", q)
 	}
 

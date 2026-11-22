@@ -55,6 +55,18 @@ func TestProviderBaseAPIKept(t *testing.T) {
 	if got := shown(); got != "chat" {
 		t.Fatalf("added as OpenAI compatible, shown as %q", got)
 	}
+	// Existing endpoint settings may still contain retired integration fields.
+	saved, err := provider.Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.AccessKeyID, saved.SecretAccessKey = "saved-id", "saved-secret"
+	saved.ZhipuTeam = &provider.ZhipuTeam{Org: "org", Project: "project"}
+	saved.PinUpstream = true
+	if err := provider.Save(*saved); err != nil {
+		t.Fatal(err)
+	}
+
 	// reopened, OpenAI Responses picked and its URL typed: chat's stays (#105)
 	post("save", `{"id":"relay","from":"relay","name":"Relay","chat":"`+u+`","responses":"`+u+`","icon":"generic","baseAPI":"responses"}`)
 	if got := shown(); got != "responses" {
@@ -65,7 +77,10 @@ func TestProviderBaseAPIKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Chat != u || p.Responses != u {
-		t.Fatalf("stored %+v", p)
+		t.Fatalf("stored chat %q and responses %q", p.Chat, p.Responses)
+	}
+	if p.AccessKeyID != saved.AccessKeyID || p.SecretAccessKey != saved.SecretAccessKey || p.ZhipuTeam == nil || *p.ZhipuTeam != *saved.ZhipuTeam || !p.PinUpstream {
+		t.Fatal("editing the endpoint lost its saved integration fields")
 	}
 	// a save that doesn't say which (an older window, another page) keeps it
 	post("save", `{"id":"relay","from":"relay","name":"Relay","chat":"`+u+`","responses":"`+u+`","icon":"generic"}`)

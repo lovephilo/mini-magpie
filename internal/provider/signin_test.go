@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,52 +56,15 @@ func waitDone(t *testing.T, id string) SignInState {
 	return SignInState{}
 }
 
-func TestClaudeSignInAddsAnAccount(t *testing.T) {
-	home := claudeHome(t)
-	noAnthropic(t)
-	fakeClaudeLogin(t, fakeClaudeAccount{email: "new@example.com", name: "New", plan: "max", refresh: "sk-ant-ort01-new"}, "", true)
-
-	// signed in already, to someone else: the new account is added beside it
-	cred := claudeSignIn(t, home, time.Now().Add(time.Hour))
-	writeFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{"emailAddress": "old@example.com"}})
-
-	st, err := StartSignIn("claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the page Claude Code itself opens, coming back to it
-	if !strings.HasPrefix(st.URL, "https://claude.com/cai/oauth/authorize?") || !st.PasteCallback {
-		t.Fatalf("state %+v", st)
-	}
-	page := finishInBrowser(t, st, "the-code")
-	if !strings.Contains(page, "signed in") {
-		t.Fatalf("page %s", page)
-	}
-	st = waitDone(t, st.ID)
-	if st.State != "done" || st.User != "new@example.com" || st.Plan != "max" || st.Using {
-		t.Fatalf("state %+v", st)
-	}
-	users, active := loginUsers(Logins("claude"))
-	if strings.Join(users, ",") != "new@example.com,old@example.com" || active != "old@example.com" {
-		t.Fatalf("logins %v, active %q", users, active)
-	}
-	// and it's one click away
-	if err := SwitchLogin("claude", "new@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	var c map[string]map[string]any
-	readJSON(cred, &c)
-	if c["claudeAiOauth"]["refreshToken"] != "sk-ant-ort01-new" || c["claudeAiOauth"]["subscriptionType"] != "max" {
-		t.Fatalf("credentials %v", c["claudeAiOauth"])
-	}
-	b, _ := os.ReadFile(filepath.Join(home, ".claude.json"))
-	if !strings.Contains(string(b), `"displayName": "New"`) {
-		t.Fatalf(".claude.json %s", b)
-	}
-}
-
 func TestCodexSignInSignsInWhenSignedOut(t *testing.T) {
 	home := claudeHome(t)
+	oldExecutable := codexExecutable
+	codexExecutable = func() string { return "" }
+	ForgetCodexClientsForTest()
+	t.Cleanup(func() {
+		codexExecutable = oldExecutable
+		ForgetCodexClientsForTest()
+	})
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if r.Form.Get("code") != "cx" || r.Form.Get("client_id") != codexClientID || r.Form.Get("code_verifier") == "" {
@@ -151,6 +113,9 @@ func TestCodexSignInSignsInWhenSignedOut(t *testing.T) {
 	}
 	if _, active := loginUsers(Logins("codex")); active != "cx@example.com" {
 		t.Fatalf("active %q", active)
+	}
+	if p, err := Find("codex"); err != nil || !p.Ready() || p.Account == nil || p.Account.User != "cx@example.com" {
+		t.Fatalf("the OAuth account isn't available through Find: %v", err)
 	}
 }
 

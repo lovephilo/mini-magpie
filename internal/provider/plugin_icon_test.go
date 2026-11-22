@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +26,18 @@ func TestPluginOwnIcon(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("MAGPIE_PLUGIN_MARKET", "off")
+	marketSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"version":1,"plugins":[{"package":"@acme/opencode-alpha-auth","name":"Alpha","icon":"alpha-color","providers":["alpha"],"community":true}]}`))
+	}))
+	defer marketSrv.Close()
+	t.Setenv("MAGPIE_PLUGIN_MARKET", marketSrv.URL)
+	plugin.RefreshMarket()
+	plugin.Market(context.Background())
+	t.Cleanup(func() {
+		t.Setenv("MAGPIE_PLUGIN_MARKET", "off")
+		plugin.RefreshMarket()
+		plugin.Market(context.Background())
+	})
 
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 	var fetched atomic.Int32
@@ -40,7 +53,7 @@ func TestPluginOwnIcon(t *testing.T) {
 
 	// a data URI: kept at once, over the market's icon for its provider
 	data := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-	ic := PluginIcon(plugin.Provider{ID: "google", Spec: "lemon-plugin", Icon: data})
+	ic := PluginIcon(plugin.Provider{ID: "alpha", Spec: "lemon-plugin", Icon: data})
 	if !strings.HasPrefix(ic, "file:") {
 		t.Fatalf("data URI icon = %q", ic)
 	}
@@ -48,7 +61,7 @@ func TestPluginOwnIcon(t *testing.T) {
 		t.Fatalf("%q isn't a stored picture", ic)
 	}
 	// none given: the market's, as before
-	if ic := PluginIcon(plugin.Provider{ID: "google", Spec: "lemon-plugin"}); ic != "gemini-color" {
+	if ic := PluginIcon(plugin.Provider{ID: "alpha", Spec: "lemon-plugin"}); ic != "alpha-color" {
 		t.Errorf("no icon given = %q", ic)
 	}
 

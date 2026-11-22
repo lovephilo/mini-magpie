@@ -297,9 +297,8 @@ func TestTranslatedSilenceKeptAliveForABound(t *testing.T) {
 	}
 }
 
-// TestRelayKeepsClientAlive: a relayed reply (the Claude subscription's
-// bridge, Kiro, Cursor, …) that goes quiet keeps its client alive every
-// keepaliveEvery, but only for keepaliveLongest since its last event.
+// A quiet relayed reply sends heartbeats for up to keepaliveLongest
+// after its last event.
 func TestRelayKeepsClientAlive(t *testing.T) {
 	keepFast(t, keepaliveGap, 20*time.Millisecond, 200*time.Millisecond)
 	events := make(chan Event)
@@ -315,7 +314,7 @@ func TestRelayKeepsClientAlive(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := &Request{Model: "m1", Stream: true}
 	r := httptest.NewRequest("POST", "/v1/messages", nil)
-	code, failed := relay(rec, r, provider.Anthropic, "Bridge", req, events, &Usage{}, func() {}, nil, func(string, string, bool) {})
+	code, failed := relay(rec, r, provider.Anthropic, "Test provider", req, events, &Usage{}, func() {})
 	if code != 200 || failed != "" {
 		t.Fatalf("relay: %d %q", code, failed)
 	}

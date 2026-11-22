@@ -81,7 +81,6 @@ func handoverSandbox(t *testing.T, up string) *gateway.Server {
 		handoverHost.Store(false)
 		startExe, helloWait, ackWait = oldExe, oldHello, oldAck
 		startBeside, relaunchBinary = oldStart, oldRelaunch
-		gateway.ForwardCallbacks("")
 	})
 	gw := serveGateway()
 	if gw == nil {
@@ -218,13 +217,11 @@ func TestRestartHandsTheGatewayOver(t *testing.T) {
 	eventually2(t, 30*time.Second, "the new magpie never served the gateway", func() bool {
 		return child != nil && child.Process != nil && servedByPid(addr) == child.Process.Pid
 	})
-	if !handedOver.Load() {
-		t.Fatal("the new one serves, and this one doesn't know it handed over")
-	}
-	// and is gone by the end of its drain, whatever holds its quit up (#4938)
-	if quitDeadline.Load() == nil {
-		t.Fatal("the magpie that handed over has no deadline to quit by")
-	}
+	// Serving and the predecessor receiving the acknowledgement are separate
+	// steps. Wait for both the acknowledgement and its quit deadline.
+	eventually2(t, 30*time.Second, "the old magpie never acknowledged the handover and set its quit deadline", func() bool {
+		return handedOver.Load() && quitDeadline.Load() != nil
+	})
 	// the old one keeps its stream past the 2s an ordinary end gives
 	// requests (gateway.shortDrain), and so doesn't quit yet
 	select {

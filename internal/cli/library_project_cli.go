@@ -27,21 +27,9 @@ const libraryProjectUsage = `magpie library project [--json]      the projects (
                                      project's MCP file
   magpie library project server rm <dir> <server…>   take servers out of it
   magpie library project server agents <dir> <server> <a,b…|none>   the agents it has the server for
-  magpie library project subagent [list] <dir> [--json]   its subagents and the agents each is for
-  magpie library project subagent add <dir> <subagent…> [agents=a,b…]   the same for library subagents
-  magpie library project subagent rm <dir> <subagent…>   take subagents out of it
-  magpie library project subagent agents <dir> <subagent> <a,b…|none>   the agents it has the subagent for
-  magpie library project hook [list] <dir> [--json]   its own hooks and the agents each is for
-  magpie library project hook add <dir> <hook…> [agents=a,b…]   give it library hooks, one at a time, written into
-                                     .claude/settings.local.json and .codex/hooks.json beside what's there
-  magpie library project hook rm <dir> <hook…>   take them out, only the entries magpie wrote
-  magpie library project hook agents <dir> <hook> <a,b…|none>   the agents it has the hook for
-  magpie library project plugin [list] <dir> [--json]   the library's plugins and Claude Code's own, and which are on
-  magpie library project plugin on <dir> <plugin…> [agents=a,b…]   turn plugins on in it: a library plugin's parts go
-                                     where its agents read the project's own (by default the agents its plugins are
-                                     for already, or every agent here that reads one); a plugin Claude Code installed
-                                     (name@marketplace, or its name alone when only one has it) is turned on in
-                                     .claude/settings.local.json, for this project alone
+  magpie library project plugin [list] <dir> [--json]   the Library plugins and which are on
+  magpie library project plugin on <dir> <plugin…> [agents=a,b…]   give it Library plugins: by default for the agents
+                                     its plugins are for already, or every agent here that reads their parts
   magpie library project plugin off <dir> <plugin…>   turn them off: only what magpie wrote for them comes out
   magpie library project pi [list] <dir> [--json]   its packages for Pi (.pi/settings.json) and the project's own
   magpie library project pi add|on <dir> <source…>   give it packages for Pi: npm:<name>[@version] or a git source; Pi
@@ -54,8 +42,8 @@ const libraryProjectUsage = `magpie library project [--json]      the projects (
                                      magpie's two marker lines, into the project file each agent reads: by default for
                                      the agents the shared instructions are on for, else every agent here that reads one
   magpie library project instructions <dir> agents <a,b…|none>   the agents whose project file they're written into
-  magpie library project export <dir> [file]   what the project has, and the hooks, subagents and sources that
-                                     takes, as JSON (to the file, or printed): no key, sign-in or other project
+  magpie library project export <dir> [file]   the project's Library settings and their sources,
+                                     as JSON (to the file or printed), without keys or sign-ins
   magpie library project apply <file|-> <dir>   give a folder (made a project) what an export has: added to what
                                      it has already, so again changes nothing; what this library lacks is named
                                      <dir> may be relative, or "." for the folder you're in. A skill that couldn't be
@@ -160,11 +148,7 @@ func libraryProjectCmd(args []string) error {
 		}
 		return projectSkillCmd(rest[0], rest[1:], usage)
 	case "server", "mcp":
-		return projectKindCmd(projectServers, rest, usage)
-	case "subagent":
-		return projectKindCmd(projectSubagents, rest, usage)
-	case "hook":
-		return projectKindCmd(projectHooks, rest, usage)
+		return projectServerCmd(rest, usage)
 	case "plugin", "plugins":
 		return projectPluginCmd(rest, usage)
 	case "pi":
@@ -314,7 +298,7 @@ func projectAgents(s string) ([]string, error) {
 func defaultProjectAgents(v *library.View, p *library.ProjectView) []string {
 	var all []string
 	for _, a := range v.Agents {
-		if a.ProjectSkills != "" && !a.Gone && !a.Unseen {
+		if a.ProjectSkills != "" && !a.Gone {
 			all = append(all, a.ID)
 		}
 	}
@@ -330,13 +314,7 @@ func defaultProjectAgents(v *library.View, p *library.ProjectView) []string {
 		sort.Strings(used)
 		return used
 	}
-	var out []string
-	for _, a := range v.Agents {
-		if slices.Contains(all, a.ID) && a.Asleep == "" {
-			out = append(out, a.ID)
-		}
-	}
-	return out
+	return all
 }
 
 func projectView(v *library.View, dir string) *library.ProjectView {
@@ -604,7 +582,7 @@ func projectInstrAgents(s string) ([]string, error) {
 func defaultInstrAgents(v *library.View) []string {
 	var all, on []string
 	for _, a := range v.Agents {
-		if a.ProjectInstructions != "" && !a.Gone && !a.Unseen && a.Asleep == "" {
+		if a.ProjectInstructions != "" && !a.Gone {
 			all = append(all, a.ID)
 		}
 	}

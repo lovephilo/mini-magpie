@@ -2,12 +2,13 @@ package library
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/yetone/magpie/internal/agentplug"
 )
 
 // EUPH on Discord: MCP servers couldn't be given to agents that have a
@@ -29,8 +30,6 @@ func TestAgentMCPFiles(t *testing.T) {
 		// what magpie writes for each server, as the agent's add does
 		fs, web, sse entry
 		noSSE        bool
-		// pre makes the agent there, beyond its MCP file
-		pre func(t *testing.T, h string)
 	}{
 		{
 			id: "omp", file: ".omp/agent/mcp.json",
@@ -106,8 +105,6 @@ func TestAgentMCPFiles(t *testing.T) {
 			fs:   entry{"type": "stdio", "command": "npx", "args": []any{"-y", "@mcp/fs"}, "env": entry{"K": "V"}},
 			web:  entry{"type": "http", "url": "https://example.com/mcp", "headers": entry{"Authorization": "Bearer x"}},
 			sse:  entry{"type": "sse", "url": "https://example.com/sse"},
-			// on a Mac WorkBuddy is there by its app, not its folder
-			pre: func(t *testing.T, h string) { holdApp(t, h, "WorkBuddy.app", "com.tencent.workbuddy.mac") },
 		},
 		{
 			// CodeBuddy Code reads the first of .mcp.json, mcp.json and
@@ -140,14 +137,6 @@ func TestAgentMCPFiles(t *testing.T) {
 			fs:   entry{"command": "npx", "args": []any{"-y", "@mcp/fs"}, "env": entry{"K": "V"}},
 			web:  entry{"url": "https://example.com/mcp", "headers": entry{"Authorization": "Bearer x"}},
 			sse:  entry{"url": "https://example.com/sse", "transport": "sse"},
-			pre: func(t *testing.T, h string) {
-				t.Setenv("APPDATA", filepath.Join(h, "AppData", "Roaming"))
-				cfg, err := os.UserConfigDir()
-				if err != nil {
-					t.Fatal(err)
-				}
-				os.MkdirAll(filepath.Join(cfg, "alma"), 0o755)
-			},
 		},
 		{
 			id: "grok", file: ".grok/config.toml", toml: true,
@@ -172,14 +161,18 @@ func TestAgentMCPFiles(t *testing.T) {
 			for k, v := range c.env {
 				t.Setenv(k, filepath.Join(h, v))
 			}
-			if c.pre != nil {
-				c.pre(t, h)
-			}
 			p := filepath.Join(h, c.file)
 			write(t, p, c.user)
-			// omp, Cline and CodeBuddy have an install command, so with the
-			// MCP file alone each is gone (#2177): its CLI beside the folder
-			holdCLI(t, h, map[string]string{"omp": "omp", "cline": "cline", "codebuddy": "codebuddy"}[c.id])
+			formats := map[string]string{"droid": "claude", "qoder": "omp", "qoder-cn": "omp", "workbuddy": "claude", "codebuddy": "claude", "grok-app": "grok"}
+			format := formats[c.id]
+			if format == "" {
+				format = c.id
+			}
+			config := filepath.Join(h, "fixture.json")
+			write(t, config, "{}")
+			plugAgents(t, h, agentModule(t, agentplug.Desc{ID: c.id, Config: config, Model: "model",
+				Library: agentplug.Places{MCP: p, MCPFormat: format},
+			}))
 			parse := func() map[string]entry {
 				t.Helper()
 				var doc map[string]any
@@ -290,29 +283,5 @@ func TestAgentMCPFiles(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// With none of its three files there, CodeBuddy Code's servers go where
-// its own `mcp add -s user` puts them, .mcp.json in its folder; one there
-// later than ~/.codebuddy.json is still read first (#1266).
-func TestCodeBuddyMCPFile(t *testing.T) {
-	h := sandbox(t)
-	write(t, filepath.Join(h, ".codebuddy/models.json"), "")
-	holdCLI(t, h, "codebuddy") // the folder alone is gone (#2177)
-	tg := targetByID("codebuddy")
-	if tg == nil || tg.MCP == nil || tg.MCP.Path != filepath.Join(h, ".codebuddy/.mcp.json") {
-		t.Fatalf("with no file: %+v", tg)
-	}
-	write(t, filepath.Join(h, ".codebuddy.json"), `{"mcpServers": {}}`)
-	if p := targetByID("codebuddy").MCP.Path; p != filepath.Join(h, ".codebuddy.json") {
-		t.Errorf("with only ~/.codebuddy.json: %s", p)
-	}
-	write(t, filepath.Join(h, ".codebuddy/.mcp.json"), `{"mcpServers": {}}`)
-	if p := targetByID("codebuddy").MCP.Path; p != filepath.Join(h, ".codebuddy/.mcp.json") {
-		t.Errorf("with both: %s", p)
-	}
-	if s := targetByID("codebuddy").Skills; s != filepath.Join(h, ".codebuddy/skills") {
-		t.Errorf("skills: %s", s)
 	}
 }

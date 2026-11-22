@@ -384,31 +384,13 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 	}
 }
 
-// resolveRetrievalModel also finds a preset plan's embedding or rerank
-// model, of kind's, by its bare id. Such models stay out of agents'
-// chat-model lists, so the general resolver does not otherwise see them
-// there.
+// resolveRetrievalModel checks the requested kind's models and groups
+// before resolving against the general catalog.
 func resolveRetrievalModel(id, kind string) (provider.Provider, string, bool) {
 	if p, model, ok := mediaGroupFirst(id, kind); ok {
 		return p, model, true
 	}
-	if p, model, ok := provider.Resolve(id); ok {
-		return p, model, true
-	}
-	if strings.Contains(id, "/") {
-		return provider.Provider{}, "", false
-	}
-	for _, p := range provider.All() {
-		if !p.On() || p.DecideOnly() {
-			continue
-		}
-		for _, m := range p.PlanRetrieval(kind) {
-			if m.ID == id {
-				return p, id, true
-			}
-		}
-	}
-	return provider.Provider{}, "", false
+	return provider.Resolve(id)
 }
 
 // retrieveFrom posts body to url as the provider signs its requests, and

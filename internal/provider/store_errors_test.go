@@ -45,7 +45,6 @@ func TestProviderWritesKeepInvalidFile(t *testing.T) {
 		{"show-group", func() error { return ShowGroup("original-group") }},
 		{"rename", func() error { return Rename("original", "renamed") }},
 		{"rename-group", func() error { return RenameGroup("original-group", "renamed-group") }},
-		{"kiro-key", func() error { return setKiroKey("synthetic-kiro") }},
 	}
 	files := []struct{ name, data string }{
 		{"truncated", originalProviderFile[:len(originalProviderFile)-1]},

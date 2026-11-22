@@ -86,16 +86,19 @@ func loginRoutingUsers(p *Provider) []string {
 }
 
 func TestAccountOrderSideLoginsAllRoutingModes(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
-	googleSandbox(t, &fakeGoogle{})
-	users := []string{"a@example.test", "b@example.test", "c@example.test", "off@example.test"}
-	for _, user := range users {
-		auth := googleAuth{AccessToken: "fixture", RefreshToken: "fixture-" + user, Expiry: time.Now().Add(time.Hour).UnixMilli()}
-		if err := addGoogleLogin("antigravity", user, "Pro", auth); err != nil {
+	home := signIn(t)
+	rememberLogins(true)
+	users := []string{"me@example.com", "b@example.test", "c@example.test", "off@example.test"}
+	for _, user := range []string{users[3], users[1], users[2]} {
+		codexSignIn(t, home, user, "fixture-"+user)
+		rememberLogins(true)
+	}
+	for _, user := range users[:2] {
+		if err := SetLoginOn("codex", user, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := SetLoginOn("antigravity", users[3], false); err != nil {
+	if err := SetLoginOn("codex", users[3], false); err != nil {
 		t.Fatal(err)
 	}
 	auths := map[string]string{}
@@ -104,17 +107,17 @@ func TestAccountOrderSideLoginsAllRoutingModes(t *testing.T) {
 	}
 	order := []string{users[2], users[1], users[0], users[3]}
 	for _, mode := range []string{"", Ordered, Rotate, LeastUsed} {
-		if err := SetRouting("antigravity", mode); err != nil {
+		if err := SetRouting("codex", mode); err != nil {
 			t.Fatal(err)
 		}
-		if err := SetAccountOrder("antigravity", order); err != nil {
+		if err := SetAccountOrder("codex", order); err != nil {
 			t.Fatal(err)
 		}
-		p, err := Find("antigravity")
+		p, err := Find("codex")
 		if err != nil {
 			t.Fatal(err)
 		}
-		shown, first := loginUsers(Logins("antigravity"))
+		shown, first := loginUsers(Logins("codex"))
 		if !reflect.DeepEqual(shown, order) || first != order[0] || p.Routing != mode || !reflect.DeepEqual(loginRoutingUsers(p), order[:3]) {
 			t.Fatalf("display=%v first=%s routing=%v mode=%s", shown, first, loginRoutingUsers(p), mode)
 		}
@@ -127,20 +130,21 @@ func TestAccountOrderSideLoginsAllRoutingModes(t *testing.T) {
 			}
 		}
 		before, _ := os.ReadFile(loginsPath())
-		if err := SetAccountOrder("antigravity", []string{users[3], users[2], users[1], users[0]}); err == nil {
+		if err := SetAccountOrder("codex", []string{users[3], users[2], users[1], users[0]}); err == nil {
 			t.Fatal("silently enabled an off account")
 		}
 		after, _ := os.ReadFile(loginsPath())
 		if !bytes.Equal(before, after) {
 			t.Fatal("rejected drag changed logins")
 		}
-		if err := SwitchLogin("antigravity", users[1]); err != nil {
+		if err := SwitchLogin("codex", users[1]); err != nil {
 			t.Fatal(err)
 		}
-		p, _ = Find("antigravity")
-		shown, first = loginUsers(Logins("antigravity"))
-		if shown[0] != users[1] || first != users[1] || !reflect.DeepEqual(loginRoutingUsers(p), []string{users[1], users[2], users[0]}) {
-			t.Fatal("Make first did not update both orders")
+		p, _ = Find("codex")
+		shown, first = loginUsers(Logins("codex"))
+		want := []string{users[1], users[2], users[0]}
+		if !reflect.DeepEqual(shown, order) || first != users[1] || !reflect.DeepEqual(loginRoutingUsers(p), want) {
+			t.Fatalf("after switching in mode %q: display=%v first=%s routing=%v, want display=%v routing=%v", mode, shown, first, loginRoutingUsers(p), order, want)
 		}
 	}
 }

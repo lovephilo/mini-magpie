@@ -16,18 +16,17 @@ const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/emo";
 const APP = HOME + "/code/app", WEB = HOME + "/code/web";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, ...more });
-const sk = (name, repo) => ({ name, description: name + " things", agents: ["claude", "codex"], ...(repo ? { kind: "github", source: "https://github.com/" + repo + "/tree/main/" + name } : {}) });
+const sk = (name, repo) => ({ name, description: name + " things", agents: ["pi"], ...(repo ? { kind: "github", source: "https://github.com/" + repo + "/tree/main/" + name } : {}) });
 
 function server(lang, posts) {
   const projects = {
-    [APP]: { "kit-a": ["codex"] },
+    [APP]: { "kit-a": ["pi"] },
     [WEB]: {},
   };
   const lib = () => ({
     dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
     agents: [
-      agent("claude", "Claude Code", { projectSkills: ".claude/skills" }),
-      agent("codex", "Codex", { projectSkills: ".agents/skills" }),
+      agent("pi", "Pi", { projectSkills: ".agents/skills" }),
       agent("goose", "Goose"),
     ],
     instructions: { agents: [] }, servers: [], skills: [sk("pdf"), sk("l1"), sk("l2"), sk("l3"), sk("l4"), sk("l5"), sk("kit-a", "acme/kit"), sk("kit-b", "acme/kit"), sk("tool-c", "beta/tools")], foundServers: [], foundSkills: [],
@@ -114,7 +113,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await q.fill("");
         await page.keyboard.press("Escape");
         await page.waitForFunction(() => document.querySelector("#status")?.textContent.trim());
-        assert.deepEqual(posts, [{ dir: APP, names: ["kit-b"], agents: ["codex"] }], "the group's other skill goes in for the project's agents");
+        assert.deepEqual(posts, [{ dir: APP, names: ["kit-b"], agents: ["pi"] }], "the group's other skill goes in for the project's agents");
         assert.deepEqual(errors, []);
         await ctx.close();
       });

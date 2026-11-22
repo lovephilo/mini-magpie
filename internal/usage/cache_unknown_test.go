@@ -25,11 +25,7 @@ func readBack(t *testing.T, r Record) []Row {
 	return []Row{raw.row(0), b.block(raw).row(0), b.block(made().pack()).row(0)}
 }
 
-// A call whose vendor counted no cache (a plugin's magpie_cache_unknown:
-// Kiro tells only credits) is read back from the ledger as one, so its
-// CacheRead of 0 is never read as a miss (#3464). A vendor that counted a
-// miss stays one, and a Kiro call kept before its plugin said so is read
-// as uncounted: Kiro never counted its cache.
+// The ledger keeps the plugin's explicit cache usage marker.
 func TestCacheUnknownKeptInTheLedger(t *testing.T) {
 	at := time.Now()
 	for _, c := range []struct {
@@ -39,9 +35,6 @@ func TestCacheUnknownKeptInTheLedger(t *testing.T) {
 	}{
 		{"said so", Record{Time: at, Provider: "zcode", Model: "glm-5", Input: 148000, Output: 19, CacheUnknown: true, Status: 200}, true},
 		{"a counted miss", Record{Time: at, Provider: "anthropic", Model: "claude-sonnet-4-5", Input: 148000, Output: 19, Status: 200}, false},
-		{"Kiro, kept before", Record{Time: at, Provider: "kiro", Model: "claude-sonnet-4.5", Input: 148000, Output: 19, Status: 200}, true},
-		{"Kiro's plugin id, kept before", Record{Time: at, Provider: "kiro-plugin", Model: "claude-sonnet-4.5", Input: 148000, Output: 19, Status: 200}, true},
-		{"Kiro with cache counted", Record{Time: at, Provider: "kiro", Model: "claude-sonnet-4.5", Input: 1000, CacheRead: 9000, Output: 19, Status: 200}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for i, row := range readBack(t, c.r) {
@@ -59,9 +52,7 @@ func TestCacheUnknownKeptInTheLedger(t *testing.T) {
 func TestHitRateLeavesUncountedOut(t *testing.T) {
 	at := time.Now()
 	counted := Record{Time: at, Provider: "anthropic", Model: "claude-sonnet-4-5", Input: 500, CacheRead: 9000, CacheWrite: 500, Output: 10, Status: 200}
-	kiro := Record{Time: at, Provider: "kiro", Model: "claude-sonnet-4.5", Input: 148000, Output: 19, CacheUnknown: true, Status: 200}
-	// kept before the plugin said so: Kiro never counts its cache
-	kiroBefore := Record{Time: at, Provider: "kiro-plugin", Model: "claude-sonnet-4.5", Input: 90000, Output: 19, Status: 200}
+	uncounted := Record{Time: at, Provider: "example-plugin", Model: "claude-sonnet-4.5", Input: 148000, Output: 19, CacheUnknown: true, Status: 200}
 	for _, c := range []struct {
 		name  string
 		rs    []Record
@@ -69,8 +60,8 @@ func TestHitRateLeavesUncountedOut(t *testing.T) {
 		known bool
 		calls int
 	}{
-		{"mixed", []Record{counted, kiro, kiro, kiroBefore}, 0.9, true, 3},
-		{"only uncounted", []Record{kiro, kiroBefore}, 0, false, 2},
+		{"mixed", []Record{counted, uncounted, uncounted}, 0.9, true, 2},
+		{"only uncounted", []Record{uncounted}, 0, false, 1},
 		{"only counted", []Record{counted}, 0.9, true, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {

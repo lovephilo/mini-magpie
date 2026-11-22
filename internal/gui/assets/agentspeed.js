@@ -15,7 +15,7 @@ function speedNow(a, o) {
   let tier = o.fast ? (o.ultra ? "ultrafast" : "priority") : "", from = o.fast ? "agent" : "";
   const own = !tier && s.modelTiers?.[o.ref];
   if (own === "priority" || own === "ultrafast") tier = own, from = "model";
-  if (kindOf(a) === "codex") {
+  if (a.id === "codex") {
     const ct = s.codexServiceTier || "";
     if (ct === "ultrafast" && !o.ultraOk && !tier) tier = "priority", from = "codex";
     else if (ct === "ultrafast" && o.ultraOk && tier !== "ultrafast") tier = "ultrafast", from = "codex";

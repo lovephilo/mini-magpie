@@ -10,10 +10,8 @@ package provider
 // Only a key that is new and has no list of its own is given one: an
 // existing key's list, or one the user set, is never changed. A key whose
 // list can't be read now (an error, a timeout, a base that didn't answer,
-// an empty list) is unknown and keeps every model, as before; so does a
-// key of a vendor with no list to ask (Preset.NoList, a plan's preset
-// models), and a key whose list has every model the others have, which a
-// list would only hold back from what the vendor adds later.
+// an empty list) is unknown and keeps every model. A key whose list has
+// every model the others have also keeps serving every model.
 
 import (
 	"context"
@@ -185,12 +183,6 @@ func (p Provider) HasKeyID(id string) bool {
 func ownList(ctx context.Context, q Provider) []string {
 	if !q.ListAsks() {
 		return nil
-	}
-	if _, ok := q.planOnly(); ok {
-		return nil
-	}
-	if q.IsCline() || q.IsKilo() {
-		return nil // lists of their own feeds, not a key's /models
 	}
 	l, err := q.fetchOne(ctx)
 	if err != nil || ctx.Err() != nil {

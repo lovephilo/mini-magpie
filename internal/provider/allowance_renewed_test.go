@@ -2,7 +2,11 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,103 +77,59 @@ func readAllowancesAgain(t *testing.T, agent string) map[string]Allowance {
 	return usedCache.m[agent]
 }
 
-// A Claude account out of a window is told renewed (OnRenewed, as
-// "claude", the agent its usage is read under, and the account) once a
-// reading routing goes by finds that window started again: a new /usage,
-// or its reset passed in what Claude Code last told of it. Not on its
-// first reading, nor while the window stays full, nor twice for one
-// renewal.
-func TestClaudeAccountToldRenewed(t *testing.T) {
-	home := claudeHome(t)
-	claudeSignIn(t, home, time.Now().Add(time.Hour))
-	writeFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{"emailAddress": "a@example.com", "accountUuid": "u-a"}})
+// A ChatGPT account out of a window is told renewed once the gateway's
+// next reading finds the window started again, or its reset has passed.
+func TestChatGPTAccountToldRenewed(t *testing.T) {
+	signIn(t)
 	rememberLogins(true)
-	var user string
-	for _, l := range Logins("claude") {
-		if l.Active {
-			user = l.User
-		}
-	}
-	if user == "" {
-		t.Fatalf("no Claude account signed in: %+v", Logins("claude"))
-	}
-	key := strings.ToLower(user)
-	var out atomic.Value
-	runs := fakeClaudeUsage(t, &out, nil)
 	startWithNoAllowancesRead(t)
 	told := toldRenewed(t)
-	tellsSo := func(what string, n int) {
+	const agent, user = "codex", "me@example.com"
+	var used, reset atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/backend-api/wham/usage" || r.Header.Get("chatgpt-account-id") != "acct-1" {
+			t.Errorf("unexpected usage request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(w, `{"plan_type":"pro","rate_limit":{"allowed":true,"primary_window":{"used_percent":%d,"limit_window_seconds":18000,"reset_at":%d}}}`, used.Load(), reset.Load())
+	}))
+	t.Cleanup(upstream.Close)
+	old := CodexBase
+	CodexBase = upstream.URL + "/backend-api/codex"
+	t.Cleanup(func() { CodexBase = old })
+	read := func(percent int64, at time.Time) map[string]Allowance {
 		t.Helper()
-		got := told()
-		if len(got) != n {
-			t.Fatalf("%s: told %v", what, got)
-		}
-		for _, s := range got {
-			if s != "claude/"+user {
-				t.Fatalf("%s: told %v", what, got)
-			}
-		}
+		used.Store(percent)
+		reset.Store(at.Unix())
+		StaleAllowance(agent, user)
+		return readAllowancesAgain(t, agent)
 	}
-	// usage is what Claude Code's /usage prints, run as the user asked
-	usage := func(text string) map[string]Allowance {
+	check := func(want ...string) {
 		t.Helper()
-		out.Store(text)
-		claudeUsage.Lock()
-		if e, ok := claudeUsage.m[key]; ok {
-			e.tried = e.tried.Add(-time.Minute) // past the least time between two runs
-			claudeUsage.m[key] = e
+		if got := told(); !slices.Equal(got, want) {
+			t.Fatalf("told %v, want %v", got, want)
 		}
-		claudeUsage.Unlock()
-		n := runs.Load()
-		AskClaudeUsage()
-		m := readAllowancesAgain(t, "claude")
-		if runs.Load() != n+1 {
-			t.Fatalf("/usage ran %d times", runs.Load()-n)
-		}
-		return m
 	}
-	// a session's reset as /usage prints it, within its five hours
-	session := func(in time.Duration) string {
-		return time.Now().UTC().Add(in).Format("Jan 2 at 3:04pm") + " (UTC)"
+	first := time.Now().Add(time.Hour)
+	if m := read(100, first); len(m[user]) != 1 || m[user][0].Used != 100 {
+		t.Fatalf("initial allowance: %+v", m)
 	}
-	full := "Current session: 100% used · resets " + session(3*time.Hour) + "\nCurrent week (all models): 41% used · resets " + soon(3) + " at 2pm (UTC)\n"
-	if m := usage(full); len(m[user]) != 2 || m[user][0].Used != 100 {
-		t.Fatalf("routing reads %+v", m)
+	check()
+	read(100, first)
+	read(99, first)
+	check()
+	second := first.Add(3 * time.Hour)
+	read(3, second)
+	read(10, second)
+	check(agent + "/" + user)
+	read(100, second)
+	m := read(100, time.Now().Add(-time.Minute))
+	if used, _ := m[user].For("gpt-5.5", time.Now()); len(m[user]) != 1 || used != 0 {
+		t.Fatalf("allowance after its reset: %+v", m)
 	}
-	tellsSo("its first reading, out of its five hours", 0)
-	usage(full)
-	tellsSo("its five hours still used up", 0)
-	usage(strings.Replace(full, "Current session: 100% used", "Current session: 99% used", 1))
-	tellsSo("at 99%, still used up as Smart counts it", 0)
-	usage("Current session: 3% used · resets " + session(4*time.Hour+30*time.Minute) + "\nCurrent week (all models): 42% used · resets " + soon(3) + " at 2pm (UTC)\n")
-	tellsSo("its five hours started again", 1)
-	usage("Current session: 9% used · resets " + session(4*time.Hour+30*time.Minute) + "\nCurrent week (all models): 42% used · resets " + soon(3) + " at 2pm (UTC)\n")
-	tellsSo("used a little more", 1)
-
-	// what Claude Code told as it answered: refused, out of its five
-	// hours till back; then back is gone by, with nothing more told of it
-	kept := func(back time.Time) {
-		claudeUsage.Lock()
-		e := claudeUsage.m[key]
-		e.ws = []QuotaWindow{{Name: "5 hours", Used: 100, Span: 5 * time.Hour, ResetsAt: &back}}
-		claudeUsage.m[key] = e
-		claudeUsage.Unlock()
-		StaleAllowance("claude", user)
-	}
-	kept(time.Now().Add(time.Hour))
-	readAllowancesAgain(t, "claude")
-	tellsSo("refused, out of its five hours", 1)
-	kept(time.Now().Add(-time.Second)) // as an hour on
-	if m := readAllowancesAgain(t, "claude"); len(m[user]) != 1 || m[user][0].Used != 0 {
-		t.Fatalf("its reset passed, routing reads %+v", m)
-	}
-	tellsSo("its reset passed", 2)
-	StaleAllowance("claude", user)
-	readAllowancesAgain(t, "claude")
-	tellsSo("read again", 2)
-	if n := runs.Load(); n != 5 {
-		t.Fatalf("/usage ran %d times, unasked", n)
-	}
+	readAllowancesAgain(t, agent)
+	check(agent+"/"+user, agent+"/"+user)
 }
 
 // A plugin's account is told renewed as a built-in's is, by the agent its

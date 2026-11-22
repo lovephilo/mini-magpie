@@ -391,7 +391,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						// every account read again, a saved Claude
 						// account's /usage run too, as the app's
 						// Refresh does (#5380)
-						provider.AskEveryClaudeUsage()
 						return m, m.loadQuotas(true)
 					}
 					return m, nil

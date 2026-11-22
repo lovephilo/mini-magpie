@@ -454,17 +454,13 @@ func geminiRead(t *testing.T, raw string) (text string, names []string, args []j
 }
 
 // The reported case on the Gemini path: Gemini CLI to a custom provider's
-// Gemini URL, relayed as it came, and Vertex AI's whole generateContent
-// reply the same.
+// Gemini URL, relayed as it came.
 func TestInvokeReportedGeminiPassthrough(t *testing.T) {
 	fresh(t)
 	geminiTools := `"tools":[{"functionDeclarations":[{"name":"ToolSearch","parameters":{"type":"object"}},{"name":"Bash","parameters":{"type":"object"}}]}]`
-	ask := func(stream bool) string {
+	ask := func() string {
 		rec := httptest.NewRecorder()
-		path := "/v1beta/models/a/m:generateContent"
-		if stream {
-			path = "/v1beta/models/a/m:streamGenerateContent?alt=sse"
-		}
+		path := "/v1beta/models/a/m:streamGenerateContent?alt=sse"
 		New().Handler().ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(
 			`{"contents":[{"role":"user","parts":[{"text":"帮我使用magpie的browser打开谷歌"}]}],`+geminiTools+`}`)))
 		if rec.Code != 200 {
@@ -480,12 +476,11 @@ func TestInvokeReportedGeminiPassthrough(t *testing.T) {
 		if err := provider.Save(provider.Provider{ID: "a", Name: "A", Key: "k", Models: []string{"m"}, Gemini: upSSE.URL + "/v1beta"}); err != nil {
 			t.Fatal(err)
 		}
-		return ask(true)
+		return ask()
 	}
 
 	raw := stream(geminiSSE(invokeReported))
 	text, names, args := geminiRead(t, raw)
-	var texts string
 	if text != "" || len(names) != 1 || names[0] != "ToolSearch" || string(args[0]) != invokeQuery ||
 		strings.Contains(raw, "Result") || strings.Contains(raw, "invoke") {
 		t.Fatalf("text %q names %v args %v\n%s", text, names, args, raw)
@@ -504,53 +499,6 @@ func TestInvokeReportedGeminiPassthrough(t *testing.T) {
 	text, names, _ = geminiRead(t, raw)
 	if text != plain || len(names) != 0 {
 		t.Fatalf("plain: text %q names %v\n%s", text, names, raw)
-	}
-
-	// Vertex AI's whole generateContent reply
-	v := &vertexUp{reply: func(n int, body map[string]any) (int, string) {
-		cand := map[string]any{
-			"content":      map[string]any{"role": "model", "parts": []any{map[string]any{"text": "好的。\n" + invokeReported}}},
-			"finishReason": "STOP",
-		}
-		b, _ := json.Marshal(map[string]any{"candidates": []any{cand}})
-		return 200, string(b)
-	}}
-	vs := vertexServe(t, v, vertexLevels)
-	rec := httptest.NewRecorder()
-	vs.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1beta/models/google-vertex/gemini-3.8-flash:generateContent", strings.NewReader(
-		`{"contents":[{"role":"user","parts":[{"text":"帮我使用magpie的browser打开谷歌"}]}],`+geminiTools+`}`)))
-	if rec.Code != 200 {
-		t.Fatalf("%d %s", rec.Code, rec.Body.String())
-	}
-	raw = rec.Body.String()
-	var gots struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-					Call struct {
-						Name string          `json:"name"`
-						Args json.RawMessage `json:"args"`
-					} `json:"functionCall"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-	}
-	if err := json.Unmarshal([]byte(raw), &gots); err != nil {
-		t.Fatalf("%v: %s", err, raw)
-	}
-	names, args, texts = nil, nil, ""
-	for _, c := range gots.Candidates {
-		for _, p := range c.Content.Parts {
-			if p.Call.Name != "" {
-				names, args = append(names, p.Call.Name), append(args, p.Call.Args)
-			} else {
-				texts += p.Text
-			}
-		}
-	}
-	if texts != "好的。\n" || len(names) != 1 || names[0] != "ToolSearch" || string(args[0]) != invokeQuery {
-		t.Fatalf("whole: texts %q names %v args %v\n%s", texts, names, args, raw)
 	}
 }
 

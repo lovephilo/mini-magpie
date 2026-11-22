@@ -10,7 +10,7 @@ import (
 // apart come of one pass over every agent's files (#2776): it took a second
 // pass, through List(All), on every refresh. The keys are List's.
 func TestStatsAndNativeOnePass(t *testing.T) {
-	setup(t)
+	setupMore(t)
 	want := map[string]bool{}
 	for _, s := range List(All) {
 		want[s.Agent+"|"+s.ID] = true
@@ -38,7 +38,7 @@ func TestStatsAndNativeOnePass(t *testing.T) {
 // TestStatsAllRangesOnePass: the ranges statsFor keeps are read again in
 // one pass, and each comes out as its own read would (#2278).
 func TestStatsAllRangesOnePass(t *testing.T) {
-	setup(t)
+	setupMore(t)
 	now := time.Now()
 	ranges := []int{0, 1, 7, 30}
 	passes := 0

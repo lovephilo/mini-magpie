@@ -34,24 +34,13 @@ func SetLoginOn(agent, user string, on bool) error {
 	if pp, ok := pluginOfAgent(agent); ok {
 		return setPluginLoginOn(pp, user, on)
 	}
-	switch agent {
-	case "copilot":
-		return setCopilotLoginOn(user, on)
-	case ChatGPTAPIID:
-		return setSIWCLoginOn(user, on)
-	case "gemini", "antigravity":
-		return setGoogleLoginOn(agent, user, on)
+	if !BuiltinSubscription(agent) {
+		return fmt.Errorf("%q does not support account management", agent)
 	}
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
 	ls := readLogins()
 	live, ok := liveLogin(agent)
-	if !ok && agent == "claude" {
-		// Claude Code signed out, the account served in its place is as its own
-		if u := claudeStandIn(ls); u != "" {
-			live, ok = savedLogin{Agent: agent, User: u}, true
-		}
-	}
 	if ok && strings.EqualFold(live.User, user) {
 		// the account the agent is signed in to stays so: off, it is
 		// paused, passed over while another is on (#263) — the user's
@@ -106,7 +95,7 @@ func pausedOwn(ls []savedLogin, agent, user string) bool {
 // logins.json under its lock: listed once a request, as Logins is (#5104),
 // and a write lists it anew.
 func (p Provider) OwnPaused() bool {
-	if p.Account == nil || p.Account.token != nil && !p.Account.standIn || !slices.Contains(loginAgents, p.Account.Agent) {
+	if p.Account == nil || p.Account.token != nil || !BuiltinSubscription(p.Account.Agent) {
 		return false
 	}
 	return heldOf("ownPaused\x00"+p.Account.Agent+"\x00"+p.Account.User, func() bool {
@@ -137,40 +126,24 @@ func (p Provider) alsoOn() []Provider {
 	if p.IsPlugin() {
 		return pluginAlsoOn(*p.Account.plugin)
 	}
-	if p.Account != nil && p.Account.Agent == "copilot" {
-		return copilotAlsoOn()
-	}
-	if p.Account != nil && p.Account.Agent == ChatGPTAPIID {
-		return siwcAlsoOn()
-	}
-	if p.Account != nil && (p.Account.Agent == "gemini" || p.Account.Agent == "antigravity") {
-		return googleAlsoOn(p.Account.Agent)
-	}
-	if p.Account == nil || p.Account.token != nil && !p.Account.standIn || (p.Account.Agent != "claude" && p.Account.Agent != "codex") {
+	if p.Account == nil || p.Account.Agent != "codex" || p.Account.token != nil {
 		return nil
 	}
 	var out []Provider
 	for _, l := range Logins(p.Account.Agent) {
-		if l.Active || l.first || !l.On {
+		if l.Active || !l.On {
 			continue
 		}
 		agent, user := l.Agent, l.User
 		a := *p.Account
-		a.User, a.Plan, a.standIn = user, l.Plan, false
+		a.User, a.Plan = user, l.Plan
 		a.token = func(ctx context.Context) (string, error) {
 			tok, _, err := savedLoginToken(ctx, agent, user)
 			return tok, err
 		}
-		if agent == "claude" {
-			// Claude Code runs on it in a config directory of its own
-			// (claude_dirs.go), and keeps the sign-in there itself
-			a.token = func(context.Context) (string, error) { return claudeSavedDir(user) }
-		}
-		if agent == "codex" {
-			a.sign = codexSign(func(ctx context.Context) (string, string, error) { return savedLoginToken(ctx, agent, user) })
-			a.renew = func(ctx context.Context, stale string) (string, string, error) {
-				return renewSavedLoginFrom(ctx, agent, user, stale)
-			}
+		a.sign = codexSign(func(ctx context.Context) (string, string, error) { return savedLoginToken(ctx, agent, user) })
+		a.renew = func(ctx context.Context, stale string) (string, string, error) {
+			return renewSavedLoginFrom(ctx, agent, user, stale)
 		}
 		q := p
 		q.Account = &a
@@ -179,21 +152,10 @@ func (p Provider) alsoOn() []Provider {
 	return out
 }
 
-// Token is the access token of a saved account in use beside the agent's
-// own — for a Claude account, the config directory Claude Code runs on it
-// in; ok is false for the agent's own, which the agent signs itself. A
-// Claude account that can't be used, Anthropic having refused its sign-in,
-// is an error, whichever it is (claude_auth.go).
+// Token returns the access token for a saved account with its own token
+// reader.
 func (a *Account) Token(ctx context.Context) (tok string, ok bool, err error) {
-	if a == nil {
-		return "", false, nil
-	}
-	if a.token == nil {
-		if a.Agent == "claude" {
-			if why := claudeOwnRefused(a.User); why != "" {
-				return "", false, errors.New(why)
-			}
-		}
+	if a == nil || a.token == nil {
 		return "", false, nil
 	}
 	tok, err = a.token(ctx)

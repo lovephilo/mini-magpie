@@ -20,9 +20,11 @@ import (
 // including the fallback writer's initial hold. Release the fake queue only
 // after the client receives progress, so content cannot hide a lost heartbeat.
 func TestSearchQueueKeepsCodexAlive(t *testing.T) {
-	keepFast(t, 10*time.Millisecond, 20*time.Millisecond, 100*time.Millisecond)
+	const heartbeat = 20 * time.Millisecond
+	const upstreamQuiet = 400 * time.Millisecond
+	keepFast(t, 10*time.Millisecond, heartbeat, 100*time.Millisecond)
 	held, quiet, watch, silent := keepHeldAfter, agentQuietMost, watchEvery, translatedQuietLongest
-	keepHeldAfter, agentQuietMost, watchEvery, translatedQuietLongest = 10*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 40*time.Millisecond
+	keepHeldAfter, agentQuietMost, watchEvery, translatedQuietLongest = 10*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, upstreamQuiet
 	t.Cleanup(func() { keepHeldAfter, agentQuietMost, watchEvery, translatedQuietLongest = held, quiet, watch, silent })
 	for _, mode := range []string{"comments", "progress", "cancel", "silent"} {
 		t.Run(mode, func(t *testing.T) {
@@ -60,7 +62,7 @@ func TestSearchQueueKeepsCodexAlive(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				io.WriteString(w, "data: "+`{"type":"response.created","response":{"id":"queued","model":"m1","status":"in_progress"}}`+"\n\n")
 				w.(http.Flusher).Flush()
-				tick := time.NewTicker(20 * time.Millisecond)
+				tick := time.NewTicker(heartbeat)
 				defer tick.Stop()
 				pings := 0
 				for {
@@ -135,6 +137,7 @@ func TestSearchQueueKeepsCodexAlive(t *testing.T) {
 			goOn()
 			var body strings.Builder
 			pings, completed := 0, false
+			var firstProgress time.Time
 			sc := bufio.NewScanner(res.Body)
 			for sc.Scan() {
 				line := sc.Text()
@@ -147,12 +150,16 @@ func TestSearchQueueKeepsCodexAlive(t *testing.T) {
 					}
 				}
 				if strings.Contains(line, `"type":"response.in_progress"`) {
+					if firstProgress.IsZero() {
+						firstProgress = time.Now()
+					}
 					pings++
 					if pings >= 3 {
 						if mode == "cancel" {
 							cancel()
 						}
-						if mode == "comments" || mode == "progress" {
+						if (mode == "comments" || mode == "progress") && time.Since(firstProgress) >= upstreamQuiet {
+							// The heartbeats kept the upstream alive past a full idle window.
 							finish()
 						}
 					}
@@ -169,8 +176,8 @@ func TestSearchQueueKeepsCodexAlive(t *testing.T) {
 				t.Fatal("client cancellation did not close upstream")
 			}
 			if mode == "silent" {
-				if completed || pings == 0 || pings > 12 {
-					t.Fatalf("silent upstream covered indefinitely: pings=%d complete=%v", pings, completed)
+				if completed || pings == 0 || !strings.Contains(body.String(), `"type":"response.failed"`) || !strings.Contains(body.String(), "sent nothing for") {
+					t.Fatalf("silent upstream did not end with an idle error: pings=%d complete=%v\n%s", pings, completed, body.String())
 				}
 			} else if mode == "cancel" {
 				if pings < 3 || completed {

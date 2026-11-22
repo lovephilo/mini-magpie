@@ -3,7 +3,7 @@ package library
 // Where the library's skills go (usrname1833 on Discord): to the agents
 // each is ticked for, in each agent's own folder (the default), or also
 // into ~/.agents/skills, the folder many agents and tools read besides
-// their own (readsShared, Target.SharedToo), so every one of them finds
+// their own (Target.SharedToo), so every one of them finds
 // every skill, ticked or not, as it finds one the user keeps there.
 //
 // The skill's files stay in the library's folder and ~/.agents/skills

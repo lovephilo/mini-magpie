@@ -7,7 +7,7 @@
 // pad, so the page held the next part's heading, pushed down by the rows
 // opened. A heading opened or folded stays where it was clicked, and what it
 // opens comes in below it: the groups and their parts in Skills, the
-// projects in Skills, MCP and Subagents, and the agents in Instructions,
+// projects in Skills and MCP, and the agents in Instructions,
 // the first and one further down, at the top of the page and scrolled. Both
 // engines, five languages, wide and narrow; the API is faked.
 const assert = require("node:assert/strict");
@@ -19,8 +19,8 @@ const { chromium, webkit } = require("playwright");
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/me";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, instructions: `${HOME}/.${id}/AGENTS.md`, ...more });
-const gh = (repo, dir, name) => ({ name, kind: "github", source: `https://github.com/${repo}/tree/main/${dir}/${name}`, description: "d", agents: ["claude"] });
-const AGENTS = ["Claude Code", "Codex", "Gemini CLI", "OpenCode"];
+const gh = (repo, dir, name) => ({ name, kind: "github", source: `https://github.com/${repo}/tree/main/${dir}/${name}`, description: "d", agents: ["pi"] });
+const AGENTS = ["Pi", "Codex", "Gemini CLI", "OpenCode"];
 
 function library() {
   // two repositories, 51 skills: past 40 the groups and their parts start
@@ -28,19 +28,19 @@ function library() {
   const skills = [];
   for (let i = 0; i < 3; i++) skills.push(gh("acme/kit", "skills", "kit-" + i));
   for (const d of ["alpha", "beta", "gamma"]) for (let i = 0; i < 16; i++) skills.push(gh("big/pack", "skills/" + d, d + "-" + i));
-  const project = (name) => ({ dir: `${HOME}/code/${name}`, name, copy: false, skills: { "kit-0": ["claude"], "kit-1": ["claude"] }, placed: [], servers: { fetch: ["claude"] }, subagents: { reviewer: ["claude"] }, wrote: {} });
-  const ids = ["claude", "codex", "gemini", "opencode"];
+  const project = (name) => ({ dir: `${HOME}/code/${name}`, name, copy: false, skills: { "kit-0": ["pi"], "kit-1": ["pi"] }, placed: [], servers: { fetch: ["pi"] }, wrote: {} });
+  const ids = ["pi", "codex", "gemini", "opencode"];
   return {
     dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-    agents: ids.map((id, i) => agent(id, AGENTS[i], { projectSkills: `.${id}/skills`, projectMCP: `.${id}/mcp.json`, subagents: `${HOME}/.${id}/agents`, projectSubagents: `.${id}/agents` })),
+    agents: ids.map((id, i) => agent(id, AGENTS[i], id === "pi" ? { projectSkills: ".agents/skills", projectMCP: ".pi/mcp.json" } : {})),
     instructions: {
       shared: "Be brief.",
       sets: [{ id: "default", name: "", active: true, text: "Be brief." }],
       agents: ids.map((id, i) => ({ agent: id, name: AGENTS[i], icon: "", path: `${HOME}/.${id}/AGENTS.md`, on: true, extra: "" })),
     },
     foundServers: [], foundSkills: [], problems: [],
-    servers: [{ name: "fetch", command: "uvx", args: ["mcp-server-fetch"], agents: ["claude"] }],
-    subagents: [{ name: "reviewer", description: "Reviews a change", agents: ["claude"] }],
+    servers: [{ name: "fetch", command: "uvx", args: ["mcp-server-fetch"], agents: ["pi"] }],
+    subagents: [{ name: "reviewer", description: "Reviews a change", agents: ["pi"] }],
     projects: ["app", "web", "api", "docs"].map(project),
     skills,
   };
@@ -168,7 +168,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await flip(part(0), "the first part");
 
         // the projects, in each tab that lists them
-        for (const id of ["skills", "mcp", "subagents"]) {
+        for (const id of ["skills", "mcp"]) {
           await open(id);
           const project = (i) => () => v.locator(".lib-projhead").nth(i);
           await project(0)().waitFor();

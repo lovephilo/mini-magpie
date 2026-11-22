@@ -38,7 +38,7 @@ func TestSaveServerRenameKeepsOAuth(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sandbox(t)
+			sandbox(t, "claude", "codex", "cursor")
 			alphaFake, betaFake := mcpauthtest.New(t), mcpauthtest.New(t)
 			agents := []string{"claude", "codex", "cursor"}
 			alpha := Server{Name: "alpha", Transport: "http", URL: alphaFake.URL, Agents: agents}

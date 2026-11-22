@@ -106,7 +106,7 @@ var errDoneSaid = errors.New("the stream said its reply over")
 // the patience (plugins#827). A larger reply that ends so is still a cut,
 // and so is a Gemini or Code Assist one of any size: Gemini ends every
 // reply with its finishReason, MAX_TOKENS included, so one without it was
-// cut (vertexCut, asked for 256, TestGeminiUpstreamEndedShort).
+// cut (TestGeminiUpstreamEndedShort).
 func endsAtProbeCap(proto provider.Protocol, capped int, spent bool) bool {
 	return (proto == provider.Anthropic || proto == provider.Responses) &&
 		spent && capped > 0 && capped <= cutVoidTokens
@@ -126,9 +126,8 @@ func spends(ev Event) bool {
 // does for events that name their type. Gemini's and Code Assist's chunks
 // name none and there is no [DONE]: the last one is the one whose
 // candidate carries a finishReason (Code Assist's wrap theirs in a
-// response). usageMetadata is no end: Vertex AI sends it on every chunk
-// ({"trafficType":"ON_DEMAND"} until the last, vertexThought), so a
-// stream cut after any of them would read as whole. A chunk with no
+// response). usageMetadata can appear on every chunk, as in
+// geminiThinkingStream. A chunk with no
 // candidate at all — usage alone, or a prompt blocked — ends it too: such
 // a reply said nothing, and is the empty reply's to answer (#667), not a
 // cut one's.
@@ -163,9 +162,8 @@ func geminiEnds(data []byte) bool {
 	return false
 }
 
-// geminiKin is an upstream whose chunks the Gemini decoder reads: Gemini
-// (a custom provider's Gemini URL, Vertex AI, Factory's generate route)
-// and Code Assist.
+// geminiKin reports whether the Gemini decoder reads the upstream stream.
+// Gemini endpoints and Code Assist share that decoder.
 func geminiKin(actual provider.Protocol) bool {
 	return actual == provider.Gemini || actual == provider.CodeAssist
 }
@@ -477,7 +475,7 @@ func (c *continuation) unecho(s string) string {
 // the same conversation again, going on from what the client has, up to
 // streamRetries times; one that can't go on ends with the error in the
 // client's own protocol, as it used to.
-func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p provider.Provider, from, to provider.Protocol, request *Request, model string, zen *zenReply, u *Usage) (int, string) {
+func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p provider.Provider, from, to provider.Protocol, request *Request, model string, u *Usage) (int, string) {
 	sw := newSSEWriter(w)
 	enc := encoder(from, sw, request, u)
 	cont := &continuation{mode: prefillHow(p, to, model)}
@@ -591,7 +589,6 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		}
 		cont.emit(enc, ev)
 	}
-	see := zenSee(zen, emit)
 	alive := func() {
 		// the provider's keepalives aren't events to translate: while it
 		// is heard from, the client hears from magpie (#436)
@@ -643,22 +640,9 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			if wrongEndpoint(res.StatusCode, b) {
 				failed += wrongAPINote(p, model, res, b)
 			}
-			turnedAway := res.StatusCode == http.StatusTooManyRequests && antigravityTurnedAway(p, request.System, string(b))
-			if turnedAway {
-				failed += " — " + antigravityHint(request.System)
-			}
 			if !cont.resume {
-				if turnedAway {
-					markAntigravityTurnsAway(w, request.System)
-				}
-				if p.VendorPreset() == "openrouter" && openRouterSharedPool(b) {
-					markOpenRouterSharedPool(w)
-				}
 				keepRetry(w.Header(), res.Header, b)
 				u.ErrType = provider.ErrorType(b)
-				if turnedAway {
-					u.ErrType = turnedAwayErrType
-				}
 				return writeVendorErrorFrom(w, from, actual, p, res, failed, b), failed
 			}
 		}
@@ -675,9 +659,9 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				}
 			} else {
 				dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual)
-				attemptSee := see
+				attemptSee := emit
 				if names := textCallNames(request.Tools); names != nil {
-					t := &textCallSee{names: names, see: see}
+					t := &textCallSee{names: names, see: emit}
 					attemptSee, held = t.event, t.release
 				}
 				ended := false // the upstream said its reply ended
@@ -830,9 +814,6 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			for _, ev := range kept {
 				enc.event(ev)
 			}
-			if zen != nil {
-				zen.end(enc.event)
-			}
 			enc.finish()
 			return 200, ""
 		}
@@ -862,18 +843,11 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			failed = p.Name + ": " + errEndedShort.Error()
 		}
 	}
-	if failed != "" && markAntigravityRefused(w, p, request.System, failed) {
-		// the same refusal as the 429's, said inside the reply
-		if hint := antigravityHint(request.System); !strings.HasSuffix(failed, hint) {
-			failed += " — " + hint
-		}
-		u.ErrType = turnedAwayErrType
-	} else if errNamed >= 400 && errNamed < 600 && serr == nil {
+	if errNamed >= 400 && errNamed < 600 && serr == nil {
 		// the upstream's error event named its own status (Google's 400
 		// INVALID_ARGUMENT in a 200 stream): the failure is booked and
 		// rested as it, a request's fault as one, as a relayed stream's
-		// is (namedStatusHeader, #4855). Antigravity's turning a prompt
-		// away is its own, above
+		// is (namedStatusHeader, #4855).
 		noteSaidStatus(w, errNamed)
 	}
 	if !errSent {

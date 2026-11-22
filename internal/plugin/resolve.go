@@ -8,23 +8,17 @@ import (
 	"strings"
 )
 
-// SubscriptionPlugin is the community package that serves a retired
-// built-in subscription, by its id (commandcode-plan, qoder-cn), "" for
-// none: provider's movers, which plugin can't import, set it.
-var SubscriptionPlugin = func(id string) string { return "" }
-
 // npmPrefix asks for npm's own package of a name, as written, where the
 // name is also one a community plugin is called by: npm:think-tags is
 // npm's think-tags, not @magpie-community/middleware-think-tags.
 const npmPrefix = "npm:"
 
 // callNames are the names a listing goes by, lower-cased: its package,
-// that without the scope and its short name (think-tags, workbuddy), its
-// name as shown (WorkBuddy, Command Code, with and without the space),
-// and the provider ids it serves or the subscription it replaces.
+// that without the scope and its short name (think-tags), its name as shown
+// (with and without spaces), and the provider ids it serves.
 func callNames(l Listing) []string {
 	n := strings.ToLower(strings.TrimSpace(l.Name))
-	out := []string{l.Package, bareName(l.Package), ShortName(l.Package), n, strings.ReplaceAll(n, " ", ""), strings.ReplaceAll(n, " ", "-"), l.Replaces}
+	out := []string{l.Package, bareName(l.Package), ShortName(l.Package), n, strings.ReplaceAll(n, " ", ""), strings.ReplaceAll(n, " ", "-")}
 	out = append(out, l.Providers...)
 	for i := range out {
 		out[i] = strings.ToLower(out[i])
@@ -69,9 +63,6 @@ func resolve(ctx context.Context, spec string) (string, error) {
 		if slices.Contains(callNames(l), key) && !slices.Contains(found, l.Package) {
 			found = append(found, l.Package)
 		}
-	}
-	if p := SubscriptionPlugin(key); p != "" && !slices.Contains(found, p) {
-		found = append(found, p)
 	}
 	switch {
 	case len(found) == 1:

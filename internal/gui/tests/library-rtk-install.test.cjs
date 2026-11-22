@@ -17,12 +17,12 @@ const HOME = "/Users/aimer";
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 const lib = () => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code")],
+  agents: [agent("pi", "Pi")],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
 const script = "curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh";
-const missing = () => ({ url: "https://www.rtk-ai.app", install: script, agents: [{ id: "claude", name: "Claude Code", icon: "", on: false }] });
-const installed = () => ({ path: `${HOME}/.local/bin/rtk`, version: "1.1.0", url: "https://www.rtk-ai.app", agents: [{ id: "claude", name: "Claude Code", icon: "", on: false }] });
+const missing = () => ({ url: "https://www.rtk-ai.app", install: script, agents: [{ id: "pi", name: "Pi", icon: "", on: false }] });
+const installed = () => ({ path: `${HOME}/.local/bin/rtk`, version: "1.1.0", url: "https://www.rtk-ai.app", agents: [{ id: "pi", name: "Pi", icon: "", on: false }] });
 // InstallRTK's error for a failed script run (installFailed in rtk_upgrade.go)
 const why = "RTK's install script failed (exit code 1) — [ERROR] Failed to download binary https://github.com/rtk-ai/rtk/releases/download/v1.1.0/rtk-aarch64-apple-darwin.tar.gz";
 

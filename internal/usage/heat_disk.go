@@ -101,7 +101,7 @@ func heatDiskWrite(key string, cut, since time.Time, days []Day) error {
 // chunk by its rows (a session file's through sourceDigest) under the
 // same root and meta, and the counting by the call shards' version and
 // settledCountVersion. False: no disk to keep the count on.
-func heatSettledKey(d heatDiskRef, cut, since time.Time, f Filter, identities map[string]sessions.CodexIdentity, settled [3][]*rowChunk, before heatSum) (string, bool) {
+func heatSettledKey(d heatDiskRef, cut, since time.Time, f Filter, settled [3][]*rowChunk, before heatSum) (string, bool) {
 	if d.root == "" {
 		return "", false
 	}
@@ -115,7 +115,6 @@ func heatSettledKey(d heatDiskRef, cut, since time.Time, f Filter, identities ma
 	h := sha256.New()
 	fmt.Fprintf(h, "heat-v1\x00%s\x00%s\x00%s\x00%d\x00%d\x00%s\x00%#v\x00%s\x00%d:%d:%d\x00",
 		sessions.CallCacheVersion()+"\x00"+settledCountVersion, d.root, d.meta, cut.UnixNano(), since.UnixNano(), cut.Location(), f, zone, before.n, before.at, before.tokens)
-	hashCodexIdentities(h, identities)
 	var b []byte
 	rows := lentRows()
 	defer rows.release()
@@ -309,12 +308,12 @@ func splitAt(cut time.Time, sets [3][]*rowChunk) (recent, settled [3][]*rowChunk
 
 // settledAt is sets split at an earlier cut, and the key of its settled
 // chunks there, or false.
-func settledAt(d heatDiskRef, cut, since time.Time, f Filter, identities map[string]sessions.CodexIdentity, sets [3][]*rowChunk) ([3][]*rowChunk, string, bool) {
+func settledAt(d heatDiskRef, cut, since time.Time, f Filter, sets [3][]*rowChunk) ([3][]*rowChunk, string, bool) {
 	recent, settled := splitAt(cut, sets)
 	if _, ok := pairSerials(settled[0], settled[1], settled[2]); !ok {
 		return recent, "", false
 	}
-	key, ok := heatSettledKey(d, cut, since, f, identities, settled, heatBefore(cut, recent))
+	key, ok := heatSettledKey(d, cut, since, f, settled, heatBefore(cut, recent))
 	return recent, key, ok
 }
 

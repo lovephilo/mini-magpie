@@ -1,16 +1,12 @@
 package usage
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/yetone/magpie/internal/sessions"
 )
 
 // The heatmap (#1369) is the last 53 weeks from a Monday, a day each by the
@@ -119,13 +115,13 @@ func TestHeatmapKeptWhileOnlySessionsChange(t *testing.T) {
 		return n
 	}
 	file := func(id string) string {
-		return filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30", "rollout-2026-09-30T10-00-00-"+id+".jsonl")
+		return piSessionPath("2026-09-30T10-00-00_" + id)
 	}
-	writeCodexCall(t, file("a"), "a", "sa", `"vscode"`, "resp-a", "m", "low", now.Add(-time.Hour), 100, 10)
+	writePiCall(t, file("a"), "sa", "m", now.Add(-time.Hour), 100, 10)
 	if n := calls(); n != 1 || builds != 1 {
 		t.Fatalf("%d calls, %d builds", n, builds)
 	}
-	writeCodexCall(t, file("b"), "b", "sb", `"vscode"`, "resp-b", "m", "low", now.Add(-time.Hour), 100, 10)
+	writePiCall(t, file("b"), "sb", "m", now.Add(-time.Hour), 100, 10)
 	if n := calls(); n != 1 || builds != 1 {
 		t.Fatalf("a session's new call worked the heatmap out again: %d calls, %d builds", n, builds)
 	}
@@ -136,7 +132,7 @@ func TestHeatmapKeptWhileOnlySessionsChange(t *testing.T) {
 	if n := calls(); n != 3 {
 		t.Fatalf("a call through magpie isn't counted at once: %d calls", n)
 	}
-	writeCodexCall(t, file("c"), "c", "sc", `"vscode"`, "resp-c", "m", "low", now.Add(-time.Hour), 100, 10)
+	writePiCall(t, file("c"), "sc", "m", now.Add(-time.Hour), 100, 10)
 	old := heatFresh
 	heatFresh = 0
 	t.Cleanup(func() { heatFresh = old })
@@ -156,8 +152,8 @@ func TestHeatmapAfterACallAddsUpOnlyWhatChanged(t *testing.T) {
 	for i := range files {
 		at := now.AddDate(0, 0, -3*i).Add(-time.Hour)
 		id := string(rune('a' + i))
-		path := filepath.Join(sessions.CodexDir(), "sessions", at.Format("2006/01/02"), "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
-		writeCodexCall(t, path, id, "s"+id, `"vscode"`, "resp-"+id, "m", "low", at, 100+i, 10)
+		path := piSessionPath(at.Format("2006-01-02T15-04-05") + "_" + id)
+		writePiCall(t, path, "s"+id, "m", at, 100+i, 10)
 	}
 	Append(Record{Time: now.AddDate(0, 0, -40), Agent: "claude-code", Provider: "anthropic", Model: "x", Input: 3, Status: 200})
 	// the gateway is in use: its log has a call of the last days already
@@ -203,27 +199,26 @@ func TestHeatmapAfterACallPairsOnlyTheLastDays(t *testing.T) {
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
 	cut := time.Date(2026, 9, 28, 0, 0, 0, 0, time.Local)
 	write := func(id string, at time.Time, input int) string {
-		path := filepath.Join(sessions.CodexDir(), "sessions", at.Format("2006/01/02"), "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
-		writeCodexCall(t, path, id, "s"+id, `"vscode"`, "resp-"+id, "m", "low", at, input, 10)
+		path := piSessionPath(at.Format("2006-01-02T15-04-05") + "_s" + id)
+		writePiCall(t, path, "s"+id, "m", at, input, 10)
 		return path
 	}
 	// the gateway's calls of the session files' own: each counted once
 	gateway := func(id string, at time.Time, input int) {
-		Append(Record{Time: at, Agent: "codex", Provider: "openai", Model: "m", Input: input, Output: 10, Status: 200, ResponseID: "resp-" + id, Session: "s" + id})
+		Append(Record{Time: at, Agent: "pi", Provider: "openai", Model: "m", Input: input, Output: 10, Status: 200, Session: "s" + id})
 	}
 	// a full block of the gateway's log whose newest call is before cut,
 	// the call of a session file's row after it
 	for range logBlockRows - 1 {
 		Append(Record{Time: now.AddDate(0, 0, -30), Agent: "claude-code", Provider: "anthropic", Model: "x", Input: 1, Status: 200})
 	}
-	gateway("x", cut.Add(-time.Minute), 120)
-	write("x", cut.Add(time.Minute), 120)
-	for i, at := range []time.Time{now.AddDate(0, 0, -40), now.AddDate(0, 0, -10), now.AddDate(0, 0, -5), cut.Add(-time.Minute), cut.Add(time.Minute), now.Add(-time.Hour)} {
+	gateway("x", cut.Add(-time.Second), 120)
+	write("x", cut.Add(time.Second), 120)
+	for i, at := range []time.Time{now.AddDate(0, 0, -40), now.AddDate(0, 0, -10), now.AddDate(0, 0, -5), cut.Add(-time.Second), cut.Add(time.Minute), now.Add(-time.Hour)} {
 		id := string(rune('a' + i))
 		write(id, at, 100+i)
 		if i%2 == 1 {
-			// two minutes on: the call at cut-1m is the gateway's after cut
-			gateway(id, at.Add(2*time.Minute), 100+i)
+			gateway(id, at.Add(2*time.Second), 100+i)
 		}
 	}
 	settledFile := write("old", now.AddDate(0, 0, -20), 7)
@@ -266,40 +261,26 @@ func TestHeatmapAfterACallPairsOnlyTheLastDays(t *testing.T) {
 	}
 	// a session file of the last days that holds a call of the days before
 	write("e", cut.Add(time.Minute), 104)
-	path := filepath.Join(sessions.CodexDir(), "sessions", cut.Add(-30*time.Hour).Format("2006/01/02"), "rollout-"+cut.Add(-30*time.Hour).Format("2006-01-02T15-04-05")+"-mixed.jsonl")
-	writeCodexCall(t, path, "mixed", "smixed", `"vscode"`, "resp-mixed-old", "m", "low", cut.Add(-30*time.Hour), 9, 1)
+	path := piSessionPath(cut.Add(-30*time.Hour).Format("2006-01-02T15-04-05") + "_mixed")
+	writePiCall(t, path, "smixed", "m", cut.Add(-30*time.Hour), 9, 1)
 	cold()
-	writeCodexCall(t, path, "mixed", "smixed", `"vscode"`, "resp-mixed-new", "m", "low", now.Add(-time.Minute), 9, 1)
+	writePiCall(t, path, "smixed", "m", now.Add(-time.Minute), 9, 1)
 	if warm := next(); !reflect.DeepEqual(warm, cold()) {
 		t.Fatalf("a file of old and new calls: %+v, cold %+v", warm, cold())
 	}
-	// a new session file that holds a call of last week too (a rollout
-	// forked from an old one): its call of then is counted
+	// a new session file that holds a call of last week too: its call of then is counted
 	next() // kept: the pairing the call below starts from
-	scratch := t.TempDir()
-	writeCodexCall(t, filepath.Join(scratch, "then"), "fork", "sfork", `"vscode"`, "resp-fork-then", "m", "low", now.AddDate(0, 0, -7), 30, 3)
-	writeCodexCall(t, filepath.Join(scratch, "now"), "fork", "sfork", `"vscode"`, "resp-fork-now", "m", "low", now.Add(-2*time.Minute), 31, 3)
-	then, err := os.ReadFile(filepath.Join(scratch, "then"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	later, err := os.ReadFile(filepath.Join(scratch, "now"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, later, _ = bytes.Cut(later, []byte("\n")) // its session_meta is then's
-	// the session began then
-	then = bytes.Replace(then, []byte(`"2026-09-30T10:00:00Z"`), []byte(`"`+now.AddDate(0, 0, -7).Add(-time.Minute).UTC().Format(time.RFC3339)+`"`), 1)
-	forked := filepath.Join(sessions.CodexDir(), "sessions", now.Format("2006/01/02"), "rollout-"+now.Add(-2*time.Minute).Format("2006-01-02T15-04-05")+"-fork.jsonl")
-	if os.WriteFile(forked, append(then, later...), 0600) != nil {
-		t.Fatal("fork")
-	}
+	forked := piSessionPath(now.Add(-2*time.Minute).Format("2006-01-02T15-04-05") + "_fork")
+	writePiCalls(t, forked, "sfork",
+		piCallSpec{entryID: "fork-then", model: "m", at: now.AddDate(0, 0, -7), input: 30, output: 3},
+		piCallSpec{entryID: "fork-now", model: "m", at: now.Add(-2 * time.Minute), input: 31, output: 3},
+	)
 	if warm := next(); !reflect.DeepEqual(warm, cold()) {
 		t.Fatalf("a new file with a call of last week: %+v, cold %+v", warm, cold())
 	}
 	// a settled file written again: every chunk is paired again
 	next()
-	writeCodexCall(t, settledFile, "old", "sold", `"vscode"`, "resp-old", "m", "low", now.AddDate(0, 0, -20), 70, 10)
+	writePiCall(t, settledFile, "sold", "m", now.AddDate(0, 0, -20), 70, 10)
 	if os.Chtimes(settledFile, now.AddDate(0, 0, -20), now.AddDate(0, 0, -20)) != nil {
 		t.Fatal("chtimes")
 	}
@@ -337,8 +318,8 @@ func TestHeatmapSettledDaysFromDisk(t *testing.T) {
 	pageHome(t)
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
 	write := func(id string, at time.Time, input int) string {
-		path := filepath.Join(sessions.CodexDir(), "sessions", at.Format("2006/01/02"), "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
-		writeCodexCall(t, path, id, "s"+id, `"vscode"`, "resp-"+id, "m", "low", at, input, 10)
+		path := piSessionPath(at.Format("2006-01-02T15-04-05") + "_s" + id)
+		writePiCall(t, path, "s"+id, "m", at, input, 10)
 		return path
 	}
 	var settled string
@@ -349,7 +330,7 @@ func TestHeatmapSettledDaysFromDisk(t *testing.T) {
 		if days == 20 {
 			settled = path
 		}
-		Append(Record{Time: at.Add(time.Minute), Agent: "codex", Provider: "openai", Model: "m", Input: 100 + i, Output: 10, Status: 200, ResponseID: "resp-" + id, Session: "s" + id})
+		Append(Record{Time: at.Add(time.Second), Agent: "pi", Provider: "openai", Model: "m", Input: 100 + i, Output: 10, Status: 200, Session: "s" + id})
 	}
 	paired := []int{}
 	heatPairing = func(n int) { paired = append(paired, n) }
@@ -372,7 +353,7 @@ func TestHeatmapSettledDaysFromDisk(t *testing.T) {
 	if HeatmapOf(Filter{Model: "m"}); paired[len(paired)-1] < all {
 		t.Fatalf("another filter paired %d of %d", paired[len(paired)-1], all)
 	}
-	writeCodexCall(t, settled, "b", "sb", `"vscode"`, "resp-b", "m", "low", now.AddDate(0, 0, -20).Add(-time.Hour), 1001, 10)
+	writePiCall(t, settled, "sb", "m", now.AddDate(0, 0, -20).Add(-time.Hour), 1001, 10)
 	restart()
 	changed := HeatmapOf(Filter{})
 	if paired[len(paired)-1] < all {
@@ -392,7 +373,7 @@ func TestHeatSettledKeyNamesTheZone(t *testing.T) {
 	cut := time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC)
 	d := heatDiskRef{root: "r", meta: "m"}
 	key := func(f Filter) string {
-		k, ok := heatSettledKey(d, cut, time.Time{}, f, nil, [3][]*rowChunk{}, heatSum{})
+		k, ok := heatSettledKey(d, cut, time.Time{}, f, [3][]*rowChunk{}, heatSum{})
 		if !ok {
 			t.Fatal("not named")
 		}
@@ -424,7 +405,7 @@ func TestHeatSettledKeyNamesAProbeChunk(t *testing.T) {
 		if c.serial != 0 {
 			t.Fatalf("serial %d, want a probe's 0", c.serial)
 		}
-		k, ok := heatSettledKey(d, cut, time.Time{}, Filter{}, nil, [3][]*rowChunk{{c}}, heatSum{})
+		k, ok := heatSettledKey(d, cut, time.Time{}, Filter{}, [3][]*rowChunk{{c}}, heatSum{})
 		if !ok {
 			t.Fatal("a probe's chunk left the settled days unnamed")
 		}

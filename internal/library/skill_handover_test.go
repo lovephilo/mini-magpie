@@ -27,13 +27,13 @@ func realFolder(p string) bool {
 // folder is the library's own, the agents that read it there are ticked
 // and keep it, and each can then be turned off, here alone too.
 func TestHandOverSharedFolder(t *testing.T) {
-	h := sandbox(t)
-	noGoose(t, h)
+	h := sandbox(t, "claude", "gemini")
+	setPiVersion(t, "1.4.0")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "orchestration"), "orchestration", "Orchestrate")
-	symlink(t, filepath.Join(shared, "orchestration"), filepath.Join(h, ".pi/agent/skills/orchestration"))
+	symlink(t, filepath.Join(shared, "orchestration"), filepath.Join(h, ".claude/skills/orchestration"))
 	ok(t)(ImportSkill("orchestration"))
-	if v := offView(t, "orchestration"); v.Shared != filepath.Join(shared, "orchestration") || v.SharedElsewhere || !slices.Contains(v.Always, "codex") {
+	if v := offView(t, "orchestration"); v.Shared != filepath.Join(shared, "orchestration") || v.SharedElsewhere || !slices.Equal(v.Always, []string{"pi"}) {
 		t.Fatalf("before: %+v", v)
 	}
 	if n, err := SharedSkills(); err != nil || !slices.Equal(n, []string{"orchestration"}) {
@@ -55,37 +55,28 @@ func TestHandOverSharedFolder(t *testing.T) {
 	if v.Shared != "" || len(v.Always) != 0 || v.Kind != "" {
 		t.Errorf("after: %+v", v)
 	}
-	// the readers and pi, which linked to it, keep it, ticked now
-	for _, id := range []string{"codex", "gemini", "pi"} {
-		if !slices.Contains(v.Agents, id) {
-			t.Errorf("%s isn't ticked: %v", id, v.Agents)
-		}
+	if !slices.Equal(v.Agents, []string{"claude", "pi"}) {
+		t.Errorf("the shared reader and the plugin with a link should be assigned: %v", v.Agents)
 	}
-	if slices.Contains(v.Agents, "claude") {
-		t.Errorf("claude never had it: %v", v.Agents)
-	}
-	for _, d := range []string{".codex/skills/orchestration", ".gemini/skills/orchestration", ".pi/agent/skills/orchestration"} {
+	for _, d := range []string{".claude/skills/orchestration", ".pi/agent/skills/orchestration"} {
 		if p := filepath.Join(h, d); !ours(p, "orchestration") {
 			t.Errorf("%s isn't the library's", d)
 		}
 	}
+	if given(h, ".gemini", "orchestration") {
+		t.Error("the plugin that never had the skill got it during handover")
+	}
 	// and now one agent can be without it
-	var rest []string
-	for _, id := range v.Agents {
-		if id != "codex" {
-			rest = append(rest, id)
-		}
+	ok(t)(SkillAgents("orchestration", []string{"claude"}))
+	if given(h, ".pi/agent", "orchestration") {
+		t.Error("unticked, Pi still has it")
 	}
-	ok(t)(SkillAgents("orchestration", rest))
-	if given(h, ".codex", "orchestration") {
-		t.Error("unticked, codex still has it")
-	}
-	if !given(h, ".gemini", "orchestration") {
-		t.Error("gemini lost it")
+	if !given(h, ".claude", "orchestration") {
+		t.Error("the plugin lost it")
 	}
 	// or this computer
 	ok(t)(SkillHere("orchestration", false))
-	if given(h, ".gemini", "orchestration") || given(h, ".pi/agent", "orchestration") {
+	if given(h, ".claude", "orchestration") || given(h, ".pi/agent", "orchestration") {
 		t.Error("off here, an agent still has it")
 	}
 	if _, err := os.Lstat(filepath.Join(shared, "orchestration")); !os.IsNotExist(err) {
@@ -101,7 +92,7 @@ func TestHandOverSharedFolder(t *testing.T) {
 	if !linked(lib) || realDir(lib) != realDir(filepath.Join(shared, "orchestration")) {
 		t.Fatal("the library doesn't link to it")
 	}
-	if v := offView(t, "orchestration"); v.Shared == "" {
+	if v := offView(t, "orchestration"); v.Shared == "" || !slices.Equal(v.Always, []string{"pi"}) || !slices.Equal(v.Agents, []string{"claude"}) {
 		t.Errorf("handed back: %+v", v)
 	}
 }
@@ -110,13 +101,13 @@ func TestHandOverSharedFolder(t *testing.T) {
 // link goes, the folder stays, and the library links to the folder.
 func TestHandOverSharedLink(t *testing.T) {
 	h := sandbox(t)
-	noGoose(t, h)
+	setPiVersion(t, "1.4.0")
 	shared := filepath.Join(h, ".agents/skills")
 	ext := filepath.Join(h, "aimer-skills/grilling")
 	skill(t, ext, "grilling", "Grill")
 	symlink(t, ext, filepath.Join(shared, "grilling"))
 	ok(t)(ImportSkill("grilling"))
-	if v := offView(t, "grilling"); v.Shared == "" || !v.SharedElsewhere {
+	if v := offView(t, "grilling"); v.Shared == "" || !v.SharedElsewhere || !slices.Equal(v.Always, []string{"pi"}) {
 		t.Fatalf("before: %+v", v)
 	}
 	ok(t)(HandOverSkills([]string{"grilling"}))
@@ -131,11 +122,11 @@ func TestHandOverSharedLink(t *testing.T) {
 		t.Fatal("the library doesn't link to the folder")
 	}
 	v := offView(t, "grilling")
-	if v.Shared != "" || v.Kind != "folder" || realDir(v.Source) != realDir(ext) || !slices.Contains(v.Agents, "codex") {
+	if v.Shared != "" || v.Kind != "folder" || realDir(v.Source) != realDir(ext) || !slices.Equal(v.Agents, []string{"pi"}) {
 		t.Errorf("after: %+v", v)
 	}
-	if !ours(filepath.Join(h, ".codex/skills/grilling"), "grilling") {
-		t.Error("codex didn't get the library's")
+	if !ours(filepath.Join(h, ".pi/agent/skills/grilling"), "grilling") {
+		t.Error("Pi didn't get the library's")
 	}
 }
 
@@ -143,11 +134,11 @@ func TestHandOverSharedLink(t *testing.T) {
 // handed over at once; a name that isn't there is said, and the other is
 // handed over all the same.
 func TestHandOverFound(t *testing.T) {
-	h := sandbox(t)
-	noGoose(t, h)
+	h := sandbox(t, "claude")
+	setPiVersion(t, "1.4.0")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "orca-cli"), "orca-cli", "Orca")
-	// a user's own link to it in Claude Code's folder
+	// a user's own link in the plugin's declared skills folder
 	symlink(t, filepath.Join(shared, "orca-cli"), filepath.Join(h, ".claude/skills/orca-cli"))
 	res, err := HandOverSkills([]string{"orca-cli", "nope"})
 	if err != nil {
@@ -163,13 +154,13 @@ func TestHandOverFound(t *testing.T) {
 		t.Fatal("not in the library's folder")
 	}
 	v := offView(t, "orca-cli")
-	for _, id := range []string{"claude", "codex", "gemini"} {
-		if !slices.Contains(v.Agents, id) {
-			t.Errorf("%s isn't ticked: %v", id, v.Agents)
-		}
+	if !slices.Equal(v.Agents, []string{"claude", "pi"}) {
+		t.Errorf("agents after handover: %v", v.Agents)
 	}
-	if !ours(filepath.Join(h, ".claude/skills/orca-cli"), "orca-cli") {
-		t.Error("claude's link isn't the library's")
+	for _, dir := range []string{".claude/skills", ".pi/agent/skills"} {
+		if !ours(filepath.Join(h, dir, "orca-cli"), "orca-cli") {
+			t.Errorf("%s has no link to the library's skill", dir)
+		}
 	}
 	// none at all: an error, and nothing changes
 	if _, err := HandOverSkills([]string{"nope"}); err == nil {
@@ -216,7 +207,7 @@ func TestHandOverFailureKeepsOriginal(t *testing.T) {
 // Goose reads ~/.agents/skills as its own folder: handed over, the
 // library gives it a link there, and the skill's folder is the library's.
 func TestHandOverWithGoose(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "goose")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "orchestration"), "orchestration", "Orchestrate")
 	ok(t)(ImportSkill("orchestration"))
@@ -237,18 +228,19 @@ func TestHandOverWithGoose(t *testing.T) {
 // the shared folder's: Goose, whose folder that is, isn't given a second
 // one beside it, and handed over, the folder moves in by the skill's name.
 func TestSharedUnderAnotherName(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "goose")
+	setPiVersion(t, "1.4.0")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "orchestration-v2"), "orchestration", "Orchestrate")
 	// linked into the library's folder by hand, and brought in from there
 	symlink(t, filepath.Join(shared, "orchestration-v2"), skillDir("orchestration"))
 	ok(t)(ImportSkill("orchestration"))
-	ok(t)(SkillAgents("orchestration", []string{"claude", "goose"}))
+	ok(t)(SkillAgents("orchestration", []string{"goose", "pi"}))
 	if _, err := os.Lstat(filepath.Join(shared, "orchestration")); !os.IsNotExist(err) {
 		t.Fatalf("goose was given it twice: %v", err)
 	}
 	v := offView(t, "orchestration")
-	if v.Shared != filepath.Join(shared, "orchestration-v2") || !slices.Contains(v.Always, "codex") {
+	if v.Shared != filepath.Join(shared, "orchestration-v2") || !slices.Contains(v.Always, "pi") {
 		t.Fatalf("before: %+v", v)
 	}
 	ok(t)(HandOverSkills([]string{"orchestration"}))

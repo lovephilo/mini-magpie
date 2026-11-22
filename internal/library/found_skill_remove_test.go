@@ -15,7 +15,7 @@ import (
 // kept with the backups; a folder the agents only linked to, and another
 // skill by that name, stay.
 func TestRemoveFoundSkill(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini")
 	claude := filepath.Join(h, ".claude/skills")
 	skill(t, filepath.Join(claude, "notes"), "notes", "Mine")
 	skill(t, filepath.Join(h, ".codex/skills/notes"), "notes", "Mine") // a byte copy
@@ -77,7 +77,7 @@ func TestRemoveFoundSkills(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("a folder made read-only still lets this user (or root) move what's in it")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini")
 	claude := filepath.Join(h, ".claude/skills")
 	skill(t, filepath.Join(claude, "notes"), "notes", "Mine")
 	skill(t, filepath.Join(h, ".codex/skills/notes"), "notes", "Mine") // a byte copy

@@ -14,7 +14,7 @@ import (
 // memory set aside as that skill's. A second by the same words gets
 // another name, and one in Chinese one from its id.
 func TestMemorySkill(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "codex")
 	ok(t)(SaveInstructions(InstructionsChange{Agents: []string{"codex"}}))
 	mk := func(text string) *memory.Memory {
 		t.Helper()

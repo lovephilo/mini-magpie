@@ -21,8 +21,8 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const presets = ["anthropic", "openai", "deepseek", "moonshot", "xai", "openrouter", "siliconflow", "groq"]
-  .map((id, i) => ({ id, name: id, icon: "openai", kind: i < 5 ? "vendor" : "relay", chat: `https://api.${id}.example.com/v1`, added: false }));
+const presets = [{ id: "remote-magpie", name: "Remote magpie", icon: "magpie", kind: "remote", endpoint: "http://192.168.1.20:3425" }];
+const plugins = Array.from({ length: 24 }, (_, i) => ({ id: `fixture-${i}`, name: `Fixture ${i}`, icon: "generic", spec: "fixture-provider" }));
 const providers = Array.from({ length: 22 }, (_, i) => ({
   id: "p" + i, name: "Provider " + i, icon: ["openai", "deepseek", "claude"][i % 3], preset: "", host: "api.example.com",
   models: [], agents: [], key: { set: true, masked: "sk-…ab12" },
@@ -35,7 +35,7 @@ function server(lang) {
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-    if (url.pathname === "/api/providers") return json({ providers, presets, excluded: [], gateway: { running: true, window: true } });
+    if (url.pathname === "/api/providers") return json({ providers, presets, plugins, excluded: [], gateway: { running: true, window: true } });
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/gateway/trace") return json({ routes: [] });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -119,7 +119,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // a dialog opened and closed keeps every logo on the page
         await page.evaluate(() => document.querySelectorAll("#providers .ic, #addSheet .ic").forEach((e) => { e.dataset.was = "1"; }));
         const count = await page.locator("#providers .ic, #addSheet .ic").count();
-        await page.locator('#addSheet .tile[data-pick="deepseek"]').click();
+        await page.locator('#addSheet .tile[data-pick="Remote magpie"]').click();
         await page.locator("#modal .editor").waitFor();
         const fresh = () => page.evaluate(() => [...document.querySelectorAll("#providers .ic:not([data-was]), #addSheet .ic:not([data-was])")].map((e) => (e.closest("[data-id], [data-pick]")?.outerHTML || e.parentElement.outerHTML).slice(0, 120)));
         assert.deepEqual(await fresh(), [], "no logo made afresh as it opened");

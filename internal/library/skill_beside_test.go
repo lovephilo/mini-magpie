@@ -47,7 +47,7 @@ func skillCreators(t *testing.T, version *string) {
 // name of its own, its source's owner added, and every agent gets both.
 // The first keeps its name, folder and links.
 func TestSameNameFromAnotherSourceGoesInBeside(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version := "one"
 	skillCreators(t, &version)
 

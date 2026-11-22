@@ -23,11 +23,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/claudelock"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/imagemcp"
-	"github.com/yetone/magpie/internal/lazyre"
 )
 
 // Server is one MCP server: a command magpie's agents start, or a URL they
@@ -267,9 +265,6 @@ const (
 	fmtCrush
 	fmtGoose
 	fmtPi
-	fmtDesktop
-	fmtZCode
-	fmtDsh
 	// fmtPiNative is the mcp.json Pi 0.99 reads itself (pimcp.go)
 	fmtPiNative
 	// fmtAntigravity is Antigravity's mcp_config.json: a remote server is
@@ -301,44 +296,23 @@ const (
 	// fmtZed is Zed's settings.json context_servers: command/args/env, or
 	// url/headers, which Zed speaks streamable HTTP to
 	fmtZed
-	// fmtKiro is Kiro CLI's ~/.kiro/settings/mcp.json: mcpServers of
-	// command/args/env or url/headers — no type on an entry, its shape
-	// saying which, and no way to name SSE (kiro.dev/docs/mcp/configuration)
-	fmtKiro
-	// fmtLiveAgent is LiveAgent's MCP settings, K-brain's
-	// config.json.live-mcp.json: a list of servers, each by its id, stdio
-	// or streamable HTTP (liveagent.go)
-	fmtLiveAgent
-	// fmtOpenClaw is OpenClaw's openclaw.json mcp.servers: command/args/
-	// env, or url/headers with a transport, where a url with none is SSE
-	// (OpenClaw 2026.11.6 docs/cli/mcp.md, McpServerSchema)
-	fmtOpenClaw
 )
 
 // mcpFile is the file an agent keeps its user-wide MCP servers in.
 type mcpFile struct {
 	Path   string
 	Format mcpFormat
-	// Also are files given the same servers, read from Path: dsh's other
-	// profiles, pi-mcp-extension's mcp.json beside pi-mcp-adapter's file,
-	// Claude Desktop's Claude-3p file (each with the user's own fields in
-	// its entry kept).
+	// Also are files given the same servers, such as pi-mcp-extension's
+	// mcp.json beside pi-mcp-adapter's file. Each keeps the user's own
+	// fields.
 	Also []string
 	// Extra are files servers are found in too, for bringing into the
 	// library, but not written: Pi's mcp.json that pi-mcp-adapter no longer
 	// reads, with what couldn't be moved from it.
 	Extra []string
-	// WSL: the agent runs in a WSL distro, where a Windows program isn't
-	// one it can start, but for magpie's own (side); Distro is its name and
-	// Home its $HOME as the distro spells it
-	WSL          bool
-	Distro, Home string
 	// Literal: what reads the file reads no reference to a variable
 	// (pi-mcp-extension), whatever its format's syntax (refsOf)
 	Literal bool
-	// NoCmdRefs: the agent reads no reference in a command or its args,
-	// whatever its format's other agents do (Droid's, cmdRefs)
-	NoCmdRefs bool
 }
 
 // files are every file the servers are written into.
@@ -353,8 +327,6 @@ func (f *mcpFile) key() string {
 		return "mcp"
 	case fmtGoose:
 		return "extensions"
-	case fmtZCode, fmtOpenClaw:
-		return "mcp.servers"
 	case fmtZed:
 		return "context_servers"
 	}
@@ -363,25 +335,11 @@ func (f *mcpFile) key() string {
 
 // supports says why the agent can't reach a server, or nil when it can.
 func (f *mcpFile) supports(s *Server) error {
-	if f.Format == fmtDesktop && s.Remote() {
-		return errNoRemote
-	}
-	if s.Transport == "sse" && (f.Format == fmtCodex || f.Format == fmtGoose || f.Format == fmtDsh || f.Format == fmtPiNative || f.Format == fmtGrok || f.Format == fmtCommandCode || f.Format == fmtZed || f.Format == fmtKiro || f.Format == fmtLiveAgent) {
+	if s.Transport == "sse" && (f.Format == fmtCodex || f.Format == fmtGoose || f.Format == fmtPiNative || f.Format == fmtGrok || f.Format == fmtCommandCode || f.Format == fmtZed) {
 		return errNoSSE
 	}
-	if f.Format == fmtDsh && s.Name != "" && !dshServerName.MatchString(s.Name) {
-		return errDshName
-	}
-	if err := f.refsProblem(s); err != nil {
-		return err
-	}
-	_, err := f.side(s)
-	return err
+	return f.refsProblem(s)
 }
-
-// windowsPath is a program named as Windows names one: C:/…, a path with a
-// backslash in it, or …/npx.cmd.
-var windowsPath = lazyre.New(`^[A-Za-z]:[\\/]|\\|(?i)\.(?:exe|cmd|bat|ps1)$`)
 
 // foreign says why an entry by the server's name that magpie can't read as
 // a server is one it mustn't write over, or nil: Zed's server from an
@@ -400,16 +358,9 @@ func (f *mcpFile) foreign(old map[string]any) error {
 
 var errZedExtension = errors.New("Zed has a server by this name from one of its extensions, which magpie leaves as it is: give the server another name to give it to Zed")
 
-// errNoRemote is what the page says of an app that reaches only a server
-// it runs itself (Claude Desktop, whose remote ones are its Connectors).
-var errNoRemote = errors.New("no-remote")
-
 // errNoSSE is what the page says of an agent that can't reach a server
-// over SSE (Codex, Goose, DeepSeek Harness, Pi's own MCP, Grok Build — its
-// type = "sse" is taken, but it speaks streamable HTTP to it all the same,
-// Command Code, whose own add refuses sse, Zed, whose only remote transport
-// POSTs to the url: crates/context_server/src/transport/http.rs, Kiro CLI,
-// whose docs name no SSE at all).
+// over SSE. Grok Build accepts type = "sse" but still uses streamable HTTP,
+// and Zed's only remote transport POSTs to the URL.
 var errNoSSE = errors.New("no-sse")
 
 // ordered is a JSON object that keeps its keys in the order given, so an
@@ -597,7 +548,7 @@ func (f *mcpFile) encode(s *Server) ordered {
 		}
 	}
 	switch f.Format {
-	case fmtClaude, fmtCrush, fmtZCode:
+	case fmtClaude, fmtCrush:
 		add("type", s.Transport)
 		if s.Remote() {
 			add("url", s.URL)
@@ -631,7 +582,7 @@ func (f *mcpFile) encode(s *Server) ordered {
 			optional("environment", s.Env)
 		}
 		add("enabled", true)
-	case fmtCursor, fmtDesktop, fmtZed:
+	case fmtCursor, fmtZed:
 		// Zed's own Add Local Server and Add Remote Server write these keys
 		// (docs/src/ai/mcp.md); its settings read a command as the Stdio
 		// form and a url as the Http one, with no "source" or "type"
@@ -757,59 +708,6 @@ func (f *mcpFile) encode(s *Server) ordered {
 				add("transport", "stdio")
 			}
 		}
-	case fmtOpenClaw:
-		// as `openclaw mcp set` takes one: a url with no transport is
-		// SSE to OpenClaw, so streamable HTTP is named, and `type: "http"`
-		// is an alias its doctor rewrites (docs/cli/mcp.md)
-		if s.Remote() {
-			add("url", s.URL)
-			t := "streamable-http"
-			if s.Transport == "sse" {
-				t = "sse"
-			}
-			add("transport", t)
-			optional("headers", s.Headers)
-		} else {
-			add("command", s.Command)
-			add("args", list(s.Args))
-			optional("env", s.Env)
-		}
-		// OpenClaw gives a request a minute unless the entry says more
-		// (mcp-transport-config DEFAULT_REQUEST_TIMEOUT_MS); every other
-		// key fails the whole file (`openclaw config validate`), timeout
-		// among them
-		if t := selfTimeout(s, 0); t > 0 {
-			add("requestTimeoutMs", t*1000)
-		}
-	case fmtKiro:
-		// as the docs show them: command/args/env, or url/headers — no
-		// type, the entry's shape saying which (kiro.dev/docs/mcp/
-		// configuration); an SSE server never comes this far
-		if s.Remote() {
-			add("url", s.URL)
-			optional("headers", s.Headers)
-		} else {
-			add("command", s.Command)
-			add("args", list(s.Args))
-			optional("env", s.Env)
-		}
-	case fmtLiveAgent:
-		// as LiveAgent's own MCP settings save one (K-brain's LiveServer,
-		// internal/mcp/live.go): on, stdio or http, args, env and headers
-		// left out when there are none
-		add("enabled", true)
-		if s.Remote() {
-			add("transport", "http")
-			add("url", s.URL)
-			optional("headers", s.Headers)
-		} else {
-			add("transport", "stdio")
-			add("command", s.Command)
-			if len(s.Args) > 0 {
-				add("args", list(s.Args))
-			}
-			optional("env", s.Env)
-		}
 	case fmtCline:
 		// as `cline mcp add` writes it; a url with no type would be SSE
 		if s.Remote() {
@@ -891,23 +789,6 @@ func (f *mcpFile) encode(s *Server) ordered {
 		// and 30s to start and list its tools unless its entry says more
 		if s.StartupTimeout > 0 {
 			add("startup_timeout_sec", s.StartupTimeout)
-		}
-	case fmtDsh:
-		// a reference is a !!js expression dsh evaluates (dshRef)
-		add("serverName", s.Name)
-		if s.Remote() {
-			add("transport", "streamable-http")
-			add("url", s.URL)
-			if len(s.Headers) > 0 {
-				add("headers", dshRefs(s.Headers))
-			}
-		} else {
-			add("transport", "stdio")
-			add("command", s.Command)
-			add("args", list(s.Args))
-			if len(s.Env) > 0 {
-				add("env", dshRefs(s.Env))
-			}
 		}
 	}
 	return o
@@ -1011,28 +892,6 @@ func (f *mcpFile) decode(name string, m map[string]any) (*Server, bool) {
 		} else {
 			local(str(m, "command"), m["args"], m["env"])
 		}
-	case fmtDsh:
-		// a variable read as dshRef writes it is a reference; any other
-		// value dsh works out itself (!!js) isn't one magpie can hold
-		headers, env := dshUnrefs(m["headers"]), dshUnrefs(m["env"])
-		for _, k := range owned[fmtDsh] {
-			v := m[k]
-			switch k {
-			case "headers":
-				v = headers
-			case "env":
-				v = env
-			}
-			if hasJS(v) {
-				return nil, false
-			}
-		}
-		switch str(m, "transport") {
-		case "stdio":
-			local(str(m, "command"), m["args"], env)
-		case "streamable-http":
-			remote("http", str(m, "url"), headers)
-		}
 	case fmtHermes, fmtKimi, fmtDevin, fmtAlma:
 		// each takes a url over a command when an entry has both
 		if u := str(m, "url"); u != "" {
@@ -1096,42 +955,7 @@ func (f *mcpFile) decode(name string, m map[string]any) (*Server, bool) {
 		if f.Format == fmtPiNative && name == HubEntry {
 			s.about = str(m, "description")
 		}
-	case fmtKiro:
-		// a url is streamable HTTP: the docs give no way to name SSE
-		// (kiro.dev/docs/mcp/configuration), so no transport in the entry
-		// is read as one
-		if u := str(m, "url"); u != "" {
-			remote("http", u, m["headers"])
-		} else {
-			local(str(m, "command"), m["args"], m["env"])
-		}
-	case fmtOpenClaw:
-		// streamable HTTP when the transport (or the type alias `openclaw
-		// mcp set` also takes) says so, else SSE: a url with no transport
-		// is SSE to OpenClaw (mcp-config-normalize.ts)
-		if u := str(m, "url"); u != "" {
-			named := str(m, "transport")
-			if named == "" {
-				named = str(m, "type")
-			}
-			t := "sse"
-			if n := strings.ToLower(strings.TrimSpace(named)); n == "streamable-http" || n == "http" {
-				t = "http"
-			}
-			remote(t, u, m["headers"])
-		} else {
-			local(str(m, "command"), m["args"], m["env"])
-		}
-	case fmtLiveAgent:
-		// K-brain's transport, or a url's or a command's when there is
-		// none (normalizeLiveSettings); its http is streamable HTTP alone
-		switch t := strings.ToLower(strings.TrimSpace(str(m, "transport"))); {
-		case t == "http" || t == "" && str(m, "url") != "":
-			remote("http", str(m, "url"), m["headers"])
-		case t == "stdio" || t == "":
-			local(str(m, "command"), m["args"], m["env"])
-		}
-	default: // Claude Code, Cursor, Copilot, Crush, ZCode, omp, Grok, Zed
+	default: // Claude Code, Cursor, Copilot, Crush, omp, Grok, Zed
 		t := str(m, "type")
 		if u := str(m, "url"); u != "" {
 			if t != "sse" {
@@ -1160,12 +984,6 @@ func (f *mcpFile) decode(name string, m map[string]any) (*Server, bool) {
 // against every one before it, so a parse of such a file was ~0.2s of CPU,
 // paid by every visit to the Library (#1665).
 func (f *mcpFile) entries() (map[string]map[string]any, error) {
-	if f.Format == fmtDsh {
-		return dshEntries(f.Path)
-	}
-	if f.Format == fmtLiveAgent {
-		return liveAgentEntries(f.Path)
-	}
 	kind := fmt.Sprintf("mcp entries %d %s", f.Format, f.key())
 	es, err := filememo.Read(kind, f.Path, f.parseEntries)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1206,7 +1024,7 @@ func (f *mcpFile) parseEntries(raw []byte) (map[string]map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", f.Path, err)
 	}
-	// the key can be a path: ZCode keeps them in mcp.servers
+	// The key can be a dotted path to a nested object.
 	var all map[string]any = doc
 	for _, k := range strings.Split(f.key(), ".") {
 		all, _ = all[k].(map[string]any)
@@ -1333,9 +1151,8 @@ func (f *mcpFile) read() (map[string]*Server, error) {
 			out[name] = s
 		}
 	}
-	if (f.Format == fmtPi || f.Format == fmtPiNative || f.Format == fmtDesktop) && err == nil {
-		// Pi's (or Desktop's) other files, the one magpie writes first
-		// winning a name
+	if (f.Format == fmtPi || f.Format == fmtPiNative) && err == nil {
+		// Pi's other files, with the main file winning a name.
 		for _, p := range append(slices.Clone(f.Also), f.Extra...) {
 			more, _ := (&mcpFile{Path: p, Format: f.Format}).read()
 			for name, s := range more {
@@ -1350,7 +1167,7 @@ func (f *mcpFile) read() (map[string]*Server, error) {
 
 // also is the file of each of Also, for formats written file by file.
 func (f *mcpFile) also() []*mcpFile {
-	if f.Format != fmtPi && f.Format != fmtDesktop {
+	if f.Format != fmtPi {
 		return nil
 	}
 	var out []*mcpFile
@@ -1398,14 +1215,11 @@ var owned = map[mcpFormat][]string{
 	fmtGoose:    {"enabled", "name", "type", "uri", "headers", "cmd", "args", "envs"},
 	// and bearer_token_env_var, env_http_headers or env_vars while the
 	// server references a variable there (mine)
-	fmtCodex:   {"url", "http_headers", "command", "args", "env"},
-	fmtDesktop: {"url", "headers", "command", "args", "env"},
-	fmtPi:      {"transport", "httpTransport", "url", "headers", "command", "args", "env"},
+	fmtCodex: {"url", "http_headers", "command", "args", "env"},
+	fmtPi:    {"transport", "httpTransport", "url", "headers", "command", "args", "env"},
 	// the adapter's transport keys too, dropped when magpie writes the
 	// entry again
 	fmtPiNative: {"type", "transport", "httpTransport", "url", "headers", "command", "args", "env"},
-	fmtZCode:    {"type", "url", "headers", "command", "args", "env"},
-	fmtDsh:      {"serverName", "transport", "url", "headers", "command", "args", "env"},
 	// timeout, enabled, tools, sampling, auth… are the user's
 	fmtHermes: {"transport", "url", "headers", "command", "args", "env"},
 	fmtAlma:   {"transport", "url", "headers", "command", "args", "env"},
@@ -1419,16 +1233,6 @@ var owned = map[mcpFormat][]string{
 	fmtCommandCode: {"transport", "type", "url", "headers", "command", "args", "env"},
 	// enabled, remote, timeout and oauth are the user's
 	fmtZed: {"url", "headers", "command", "args", "env"},
-	// disabled, autoApprove, disabledTools and oauth are the user's; a
-	// transport names nothing Kiro reads
-	fmtKiro: {"transport", "url", "headers", "command", "args", "env"},
-	// enabled, and the id's description, docsUrl, cwd, timeoutMs,
-	// workspaceRoots, policy and auth, are the user's
-	fmtLiveAgent: {"transport", "url", "headers", "command", "args", "env"},
-	// enabled, cwd, the timeouts, auth, oauth, toolFilter, sslVerify and
-	// the client certificate are the user's; a type is the alias OpenClaw
-	// rewrites to transport
-	fmtOpenClaw: {"transport", "type", "url", "headers", "command", "args", "env"},
 
 	// a url agy read in place of serverUrl goes when magpie writes one
 	fmtAntigravity: {"type", "serverUrl", "url", "headers", "command", "args", "env"},
@@ -1562,24 +1366,8 @@ func (f *mcpFile) putEntry(s *Server, o ordered) error {
 	case fmtHermes:
 		// in its order, beside the user's other settings and comments
 		return edit.SetYAML(f.Path, edit.KV{Path: f.key() + "." + s.Name, Value: o})
-	case fmtDsh:
-		for _, p := range f.files() {
-			if err := dshPut(p, s.Name, o); err != nil {
-				return err
-			}
-		}
-		return nil
-	case fmtLiveAgent:
-		return liveAgentPut(f.Path, s.Name, o)
 	}
-	// Claude Code saves the file under its own lock: read and written
-	// back under it, or a save of its own between the two is lost (#4747)
-	release, err := f.claudeLock()
-	if err != nil {
-		return err
-	}
-	defer release()
-	// Pi's files, or Desktop's, all of them or none
+	// Multiple declared files are updated together.
 	return edit.Atomically(func() error {
 		for _, a := range f.also() {
 			es, err := a.entries()
@@ -1609,29 +1397,13 @@ func (f *mcpFile) putEntry(s *Server, o ordered) error {
 // del takes the server by that name out of the file.
 func (f *mcpFile) del(name string) error {
 	switch f.Format {
-	case fmtDsh:
-		for _, p := range f.files() {
-			if err := dshDel(p, name); err != nil {
-				return err
-			}
-		}
-		return nil
 	case fmtCodex, fmtGrok:
 		return delCodex(f.Path, name, true)
-	case fmtLiveAgent:
-		return liveAgentDel(f.Path, name)
 	case fmtGoose:
 		return edit.DelYAML(f.Path, "extensions."+name)
 	case fmtHermes:
 		return edit.DelYAML(f.Path, f.key()+"."+name)
 	}
-	// Claude Code saves the file under its own lock: read and written
-	// back under it, or a save of its own between the two is lost (#4747)
-	release, err := f.claudeLock()
-	if err != nil {
-		return err
-	}
-	defer release()
 	return edit.Atomically(func() error {
 		for _, a := range f.also() {
 			if err := a.del(name); err != nil {
@@ -1656,19 +1428,6 @@ func (f *mcpFile) del(name string) error {
 		}
 		return edit.DelJSON(f.Path, f.key()+"."+name)
 	}, f.files()...)
-}
-
-// claudeLock takes the lock Claude Code saves its .claude.json under,
-// when the file f writes is that one (claudeJSON): held while it is read
-// and written back, or a save of its own between the two is lost
-// (#4747). No other file of the library's has a lock of Claude Code's to
-// take, and a distro's copy isn't this machine's file: the Claude Code
-// there saves under a lock in the distro's own files.
-func (f *mcpFile) claudeLock() (func(), error) {
-	if f.Format != fmtClaude || filepath.Clean(f.Path) != filepath.Clean(claudeJSON()) {
-		return func() {}, nil
-	}
-	return claudelock.Config(f.Path)
 }
 
 // ---- Codex's TOML ---------------------------------------------------------

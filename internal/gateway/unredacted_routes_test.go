@@ -120,7 +120,7 @@ func TestUnredactedProviderMakesVideosWhole(t *testing.T) {
 	}
 }
 
-func TestUnredactedProviderArkNativeWhole(t *testing.T) {
+func TestUnredactedProviderNativeWhole(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		set, whole bool
@@ -130,21 +130,16 @@ func TestUnredactedProviderArkNativeWhole(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fresh(t)
-			up := newArkNative(t)
-			was := isArk
-			isArk = func(p provider.Provider) bool { return p.ID == "ark" }
-			t.Cleanup(func() { isArk = was })
-			if err := provider.Save(provider.Provider{ID: "ark", Name: "Volcengine Ark", Chat: up.URL + "/api/v3", Key: "key", Models: []string{"doubao-seedream-4-5-251128"}, Unredacted: c.set}); err != nil {
+			up := newVendorAPI(t)
+			if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Chat: up.URL + "/v1", Key: "key", Models: []string{"image-model"}, Unredacted: c.set}); err != nil {
 				t.Fatal(err)
 			}
 			maskWordOn(t)
-			rec := arkNativeAsk(t, arkNativeMux(New()), access.Identity{KeyID: "desk", KeyName: "Desk"}, "POST", NativePath+"ark/images/generations", `{"model":"doubao-seedream-4-5-251128","prompt":"the `+unmaskWord+` logo"}`)
-			if rec.Code != 200 {
+			rec := nativeTestAsk(t, nativeTestMux(New()), access.Identity{KeyID: "desk", KeyName: "Desk"}, "POST", NativePath+"relay/v1/images/generations", `{"model":"image-model","prompt":"the `+unmaskWord+` logo"}`)
+			if rec.Code != 201 {
 				t.Fatalf("%d %s", rec.Code, rec.Body)
 			}
-			up.mu.Lock()
-			seen := strings.Join(up.seen, "\n")
-			up.mu.Unlock()
+			seen := up.asked()[0].body
 			if whole := strings.Contains(seen, unmaskWord); whole != c.whole {
 				t.Fatalf("sent whole %v, want %v: %s", whole, c.whole, seen)
 			}

@@ -49,7 +49,7 @@ func TestGeminiSignaturesGoBackAsTheyCame(t *testing.T) {
 	var ca struct {
 		Request gContents `json:"request"`
 	}
-	if err := json.Unmarshal(buildCodeAssist(req, "gemini-3-pro-preview", "gemini"), &ca); err != nil {
+	if err := json.Unmarshal(buildCodeAssistSent(req, "gemini-3-pro-preview"), &ca); err != nil {
 		t.Fatal(err)
 	}
 	var g gContents
@@ -158,7 +158,7 @@ func TestGeminiCallSignatureRidesInTheID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent := buildCodeAssist(req, "gemini-3-pro-preview", "gemini")
+	sent := buildCodeAssistSent(req, "gemini-3-pro-preview")
 	if !bytes.Contains(sent, []byte(`"thoughtSignature":"`+gSigCall+`"`)) || bytes.Contains(sent, []byte(sigMark)) {
 		t.Fatalf("sent %s", sent)
 	}

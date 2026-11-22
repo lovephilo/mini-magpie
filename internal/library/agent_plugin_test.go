@@ -24,10 +24,78 @@ func plugAgents(t *testing.T, h string, srcs ...string) {
 		write(t, filepath.Join(dir, "agent.js"), src)
 		l.Plugins = append(l.Plugins, plugin.Entry{Spec: dir})
 	}
-	b, _ := json.Marshal(l)
+	b, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(settings.Dir(), "plugins.json"), string(b))
 	agentplug.Reload()
 	t.Cleanup(agentplug.Reload)
+}
+
+// These plugins declare existing Library formats and paths so that a test can
+// exercise the same files users already have through the agent plugin API.
+func plugLibraryAgents(t *testing.T, h string, ids ...string) {
+	t.Helper()
+	type fixture struct {
+		config, instructions, mcp, format, skills string
+	}
+	fixtures := map[string]fixture{
+		"agy":         {".gemini/antigravity-cli/settings.json", ".gemini/config/GEMINI.md", ".gemini/config/mcp_config.json", "antigravity", ".gemini/config/skills"},
+		"antigravity": {".gemini/antigravity/settings.json", ".gemini/config/GEMINI.md", ".gemini/config/mcp_config.json", "antigravity", ".gemini/config/skills"},
+		"cline":       {".cline/settings.json", "", ".cline/data/settings/cline_mcp_settings.json", "cline", ""},
+		"claude":      {".claude/settings.json", ".claude/CLAUDE.md", ".claude.json", "claude", ".claude/skills"},
+		"codex":       {".codex/settings.json", ".codex/AGENTS.md", ".codex/config.toml", "codex", ".codex/skills"},
+		"copilot":     {".copilot/settings.json", ".copilot/copilot-instructions.md", ".copilot/mcp-config.json", "copilot", ".copilot/skills"},
+		"crush":       {".config/crush/crush.json", ".config/crush/CRUSH.md", ".config/crush/crush.json", "crush", ".config/crush/skills"},
+		"cursor":      {".cursor/cli-config.json", "", ".cursor/mcp.json", "cursor", ".cursor/skills"},
+		"deveco":      {".config/deveco/deveco.jsonc", ".config/deveco/AGENTS.md", ".config/deveco/deveco.jsonc", "opencode", ".config/deveco/skills"},
+		"droid":       {".factory/settings.json", ".factory/AGENTS.md", ".factory/mcp.json", "claude", ".factory/skills"},
+		"gemini":      {".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/settings.json", "gemini", ".gemini/skills"},
+		"goose":       {".config/goose/config.yaml", ".config/goose/.goosehints", ".config/goose/config.yaml", "goose", ".agents/skills"},
+		"grok-app":    {"grok-app-data/agent-home/settings.json", "grok-app-data/agent-home/AGENTS.md", "grok-app-data/agent-home/config.toml", "grok", "grok-app-data/agent-home/skills"},
+		"grok":        {".grok/settings.json", ".grok/AGENTS.md", ".grok/config.toml", "grok", ".grok/skills"},
+		"hermes":      {".hermes/config.yaml", "", ".hermes/config.yaml", "hermes", ".hermes/skills"},
+		"kimi":        {".kimi/settings.json", "", ".kimi/mcp.json", "kimi", ".kimi/skills"},
+		"mimocode":    {".config/mimocode/mimocode.json", ".config/mimocode/AGENTS.md", ".config/mimocode/mimocode.json", "opencode", ".config/mimocode/skills"},
+		"opencode":    {".config/opencode/opencode.json", ".config/opencode/AGENTS.md", ".config/opencode/opencode.json", "opencode", ".config/opencode/skills"},
+		"qwen":        {".qwen/settings.json", ".qwen/QWEN.md", "", "", ".qwen/skills"},
+	}
+	atHome := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		return "~/" + path
+	}
+	var modules []string
+	for _, id := range ids {
+		f, ok := fixtures[id]
+		if !ok {
+			t.Fatalf("no Library plugin fixture for %q", id)
+		}
+		write(t, filepath.Join(h, f.config), "")
+		d := agentplug.Desc{
+			ID: id, Name: id, Config: atHome(f.config), Model: "model", Dir: atHome(filepath.ToSlash(filepath.Dir(f.config))),
+			Library: agentplug.Places{Instructions: atHome(f.instructions), MCP: atHome(f.mcp), MCPFormat: f.format, Skills: atHome(f.skills)},
+		}
+		if id == "claude" {
+			d.Bin = "claude"
+		}
+		if id == "agy" {
+			d.Aliases = []string{"antigravity-cli"}
+		}
+		modules = append(modules, agentModule(t, d))
+	}
+	plugAgents(t, h, modules...)
+}
+
+func agentModule(t *testing.T, desc agentplug.Desc) string {
+	t.Helper()
+	b, err := json.Marshal(desc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "export const agent = " + string(b) + ";"
 }
 
 const toySrc = `
@@ -37,14 +105,20 @@ export const agent = {
 };
 `
 
+func toySandbox(t *testing.T) string {
+	t.Helper()
+	h := sandbox(t)
+	plugAgents(t, h, toySrc)
+	write(t, filepath.Join(h, ".toy/config.json"), "{}")
+	return h
+}
+
 // An agent a plugin adds is given the Library's instructions, MCP servers
 // and skills where its agent.library says, and has only magpie's taken
 // away again, the user's own kept.
 func TestPluginAgentGetsTheLibrary(t *testing.T) {
-	h := sandbox(t)
-	plugAgents(t, h, toySrc)
+	h := toySandbox(t)
 	toy := filepath.Join(h, ".toy")
-	write(t, filepath.Join(toy, "config.json"), "{}")
 	write(t, filepath.Join(toy, "AGENTS.md"), "# my own rules\n")
 	write(t, filepath.Join(toy, "mcp.json"), `{"theme":"dark","mcpServers":{"mine":{"command":"mine-mcp","note":"keep"}}}`)
 

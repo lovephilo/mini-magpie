@@ -22,13 +22,6 @@ func TestMarketIconsAreBundled(t *testing.T) {
 		}
 		names[x.Icon] = x.Package
 	}
-	for k, ic := range otherIcons {
-		names[ic] = k
-	}
-	extra := []string{"trae"} // the registry's, past the built-in list
-	for _, ic := range extra {
-		names[ic] = "registry"
-	}
 	for ic, from := range names {
 		found := false
 		for _, ext := range []string{".svg", ".png"} {

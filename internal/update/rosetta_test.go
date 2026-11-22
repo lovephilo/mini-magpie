@@ -18,10 +18,9 @@ import (
 // not.
 func onSystem(t *testing.T, sys, arch string, tr bool) {
 	t.Helper()
-	wasOS, wasArch, wasTr, wasEm := goos, goarch, translated, emulated
-	t.Cleanup(func() { goos, goarch, translated, emulated = wasOS, wasArch, wasTr, wasEm })
+	wasOS, wasArch, wasTr := goos, goarch, translated
+	t.Cleanup(func() { goos, goarch, translated = wasOS, wasArch, wasTr })
 	goos, goarch, translated = sys, arch, func() bool { return tr }
-	emulated = func() bool { return false }
 }
 
 // An Intel magpie under Rosetta updates to Apple silicon's build, the app
@@ -40,7 +39,6 @@ func TestRosettaUpdatesToAppleSilicon(t *testing.T) {
 		{"darwin", "amd64", false, true, "magpie-darwin-amd64.zip", "magpie-cli-darwin-amd64"},
 		{"darwin", "arm64", false, true, "magpie-darwin-arm64.zip", "magpie-cli-darwin-arm64"},
 		// only macOS has Rosetta: a translated answer elsewhere changes nothing
-		{"windows", "amd64", true, true, "magpie-darwin-amd64.zip", "magpie-windows-amd64.exe"},
 		{"linux", "amd64", true, false, "magpie-darwin-amd64.zip", "magpie-cli-linux-amd64"},
 		{"linux", "arm64", false, true, "magpie-darwin-arm64.zip", "magpie-linux-arm64"},
 	} {

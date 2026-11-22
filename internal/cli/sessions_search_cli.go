@@ -155,6 +155,11 @@ func signalContext() (context.Context, func()) {
 	return signal.NotifyContext(context.Background(), os.Interrupt)
 }
 
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
 // sessionsSearchTo: `magpie sessions search <words…>`.
 func sessionsSearchTo(w io.Writer, args []string) error {
 	o, err := parseSearchArgs(args, false)
@@ -292,7 +297,7 @@ func findSession(ref string) (sessions.Session, error) {
 
 // searchAgent is the agent typed, by id or name.
 func searchAgent(typed string) (string, error) {
-	names := agentNames()
+	names := sessionAgentNames()
 	if _, ok := names[typed]; ok || slices.Contains(sessions.Found(), typed) {
 		return typed, nil
 	}

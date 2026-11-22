@@ -34,8 +34,8 @@ import (
 // --tls-cert comes before both. Another computer trusts magpie's CA once:
 // Settings saves it to Downloads, and the gateway serves it at CAPath to
 // any address it lets in, without a key (a CA's certificate is public;
-// its fingerprint is shown beside it to check the copy by). This computer,
-// and a WSL distro's agent, may still call plain http://.
+// its fingerprint is shown beside it to check the copy by). Direct
+// requests from this computer can still use plain HTTP.
 
 // HTTPSOn: other computers reach magpie over https:// (the setting).
 func HTTPSOn() bool { return settings.Shared().HTTPS }

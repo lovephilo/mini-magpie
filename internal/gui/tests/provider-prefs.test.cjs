@@ -2,9 +2,7 @@
 // The owner, 11-07: "这些配置难道不是应该在对应的Provider那个弹窗里面吗？为什么会散落在Settings里？"
 // A subscription's warm-up, daily check-in and Codex's auto-use resets are
 // in its provider's editor (PROV_PREFS), not in Settings › Allowances:
-// Codex's has its resets and warm-up, Claude's its warm-up and short
-// system prompt, WorkBuddy's its
-// check-in, a plugin's that checks in itself its own row; Settings' search
+// ChatGPT has resets and warm-up, and a plugin that checks in has its own row; Settings' search
 // still finds them, each a row that opens the editor. Chromium and WebKit,
 // at 1100 and 420, in every language; the API is faked here.
 const assert = require("node:assert/strict");
@@ -18,11 +16,9 @@ const assets = path.resolve(__dirname, "../assets");
 
 function serve(lang, posted) {
   const settings = { theme: "light", lang, currency: "usd", guideHidden: true,
-    codexUsers: ["ann@example.test"], claudeUsers: ["ann@example.test"], codexWarmup: "week",
-    workbuddy: true, workbuddyCheckin: true,
-    checkinAccounts: [{ key: "workbuddy|u1", by: "", user: "Ann", on: true }],
+    codexUsers: ["ann@example.test"], codexWarmup: "week",
     checkinPlugins: [{ id: "fakeco", name: "FakeCo", on: true }] };
-  const providers = provPrefsProviders(["codex", "claude", "workbuddy", "fakeco", "relayco"], { codex: "Codex", claude: "Claude Code", workbuddy: "WorkBuddy", fakeco: "FakeCo", relayco: "RelayCo" });
+  const providers = provPrefsProviders(["codex", "fakeco", "relayco"], { codex: "Codex", fakeco: "FakeCo", relayco: "RelayCo" });
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     const json = (data) => route.fulfill({ json: data });
@@ -87,16 +83,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await saved;
         assert.equal(posted.at(-1).codexWarmup, "all");
         await page.waitForFunction(() => document.querySelector(".editor .prov-prefs #warmSegs .opt.on") === document.querySelectorAll(".editor .prov-prefs #warmSegs .opt")[2]);
-
-        await openProvPrefs(page, "claude");
-        assert.equal(await box.locator("#claudeWarmList").count(), 1, "Claude's warm-up");
-        assert(await box.locator("#claudeRunList #claudeLeanRow").isVisible(), "Claude's short system prompt");
-        assert(await box.locator("#claudeRunList #claudeExtraRow").isVisible(), "Claude's extra usage");
-        assert.equal(await box.locator("#codexWarmList, #codexResetList").count(), 0);
-
-        await openProvPrefs(page, "workbuddy");
-        await box.locator("#wbCheckinSegs .opt").first().waitFor();
-        assert.equal(await box.locator("#wbCheckinSegs .opt").count(), 2, "WorkBuddy's check-in switch");
 
         await openProvPrefs(page, "fakeco");
         assert.equal(await box.locator('.ci-plugin[data-provider="fakeco"]').count(), 1, "the plugin's own check-in");

@@ -14,12 +14,12 @@ const terminalApps = [
   { id: "com.mitchellh.ghostty", name: "Ghostty" },
 ];
 
-function serve(lang, posts, terminalDefault = "com.apple.Terminal", apps = terminalApps) {
+function serve(lang, posts, terminalDefault = "com.apple.Terminal", apps = terminalApps, legacy = {}) {
   let settings = {
     theme: "light", lang, tray: "panel", sessionTerminal: "", terminalApps: apps,
     terminalDefault, version: "test", dir: "/tmp/magpie",
     gateway: "http://127.0.0.1:3425", visionModels: [], imageGenModels: [],
-    fx: { rate: 7.2, stale: false },
+    fx: { rate: 7.2, stale: false }, ...legacy,
   };
   return async (route) => {
     const request = route.request();
@@ -177,11 +177,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const page = await context.newPage();
         const errors = [], posts = [];
         page.on("pageerror", (error) => errors.push(error.message));
-        await page.route("**/*", serve(lang, posts, o.def, o.apps));
+        await page.route("**/*", serve(lang, posts, o.def, o.apps, { wsl: true, noWSLAgents: true }));
         await page.goto("http://magpie.test/");
         await page.locator("#prefs").click();
         const row = page.locator("#sessionTerminalRow");
         await row.waitFor({ state: "visible" });
+        assert.equal(await page.locator("#wslAgentsRow").count(), 0, "legacy settings exposed WSL detection");
         await reach(page);
         const select = page.locator("#sessionTerminalSelect");
         await select.click();
@@ -191,6 +192,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator(".proto-menu .pm-item").nth(1).click();
         await saved;
         assert.equal(posts.at(-1).sessionTerminal, o.pick);
+        assert.equal(Object.hasOwn(posts.at(-1), "noWSLAgents"), false, "saving a preference sent the retired setting");
         assert.equal(await row.evaluate((element) => element.scrollWidth > element.clientWidth), false, "fits 420px");
         assert.deepEqual(errors, []);
       });

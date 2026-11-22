@@ -17,8 +17,13 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// sessionsHome is a sandbox HOME with the sessions package's fixtures as
-// Claude Code's and Codex's folders, their models priced, dates in UTC.
+const (
+	fixPiFirst = "pi:0199aaaa-1111-7222-8333-444455556666"
+	fixPiOther = "pi:0199cccc-1111-7222-8333-444455556666"
+)
+
+// sessionsHome is a sandbox HOME with Pi session fixtures, their models priced,
+// dates in UTC.
 func sessionsHome(t *testing.T) time.Time {
 	t.Helper()
 	h := t.TempDir()
@@ -26,22 +31,28 @@ func sessionsHome(t *testing.T) time.Time {
 	t.Setenv("USERPROFILE", h)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))
-	// OpenCode's and Pi's folders in the sandbox too (HOME isn't the home
-	// on Windows)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(h, ".local", "share"))
 	for _, k := range agentenv.Vars {
 		t.Setenv(k, "")
 	}
-	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(h, ".pi", "agent"))
-
-	for from, env := range map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"} {
-		dir := filepath.Join(h, "."+from)
-		if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "sessions", "testdata", from))); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv(env, dir)
+	piDir := filepath.Join(h, ".pi", "agent")
+	if err := os.CopyFS(piDir, os.DirFS(filepath.Join("..", "sessions", "testdata", "pi"))); err != nil {
+		t.Fatal(err)
 	}
-	// put back after the Reset below, whose index write reads the zone
+	otherDir := filepath.Join(piDir, "sessions", "--work-other--")
+	if err := os.MkdirAll(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Join([]string{
+		`{"type":"session","version":3,"id":"0199cccc-1111-7222-8333-444455556666","timestamp":"2026-09-20T10:00:00.000Z","cwd":"/work/other"}`,
+		`{"type":"message","id":"e1","parentId":null,"timestamp":"2026-09-20T10:00:01.000Z","message":{"role":"user","content":"Add a README","timestamp":1789898401000}}`,
+		`{"type":"message","id":"e2","parentId":"e1","timestamp":"2026-09-20T10:05:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"provider":"openai","model":"gpt-6-astra","usage":{"input":1000,"output":200,"cacheRead":6000,"cacheWrite":0,"totalTokens":7200},"stopReason":"stop","timestamp":1789898700000}}`,
+		`{"type":"message","id":"e3","parentId":"e2","timestamp":"2026-09-20T10:05:10.000Z","message":{"role":"assistant","content":[{"type":"text","text":"checked"}],"provider":"anthropic","model":"claude-haiku-4-5-20251001","usage":{"input":50,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":60},"stopReason":"stop","timestamp":1789898710000}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(otherDir, "2026-09-20T10-00-00-000Z_0199cccc-1111-7222-8333-444455556666.jsonl"), []byte(other), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
 	testenv.Zone(t, time.UTC)
 	oldPrice := sessions.PriceOf
 	sessions.PriceOf = func(_ settings.Settings, m string) (catalog.Price, bool) {
@@ -54,8 +65,6 @@ func sessionsHome(t *testing.T) time.Time {
 		return catalog.Price{}, false
 	}
 	t.Cleanup(func() {
-		// the index is written behind the page: let that write finish before
-		// the zone it reads (a stat of the file it writes) goes back
 		sessions.Reset()
 		sessions.PriceOf = oldPrice
 	})
@@ -87,28 +96,27 @@ func TestSessionsCmd(t *testing.T) {
 	now := sessionsHome(t)
 
 	list := runSessions(t, now)
-	wantAll(t, list, "ago", "Codex", "it's", "Add a README", "Claude Code", "app", "Fix login bug", "latest 2")
-	if strings.Index(list, "Add a README") > strings.Index(list, "Fix login bug") {
+	wantAll(t, list, "ago", "Pi", "pi", "Parser refactor", "other", "Add a README", "latest 3")
+	if strings.Index(list, "Parser refactor") > strings.Index(list, "Add a README") {
 		t.Error("not the latest first")
 	}
-	if got := runSessions(t, now, "--folder", "app"); strings.Contains(got, "README") || !strings.Contains(got, "login") {
-		t.Errorf("--folder app:\n%s", got)
+	if got := runSessions(t, now, "--folder", "other"); strings.Contains(got, "Parser refactor") || !strings.Contains(got, "Add a README") {
+		t.Errorf("--folder other:\n%s", got)
 	}
 
 	week := runSessions(t, now, "--days", "7")
-	wantAll(t, week, "2.1K tokens last 7 days", "cache read 6.0K (75% hit)", "2026-09-22 – 2026-09-28",
-		"Tue Sep 22", "Wed Sep 23    2.1K", "Mon Sep 28", "████", "models", "gpt-6-astra", "100%", "folders", "/work/it's")
-	if strings.Contains(week, "Sep 21") || strings.Contains(week, "claude-opus") {
+	wantAll(t, week, "last 7 days", "2026-09-22 – 2026-09-28", "Thu Sep 24", "Mon Sep 28", "models", "claude-opus-5-5", "100%", "folders", "/work/pi")
+	if strings.Contains(week, "Sep 20") || strings.Contains(week, "gpt-6-astra") {
 		t.Errorf("outside the range:\n%s", week)
 	}
 
-	app := runSessions(t, now, "--days=all", "--folder", "/work/app")
-	wantAll(t, app, "all time · /work/app", "Sun Sep 20", "active 5m on 1 day", "claude-opus-5-5", "claude-haiku-4-5-20251001", "not priced: claude-haiku-4-5-20251001")
-	if strings.Contains(app, "folders") {
-		t.Errorf("folders under a folder:\n%s", app)
+	other := runSessions(t, now, "--days=all", "--folder", "/work/other")
+	wantAll(t, other, "all time · /work/other", "Sun Sep 20", "gpt-6-astra", "claude-haiku-4-5-20251001", "not priced: claude-haiku-4-5-20251001")
+	if strings.Contains(other, "folders") {
+		t.Errorf("folders under a folder:\n%s", other)
 	}
-	opus := runSessions(t, now, "stats", "--days", "all", "--model", "opus")
-	wantAll(t, opus, "all time · claude-opus-5-5", "active —", "folders", "/work/app")
+	astra := runSessions(t, now, "stats", "--days", "all", "--model", "astra")
+	wantAll(t, astra, "all time · gpt-6-astra", "active —", "folders", "/work/other")
 
 	var r sessions.Rollup
 	if err := json.Unmarshal([]byte(runSessions(t, now, "--days", "today", "--json")), &r); err != nil {
@@ -121,12 +129,12 @@ func TestSessionsCmd(t *testing.T) {
 	if err := json.Unmarshal([]byte(runSessions(t, now, "--json", "--model", "gpt-6-astra")), &ss); err != nil {
 		t.Fatal(err)
 	}
-	if len(ss) != 1 || ss[0].Agent != "codex" || ss[0].Resume == "" {
+	if len(ss) != 1 || ss[0].Agent != "pi" || ss[0].Resume == "" {
 		t.Errorf("--json --model: %+v", ss)
 	}
 
 	var b bytes.Buffer
-	if err := sessionsTo(&b, []string{"--days", "7", "--model", "nope"}, now); err == nil || !strings.Contains(err.Error(), "gpt-6-astra") {
+	if err := sessionsTo(&b, []string{"--days", "7", "--model", "nope"}, now); err == nil || !strings.Contains(err.Error(), "claude-opus-5-5") {
 		t.Errorf("an unknown model: %v", err)
 	}
 	if err := sessionsTo(&b, []string{"--days", "week"}, now); err == nil {
@@ -135,45 +143,39 @@ func TestSessionsCmd(t *testing.T) {
 }
 
 // The "%d more with --limit" foot is counted over every session, not over a
-// list cut at sessions.Limit: with the default --limit 20 the command read
-// only 200, so a history longer than that reported a remainder that was
-// wrong, and a model or folder filter picked among the rest could never be
-// resolved (yetone, #1019).
+// list cut at sessions.Limit.
 func TestSessionsMoreCountsTheWholeSet(t *testing.T) {
 	now := sessionsHome(t)
-	claude := os.Getenv("CLAUDE_CONFIG_DIR")
-	proj := filepath.Join(claude, "projects", "-work-many")
+	piDir := os.Getenv("PI_CODING_AGENT_DIR")
+	proj := filepath.Join(piDir, "sessions", "--work-many--")
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// past sessions.Limit: the fixtures hold 2, so 210 more
 	const n = sessions.Limit + 10
 	for i := range n {
-		id := fmt.Sprintf("%08d-1111-2222-3333-444444444444", i)
-		line := fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"hi %d"},"uuid":"u","timestamp":"2026-09-20T10:00:00.000Z","cwd":"/work/many","sessionId":"%s"}`+"\n"+
-			`{"parentUuid":"u","isSidechain":false,"message":{"model":"claude-opus-5-5","id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":2}},"requestId":"req_1","type":"assistant","uuid":"a","timestamp":"2026-09-20T10:00:05.000Z","cwd":"/work/many","sessionId":"%s"}`+"\n", i, id, id)
-		if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(line), 0o644); err != nil {
+		id := fmt.Sprintf("%08d-1111-2222-3333-444455556666", i)
+		line := fmt.Sprintf(`{"type":"session","version":3,"id":"%s","timestamp":"2026-09-20T10:00:00.000Z","cwd":"/work/many"}`+"\n"+
+			`{"type":"message","id":"u","parentId":null,"timestamp":"2026-09-20T10:00:01.000Z","message":{"role":"user","content":"hi %d","timestamp":1789898401000}}`+"\n"+
+			`{"type":"message","id":"a","parentId":"u","timestamp":"2026-09-20T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"provider":"anthropic","model":"claude-opus-5-5","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12},"stopReason":"stop","timestamp":1789898405000}}`+"\n", id, i)
+		if err := os.WriteFile(filepath.Join(proj, "2026-09-20T10-00-00-000Z_"+id+".jsonl"), []byte(line), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sessions.Reset()
 
-	// the default --limit 20 prints 20 rows and says how many are left of all
 	got := runSessions(t, now, "--limit", "20")
 	if !strings.Contains(got, "latest 20") {
 		t.Fatalf("the foot of the default:\n%s", got)
 	}
-	total := 2 + n // the fixtures' own two and these
+	total := 3 + n
 	if want := fmt.Sprintf("· %d more with --limit", total-20); !strings.Contains(got, want) {
 		t.Errorf("the foot says %q, want %q:\n%s", footOf(got), want, got)
 	}
-	// and --limit past 200 shows that many, which the old read could not
 	if got := runSessions(t, now, "--limit", "205"); !strings.Contains(got, "latest 205") {
 		t.Errorf("--limit 205:\n%s", got)
 	}
 }
 
-// footOf is the line the command's foot is on, for a failure message.
 func footOf(out string) string {
 	for _, l := range strings.Split(out, "\n") {
 		if strings.Contains(l, "with --limit") || strings.Contains(l, "latest ") {
@@ -183,14 +185,10 @@ func footOf(out string) string {
 	return ""
 }
 
-// The hit rate is of all the prompts came to: what was written to the
-// cache counts in it, as Input leaves it out — a prompt written again at
-// every turn showed near 100% otherwise.
 func TestHitRateCountsCacheWrites(t *testing.T) {
 	if got := hitRate(sessions.Tokens{Input: 10, CacheRead: 20, CacheWrite: 70}); !strings.Contains(got, "(20% hit)") {
 		t.Errorf("hitRate = %q, want 20%%", got)
 	}
-	// nearly all of it read is not all of it (ZhangXiaof48473 on X)
 	if got := hitRate(sessions.Tokens{Input: 300, CacheRead: 77200}); !strings.Contains(got, "(99.6% hit)") {
 		t.Errorf("hitRate = %q, want 99.6%%", got)
 	}

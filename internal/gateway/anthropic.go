@@ -107,8 +107,6 @@ type aRequest struct {
 		InputSchema  json.RawMessage `json:"input_schema,omitempty"`
 		CacheControl json.RawMessage `json:"cache_control,omitempty"`
 		DeferLoading bool            `json:"defer_loading,omitempty"`
-		// an advisor's (advisor_20260301): the model it runs on
-		Model string `json:"model,omitempty"`
 	} `json:"tools,omitempty"`
 	ToolChoice *struct {
 		Type                   string `json:"type"`
@@ -148,14 +146,6 @@ func parseAnthropicRequest(body []byte, clientMarks bool) (*Request, error) {
 // out what they never read, as readChat does: the assistant's blocks, the
 // tools' outputs, and the copies of raw values a parse kept would need.
 func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
-	return readAdvised(body, clientMarks, facts, false)
-}
-
-// readAdvised is readAnthropic; advised, Claude Code's advisor is one
-// magpie runs (advisor_serve.go): its calls and results in the
-// conversation are read as the model's tool calls and their results, and
-// its instructions stay as Claude Code wrote them.
-func readAdvised(body []byte, clientMarks, facts, advised bool) (*Request, error) {
 	decode := decodeJSON
 	if facts {
 		decode = decodeJSONView
@@ -168,9 +158,6 @@ func readAdvised(body []byte, clientMarks, facts, advised bool) (*Request, error
 		Temp: a.Temperature, TopP: a.TopP, Stop: a.StopSequences, Stream: a.Stream, Fast: a.Speed == "fast"}
 	if len(a.System) > 0 {
 		r.systemRaw = []json.RawMessage{a.System}
-	}
-	if !facts {
-		r.askedTTL = askedCacheTTL(&a)
 	}
 	if clientMarks {
 		var err error
@@ -250,16 +237,6 @@ func readAdvised(body []byte, clientMarks, facts, advised bool) (*Request, error
 					msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, Audio: audio, IsError: b.IsError, Loads: toolRefs(b.Content), block: true})
 				case "thinking":
 					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature, block: true})
-				case "server_tool_use":
-					// the advisor's call, as magpie gave it (advisor_serve.go)
-					if advised && b.Name == advisorTool {
-						msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: adviceInID(b.ID), Name: advisorTool, Args: json.RawMessage(`{}`), block: true})
-					}
-				case "advisor_tool_result", "advisor_tool_result_error":
-					if advised {
-						text, failed := adviceOf(b.Content)
-						msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: adviceInID(b.ToolUseID), Text: text, IsError: failed, block: true})
-					}
 				case "redacted_thinking":
 					// Claude's reasoning its safety systems sealed: it
 					// goes back to Messages whole, and is nothing to
@@ -282,10 +259,6 @@ func readAdvised(body []byte, clientMarks, facts, advised bool) (*Request, error
 				}
 			}
 		}
-		if advised && msg.Role == "assistant" {
-			r.Messages = append(r.Messages, adviceApart(msg)...)
-			continue
-		}
 		r.Messages = append(r.Messages, msg)
 	}
 	for _, t := range a.Tools {
@@ -294,23 +267,6 @@ func readAdvised(body []byte, clientMarks, facts, advised bool) (*Request, error
 			// noted for those that can search by themselves
 			if strings.HasPrefix(t.Type, "web_search") {
 				r.WebSearch = true
-			}
-			if strings.HasPrefix(t.Type, "advisor_") {
-				if advised {
-					// run by magpie: offered as a tool of the model's
-					// own when the reply is asked (advisor_serve.go)
-					r.Advisor = cmp.Or(r.Advisor, advisorID(t.Model))
-					continue
-				}
-				// Claude Code's advisor: its instructions, which would
-				// have the model call a tool it hasn't got (advisor.go)
-				for i := range r.Messages {
-					for j, pt := range r.Messages[i].Parts {
-						if pt.Kind == Text {
-							r.Messages[i].Parts[j].Text, _ = advisorGoneIn(pt.Text)
-						}
-					}
-				}
 			}
 			continue
 		}
@@ -702,20 +658,14 @@ func thinkingOffOf(model string) thinkingOff {
 // thinking model needs on top of a short reply, as Claude Code gives it
 // (classifierRoom); Opus 5 and Haiku 5.5 are asked effort high in place
 // of xhigh or max. between_tools sent to a model that doesn't take it goes
-// as disabled, or as no thinking where disabled is refused too. model is
-// the vendor's name of it: the body's, or, for Bedrock and Vertex, whose
-// body names none, the request path's. Any other request, other vendors'
-// models' and older Claudes' included, goes byte for byte as it came.
-func thinkingOffAsTaken(body []byte, path string) []byte {
+// as disabled, or as no thinking where disabled is refused too. The rule
+// uses the upstream model name supplied in the body.
+func thinkingOffAsTaken(body []byte) []byte {
 	t := gjson.GetBytes(body, "thinking.type").String()
 	if t != "disabled" && t != "between_tools" {
 		return body
 	}
-	model := gjson.GetBytes(body, "model").String()
-	if model == "" {
-		model = path
-	}
-	rule := thinkingOffOf(model)
+	rule := thinkingOffOf(gjson.GetBytes(body, "model").String())
 	effort := outputConfigEffort(body) // a turn's own level counts too
 	aboveHigh := effort == "xhigh" || effort == "max"
 	var thinking map[string]any // nil: left out
@@ -841,19 +791,10 @@ func samplingRefused(model string) bool {
 
 // samplingAsTaken is an Anthropic request without temperature, top_p and
 // top_k when the model it is sent to refuses them (samplingRefused):
-// Claude Code's auto mode classifier, and magpie's own classifiers, ask at
-// temperature 0. model is the vendor's name, from the body or, for
-// Bedrock and Vertex, the path. Any other request goes byte for byte as it
-// came.
-func samplingAsTaken(body []byte, path string) []byte {
-	if !hasSampling(body) {
-		return body
-	}
-	model := gjson.GetBytes(body, "model").String()
-	if model == "" {
-		model = path
-	}
-	if !samplingRefused(model) {
+// Claude Code's auto mode classifier and magpie's own classifiers ask at
+// temperature 0. The rule uses the upstream model name from the body.
+func samplingAsTaken(body []byte) []byte {
+	if !hasSampling(body) || !samplingRefused(gjson.GetBytes(body, "model").String()) {
 		return body
 	}
 	return withoutFields(body, "temperature", "top_p", "top_k")
@@ -900,14 +841,6 @@ var effortInOutputConfig = lazyre.New(`(?i)glm-5\.[23](?:$|[-.:/\[])|minimax-m3\
 // deepseekHost is DeepSeek's own API, whose Anthropic endpoint
 // (api.deepseek.com/anthropic) takes the effort in output_config.
 const deepseekHost = provider.DeepSeekHost
-
-// isDeepSeekAnthropic is whether the request goes to DeepSeek's own
-// Anthropic endpoint, whose shape is checked against the host, not the
-// preset: a "deepseek" provider pointed at another host is that host's
-// shape, and it learns from that endpoint's refusals as any other does.
-func isDeepSeekAnthropic(p provider.Provider, to provider.Protocol) bool {
-	return provider.HostOf(p.Base(to)) == deepseekHost
-}
 
 // deepseekEfforts are the levels DeepSeek's models think at: its thinking
 // guide maps minimal to low, medium and xhigh to high, and ultra to max.
@@ -1570,25 +1503,6 @@ type aUsage struct {
 	// reads from Claude Code. A vendor that leaves it out is told by its
 	// stream (hidesReasoning, #4545)
 	OutputTokensDetails *aOutputDetails `json:"output_tokens_details,omitempty"`
-	// Iterations lists the reply's sampling steps when a server-side tool
-	// ran one of its own: Anthropic's advisor tool. The counts above are
-	// the executor's alone; an advisor_message entry is the advisor
-	// model's call, billed at its rates and in no total above (#6977).
-	// It is read, never told: anthropic() leaves it out.
-	Iterations []aIteration `json:"iterations,omitempty"`
-}
-
-// aIteration is one entry of usage.iterations: "message" for the
-// executor's own sampling, "advisor_message" for an advisor call, with
-// the model that ran it.
-type aIteration struct {
-	Type                     string          `json:"type"`
-	Model                    string          `json:"model,omitempty"`
-	InputTokens              int             `json:"input_tokens"`
-	OutputTokens             int             `json:"output_tokens"`
-	CacheReadInputTokens     int             `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int             `json:"cache_creation_input_tokens"`
-	CacheCreation            *aCacheCreation `json:"cache_creation,omitempty"`
 }
 
 type aCacheCreation struct {
@@ -1610,22 +1524,6 @@ func (u aUsage) usage() Usage {
 	}
 	if d := u.OutputTokensDetails; d != nil {
 		out.Reasoning = d.ThinkingTokens
-	}
-	// the list is cumulative, so one with no advisor call in it says
-	// nothing that replaces an earlier one's
-	if len(u.Iterations) > 0 {
-		a := &advisedUse{}
-		for _, it := range u.Iterations {
-			if it.Type != "advisor_message" {
-				continue
-			}
-			use := aUsage{InputTokens: it.InputTokens, OutputTokens: it.OutputTokens, CacheReadInputTokens: it.CacheReadInputTokens,
-				CacheCreationInputTokens: it.CacheCreationInputTokens, CacheCreation: it.CacheCreation}.usage()
-			a.calls = append(a.calls, advisorCall{served: it.Model, use: use})
-		}
-		if len(a.calls) > 0 {
-			out.advised = a
-		}
 	}
 	return out
 }
@@ -1936,18 +1834,6 @@ func (e *anthropicEncoder) event(ev Event) {
 		e.cite.hits = append(e.cite.hits, ev.Hits...)
 		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 		e.index++
-	case KAdvice:
-		// as Anthropic's own advisor tells it: its call, then its result
-		e.close()
-		e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
-			"content_block": map[string]any{"type": "server_tool_use", "id": ev.ID, "name": advisorTool, "input": map[string]any{}}})
-		e.delta(map[string]any{"type": "input_json_delta", "partial_json": ""})
-		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
-		e.index++
-		e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
-			"content_block": adviceBlock(ev.ID, ev.Text, ev.Code)})
-		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
-		e.index++
 	case KError:
 		e.close()
 		typ := "api_error"
@@ -2036,10 +1922,6 @@ func renderAnthropic(res Result, model string) []byte {
 				map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]any{"query": p.Text}},
 				searchResultBlock(id, p.Hits))
 			cite.hits = append(cite.hits, p.Hits...)
-		case Advice:
-			content = append(content,
-				map[string]any{"type": "server_tool_use", "id": p.ID, "name": advisorTool, "input": map[string]any{}},
-				adviceBlock(p.ID, p.Text, p.Name))
 		}
 	}
 	id := anthropicID(res.ID)

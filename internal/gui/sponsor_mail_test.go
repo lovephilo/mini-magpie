@@ -40,11 +40,4 @@ func TestSponsorMailOpensThatAddressOnly(t *testing.T) {
 	if !strings.Contains(string(app), `"`+sponsorMail+`"`) {
 		t.Errorf("app.js doesn't open %s", sponsorMail)
 	}
-	site, err := os.ReadFile("../../site/public/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(site), `href="`+sponsorMail+`"`) {
-		t.Errorf("usemagpie.ai's sponsor link is no longer %s", sponsorMail)
-	}
 }

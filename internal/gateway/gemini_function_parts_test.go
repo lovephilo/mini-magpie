@@ -64,7 +64,7 @@ func TestGeminiFunctionResponseImage(t *testing.T) {
 				} `json:"contents"`
 			} `json:"request"`
 		}
-		if err := json.Unmarshal(buildCodeAssist(r, "gemini-3.8-flash", "antigravity"), &sent); err != nil {
+		if err := json.Unmarshal(buildCodeAssistSent(r, "gemini-3.8-flash"), &sent); err != nil {
 			t.Fatal(err)
 		}
 		turn := sent.Request.Contents[len(sent.Request.Contents)-1]

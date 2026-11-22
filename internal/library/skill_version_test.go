@@ -83,7 +83,7 @@ func TestImportedSkillThroughVersionsCurrent(t *testing.T) {
 // A link to a folder that isn't versioned is linked to where it is, as
 // before.
 func TestImportedSkillPlainLink(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	src := filepath.Join(h, "code/notes")
 	skill(t, src, "notes", "Mine")
 	if err := os.MkdirAll(filepath.Join(h, ".claude/skills"), 0o755); err != nil {

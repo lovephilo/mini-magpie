@@ -154,7 +154,7 @@ func TestSameNameInAnotherGroupTakesTheGroupsName(t *testing.T) {
 // them back together under review, from the repository, with the copy's
 // agents; both old folders are kept with the backups.
 func TestSkillBesideItselfFoldsBack(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	addr, _ := groupedRepo(t)
 	write(t, filepath.Join(skillDir("review"), "SKILL.md"), "---\nname: review\ndescription: Code review\n---\nv1\n")
 	ok(t)(change(func(l *Library) error {
@@ -227,7 +227,7 @@ func TestSkillBesideAnotherStays(t *testing.T) {
 // back on the next read of the library, with no change made: upgrading
 // alone had left it there (Refeccd on X, "并没有修好").
 func TestSkillBesideItselfFoldsOnRead(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	addr, _ := groupedRepo(t)
 	write(t, filepath.Join(skillDir("review"), "SKILL.md"), "---\nname: review\ndescription: Code review\n---\nv1\n")
 	write(t, filepath.Join(skillDir("review-team"), "SKILL.md"), "---\nname: review-team\ndescription: Review code\n---\nv2\n")
@@ -352,7 +352,7 @@ func TestGitHubCopyByGitAddressFoldsBack(t *testing.T) {
 // repository added: each skill is traced to the checkout's origin and
 // links, the one the user edited too, rather than going in beside itself.
 func TestCheckoutSkillFourDeepIsTraced(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	const depth = "skills/team/writing"
 	addr, _ := gitRepo(t, map[string]string{
 		depth + "/blog/SKILL.md": "---\nname: blog\ndescription: Write blog posts\n---\nv1\n",

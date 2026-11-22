@@ -6,19 +6,36 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// A check-in file that is there but can't be read or parsed is unknown,
-// never empty: neither the loop nor a press asks the vendor anything, the
-// file is left byte for byte as it was, and each account says why. Read
-// as empty, the next check-in asked again (a second check-in in a day) and
-// wrote over the entries it couldn't read.
+func testCheckinerFixture(t *testing.T, now *time.Time) (checkiner, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	var mu sync.Mutex
+	path := filepath.Join(t.TempDir(), "plugin-checkin.json")
+	c := checkiner{
+		path:  path,
+		now:   func() time.Time { return *now },
+		mu:    &mu,
+		by:    "plugin:demo",
+		label: "demo",
+		accounts: func() []checkinAcct {
+			return []checkinAcct{{User: "alice", On: true, key: "demo|u1", provider: "demo", do: func(context.Context) CheckinResult {
+				calls.Add(1)
+				return CheckinResult{Outcome: CheckinClaimed, Credit: 100, Streak: 1}
+			}}}
+		},
+	}
+	return c, &calls
+}
+
 func TestCheckinUnreadableFileLeftAlone(t *testing.T) {
 	bad := map[string][]byte{
-		"cut short": []byte(`{"workbuddy|u1": {"day": "2026-10-21", "outc`),
+		"cut short": []byte(`{"demo|u1": {"day": "2026-10-21", "outc`),
 		"zeroed":    make([]byte, 512),
 		"empty":     {},
 		"a list":    []byte(`[]`),
@@ -26,22 +43,20 @@ func TestCheckinUnreadableFileLeftAlone(t *testing.T) {
 	}
 	for name, b := range bad {
 		t.Run(name, func(t *testing.T) {
-			f := &fakeWBCheckin{active: true}
-			srv := f.serve(t)
 			now := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
-			c := wbCheckinFixture(t, srv, &now)
+			c, calls := testCheckinerFixture(t, &now)
 			if err := os.WriteFile(c.path, b, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			for _, soon := range []bool{false, true} {
 				rs := c.checkinNow(context.Background(), soon)
-				if len(rs) != 1 || rs[0].Outcome != CheckinFailed || rs[0].Asked || rs[0].User != "旅行者" ||
+				if len(rs) != 1 || rs[0].Outcome != CheckinFailed || rs[0].Asked || rs[0].User != "alice" ||
 					!strings.Contains(rs[0].Msg, c.path) {
 					t.Fatalf("soon %v: %+v", soon, rs)
 				}
 			}
-			if s, cl := f.counts(); s != 0 || cl != 0 {
-				t.Fatalf("asked WorkBuddy with its file unread: status %d, claims %d", s, cl)
+			if calls.Load() != 0 {
+				t.Fatalf("asked vendor with file unread: %d calls", calls.Load())
 			}
 			if got, err := os.ReadFile(c.path); err != nil || !bytes.Equal(got, b) {
 				t.Fatalf("the file became %q (%v), was %q", got, err, b)
@@ -49,7 +64,6 @@ func TestCheckinUnreadableFileLeftAlone(t *testing.T) {
 		})
 	}
 
-	// one that can't be read at all (a folder in its place)
 	t.Run("unreadable", func(t *testing.T) {
 		var asked atomic.Int32
 		path := filepath.Join(t.TempDir(), "plugin-checkin.json")
@@ -58,9 +72,9 @@ func TestCheckinUnreadableFileLeftAlone(t *testing.T) {
 		}
 		c := checkiner{path: path, now: time.Now, mu: &pluginCheckinMu, by: "plugin:x", label: "x", recheck: true,
 			accounts: func() []checkinAcct {
-				return []checkinAcct{{User: "a", On: true, key: "x|a", do: func(context.Context) WorkBuddyCheckin {
+				return []checkinAcct{{User: "a", On: true, key: "x|a", do: func(context.Context) CheckinResult {
 					asked.Add(1)
-					return WorkBuddyCheckin{Outcome: CheckinClaimed}
+					return CheckinResult{Outcome: CheckinClaimed}
 				}}}
 			}}
 		rs := c.checkinNow(context.Background(), true)
@@ -73,25 +87,18 @@ func TestCheckinUnreadableFileLeftAlone(t *testing.T) {
 	})
 }
 
-// A file not there is still empty: the account is checked in.
 func TestCheckinMissingFileIsEmpty(t *testing.T) {
-	f := &fakeWBCheckin{active: true}
-	srv := f.serve(t)
 	now := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
-	c := wbCheckinFixture(t, srv, &now)
+	c, _ := testCheckinerFixture(t, &now)
 	rs := c.checkinNow(context.Background(), false)
 	if len(rs) != 1 || rs[0].Outcome != CheckinClaimed || !rs[0].Asked {
 		t.Fatalf("%+v", rs)
 	}
 }
 
-// While a file doesn't parse, its cards keep what last read from it, and
-// once it parses again the check-in goes on from what it holds.
 func TestCheckinUnreadableKeepsLastGood(t *testing.T) {
-	f := &fakeWBCheckin{active: true}
-	srv := f.serve(t)
 	now := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
-	c := wbCheckinFixture(t, srv, &now)
+	c, calls := testCheckinerFixture(t, &now)
 	ctx := context.Background()
 	if rs := c.checkinNow(ctx, false); len(rs) != 1 || rs[0].Outcome != CheckinClaimed {
 		t.Fatalf("first: %+v", rs)
@@ -101,18 +108,17 @@ func TestCheckinUnreadableKeepsLastGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(c.path, good[:len(good)/2], 0o600)
-	if st := shownCheckins(c.path); st["workbuddy|u1"].Outcome != CheckinClaimed {
+	if st := shownCheckins(c.path); st["demo|u1"].Outcome != CheckinClaimed {
 		t.Fatalf("shown while unread: %+v", st)
 	}
 	if _, err := readCheckins(c.path); err == nil {
 		t.Fatal("a file cut short read without an error")
 	}
-	// the file mended: today's claim read back, nothing asked again
 	os.WriteFile(c.path, good, 0o600)
 	if rs := c.checkinNow(ctx, false); len(rs) != 1 || rs[0].Outcome != CheckinClaimed || rs[0].Asked {
 		t.Fatalf("mended: %+v", rs)
 	}
-	if s, cl := f.counts(); s != 1 || cl != 1 {
-		t.Fatalf("status %d, claims %d", s, cl)
+	if calls.Load() != 1 {
+		t.Fatalf("calls %d, want 1", calls.Load())
 	}
 }

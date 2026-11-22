@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -39,18 +38,6 @@ func imageChat(model string, n, latest int) string {
 	return b.String()
 }
 
-// overTen refuses a request of more than ten images, as Copilot's
-// Gemini does, counting the refusals.
-func overTen(refused *atomic.Int32) func(string, []byte) bool {
-	return func(_ string, b []byte) bool {
-		if strings.Count(string(b), `"type":"image_url"`) > 10 {
-			refused.Add(1)
-			return true
-		}
-		return false
-	}
-}
-
 func postCapChat(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -58,27 +45,24 @@ func postCapChat(t *testing.T, s *Server, body string) *httptest.ResponseRecorde
 	return rec
 }
 
-// A Copilot Gemini conversation of twelve images was refused on every
-// turn (yuushabu_buyinn on X). Now the turn goes with its two oldest
+// A relay refuses a conversation over its image cap. The request is sent
+// again with its two oldest
 // images left out for a text saying so, the latest user message whole,
 // and the next turn goes fitted at once: the cap is learned.
-func TestCopilotGeminiImagesOverCap(t *testing.T) {
-	var sent []string
-	var refused atomic.Int32
-	copilotTurnFake(t, map[string]string{"gemini-4-carbon": `["/chat/completions"]`}, nil,
-		overTen(&refused), copilotImageCap, http.StatusBadRequest, &sent)
+func TestLearnedImagesOverCap(t *testing.T) {
+	sent, refused := imageCapFake(t, "relay", provider.Chat, nil, 8, coarenaImageCap)
 	s := New()
-	rec := postCapChat(t, s, imageChat("copilot/gemini-4-carbon", 11, 1))
+	rec := postCapChat(t, s, imageChat("relay/m1", 9, 1))
 	if rec.Code != 200 {
 		t.Fatalf("the turn failed: %d %s", rec.Code, rec.Body.String())
 	}
-	if len(sent) != 1 || refused.Load() != 1 {
-		t.Fatalf("Copilot answered %d requests, refused %d", len(sent), refused.Load())
+	if len(*sent) != 2 || refused.Load() != 1 {
+		t.Fatalf("Relay received %d requests, refused %d", len(*sent), refused.Load())
 	}
 	check := func(got string) {
 		t.Helper()
-		if n := strings.Count(got, `"type":"image_url"`); n != 10 {
-			t.Errorf("sent %d images, not 10", n)
+		if n := strings.Count(got, `"type":"image_url"`); n != 8 {
+			t.Errorf("sent %d images, not 8", n)
 		}
 		if strings.Contains(got, "SHOT00") || strings.Contains(got, "SHOT01") || !strings.Contains(got, "SHOT02") {
 			t.Error("not the two oldest images left out")
@@ -89,47 +73,44 @@ func TestCopilotGeminiImagesOverCap(t *testing.T) {
 		if !strings.Contains(got, "SHOT90") || !strings.Contains(got, "the latest ask") {
 			t.Error("the latest user message was changed")
 		}
-		for i := range 11 {
+		for i := range 9 {
 			if !strings.Contains(got, fmt.Sprintf("look at screen %d", i)) {
 				t.Errorf("text %d is gone", i)
 			}
 		}
 	}
-	check(sent[0])
+	check((*sent)[1])
 
 	// the next turn: asked once, fitted before it is sent
-	rec = postCapChat(t, s, imageChat("copilot/gemini-4-carbon", 11, 1))
-	if rec.Code != 200 || len(sent) != 2 || refused.Load() != 1 {
-		t.Fatalf("the next turn: %d, %d answered, %d refused", rec.Code, len(sent), refused.Load())
+	rec = postCapChat(t, s, imageChat("relay/m1", 9, 1))
+	if rec.Code != 200 || len(*sent) != 3 || refused.Load() != 1 {
+		t.Fatalf("the next turn: %d, %d requests, %d refused", rec.Code, len(*sent), refused.Load())
 	}
-	check(sent[1])
+	check((*sent)[2])
 }
 
 // A request at the cap goes byte for byte as it came, the cap known or
 // not; one whose latest message alone is over it has nothing to leave
-// out, and Copilot's refusal goes on, asked once.
-func TestCopilotGeminiImagesUnderCapUntouched(t *testing.T) {
-	var sent []string
-	var refused atomic.Int32
-	copilotTurnFake(t, map[string]string{"gemini-4-carbon": `["/chat/completions"]`}, nil,
-		overTen(&refused), copilotImageCap, http.StatusBadRequest, &sent)
+// out, and the relay's refusal goes on, asked once.
+func TestLearnedImagesUnderCapUntouched(t *testing.T) {
+	sent, refused := imageCapFake(t, "relay", provider.Chat, nil, 8, coarenaImageCap)
 	s := New()
-	if rec := postCapChat(t, s, imageChat("copilot/gemini-4-carbon", 11, 1)); rec.Code != 200 {
+	if rec := postCapChat(t, s, imageChat("relay/m1", 9, 1)); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	at := imageChat("copilot/gemini-4-carbon", 9, 1)
+	at := imageChat("relay/m1", 7, 1)
 	if rec := postCapChat(t, s, at); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	if got := sent[len(sent)-1]; strings.Contains(got, imageOverCap) || strings.Count(got, `"type":"image_url"`) != 10 {
+	if got := (*sent)[len(*sent)-1]; strings.Contains(got, imageOverCap) || strings.Count(got, `"type":"image_url"`) != 8 {
 		t.Fatalf("a request at the cap was changed: %.300s", got)
 	}
-	before := len(sent)
-	rec := postCapChat(t, s, imageChat("copilot/gemini-4-carbon", 1, 12))
-	if rec.Code == 200 || !strings.Contains(rec.Body.String(), "too many images") {
+	before := len(*sent)
+	rec := postCapChat(t, s, imageChat("relay/m1", 1, 12))
+	if rec.Code == 200 || !strings.Contains(rec.Body.String(), coarenaImageCap) {
 		t.Fatalf("the refusal didn't go on: %d %s", rec.Code, rec.Body.String())
 	}
-	if len(sent) != before || refused.Load() != 2 {
+	if len(*sent) != before+1 || refused.Load() != 2 {
 		t.Fatalf("the latest user message's images were left out, or it was asked again (%d refused)", refused.Load())
 	}
 }
@@ -238,35 +219,35 @@ func TestMaxImagesUnderCapUntouched(t *testing.T) {
 	}
 }
 
-// The user's number and the cap Copilot's refusal taught the same
+// The user's number and the cap the relay's refusal taught the same
 // provider's model both hold: the smaller one is sent at.
 func TestMaxImagesStandsOverTheLearnedCap(t *testing.T) {
-	var sent []string
-	var refused atomic.Int32
-	copilotTurnFake(t, map[string]string{"gemini-4-carbon": `["/chat/completions"]`}, nil,
-		overTen(&refused), copilotImageCap, http.StatusBadRequest, &sent)
+	sent, refused := imageCapFake(t, "relay", provider.Chat, nil, 8, coarenaImageCap)
 	s := New()
-	// Copilot's own refusal teaches 10 first
-	if rec := postCapChat(t, s, imageChat("copilot/gemini-4-carbon", 11, 1)); rec.Code != 200 {
+	// The relay's refusal teaches 8 first.
+	if rec := postCapChat(t, s, imageChat("relay/m1", 9, 1)); rec.Code != 200 {
 		t.Fatalf("the turn failed: %d %s", rec.Code, rec.Body.String())
 	}
-	p, err := provider.Find("copilot")
+	if refused.Load() != 1 || len(*sent) != 2 {
+		t.Fatalf("learning the cap used %d requests with %d refusals", len(*sent), refused.Load())
+	}
+	p, err := provider.Find("relay")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ own, want int }{{4, 4}, {20, 10}} {
+	for _, c := range []struct{ own, want int }{{4, 4}, {20, 8}} {
 		p.MaxImages = map[string]int{"*": c.own}
 		if err := provider.Save(*p); err != nil {
 			t.Fatal(err)
 		}
-		before := len(sent)
-		if rec := postCapChat(t, s, imageChat("copilot/gemini-4-carbon", 11, 1)); rec.Code != 200 {
+		before := len(*sent)
+		if rec := postCapChat(t, s, imageChat("relay/m1", 9, 1)); rec.Code != 200 {
 			t.Fatalf("the turn failed: %d %s", rec.Code, rec.Body.String())
 		}
-		if len(sent) != before+1 {
-			t.Fatalf("own %d: asked %d requests, want 1", c.own, len(sent)-before)
+		if len(*sent) != before+1 {
+			t.Fatalf("own %d: asked %d requests, want 1", c.own, len(*sent)-before)
 		}
-		if n := strings.Count(sent[len(sent)-1], `"type":"image_url"`); n != c.want {
+		if n := strings.Count((*sent)[len(*sent)-1], `"type":"image_url"`); n != c.want {
 			t.Errorf("own %d: sent %d images, not %d", c.own, n, c.want)
 		}
 	}

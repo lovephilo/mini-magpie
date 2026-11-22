@@ -7,17 +7,17 @@ import (
 )
 
 // Google turns the whole request away over a function name that starts with
-// a digit or a dash, and over a property with no name (fwxkogaia on X).
+// a digit or a dash (fwxkogaia on X).
 func TestCodeAssistToolNamesGoogleTakes(t *testing.T) {
-	schema := json.RawMessage(`{"type":"object","properties":{"":{"type":"string"},"q":{"type":"string"}},"required":["","q"]}`)
+	schema := json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}`)
 	r := &Request{Model: "gemini-4-carbon", Tools: []Tool{{Name: "1pass_get", Schema: schema}, {Name: "-dash", Schema: schema}, {Name: "ok", Schema: schema}},
 		Messages: []Message{
 			{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}},
 			{Role: "assistant", Parts: []Part{{Kind: ToolCall, ID: "c1", Name: "1pass_get", Args: json.RawMessage(`{}`)}}},
 			{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: "c1", Text: "x"}}},
 		}}
-	out := string(buildCodeAssistSent(r, "gemini-4-carbon", "antigravity"))
-	for _, bad := range []string{`"name":"1pass_get"`, `"name":"-dash"`, `"":`} {
+	out := string(buildCodeAssistSent(r, "gemini-4-carbon"))
+	for _, bad := range []string{`"name":"1pass_get"`, `"name":"-dash"`} {
 		if strings.Contains(out, bad) {
 			t.Errorf("request still has %s: %s", bad, out)
 		}

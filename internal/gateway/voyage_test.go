@@ -60,22 +60,26 @@ func (f *fakeVoyage) got(route string) []string {
 	return append([]string(nil), f.sent[route]...)
 }
 
-// voyaged is a gateway with the Voyage AI preset added, its URL the fake's.
+const voyageFixtureID = "retrieval-relay"
+
+// voyaged configures a custom endpoint and a model list for the fake's API.
 func voyaged(t *testing.T) (*Server, *fakeVoyage) {
 	t.Helper()
 	fresh(t)
 	f := &fakeVoyage{}
 	up := httptest.NewServer(f)
 	t.Cleanup(up.Close)
-	p, err := provider.FromPreset("voyage")
-	if err != nil {
+	p := provider.Provider{ID: voyageFixtureID, Name: "Retrieval Relay", Chat: up.URL + "/v1", Key: "pa-voyage"}
+	if err := provider.Save(p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Chat != "https://api.voyageai.com/v1" {
-		t.Fatalf("preset's base %q", p.Chat)
-	}
-	p.Chat, p.Key = up.URL+"/v1", "pa-voyage"
-	if err := provider.Save(p); err != nil {
+	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{
+		{ID: "voyage-4-large", Serves: catalog.ServesEmbedding},
+		{ID: "voyage-code-3", Serves: catalog.ServesEmbedding},
+		{ID: "voyage-4", Serves: catalog.ServesEmbedding},
+		{ID: "rerank-3", Serves: catalog.ServesRerank},
+		{ID: "rerank-3-lite", Serves: catalog.ServesRerank},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return New(), f
@@ -94,7 +98,7 @@ func TestVoyageEmbeddingsAndRerank(t *testing.T) {
 	if len(sent) != 1 || !strings.Contains(sent[0], `"model":"voyage-4-large"`) || !strings.Contains(sent[0], `"input_type":"document"`) || !strings.Contains(sent[0], `"output_dimension":1024`) {
 		t.Fatalf("Voyage was sent %v", sent)
 	}
-	if code, raw := postRetrieval(t, s, "/v1/embeddings", `{"model":"voyage/voyage-code-3","input":"func main() {}"}`); code != 200 {
+	if code, raw := postRetrieval(t, s, "/v1/embeddings", `{"model":"`+voyageFixtureID+`/voyage-code-3","input":"func main() {}"}`); code != 200 {
 		t.Fatalf("by the provider's id: %d %s", code, raw)
 	}
 	code, raw = postRetrieval(t, s, "/v1/rerank", `{"model":"rerank-3","query":"magpie","documents":["a crow","a magpie"],"top_k":1,"return_documents":true}`)
@@ -116,10 +120,10 @@ func TestVoyageEmbeddingsAndRerank(t *testing.T) {
 	for _, r := range recs {
 		ops[r.Operation+" "+r.Model] = r
 	}
-	if r := ops["embeddings voyage-4-large"]; r.Provider != "voyage" || r.Input != 8 || r.Status != 200 {
+	if r := ops["embeddings voyage-4-large"]; r.Provider != voyageFixtureID || r.Input != 8 || r.Status != 200 {
 		t.Fatalf("embeddings' usage %+v (all %+v)", r, recs)
 	}
-	if r := ops["rerank rerank-3"]; r.Provider != "voyage" || r.Input != 11 || r.Status != 200 {
+	if r := ops["rerank rerank-3"]; r.Provider != voyageFixtureID || r.Input != 11 || r.Status != 200 {
 		t.Fatalf("rerank's usage %+v (all %+v)", r, recs)
 	}
 }
@@ -138,7 +142,7 @@ func TestVoyageModelsStayOnTheirRoutes(t *testing.T) {
 	if n := len(f.got("POST /v1/embeddings")) + len(f.got("POST /v1/rerank")); n != 0 {
 		t.Fatalf("Voyage was asked %d times", n)
 	}
-	p, err := provider.Find("voyage")
+	p, err := provider.Find(voyageFixtureID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,8 +157,11 @@ func TestVoyageModelsStayOnTheirRoutes(t *testing.T) {
 // What Voyage refuses comes back with its code and its words.
 func TestVoyageRefusalSaysWhy(t *testing.T) {
 	s, _ := voyaged(t)
-	p, _ := provider.Find("voyage")
-	p.Key = "pa-wrong"
+	p, err := provider.Find(voyageFixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Key = "wrong-key"
 	if err := provider.Save(*p); err != nil {
 		t.Fatal(err)
 	}

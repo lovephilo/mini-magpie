@@ -62,7 +62,7 @@ func linkedToGitHub(t *testing.T, h string) {
 // GitHub links the library's to it: GitHub's files take its place and it
 // updates from there, and the user's folder is left as it is.
 func TestFolderSkillFollowsGitHub(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	biubiuRepo(t)
 	dl := filepath.Join(h, "Downloads", "pdf-pro")
 	write(t, filepath.Join(dl, "SKILL.md"), "---\nname: pdf-pro\ndescription: Fill and read PDFs\n---\nv1\n")
@@ -89,7 +89,7 @@ func TestFolderSkillFollowsGitHub(t *testing.T) {
 // copy: linked to GitHub, its files that aren't GitHub's go to the
 // backups, and the result says so.
 func TestOwnSkillFollowsGitHubKeepsItsFiles(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	biubiuRepo(t)
 	write(t, filepath.Join(h, ".claude/skills/pdf-pro/SKILL.md"), "---\nname: pdf-pro\ndescription: Fill and read PDFs\n---\nmy edit\n")
 	ok(t)(ImportSkill("pdf-pro"))

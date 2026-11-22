@@ -18,22 +18,13 @@ func TestDiskEntryArchive(t *testing.T) {
 		t.Skip(err)
 	}
 	var buf []byte
-	for i, c := range []struct {
-		zones  []*time.Location
-		actors []string
-	}{
-		{nil, nil},
-		{[]*time.Location{time.UTC, shanghai, time.FixedZone("X", 3600)}, []string{"cli", "exec", "a long actor name"}},
-		{[]*time.Location{time.Local}, nil},
-	} {
+
+	for i, zones := range [][]*time.Location{nil, {time.UTC, shanghai, time.FixedZone("X", 3600)}, {time.Local}} {
 		chunk := &rowChunk{
-			Source: sessions.CallSource{Path: "/s/rollout-" + string(rune('a'+i)) + ".jsonl", Key: "k", Agent: "codex",
+			Source: sessions.CallSource{Path: "/s/rollout-" + string(rune('a'+i)) + ".jsonl", Key: "k", Agent: "pi",
 				Size: int64(1000 + i), Modified: time.Unix(1790000000+int64(i), 123456789)},
-			Count: 3, Latest: time.Unix(1790000100, 0), Locations: c.zones,
+			Count: 3, Latest: time.Unix(1790000100, 0), Locations: zones,
 			Archive: bytes.Repeat([]byte{byte(i + 1)}, 100+i),
-		}
-		for _, a := range c.actors {
-			chunk.codexActors.add(a)
 		}
 		b := diskEntry(buf, chunk)
 		if b == nil {
@@ -64,11 +55,10 @@ func TestDiskEntryArchive(t *testing.T) {
 // start's first write (#2278).
 func TestDiskEntryAllocatesOnce(t *testing.T) {
 	chunk := &rowChunk{
-		Source: sessions.CallSource{Path: "/s/rollout.jsonl", Key: "k", Agent: "codex", Size: 1, Modified: time.Unix(1790000000, 0)},
+		Source: sessions.CallSource{Path: "/s/rollout.jsonl", Key: "k", Agent: "pi", Size: 1, Modified: time.Unix(1790000000, 0)},
 		Count:  1, Latest: time.Unix(1790000000, 0), Locations: []*time.Location{time.UTC},
 		Archive: bytes.Repeat([]byte{7}, 64<<10),
 	}
-	chunk.codexActors.add("cli")
 	buf := diskEntry(nil, chunk)
 	if n := testing.AllocsPerRun(20, func() { buf = diskEntry(buf, chunk) }); n != 0 {
 		t.Errorf("an entry on the last one's bytes allocated %v times", n)
@@ -84,7 +74,7 @@ func TestDiskEntryAllocatesOnce(t *testing.T) {
 func TestDiskEntryKeepsNoLatest(t *testing.T) {
 	for _, latest := range []time.Time{{}, time.Unix(1790000100, 5)} {
 		chunk := &rowChunk{
-			Source: sessions.CallSource{Path: "/s/rollout.jsonl", Key: "k", Agent: "codex", Size: 1, Modified: time.Unix(1790000000, 0)},
+			Source: sessions.CallSource{Path: "/s/rollout.jsonl", Key: "k", Agent: "pi", Size: 1, Modified: time.Unix(1790000000, 0)},
 			Latest: latest, Archive: []byte{1},
 		}
 		got, err := readDiskEntry(diskEntry(nil, chunk))

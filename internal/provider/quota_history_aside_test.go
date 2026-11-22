@@ -38,27 +38,3 @@ func TestQuotaHistoryKeepsAsideReadings(t *testing.T) {
 		}
 	}
 }
-
-// Factory's extra usage is a balance in cents: its row is its display
-// alone, as Claude's "Extra usage" row is, so it is Text and keeps no
-// history point of a fictitious 100% left (#4612).
-func TestFactoryExtraUsageIsTextAlone(t *testing.T) {
-	l := factoryLimits{}
-	l.ExtraAllowed = true
-	l.Extra = fptr(500)
-	var extra *QuotaWindow
-	for i, w := range factoryQuota(l) {
-		if w.Name == "Extra usage" {
-			extra = &factoryQuota(l)[i]
-		}
-	}
-	if extra == nil {
-		t.Fatal("no Extra usage window")
-	}
-	if !extra.Text || !extra.Aside {
-		t.Errorf("Extra usage: Text %v, Aside %v, want its text alone", extra.Text, extra.Aside)
-	}
-	if _, ok := pointOf(*extra, time.Now(), time.Now()); ok {
-		t.Error("Extra usage produced a history point")
-	}
-}

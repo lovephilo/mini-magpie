@@ -126,7 +126,14 @@ func TestDecidePresetSaveKeepsRouting(t *testing.T) {
 			t.Fatalf("%s: %d %s", action, w.Code, w.Body)
 		}
 	}
-	post("save", `{"id":"typesafe","name":"TypeSafe Jev","preset":"typesafe","key":"jev-key-1","decide":"http://127.0.0.1:1/v1","models":[],"headers":{},"new":true}`)
+	legacy, err := provider.FromPreset("typesafe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Key, legacy.Decide = "jev-key-1", "http://127.0.0.1:1/v1"
+	if err := provider.Save(legacy); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := provider.AddKeys("typesafe", []string{"jev-key-2"}, ""); err != nil {
 		t.Fatal(err)
 	}

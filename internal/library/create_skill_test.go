@@ -11,7 +11,7 @@ import (
 // front matter in the library's folder, given to the agents picked, and a
 // name that clashes or isn't folder-safe is refused.
 func TestCreateSkill(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	ok(t)(CreateSkill("my-skill", "Does: a thing\nacross lines", []string{"claude", "codex"}))
 	b, err := os.ReadFile(filepath.Join(skillDir("my-skill"), "SKILL.md"))
 	if err != nil {

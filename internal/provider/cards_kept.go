@@ -31,20 +31,8 @@ func accountCard(agent string) cardFace {
 		return pluginCardFace(pp)
 	}
 	switch agent {
-	case "claude":
-		return cardFace{"Claude Code", "claude-color"}
 	case "codex":
 		return cardFace{"Codex", "codex-color"}
-	case "copilot":
-		return cardFace{"Copilot", "githubcopilot"}
-	case QoderCNID:
-		return cardFace{"Qoder CN", "qoder"}
-	case "gemini", "antigravity":
-		app, _ := googleAppOf(agent)
-		return cardFace{app.name, app.icon}
-	}
-	if c, ok := movedCards[agent]; ok {
-		return cardFace{c.name, c.icon}
 	}
 	return cardFace{}
 }
@@ -73,24 +61,10 @@ func pluginCardFace(pp plugin.Provider) cardFace {
 	return cardFace{name, icon}
 }
 
-// cardAgents are the agents whose accounts each have a card of their own
-// on the Usage page, read as LoginUsage reads them. Cursor's account is
-// known by asking its CLI, Grok's are read by home, and a Kiro key has
-// one card for itself: their cards stay as the page read them.
-var cardAgents = []string{"claude", "codex", "copilot", "kiro", "zcode", "workbuddy", WorkBuddyAIID,
-	CommandCodePlanID, "qoder", QoderCNID, "zed", "devin", "factory", MiMoID, "gemini", "antigravity"}
-
-// cardLogins are the accounts the Usage page has a card of its own for,
-// as LoginUsage reads them, a built-in moved onto its plugin by the
-// plugin's.
+// cardLogins lists the ChatGPT and plugin accounts that can have their own
+// Usage card.
 func cardLogins() []Login {
-	agents := []string{}
-	for _, id := range cardAgents {
-		if PluginServes(id) || id == "kiro" && kiroKey() != "" {
-			continue
-		}
-		agents = append(agents, id)
-	}
+	agents := []string{"codex"}
 	for _, pp := range plugin.Cached() {
 		agents = append(agents, pluginAgent(pp))
 	}
@@ -141,73 +115,18 @@ func withAccountReadings(cards []SubscriptionQuota) []SubscriptionQuota {
 				q.Provider, q.Name, q.Icon, q.User = id, out[i].Name, out[i].Icon, out[i].User
 				out[i] = q
 			}
-			out[i] = withHeardClaude(out[i], l)
 			continue
 		}
 		if !ok {
 			if q, ok = lastReading(id + "/" + strings.ToLower(l.User)); !ok {
-				q = SubscriptionQuota{Plan: l.Plan, Windows: []QuotaWindow{}}
+				continue
 			}
-		}
-		if q = withHeardClaude(q, l); !ok && q.readSeq == 0 {
-			continue
 		}
 		f := accountCard(l.Agent)
 		q.Provider, q.Name, q.Icon, q.User = id, f.name, f.icon, l.User
 		out = append(out, q)
 	}
 	return out
-}
-
-// withHeardClaude is q, the card of the Claude account l, with what
-// Claude Code last told of its allowance as it answered (NoteClaudeLimits)
-// when it told it after q was read: the windows a request's answer gave
-// are kept apart from the readings (claudeUsage), and telling them drops
-// the account's reading (StaleAllowance), so a magpie only requests reach
-// (`magpie serve` for a Remote magpie) had a card for nobody (#2206,
-// SuInk). A reading started after it stands, as it is newer, unless it
-// failed: a card that stands in for a failed read (AsOf, Error) is the
-// snapshot from before, and what was heard since it was made, while it
-// stands (claudeHeardStands), is newer than that (mayne_wong on X: a
-// setup-token account, which /usage never reads, showed a two-day-old
-// snapshot after every refresh while Routing showed its last reply's).
-func withHeardClaude(q SubscriptionQuota, l Login) SubscriptionQuota {
-	if l.Agent != "claude" {
-		return q
-	}
-	claudeUsage.Lock()
-	e, ok := claudeUsage.m[strings.ToLower(l.User)]
-	claudeUsage.Unlock()
-	if !ok || len(e.ws) == 0 {
-		return q
-	}
-	now := time.Now()
-	failed := q.Error != "" || q.AsOf != nil
-	switch {
-	case e.heardSeq > q.readSeq && e.heardSeq != 0:
-	case failed && claudeHeardStands(e, l.User, now) && (q.AsOf == nil || e.heard.After(*q.AsOf)) &&
-		!claudeDenied(q.Error) && !claudeDenied(q.ReadError):
-	default:
-		return q
-	}
-	at := e.heard
-	q.Windows, q.ReadAt, q.AsOf, q.Error, q.ReadError, q.ReadDeferred = e.windows(now), &at, nil, "", "", false
-	q.readSeq = max(q.readSeq, e.heardSeq)
-	return q
-}
-
-// withHeardClaudeCards is cards with each Claude account's card as
-// withHeardClaude has it: the Usage page's, kept from the read before
-// (SubscriptionUsage holds them a minute, or till asked), showed a
-// snapshot from before while Routing, which reads what was heard, showed
-// the account's last reply (mayne_wong on X).
-func withHeardClaudeCards(cards []SubscriptionQuota) []SubscriptionQuota {
-	for i, q := range cards {
-		if q.Provider == "claude" && q.From == "" && q.User != "" {
-			cards[i] = withHeardClaude(q, Login{Agent: "claude", User: q.User})
-		}
-	}
-	return cards
 }
 
 // lastReading is the reading kept on disk under key (keepLast), with its
@@ -220,9 +139,7 @@ func lastReading(key string) (SubscriptionQuota, bool) {
 	return c.reading(key)
 }
 
-// cardKey is one of p's keys as its plan and balance cards are read with
-// it: the key, and the account the cards name it by ("" for a provider's
-// one card), as PlanQuotas and KeyBalances name them.
+// cardKey identifies the key and display name used for its balance card.
 type cardKey struct {
 	user string
 	key  string
@@ -259,8 +176,7 @@ func cardKeys(p Provider) []cardKey {
 	return out
 }
 
-// keyCardProviders are the providers whose keys can have a plan or
-// balance card.
+// keyCardProviders lists providers whose keys can have a balance card.
 func keyCardProviders() []Provider {
 	var out []Provider
 	for _, p := range All() {
@@ -271,43 +187,28 @@ func keyCardProviders() []Provider {
 	return out
 }
 
-// keptKeyCards are the plan and balance cards of the keys magpie has, as
-// they were last read and kept on disk (quotas.json): what another magpie
-// is shown before this one reads them again after a restart.
-func keptKeyCards(ps []Provider) (plans, balances []SubscriptionQuota) {
-	plans, balances = []SubscriptionQuota{}, []SubscriptionQuota{}
+// keptKeyBalances loads the last saved readings before a refresh.
+func keptKeyBalances(ps []Provider) []SubscriptionQuota {
+	balances := []SubscriptionQuota{}
 	for _, p := range ps {
 		for _, ck := range cardKeys(p) {
-			for _, kind := range []string{"plan", "balance"} {
-				q, ok := lastReading(p.ID + "/" + keyTag(kind, ck.key))
-				if !ok || !strings.EqualFold(q.User, ck.user) {
-					continue // kept under the name it had then
-				}
-				q.Provider, q.Name, q.Icon = p.ID, p.Name, p.Icon
-				if kind == "plan" {
-					plans = append(plans, q)
-				} else {
-					balances = append(balances, q)
-				}
+			q, ok := lastReading(p.ID + "/" + keyTag("balance", ck.key))
+			if !ok || !strings.EqualFold(q.User, ck.user) {
+				continue
 			}
+			q.Provider, q.Name, q.Icon = p.ID, p.Name, p.Icon
+			balances = append(balances, q)
 		}
 	}
-	return plans, balances
+	return balances
 }
 
-// withKeyReadings is the plan or balance cards (kind) with the windows
-// routing read of their keys since (KeyAllowance), and what was read with
-// them, in place of the card's own, which only the Usage page reads. A key
-// routing has read that has no card yet gets one.
-func withKeyReadings(cards []SubscriptionQuota, ps []Provider, kind string) []SubscriptionQuota {
+// withKeyReadings overlays the most recent routing readings on the balance cards.
+func withKeyReadings(cards []SubscriptionQuota, ps []Provider) []SubscriptionQuota {
 	out := slices.Clone(cards)
 	for _, p := range ps {
-		if !strings.HasPrefix(keyCardTag(p), kind+" ") {
-			continue // the key's windows are its other card's
-		}
-		// each card goes to one key: two keys of one name have a card
-		// each, in the order cardKeys gives them (PlanQuotas and
-		// KeyBalances make them in that order)
+		// Match each key once, even when several keys share a name.
+
 		claimed := map[int]bool{}
 		for _, ck := range cardKeys(p) {
 			i := -1
@@ -340,11 +241,8 @@ func withKeyReadings(cards []SubscriptionQuota, ps []Provider, kind string) []Su
 			if q.Windows == nil {
 				q.Windows = []QuotaWindow{}
 			}
-			if r.plan != "" {
-				q.Plan = r.plan
-			}
 			if r.balance != "" {
-				q.Balance, q.BalanceParts, q.BalanceSplit = r.balance, r.parts, r.split
+				q.Balance, q.BalanceParts = r.balance, r.parts
 			}
 			if i >= 0 {
 				out[i] = q
@@ -372,10 +270,8 @@ func keyRead(id string) keyReading {
 // balance read with them, for its card.
 type keyReading struct {
 	ws      []QuotaWindow
-	plan    string
 	balance string
 	parts   []BalancePart
-	split   []BalancePart
 	at      time.Time
 	seq     uint64 // quotaReading's, begun as it was asked
 }

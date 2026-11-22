@@ -11,16 +11,12 @@ import (
 	"github.com/yetone/magpie/internal/gateway"
 )
 
-// A route kept before usage.AgentOf knew Kimi Code 2.x's User-Agent
-// ("kimi-code-cli/…") carries that raw name. The ledger names its records
-// again as it reads them, so the Usage page's request list showed Kimi
-// Code; the Routing page's request list and the Context tab's agent cards
-// read the kept routes and drew a "kimi-code-cli" of their own with the
-// cube (jiabubu on Discord). Both read the routes as AgentOf names them
-// now: "kimi", Kimi Code's id, which /api/state's clients give its icon.
+// Kept routes are named again from the current agent declarations, as
+// ledger records are. A plugin's User-Agent and id share a card, while Pi
+// and an unknown historical client retain their own identities.
 func TestKeptRoutesNameTheirAgentAgain(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	sandboxHome(t)
+	installFixtureAgent(t)
 	mux := keptMux(t)
 	traceRoutes(mux)
 	ctxKept.Lock()
@@ -34,7 +30,7 @@ func TestKeptRoutesNameTheirAgentAgain(t *testing.T) {
 	now := time.Now()
 	day := now.Format("2006-01-02")
 	var b bytes.Buffer
-	for i, agent := range []string{"kimi-code-cli", "kimi", "kimi-code-desktop", "claude-desktop", "Python-urllib"} {
+	for i, agent := range []string{"test-client/1.0", "test-agent", "pi", "kimi-code-cli", "Python-urllib"} {
 		r := ctxRoute(int64(i+1), agent, "s", 30000, 1000, 200000, 0)
 		r.Time = now.Add(-time.Duration(5-i) * time.Minute)
 		j, _ := json.Marshal(r)
@@ -52,7 +48,7 @@ func TestKeptRoutesNameTheirAgentAgain(t *testing.T) {
 	for _, r := range hist.Routes {
 		got = append(got, r.Agent)
 	}
-	want := []string{"kimi", "kimi", "kimi-code-desktop", "claude-desktop", "Python-urllib"}
+	want := []string{"test-agent", "test-agent", "pi", "kimi-code-cli", "Python-urllib"}
 	if len(got) != len(want) {
 		t.Fatalf("history's agents %v, want %v", got, want)
 	}
@@ -68,12 +64,12 @@ func TestKeptRoutesNameTheirAgentAgain(t *testing.T) {
 	for _, a := range ctx.Agents {
 		cards[a.Agent] = a.Calls
 	}
-	if cards["kimi-code-cli"] != 0 || cards["kimi"] != 2 {
-		t.Fatalf("the Context tab's agent cards: %v, want kimi's two requests on one card", cards)
+	if cards["test-client"] != 0 || cards["test-agent"] != 2 || cards["pi"] != 1 || cards["kimi-code-cli"] != 1 {
+		t.Fatalf("the Context tab's agent cards: %v, want the plugin's two calls together and Pi and the unknown client separate", cards)
 	}
 	for _, s := range ctx.Sessions {
-		if s.Agent == "kimi-code-cli" {
-			t.Fatalf("a session under the raw name: %+v", s)
+		if s.Agent == "test-client" {
+			t.Fatalf("a session under the raw plugin name: %+v", s)
 		}
 	}
 }

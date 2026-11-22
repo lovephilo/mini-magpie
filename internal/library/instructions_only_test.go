@@ -13,7 +13,7 @@ import (
 // through an instruction made, saved, switched or removed, and comes back
 // with the next change to the servers.
 func TestInstructionChangeWritesOnlyInstructions(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"codex"}}))
 	cfg := filepath.Join(h, ".codex/config.toml")
 	if !strings.Contains(read(t, cfg), "fs") {

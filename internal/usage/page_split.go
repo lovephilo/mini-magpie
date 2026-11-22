@@ -45,7 +45,7 @@ var pageSplitting func(chunks int)
 // all's order. False: the page can't be split so (p begins after cut or
 // ends before it, its chunks can't be named, or fewer than take rows the
 // filter keeps are since cut), and nothing was paired for the page.
-func pageSplit(p Period, f Filter, now time.Time, take int, pass *cellPass, gateways, chunks, others []*rowChunk, identities map[string]sessions.CodexIdentity, cache *partCache) (cells []*chunkPart, ps *pairedRows, newest []*chunkPart, ok bool) {
+func pageSplit(p Period, f Filter, now time.Time, take int, pass *cellPass, gateways, chunks, others []*rowChunk, cache *partCache) (cells []*chunkPart, ps *pairedRows, newest []*chunkPart, ok bool) {
 	since, until := p.Since(now), p.Until(now)
 	cut := time.Date(now.Year(), now.Month(), now.Day()-heatRecent, 0, 0, 0, 0, now.Location())
 	if cache.disk.root == "" || !cut.After(since) || !until.IsZero() && !until.After(cut) {
@@ -65,7 +65,7 @@ func pageSplit(p Period, f Filter, now time.Time, take int, pass *cellPass, gate
 	kept := same(old) && slices.Equal(old.settled, serials) && time.Since(old.at) < heatOldFresh
 	key := ""
 	if !kept {
-		k, named := heatSettledKey(cache.disk, cut, since, f, identities, settled, before)
+		k, named := heatSettledKey(cache.disk, cut, since, f, settled, before)
 		if !named {
 			return nil, nil, nil, false
 		}
@@ -82,9 +82,9 @@ func pageSplit(p Period, f Filter, now time.Time, take int, pass *cellPass, gate
 					_ = pageDiskWrite(key, cut, since, c)
 				}
 				old, kept = &pageOld{cut: cut, since: since, settled: serials, before: before, at: time.Now(), key: key, cells: c}, true
-			} else if c, found := pageAdvance(cache.disk, cut, since, until, f, pass, identities, sets, key); found {
+			} else if c, found := pageAdvance(cache.disk, cut, since, until, f, pass, sets, key); found {
 				old, kept = &pageOld{cut: cut, since: since, settled: serials, before: before, at: time.Now(), key: key, cells: c}, true
-			} else if c, found := pageCold(cut, since, pass, identities, sets, key, effortKeyOf(f, k)); found {
+			} else if c, found := pageCold(cut, since, pass, sets, key); found {
 				old, kept = &pageOld{cut: cut, since: since, settled: serials, before: before, at: time.Now(), key: key, cells: c}, true
 			}
 		}
@@ -93,8 +93,8 @@ func pageSplit(p Period, f Filter, now time.Time, take int, pass *cellPass, gate
 		if pageSplitting != nil {
 			pageSplitting(len(gateways) + len(chunks) + len(others))
 		}
-		ps, cache.pairsNext = pairRowsMemo(p, now, gateways, chunks, others, identities, cache.pairs)
-		parts := ps.partsOf(pass, cache, identities)
+		ps, cache.pairsNext = pairRowsMemo(p, now, gateways, chunks, others, cache.pairs)
+		parts := ps.partsOf(pass, cache)
 		next := &pageOld{cut: cut, since: since, settled: serials, before: before, at: time.Now(), key: key, cells: ps.cellsBefore(pass, cut)}
 		cache.pageOldNext = next
 		// not written, the cells are counted again on the next start
@@ -106,8 +106,8 @@ func pageSplit(p Period, f Filter, now time.Time, take int, pass *cellPass, gate
 	}
 	next := *old
 	next.parts = map[uint64]*chunkPart{}
-	ps = pairRowsIn(cut, until, recent[0], recent[1], recent[2], identities)
-	newest = ps.partsOf(pass, &partCache{old: old.parts, next: next.parts}, identities)
+	ps = pairRowsIn(cut, until, recent[0], recent[1], recent[2])
+	newest = ps.partsOf(pass, &partCache{old: old.parts, next: next.parts})
 	n := 0
 	for _, part := range newest {
 		n += part.kept
@@ -141,7 +141,7 @@ func pageKeyOf(until time.Time, pass *cellPass, k string) string {
 // cells before an earlier cut counted under the same key there and the
 // cells of a pairing of the chunks of the days between, written under
 // key; or false.
-func pageAdvance(d heatDiskRef, cut, since, until time.Time, f Filter, pass *cellPass, identities map[string]sessions.CodexIdentity, sets [3][]*rowChunk, key string) (*chunkPart, bool) {
+func pageAdvance(d heatDiskRef, cut, since, until time.Time, f Filter, pass *cellPass, sets [3][]*rowChunk, key string) (*chunkPart, bool) {
 	keys := map[int64]string{}
 	for _, e := range pageDiskEntries() {
 		if e.Cut.IsZero() || !e.Cut.Before(cut) || !e.Since.Equal(since) {
@@ -152,7 +152,7 @@ func pageAdvance(d heatDiskRef, cut, since, until time.Time, f Filter, pass *cel
 		var recent [3][]*rowChunk
 		if !seen {
 			var named bool
-			if recent, k, named = settledAt(d, at, since, f, identities, sets); named {
+			if recent, k, named = settledAt(d, at, since, f, sets); named {
 				k = pageKeyOf(until, pass, k)
 			}
 			keys[at.UnixNano()] = k
@@ -166,7 +166,7 @@ func pageAdvance(d heatDiskRef, cut, since, until time.Time, f Filter, pass *cel
 		if pageSplitting != nil {
 			pageSplitting(chunksIn(recent))
 		}
-		between := pairRowsIn(at, until, recent[0], recent[1], recent[2], identities).cellsBefore(pass, cut)
+		between := pairRowsIn(at, until, recent[0], recent[1], recent[2]).cellsBefore(pass, cut)
 		cells := addCells(pageDiskPart(e), between)
 		_ = pageDiskWrite(key, cut, since, cells)
 		return cells, true
@@ -176,43 +176,16 @@ func pageAdvance(d heatDiskRef, cut, since, until time.Time, f Filter, pass *cel
 
 // pageCold is a page's cells before cut from since, of a pairing a few
 // days at a time (coldSpans), written under key; or false. With
-// effortKey, Codex's effort before cut is counted of the same pairing and
-// kept under it, when the file doesn't have it: a first start paired the
-// whole history for the warm-up's page and again for the effort of the
-// same period, ~65 and ~105 MB of its live heap one after the other, and
-// seconds of CPU each (#2278).
-func pageCold(cut, since time.Time, pass *cellPass, identities map[string]sessions.CodexIdentity, sets [3][]*rowChunk, key, effortKey string) (*chunkPart, bool) {
+func pageCold(cut, since time.Time, pass *cellPass, sets [3][]*rowChunk, key string) (*chunkPart, bool) {
 	cells := &chunkPart{}
-	var effort effortSums
-	if effortKey != "" {
-		if _, found := effortDiskRead(effortKey); !found {
-			effort = effortSums{}
-		}
-	}
 	if !coldSpans(since, cut, sets, func(from, to time.Time, span [3][]*rowChunk) {
-		ps := pairRowsIn(from, to, span[0], span[1], span[2], identities)
+		ps := pairRowsIn(from, to, span[0], span[1], span[2])
 		cells = addCells(cells, ps.cellsBefore(pass, to))
-		if effort != nil {
-			ps.visitActors(effort.add)
-		}
 	}) {
 		return nil, false
 	}
 	_ = pageDiskWrite(key, cut, since, cells)
-	if effort != nil {
-		_ = effortDiskWrite(effortKey, cut, since, effort.values())
-	}
 	return cells, true
-}
-
-// effortKeyOf is the key Codex's effort before the cut is kept under, of
-// the settled chunks heatSettledKey names k for f; "" when f filters
-// anything, as the effort is of every row.
-func effortKeyOf(f Filter, k string) string {
-	if f != (Filter{}) {
-		return ""
-	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("effort-v1\x00"+k)))
 }
 
 // addCells is the cells of a and of b, the later, as one part: a cell of

@@ -167,9 +167,8 @@ func mediaModelProp(video bool, shown []string, def string) map[string]any {
 // pickMediaModel is the model asked stands for: one of all, by its whole
 // id or by a bare id only one of them has; a ChatGPT account's other GPT
 // Image names as its one (ListedDrawer); or a newer model of a family a
-// subscription serves before magpie lists it (drawsFamily,
-// grokVideoFamily), as the APIs take it. Else an error that names those
-// shown.
+// GPT Image provider accepts before magpie lists it (drawsFamily).
+// An unknown model is refused with the choices shown.
 func pickMediaModel(tool, asked string, video bool, all, shown []string, def string) (string, error) {
 	asked = strings.TrimSpace(asked)
 	if !video && strings.Contains(asked, "/") {
@@ -195,8 +194,8 @@ func pickMediaModel(tool, asked string, video bool, all, shown []string, def str
 			return "", fmt.Errorf("%s: more than one provider has %q; name it with its provider: %s", tool, asked, strings.Join(same, ", "))
 		}
 	}
-	if p, id, ok := provider.Resolve(asked); ok && strings.Contains(asked, "/") && p.On() && !p.DecideOnly() {
-		if video && drawsGrok(p) && strings.HasPrefix(id, grokVideoFamily) || !video && drawsFamily(p, id) {
+	if !video && strings.Contains(asked, "/") {
+		if p, id, ok := provider.Resolve(asked); ok && p.On() && !p.DecideOnly() && drawsFamily(p, id) {
 			return asked, nil
 		}
 	}

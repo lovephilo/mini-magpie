@@ -57,17 +57,15 @@ func copyBase(name string) (string, bool) {
 }
 
 // foldable is whether p can be folded with another: a provider of a key
-// at an address of the user's, not a subscription's, a hidden one or one
-// with a StepFun sign-in of its own (kept by its id).
-func foldable(p Provider, stepfun map[string]stepfunSession) bool {
-	if p.Account != nil || p.Hidden || p.Key == "" || !hasEndpoint(p) || p.IsVertex() {
+// at an address of the user's, with a visible, non-reserved id.
+func foldable(p Provider) bool {
+	if p.Account != nil || p.Hidden || p.Key == "" || !hasEndpoint(p) {
 		return false
 	}
 	if slices.Contains(accountIDs, p.ID) || subscriptionID(p.ID) || p.ID == "magpie" {
 		return false
 	}
-	_, signed := stepfun[p.ID]
-	return !signed
+	return true
 }
 
 // foldShape is p as providers.json has it with what tells one key's copy
@@ -188,37 +186,6 @@ func foldRefs(f file, s *settings.Settings) map[string][]string {
 	return out
 }
 
-// FoldCopies folds the providers that are copies of one, a key each
-// (see above), as providers.json has them now. Run at start-up, so a
-// user who has them already (from an import before this) finds them
-// folded. It answers how many providers were folded into others. A
-// providers.json that can't be read is left alone.
-func FoldCopies() (int, error) {
-	return foldWhere(func(ps []Provider) [][]int { return copiesByName(ps) })
-}
-
-// foldAdded folds the providers with ids among added that are alike but
-// for their keys, whatever their names: what one import brought in at
-// once, an entry a key, as CC Switch keeps them.
-func foldAdded(added []string) (int, error) {
-	if len(added) < 2 {
-		return 0, nil
-	}
-	in := map[string]bool{}
-	for _, id := range added {
-		in[id] = true
-	}
-	return foldWhere(func(ps []Provider) [][]int {
-		var at []int
-		for i, p := range ps {
-			if in[p.ID] {
-				at = append(at, i)
-			}
-		}
-		return [][]int{at}
-	})
-}
-
 // copiesByName is the providers of ps that may be copies of one another,
 // by the name they are copies of: those whose name is the same but for a
 // number after it, one at least numbered.
@@ -244,10 +211,10 @@ func copiesByName(ps []Provider) [][]int {
 	return out
 }
 
-// foldWhere folds, among each set of providers candidates names (indexes
-// into providers.json's list in the order the user put them), those alike
-// but for their keys into the first of them that is on.
-func foldWhere(candidates func([]Provider) [][]int) (int, error) {
+// FoldCopies folds providers that share a base name and differ only by key
+// into the first one that is on. It runs at startup and returns the count
+// folded. It leaves an unreadable providers.json alone.
+func FoldCopies() (int, error) {
 	// read from its last good generation, the file is the user's to mend:
 	// a fold would write that generation over it
 	if b, err := os.ReadFile(Path()); err == nil && !validProviders(b) {
@@ -261,20 +228,17 @@ func foldWhere(candidates func([]Provider) [][]int) (int, error) {
 		return 0, nil
 	}
 	ps := ordered(slices.Clone(f.Providers), f.Order)
-	stepfunMu.Lock()
-	stepfun := loadStepFun()
-	stepfunMu.Unlock()
 	s := settings.Load()
 	refs := foldRefs(f, &s)
 
 	// each set of copies alike, by its shape, in the order of ps
 	var folds [][]int
-	for _, set := range candidates(ps) {
+	for _, set := range copiesByName(ps) {
 		byShape := map[string][]int{}
 		var shapes []string
 		for _, i := range set {
 			p := ps[i]
-			if !foldable(p, stepfun) {
+			if !foldable(p) {
 				continue
 			}
 			sh := foldShape(p, modelPrefs(&s, p.ID)+"\x00"+strings.Join(refs[p.ID], "\x02"))
@@ -368,7 +332,6 @@ func foldWhere(candidates func([]Provider) [][]int) (int, error) {
 	for id := range gone {
 		// the list last fetched for it is the one it went into's
 		_ = os.Remove(catalog.LivePath(id))
-		_ = os.Remove(catalog.LivePath(decisionsID(id)))
 	}
 	foldSettings(&s, gone, ref)
 	foldHistories(folds, ps)
@@ -524,7 +487,8 @@ func foldHistories(folds [][]int, ps []Provider) {
 	moves := map[string]string{} // a folded key's provider id → "into|key name"
 	for _, set := range folds {
 		p, _ := foldSet(ps, set)
-		if src, ok := balanceSourceOf(p); ok && src.token != "" {
+		query := keyQueryOf(p)
+		if query.BalanceURL != "" && query.BalanceToken != "" {
 			// a balance asked with a token of the account's is the
 			// provider's, kept by its id alone, whichever key asks
 			continue

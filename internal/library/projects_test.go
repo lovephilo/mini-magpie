@@ -58,35 +58,21 @@ func excluded(t *testing.T, proj string) string {
 
 func TestProjectSkillsLinked(t *testing.T) {
 	_, proj := projectLib(t)
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude", "codex", "gemini"}))
-	for _, e := range []string{".claude/skills/pdf", ".agents/skills/pdf"} {
-		p := filepath.Join(proj, e)
-		if !isLink(t, p) || !ours(p, "pdf") {
-			t.Errorf("%s isn't a link to the library's", e)
-		}
-		if _, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil {
-			t.Errorf("%s: %v", e, err)
-		}
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
+	p := filepath.Join(proj, ".agents/skills/pdf")
+	if !isLink(t, p) || !ours(p, "pdf") {
+		t.Errorf("%s isn't a link to the library's", p)
 	}
-	want := excludeBegin(proj) + "\n/.agents/skills/pdf\n/.claude/skills/pdf\n" + ignoreEnd + "\n"
+	if _, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil {
+		t.Error(err)
+	}
+	want := excludeBegin(proj) + "\n/.agents/skills/pdf\n" + ignoreEnd + "\n"
 	if g := excluded(t, proj); g != want {
 		t.Errorf("info/exclude:\n%s", g)
 	}
-	v, _ := Read(nil)
-	if len(v.Projects) != 1 || !slices.Equal(v.Projects[0].Skills["pdf"], []string{"claude", "codex", "gemini"}) {
+	v := View0(t)
+	if len(v.Projects) != 1 || !slices.Equal(v.Projects[0].Skills["pdf"], []string{"pi"}) {
 		t.Errorf("projects: %+v", v.Projects)
-	}
-
-	// one agent of two sharing .agents/skills taken away: it stays for the other
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude", "codex"}))
-	if !isLink(t, filepath.Join(proj, ".agents/skills/pdf")) {
-		t.Error(".agents/skills/pdf went while codex still has it")
-	}
-	ok(t)(ProjectSkill(proj, "pdf", []string{"codex"}))
-	gone(t, filepath.Join(proj, ".claude/skills/pdf"))
-	gone(t, filepath.Join(proj, ".claude")) // magpie made it, and it's empty
-	if g := excluded(t, proj); strings.Contains(g, ".claude") || !strings.Contains(g, "/.agents/skills/pdf") {
-		t.Errorf("info/exclude:\n%s", g)
 	}
 
 	// removing the project takes away all it placed, and its lines
@@ -107,33 +93,30 @@ func TestProjectSkillsPickSome(t *testing.T) {
 	h, proj := projectLib(t)
 	skill(t, filepath.Join(h, "src", "xlsx"), "xlsx", "Sheets")
 	ok(t)(InstallSkills(filepath.Join(h, "src"), []string{"xlsx"}, nil))
-	ok(t)(ProjectSkill(proj, "pdf", []string{"codex"}))
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
 
-	ok(t)(ProjectSkills(proj, []string{"docx"}, []string{"claude", "codex"}))
-	v, _ := Read(nil)
-	if got := v.Projects[0].Skills; len(got) != 2 || !slices.Equal(got["pdf"], []string{"codex"}) || !slices.Equal(got["docx"], []string{"claude", "codex"}) {
+	ok(t)(ProjectSkills(proj, []string{"docx"}, []string{"pi"}))
+	v := View0(t)
+	if got := v.Projects[0].Skills; len(got) != 2 || !slices.Equal(got["pdf"], []string{"pi"}) || !slices.Equal(got["docx"], []string{"pi"}) {
 		t.Errorf("skills: %+v", got)
 	}
-	for _, e := range []string{".claude/skills/docx", ".agents/skills/docx", ".agents/skills/pdf"} {
+	for _, e := range []string{".agents/skills/docx", ".agents/skills/pdf"} {
 		if !isLink(t, filepath.Join(proj, e)) {
 			t.Errorf("%s isn't placed", e)
 		}
 	}
-	for _, e := range []string{".claude/skills/pdf", ".claude/skills/xlsx", ".agents/skills/xlsx"} {
-		gone(t, filepath.Join(proj, e))
-	}
+	gone(t, filepath.Join(proj, ".agents/skills/xlsx"))
 
-	if _, err := ProjectSkills(proj, []string{"xlsx", "nope"}, []string{"claude"}); err == nil {
+	if _, err := ProjectSkills(proj, []string{"xlsx", "nope"}, []string{"pi"}); err == nil {
 		t.Error("a skill the library hasn't was taken")
 	}
-	gone(t, filepath.Join(proj, ".claude/skills/xlsx"))
+	gone(t, filepath.Join(proj, ".agents/skills/xlsx"))
 
 	ok(t)(ProjectSkills(proj, []string{"docx"}, nil))
-	v, _ = Read(nil)
-	if got := v.Projects[0].Skills; len(got) != 1 || !slices.Equal(got["pdf"], []string{"codex"}) {
+	v = View0(t)
+	if got := v.Projects[0].Skills; len(got) != 1 || !slices.Equal(got["pdf"], []string{"pi"}) {
 		t.Errorf("skills after: %+v", got)
 	}
-	gone(t, filepath.Join(proj, ".claude/skills/docx"))
 	gone(t, filepath.Join(proj, ".agents/skills/docx"))
 }
 
@@ -146,20 +129,20 @@ func TestProjectKeptOutOfGitByExclude(t *testing.T) {
 	old := "node_modules/\n\n" + ignoreBegin + "\n/.claude/skills/pdf\n" + ignoreEnd + "\n"
 	write(t, filepath.Join(proj, ".gitignore"), old)
 	write(t, filepath.Join(proj, ".git", "info", "exclude"), "# git ls-files --others --exclude-from=.git/info/exclude\n*.swp\n")
-	ok(t)(ProjectSkill(proj, "docx", []string{"claude"}))
-	if g := excluded(t, proj); g != "# git ls-files --others --exclude-from=.git/info/exclude\n*.swp\n\n"+excludeBegin(proj)+"\n/.claude/skills/docx\n"+ignoreEnd+"\n" {
+	ok(t)(ProjectSkill(proj, "docx", []string{"pi"}))
+	if g := excluded(t, proj); g != "# git ls-files --others --exclude-from=.git/info/exclude\n*.swp\n\n"+excludeBegin(proj)+"\n/.agents/skills/docx\n"+ignoreEnd+"\n" {
 		t.Errorf("info/exclude: %q", g)
 	}
 	ok(t)(ProjectSkill(proj, "docx", nil))
 	if g := excluded(t, proj); g != "# git ls-files --others --exclude-from=.git/info/exclude\n*.swp\n" {
 		t.Errorf("info/exclude after: %q", g)
 	}
-	gone(t, filepath.Join(proj, ".claude/skills/docx"))
+	gone(t, filepath.Join(proj, ".agents/skills/docx"))
 
 	// a .gitignore magpie made and nothing else is in goes
 	ok(t)(change(func(l *Library) error { l.project(proj).Gitignore = true; return nil }))
 	write(t, filepath.Join(proj, ".gitignore"), ignoreBegin+"\n/.claude/skills/pdf\n"+ignoreEnd+"\n")
-	ok(t)(ProjectSkill(proj, "docx", []string{"claude"}))
+	ok(t)(ProjectSkill(proj, "docx", []string{"pi"}))
 	gone(t, filepath.Join(proj, ".gitignore"))
 }
 
@@ -167,8 +150,10 @@ func TestProjectKeptOutOfGitByExclude(t *testing.T) {
 // later, its entries go into the new info/exclude on the next round.
 func TestProjectOutsideGit(t *testing.T) {
 	_, proj := projectLib(t)
-	os.RemoveAll(filepath.Join(proj, ".git"))
-	ok(t)(ProjectSkill(proj, "docx", []string{"claude"}))
+	if err := os.RemoveAll(filepath.Join(proj, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	ok(t)(ProjectSkill(proj, "docx", []string{"pi"}))
 	if g := read(t, filepath.Join(proj, ".gitignore")); g != "node_modules/\n" {
 		t.Errorf(".gitignore: %q", g)
 	}
@@ -181,7 +166,7 @@ func TestProjectOutsideGit(t *testing.T) {
 		t.Fatal("a folder made a repository isn't synced again")
 	}
 	keepProjectTrees()
-	if g := excluded(t, proj); !strings.Contains(g, "/.claude/skills/docx\n") {
+	if g := excluded(t, proj); !strings.Contains(g, "/.agents/skills/docx\n") {
 		t.Errorf("info/exclude: %q", g)
 	}
 	if l, _ = load(); l.treesChanged() {
@@ -192,8 +177,8 @@ func TestProjectOutsideGit(t *testing.T) {
 func TestProjectSkillsCopied(t *testing.T) {
 	h, proj := projectLib(t)
 	ok(t)(ProjectCopy(proj, true))
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude"}))
-	p := filepath.Join(proj, ".claude/skills/pdf")
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
+	p := filepath.Join(proj, ".agents/skills/pdf")
 	if isLink(t, p) || !ours(p, "pdf") {
 		t.Fatal("not magpie's copy")
 	}
@@ -214,11 +199,79 @@ func TestProjectSkillsCopied(t *testing.T) {
 	}
 }
 
+func TestProjectRetiredFilesStayInPlace(t *testing.T) {
+	for _, action := range []string{"sync", "restore", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			_, dir := projectLib(t)
+			ok(t)(ProjectSkill(dir, "docx", []string{"pi"}))
+			setInstr(t, dir, "Project instructions.", "pi")
+
+			const copyRel = ".claude/skills/pdf"
+			copyDir := filepath.Join(dir, copyRel)
+			if err := copyIn(copyDir, "pdf"); err != nil {
+				t.Fatal(err)
+			}
+			gitInit(t, copyDir)
+			gemini := block("User edit inside Gemini's block.") + "\n"
+			write(t, filepath.Join(dir, "GEMINI.md"), gemini)
+			empty := filepath.Join(dir, ".qoder/skills")
+			if err := os.MkdirAll(empty, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			l := loadT(t)
+			p := l.project(dir)
+			p.Skills["pdf"] = []string{"claude"}
+			p.Placed = append(p.Placed, copyRel)
+			p.Made = append(p.Made, ".claude", ".claude/skills", ".qoder", ".qoder/skills")
+			p.InstrAgents = []string{"gemini", "pi"}
+			p.InstrFiles = append(p.InstrFiles, InstrFile{Path: "GEMINI.md", Hash: hash(p.Instr), Made: true})
+			if err := l.save(); err != nil {
+				t.Fatal(err)
+			}
+
+			switch action {
+			case "sync":
+				ok(t)(Sync())
+			case "restore":
+				b, err := Collect()
+				if err != nil {
+					t.Fatal(err)
+				}
+				ok(t)(Put(b))
+			case "remove":
+				ok(t)(RemoveProject(dir, false))
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, "GEMINI.md")); err != nil || string(b) != gemini {
+				t.Errorf("GEMINI.md after %s = %q, %v", action, b, err)
+			}
+			there(t, filepath.Join(copyDir, ".git/HEAD"))
+			there(t, filepath.Join(copyDir, marker))
+			there(t, empty)
+
+			p = loadT(t).project(dir)
+			if action == "remove" {
+				gone(t, filepath.Join(dir, ".agents"))
+				gone(t, filepath.Join(dir, "AGENTS.md"))
+				if p != nil {
+					t.Errorf("project still registered: %+v", p)
+				}
+				return
+			}
+			there(t, filepath.Join(dir, ".agents/skills/docx/SKILL.md"))
+			there(t, filepath.Join(dir, "AGENTS.md"))
+			if p == nil || !slices.Contains(p.Placed, copyRel) || !slices.ContainsFunc(p.InstrFiles, func(f InstrFile) bool { return f.Path == "GEMINI.md" }) {
+				t.Errorf("historical records after %s: %+v", action, p)
+			}
+		})
+	}
+}
+
 func TestProjectSkillScanErrorPreservesCopy(t *testing.T) {
 	h, proj := projectLib(t)
 	ok(t)(ProjectCopy(proj, true))
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude"}))
-	p := filepath.Join(proj, ".claude/skills/pdf")
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
+	p := filepath.Join(proj, ".agents/skills/pdf")
 	// Copies from before marks kept hashes must reject incomplete scans too.
 	write(t, filepath.Join(p, marker), "copied from "+skillDir("pdf")+"\n")
 	write(t, filepath.Join(p, "scripts/run.sh"), "echo mine\n")
@@ -242,29 +295,32 @@ func TestProjectSkillScanErrorPreservesCopy(t *testing.T) {
 
 func TestProjectRefusesForeignFolder(t *testing.T) {
 	_, proj := projectLib(t)
-	skill(t, filepath.Join(proj, ".claude/skills/pdf"), "pdf", "The project's own")
-	r, err := ProjectSkill(proj, "pdf", []string{"claude", "codex"})
+	ownPDF := filepath.Join(proj, ".agents/skills/pdf")
+	skill(t, ownPDF, "pdf", "The project's own")
+	manifest := filepath.Join(ownPDF, "SKILL.md")
+	before := read(t, manifest)
+	r, err := ProjectSkills(proj, []string{"pdf", "docx"}, []string{"pi"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(r.Problems) != 1 || r.Problems[0].Agent != proj || !strings.Contains(r.Problems[0].Error, "isn't magpie's") {
 		t.Fatalf("problems: %+v", r.Problems)
 	}
-	if !strings.Contains(read(t, filepath.Join(proj, ".claude/skills/pdf/SKILL.md")), "The project's own") {
-		t.Error("the project's own was overwritten")
+	if got := read(t, manifest); got != before {
+		t.Errorf("the project's own skill changed:\n%s", got)
 	}
-	if !isLink(t, filepath.Join(proj, ".agents/skills/pdf")) {
-		t.Error("codex's went with it")
+	if !isLink(t, filepath.Join(proj, ".agents/skills/docx")) {
+		t.Error("docx wasn't placed beside the project's own skill")
 	}
-	if g := excluded(t, proj); strings.Contains(g, ".claude/skills/pdf") {
+	if g := excluded(t, proj); strings.Contains(g, ".agents/skills/pdf") {
 		t.Errorf("the project's own is in info/exclude:\n%s", g)
 	}
-	// removing the project leaves the folder that isn't magpie's
 	ok(t)(ProjectSkill(proj, "pdf", nil))
 	ok(t)(RemoveProject(proj, false))
-	if _, err := os.Stat(filepath.Join(proj, ".claude/skills/pdf/SKILL.md")); err != nil {
-		t.Error("the project's own went")
+	if got := read(t, manifest); got != before {
+		t.Errorf("the project's own skill after removal:\n%s", got)
 	}
+	gone(t, filepath.Join(proj, ".agents/skills/docx"))
 }
 
 func TestProjectRefusesHomeAndUnknownAgents(t *testing.T) {
@@ -282,9 +338,9 @@ func TestProjectRefusesHomeAndUnknownAgents(t *testing.T) {
 
 func TestRemoveSkillLeavesProjects(t *testing.T) {
 	_, proj := projectLib(t)
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude"}))
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
 	ok(t)(RemoveSkill("pdf"))
-	gone(t, filepath.Join(proj, ".claude/skills/pdf"))
+	gone(t, filepath.Join(proj, ".agents/skills/pdf"))
 	if v, _ := Read(nil); len(v.Projects[0].Skills) != 0 {
 		t.Errorf("skills: %+v", v.Projects[0].Skills)
 	}
@@ -312,20 +368,19 @@ func TestUpdateSkillRefreshesProjects(t *testing.T) {
 	ok(t)(AddProject(copied))
 	ok(t)(ProjectCopy(copied, true))
 	for _, p := range []string{linked, copied} {
-		ok(t)(ProjectSkill(p, "pdf", []string{"claude"}))
-		ok(t)(ProjectSkill(p, "docx", []string{"codex"}))
+		ok(t)(ProjectSkills(p, []string{"pdf", "docx"}, []string{"pi"}))
 	}
 	version = "two"
 	ok(t)(UpdateSkill("pdf", false))
 	ok(t)(UpdateSomeSkills([]string{"docx"}))
 	for _, p := range []string{linked, copied} {
-		for _, e := range []string{".claude/skills/pdf", ".agents/skills/docx"} {
+		for _, e := range []string{".agents/skills/pdf", ".agents/skills/docx"} {
 			if s := read(t, filepath.Join(p, e, "SKILL.md")); !strings.Contains(s, " two") {
 				t.Errorf("%s/%s after the update: %q", filepath.Base(p), e, s)
 			}
 		}
 	}
-	if !isLink(t, filepath.Join(linked, ".claude/skills/pdf")) || isLink(t, filepath.Join(copied, ".claude/skills/pdf")) {
+	if !isLink(t, filepath.Join(linked, ".agents/skills/pdf")) || isLink(t, filepath.Join(copied, ".agents/skills/pdf")) {
 		t.Error("links and copies changed places")
 	}
 	version = "three"
@@ -353,7 +408,7 @@ func TestRemoveSkillWhoseFolderIsGone(t *testing.T) {
 // it always did (#514).
 func TestRemoveProjectWhoseFolderIsGone(t *testing.T) {
 	_, proj := projectLib(t)
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude", "codex"}))
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
 	if v, _ := Read(nil); len(v.Projects) != 1 || len(v.Projects[0].Placed) == 0 {
 		t.Fatalf("projects: %+v", v.Projects)
 	}
@@ -375,7 +430,7 @@ func TestRemoveProjectWhoseFolderIsGone(t *testing.T) {
 	}
 
 	_, proj = projectLib(t)
-	ok(t)(ProjectSkill(proj, "docx", []string{"claude"}))
+	ok(t)(ProjectSkill(proj, "docx", []string{"pi"}))
 	if err := os.RemoveAll(proj); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +448,7 @@ func TestRemoveProjectWhoseFolderCantBeRead(t *testing.T) {
 		t.Skip("a folder's permissions don't hide it here")
 	}
 	_, proj := projectLib(t)
-	ok(t)(ProjectSkill(proj, "pdf", []string{"claude"}))
+	ok(t)(ProjectSkill(proj, "pdf", []string{"pi"}))
 	parent := filepath.Dir(proj)
 	if err := os.Chmod(parent, 0); err != nil {
 		t.Fatal(err)

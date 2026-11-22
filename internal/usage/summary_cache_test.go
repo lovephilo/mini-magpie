@@ -1,29 +1,31 @@
 package usage
 
 import (
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 func TestSummaryInvalidatesLiveFreePrice(t *testing.T) {
 	pageHome(t)
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
-	if err := provider.Save(provider.Provider{ID: "cline-relay", Chat: "https://api.cline.bot/v1", Key: "x", Catalog: "openai"}); err != nil {
+	p := provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Chat: "http://127.0.0.1:1/v1", Key: "x"}
+	if err := provider.Save(p); err != nil {
 		t.Fatal(err)
 	}
-	Append(Record{Time: now, Agent: "codex", Provider: "cline-relay", Model: "m", Input: 1000000, Status: 200})
-	if err := catalog.SaveLive("cline-relay", "https://api.cline.bot/v1", []catalog.Model{{ID: "m", Free: false}}); err != nil {
+	Append(Record{Time: now, Agent: "codex", Provider: p.ID, Model: "m", Input: 1000000, Status: 200})
+	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "m", Price: &catalog.Price{Input: 2}}}); err != nil {
 		t.Fatal(err)
 	}
 	first := Summarize(Today)
-	if first.Cost == 0 {
+	if first.Cost != 2 {
 		t.Fatalf("need paid baseline: %#v", first.Totals)
 	}
-	if err := catalog.SaveLive("cline-relay", "https://api.cline.bot/v1", []catalog.Model{{ID: "m", Free: true}}); err != nil {
+	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "m", Price: &catalog.Price{}}}); err != nil {
 		t.Fatal(err)
 	}
 	direct := summarize(Today, now, Load(time.Time{}))

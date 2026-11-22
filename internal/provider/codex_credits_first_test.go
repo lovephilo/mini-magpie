@@ -74,11 +74,6 @@ func TestCodexStaysOnAnAccountSpendingCreditsFirst(t *testing.T) {
 	old := CodexBase
 	CodexBase = fake.URL + "/backend-api/codex"
 	t.Cleanup(func() { CodexBase = old })
-	t.Cleanup(func() {
-		codexApp.Lock()
-		codexApp.switched, codexApp.spent = false, false
-		codexApp.Unlock()
-	})
 	next := func() (string, bool) {
 		t.Helper()
 		loginUsageCache.Lock()

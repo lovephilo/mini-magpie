@@ -25,25 +25,12 @@ import (
 // a native's id never doubled; and a grown session file is read.
 func TestSessionsListMakesOnlyTheGatewayRowsItShows(t *testing.T) {
 	h := sandboxHome(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(h, ".claude"))
-	proj := filepath.Join(h, ".claude", "projects", "-work")
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
-	line := func(id string, at time.Time, text string) string {
-		ts := at.UTC().Format("2006-01-02T15:04:05.000Z")
-		return `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"` + text + `"},"uuid":"u` + text + `","timestamp":"` + ts + `","cwd":"/work","sessionId":"` + id + `"}` + "\n" +
-			`{"parentUuid":"u` + text + `","isSidechain":false,"message":{"model":"claude-sonnet-5","id":"msg_` + id + text + `","type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":2}},"requestId":"req_` + text + `","type":"assistant","uuid":"a` + text + `","timestamp":"` + ts + `","cwd":"/work","sessionId":"` + id + `"}` + "\n"
-	}
+	var files []string
 	for i, mins := range []int{1, 7, 30} {
 		id := fmt.Sprintf("%08d-1111-2222-3333-444444444444", i)
 		at := now.Add(-time.Duration(mins) * time.Minute)
-		p := filepath.Join(proj, id+".jsonl")
-		if err := os.WriteFile(p, []byte(line(id, at, "hi")), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		os.Chtimes(p, at, at)
+		files = append(files, writePiSession(t, h, id, "/work", "claude-sonnet-5", "hi", "done", "", at, 10, 2))
 	}
 	const gateway = 6000
 	if err := os.MkdirAll(filepath.Dir(usage.Path()), 0o700); err != nil {
@@ -60,7 +47,7 @@ func TestSessionsListMakesOnlyTheGatewayRowsItShows(t *testing.T) {
 		enc.Encode(usage.Record{Time: at, Agent: "opencode", Provider: "fake", Model: "m", Session: fmt.Sprint("g", i), Input: 10, Status: 200})
 	}
 	// a native's own id, which is the native's row only
-	enc.Encode(usage.Record{Time: now, Agent: "claude", Provider: "fake", Model: "m", Session: "00000001-1111-2222-3333-444444444444", Input: 10, Status: 200})
+	enc.Encode(usage.Record{Time: now, Agent: "pi", Provider: "fake", Model: "m", Session: "00000001-1111-2222-3333-444444444444", Input: 10, Status: 200})
 	f.Close()
 	sessions.Reset()
 	t.Cleanup(sessions.Reset)
@@ -96,9 +83,9 @@ func TestSessionsListMakesOnlyTheGatewayRowsItShows(t *testing.T) {
 			}
 		}
 		var ext []sessions.ExternalSession
-		title := sessions.GatewayTitler()
+		title := sessions.GatewayTitlerSources()
 		for _, g := range listedGateway(usage.GatewaySessions(time.Time{}, keys)) {
-			ext = append(ext, gatewayListed(g, title))
+			ext = append(ext, gatewayListed(g, title, g.VisibleGatewaySources(sessions.GatewayVisibilityNow())))
 		}
 		all := sessions.MergeExternal(list, ext)
 		all = all[:min(n, len(all))]
@@ -136,13 +123,15 @@ func TestSessionsListMakesOnlyTheGatewayRowsItShows(t *testing.T) {
 
 	// a session grows, as one being worked in does
 	id := "00000002-1111-2222-3333-444444444444"
-	p := filepath.Join(proj, id+".jsonl")
+	p := files[2]
 	grown := time.Now().Add(-time.Second).Truncate(time.Second)
+	ts := grown.UTC().Format("2006-01-02T15:04:05.000Z")
 	fh, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fh.WriteString(line(id, grown, "more"))
+	fh.WriteString(`{"type":"message","id":"u-more","parentId":null,"timestamp":"` + ts + `","message":{"role":"user","content":[{"type":"text","text":"more"}]}}` + "\n" +
+		`{"type":"message","id":"a-more","parentId":"u-more","timestamp":"` + ts + `","message":{"role":"assistant","provider":"anthropic","model":"claude-sonnet-5","content":[{"type":"text","text":"done"}],"stopReason":"stop","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12}}}` + "\n")
 	fh.Close()
 	os.Chtimes(p, grown, grown)
 	got, alloc := ask("/api/sessions?limit=20")

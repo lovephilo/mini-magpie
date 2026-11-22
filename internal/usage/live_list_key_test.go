@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // A provider's list is saved again on every start and each 45 minutes,
@@ -15,21 +16,25 @@ import (
 // again. Only a list that changed may drop them.
 func TestRequestStateKeptAcrossAListFetchedAgain(t *testing.T) {
 	pageHome(t)
+	const id = "relay"
+	if err := provider.Save(provider.Provider{ID: id, Key: "k", Chat: "https://a/v1"}); err != nil {
+		t.Fatal(err)
+	}
 	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
 	save := func(ctx int) {
 		t.Helper()
-		if err := catalog.SaveLive("antigravity", "https://a/v1", []catalog.Model{{ID: "m", Context: ctx}}); err != nil {
+		if err := catalog.SaveLive(id, "https://a/v1", []catalog.Model{{ID: "m", Context: ctx}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	save(1000)
 	before, price := readRequestState(now).meta, usagePriceCacheKey(now)
 	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(catalog.LivePath("antigravity"), old, old); err != nil {
+	if err := os.Chtimes(catalog.LivePath(id), old, old); err != nil {
 		t.Fatal(err)
 	}
 	save(1000)
-	if st, err := os.Stat(catalog.LivePath("antigravity")); err != nil || !st.ModTime().After(old.Add(30*time.Minute)) {
+	if st, err := os.Stat(catalog.LivePath(id)); err != nil || !st.ModTime().After(old.Add(30*time.Minute)) {
 		t.Fatalf("not saved again: %v %v", st, err)
 	}
 	if got := readRequestState(now).meta; got != before {

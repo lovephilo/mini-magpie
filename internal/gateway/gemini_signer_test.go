@@ -5,10 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -122,53 +125,60 @@ func piTurn(ids []string) string {
 		{"role":"tool","tool_call_id":"` + ids[1] + `","content":"21C, rain"}]}`
 }
 
-// mimi001234 (2026-11-05): Pi on a group of Vertex AI and AI Studio.
-// Vertex AI served the turns and signed its calls; when it answered 429,
-// the group moved to AI Studio with Vertex AI's signatures, and AI Studio
-// answered every try with 400 "Corrupted thought signature.". A signature
-// goes back only to the provider that gave it: AI Studio is sent its
-// calls as ones it didn't make, and Vertex AI, and AI Studio, each still
-// get their own.
-func TestSignatureGoesOnlyToItsSigner(t *testing.T) {
-	limited := false
-	v := &vertexUp{reply: func(n int, body map[string]any) (int, string) {
-		if limited {
+// geminiSignerGroup starts the group on a native Gemini endpoint that
+// answers the first turns and then reports a rate limit.
+func geminiSignerGroup(t *testing.T, turns int) (*Server, *fake, *studioUp) {
+	t.Helper()
+	fresh(t)
+	g := &fake{t: t, reply: geminiSignedCalls}
+	g.refuse = func([]byte) (int, string) {
+		if g.calls > turns {
 			return http.StatusTooManyRequests, `{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED"}}`
 		}
-		return http.StatusOK, vertexCalls
-	}}
-	s := vertexServe(t, v, vertexLevels)
+		return 0, ""
+	}
+	up := httptest.NewServer(g)
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "gemini-relay", Name: "Gemini relay", Key: "k",
+		Gemini: up.URL + "/v1beta", Models: []string{"gemini-3.8-flash"}}); err != nil {
+		t.Fatal(err)
+	}
 	u := &studioUp{}
 	studioServe(t, u)
 	if err := provider.SaveGroup(provider.Group{Name: "G", Routing: provider.Ordered,
-		Members: []string{"google-vertex/gemini-3.8-flash", "google-aistudio-paid/gemini-3.8-flash"}}); err != nil {
+		Members: []string{"gemini-relay/gemini-3.8-flash", "google-aistudio-paid/gemini-3.8-flash"}}); err != nil {
 		t.Fatal(err)
 	}
-	s = New()
+	return New(), g, u
+}
+
+var geminiCallIDs = regexp.MustCompile(`call_46364[69][A-Za-z0-9_-]*`)
+
+// Each provider receives its own signature. After the first provider is
+// rate limited, AI Studio receives the call as one it didn't make.
+func TestSignatureGoesOnlyToItsSigner(t *testing.T) {
+	s, g, u := geminiSignerGroup(t, 2)
 
 	code, out := postAs(t, s, "", `{"model":"group/g","stream":false,"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],
 		"messages":[{"role":"user","content":"Weather in Paris and in Tokyo?"}]}`)
 	if code != http.StatusOK {
 		t.Fatalf("turn 1: %d %s", code, out)
 	}
-	ids := vertexCallIDs.FindAllString(out, -1)
+	ids := geminiCallIDs.FindAllString(out, -1)
 	if len(ids) < 2 || !strings.Contains(ids[0], sigMark) {
-		t.Fatalf("turn 1: Vertex AI's calls came back as %v", ids)
+		t.Fatalf("turn 1: the Gemini endpoint's calls came back as %v", ids)
 	}
 	ids = []string{ids[0], ids[len(ids)-1]}
 
-	// Vertex AI is sent its own signature, as before
+	// The first provider receives its own signature on the next turn.
 	if code, out := postAs(t, s, "", piTurn(ids)); code != http.StatusOK {
-		t.Fatalf("turn 2 on Vertex AI: %d %s", code, out)
+		t.Fatalf("turn 2 on the Gemini endpoint: %d %s", code, out)
 	}
-	parts := v.last(t).body["contents"].([]any)[1].(map[string]any)["parts"].([]any)
-	if sig := parts[0].(map[string]any)["thoughtSignature"]; sig != vertexCallSig {
-		t.Errorf("Vertex AI was sent %v for its own call, want its signature", sig)
+	if sig := gjson.GetBytes(g.got, "contents.1.parts.0.thoughtSignature").String(); sig != geminiCallSignature {
+		t.Errorf("the Gemini endpoint was sent %v for its own call, want its signature", sig)
 	}
 
-	// Vertex AI out of quota: AI Studio takes the turn, Vertex AI's
-	// signature not sent to it
-	limited = true
+	// A rate limit moves the next turn to AI Studio.
 	if code, out := postAs(t, s, "", piTurn(ids)); code != http.StatusOK || !strings.Contains(out, "hello") {
 		t.Fatalf("turn 3 on AI Studio: %d %s", code, out)
 	}
@@ -243,7 +253,7 @@ func TestCorruptedSignatureNotTheAccount(t *testing.T) {
 	if !shapeRefused(http.StatusBadRequest, []byte(studioCorrupted)) {
 		t.Error("a corrupted signature isn't taken as the request's shape")
 	}
-	if !shapeRefused(http.StatusBadRequest, []byte(vertexBadSig)) {
+	if !shapeRefused(http.StatusBadRequest, []byte(`{"error":{"code":400,"message":"Invalid thought signature.","status":"INVALID_ARGUMENT"}}`)) {
 		t.Error("an invalid signature isn't taken as the request's shape")
 	}
 	fresh(t)
@@ -255,39 +265,29 @@ func TestCorruptedSignatureNotTheAccount(t *testing.T) {
 }
 
 // The same on every client's protocol the gateway translates: Claude
-// Code's calls Vertex AI signed reach AI Studio as calls it didn't make.
+// Code's signed calls reach AI Studio as calls it didn't make.
 func TestSignatureGoesOnlyToItsSignerTranslated(t *testing.T) {
-	limited := false
-	v := &vertexUp{reply: func(n int, body map[string]any) (int, string) {
-		if limited {
-			return http.StatusTooManyRequests, `{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED"}}`
-		}
-		return http.StatusOK, vertexCalls
-	}}
-	s := vertexServe(t, v, vertexLevels)
-	u := &studioUp{}
-	studioServe(t, u)
-	if err := provider.SaveGroup(provider.Group{Name: "G", Routing: provider.Ordered,
-		Members: []string{"google-vertex/gemini-3.8-flash", "google-aistudio-paid/gemini-3.8-flash"}}); err != nil {
-		t.Fatal(err)
-	}
-	s = New()
+	s, _, u := geminiSignerGroup(t, 1)
 	const tools = `"tools":[{"name":"get_weather","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}]`
-	out := vertexAsk(t, s, "/v1/messages", `{"model":"group/g","max_tokens":4000,`+tools+`,"messages":[{"role":"user","content":"Weather in Paris and in Tokyo?"}]}`)
-	ids := vertexCallIDs.FindAllString(out, -1)
+	code, out := postTo(t, s, "/v1/messages", `{"model":"group/g","max_tokens":4000,`+tools+`,"messages":[{"role":"user","content":"Weather in Paris and in Tokyo?"}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("first turn: %d %s", code, out)
+	}
+	ids := geminiCallIDs.FindAllString(out, -1)
 	if len(ids) < 2 || !strings.Contains(ids[0], sigMark) {
-		t.Fatalf("Vertex AI's calls came back as %v", ids)
+		t.Fatalf("Gemini's calls came back as %v", ids)
 	}
 	ids = []string{ids[0], ids[len(ids)-1]}
-	limited = true
-	vertexAsk(t, s, "/v1/messages", `{"model":"group/g","max_tokens":4000,`+tools+`,"messages":[
+	if code, out := postTo(t, s, "/v1/messages", `{"model":"group/g","max_tokens":4000,`+tools+`,"messages":[
 		{"role":"user","content":"Weather in Paris and in Tokyo?"},
 		{"role":"assistant","content":[
 			{"type":"tool_use","id":"`+ids[0]+`","name":"get_weather","input":{"city":"Paris"}},
 			{"type":"tool_use","id":"`+ids[1]+`","name":"get_weather","input":{"city":"Tokyo"}}]},
 		{"role":"user","content":[
 			{"type":"tool_result","tool_use_id":"`+ids[0]+`","content":"18C, clear"},
-			{"type":"tool_result","tool_use_id":"`+ids[1]+`","content":"21C, rain"}]}]}`)
+			{"type":"tool_result","tool_use_id":"`+ids[1]+`","content":"21C, rain"}]}]}`); code != http.StatusOK {
+		t.Fatalf("fallback: %d %s", code, out)
+	}
 	if u.count() != 1 {
 		t.Errorf("AI Studio was asked %d times, want once", u.count())
 	}
@@ -303,15 +303,15 @@ func TestSignatureGoesOnlyToItsSignerTranslated(t *testing.T) {
 func TestGeminiBodyKeepsOnlyItsOwn(t *testing.T) {
 	fresh(t)
 	const vsig, other = "dmVydGV4LXNpZ25lZA==", "dW5rbm93bi1zaWduZWQ="
-	noteGeminiSigners([]byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hm\",\"thoughtSignature\":\""+vsig+"\"}]}}]}\r\n\r\n"), "google-vertex")
-	if got := signerOf(vsig); got != "google-vertex" {
+	noteGeminiSigners([]byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hm\",\"thoughtSignature\":\""+vsig+"\"}]}}]}\r\n\r\n"), "gemini-relay")
+	if got := signerOf(vsig); got != "gemini-relay" {
 		t.Fatalf("signer noted as %q", got)
 	}
 	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[
 		{"functionCall":{"name":"f","args":{}},"thoughtSignature":"` + vsig + `"},
 		{"text":"ok","thoughtSignature":"` + vsig + `"},
 		{"functionCall":{"name":"g","args":{}},"thoughtSignature":"` + other + `"}]}]}`)
-	if got := geminiBodySignatures(body, "google-vertex", true); string(got) != string(body) {
+	if got := geminiBodySignatures(body, "gemini-relay", true); string(got) != string(body) {
 		t.Errorf("the signer's own body changed:\n%s", got)
 	}
 	got := geminiBodySignatures(body, "google", true)
@@ -333,7 +333,7 @@ func TestGeminiBodyKeepsOnlyItsOwn(t *testing.T) {
 	if parts[2]["thoughtSignature"] != other {
 		t.Errorf("a signature of no known giver went as %v, want as it was", parts[2]["thoughtSignature"])
 	}
-	bare := geminiBodySignatures(body, "google-vertex", false)
+	bare := geminiBodySignatures(body, "gemini-relay", false)
 	if strings.Contains(string(bare), vsig) || strings.Contains(string(bare), other) {
 		t.Errorf("asked again without signatures, still sent some: %s", bare)
 	}

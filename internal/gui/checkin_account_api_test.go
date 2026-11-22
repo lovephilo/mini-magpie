@@ -29,7 +29,7 @@ func TestCheckinAccountSetting(t *testing.T) {
 		t.Setenv(v, "")
 	}
 	s := settings.Load()
-	s.WorkBuddyCheckin, s.CheckinOff = true, []string{"workbuddy|u2"}
+	s.PluginCheckins, s.CheckinOff = map[string]bool{"demo": true}, []string{"plugin:demo|u2"}
 	if err := settings.Save(s); err != nil {
 		t.Fatal(err)
 	}
@@ -45,18 +45,18 @@ func TestCheckinAccountSetting(t *testing.T) {
 	off := func(want ...string) {
 		t.Helper()
 		got := settings.Load()
-		if !slices.Equal(got.CheckinOff, want) || !got.WorkBuddyCheckin {
-			t.Fatalf("checkinOff %q (want %q), workbuddyCheckin %v", got.CheckinOff, want, got.WorkBuddyCheckin)
+		if !slices.Equal(got.CheckinOff, want) || !got.PluginCheckins["demo"] {
+			t.Fatalf("checkinOff %q (want %q), pluginCheckins %v", got.CheckinOff, want, got.PluginCheckins)
 		}
 	}
-	post("/api/settings/checkin-account", `{"key":"workbuddy|u1","on":false}`)
-	off("workbuddy|u2", "workbuddy|u1")
-	post("/api/settings/checkin-account", `{"key":"workbuddy|u1","on":false}`)
-	off("workbuddy|u2", "workbuddy|u1")
-	post("/api/settings", `{"theme":"dark","workbuddyCheckin":true}`)
-	off("workbuddy|u2", "workbuddy|u1")
-	post("/api/settings/checkin-account", `{"key":"workbuddy|u1","on":true}`)
-	off("workbuddy|u2")
+	post("/api/settings/checkin-account", `{"key":"plugin:demo|u1","on":false}`)
+	off("plugin:demo|u2", "plugin:demo|u1")
+	post("/api/settings/checkin-account", `{"key":"plugin:demo|u1","on":false}`)
+	off("plugin:demo|u2", "plugin:demo|u1")
+	post("/api/settings", `{"theme":"dark","pluginCheckins":{"demo":true}}`)
+	off("plugin:demo|u2", "plugin:demo|u1")
+	post("/api/settings/checkin-account", `{"key":"plugin:demo|u1","on":true}`)
+	off("plugin:demo|u2")
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings/checkin-account", strings.NewReader(`{"on":false}`)))

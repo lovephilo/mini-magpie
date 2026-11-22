@@ -117,7 +117,7 @@ func TestAnotherMagpieAddedByHandRestsTheModel(t *testing.T) {
 }
 
 func anotherMagpieAddedByHand(t *testing.T, held bool) {
-	clineRestsCleared(t)
+	clearTestRests(t)
 	spent := `{"type":"error","error":{"type":"rate_limit_error","message":"You've hit your session limit · resets 8:10pm (America/Los_Angeles)"}}`
 	cc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -197,7 +197,7 @@ func anotherMagpieAddedByHand(t *testing.T, held bool) {
 }
 
 // The marker comes by wire: the other magpie's keyLimited answers a 429
-// with remoteKeyLimitHeader, and what reaches restAfterMarked here is what
+// with remoteKeyLimitHeader, and what reaches restAfter here is what
 // the relay kept of the upstream reply. The key's own limit there rests
 // the whole remote, not the model it was asked for — the opposite of that
 // model's own rate limit, which rests it alone

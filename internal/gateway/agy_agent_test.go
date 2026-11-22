@@ -99,7 +99,7 @@ func TestAgyToolResultsAreTheUsers(t *testing.T) {
 					} `json:"contents"`
 				} `json:"request"`
 			}
-			if err := json.Unmarshal(buildCodeAssist(q, "gemini-3-flash", "antigravity"), &env); err != nil {
+			if err := json.Unmarshal(buildCodeAssistSent(q, "gemini-3-flash"), &env); err != nil {
 				t.Fatal(err)
 			}
 			var roles []string

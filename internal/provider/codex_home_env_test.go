@@ -6,11 +6,8 @@ import (
 	"testing"
 )
 
-// With CODEX_HOME set, Codex's sign-in is read from $CODEX_HOME/auth.json,
-// a switch of account writes it there, the config imported from and the
-// app-server restarted are that home's, and nothing is written under
-// ~/.codex (Wakkana on Discord: magpie read and wrote a ~/.codex Codex
-// never looked at).
+// With CODEX_HOME set, ChatGPT sign-in and account switching use that
+// folder's auth.json.
 func TestCodexHomeEnvSignIn(t *testing.T) {
 	home := signIn(t)
 	ch := filepath.Join(t.TempDir(), "codex-home")
@@ -21,12 +18,6 @@ func TestCodexHomeEnvSignIn(t *testing.T) {
 
 	if got := codexAuthPath(); got != filepath.Join(ch, "auth.json") {
 		t.Fatalf("auth.json at %s", got)
-	}
-	if got := codexConfigPath(); got != filepath.Join(ch, "config.toml") {
-		t.Fatalf("config.toml imported from %s", got)
-	}
-	if got := CodexHome(); got != ch {
-		t.Fatalf("the app-server restarted is %s's", got)
 	}
 	if p, ok := codexAccount(home); !ok || p.Account.User != "me@example.com" {
 		t.Fatalf("Codex's sign-in in $CODEX_HOME not read: %v %+v", ok, p.Account)

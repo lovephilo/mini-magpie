@@ -54,16 +54,3 @@ func TestLoginUsageViaWaitsForReadingsThroughTheOld(t *testing.T) {
 		})
 	}, func() { LoginUsage(context.Background(), "swap-waits") }, func() { LoginUsageVia(nil) })
 }
-
-func TestUsageClaudeViaWaitsForRunsThroughTheOld(t *testing.T) {
-	claudeCLIUsage.RLock()
-	old := claudeCLIUsage.f
-	claudeCLIUsage.RUnlock()
-	t.Cleanup(func() { UsageClaudeVia(old) })
-	swapWaits(t, func(block func()) {
-		UsageClaudeVia(func(context.Context, string) (string, error) {
-			block()
-			return "", nil
-		})
-	}, func() { _, _ = readClaudeUsage(context.Background(), "") }, func() { UsageClaudeVia(nil) })
-}

@@ -17,7 +17,7 @@ import (
 // server admits only its listed apps and that each agent signs in itself,
 // and the agents given the server keep its own address, where they do.
 func TestSignInRefusedByAnAllowListLeavesItToTheAgents(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex", "cursor")
 	f := mcpauthtest.New(t)
 	f.RefuseRegistration = true
 	agents := []string{"claude", "codex", "cursor"}

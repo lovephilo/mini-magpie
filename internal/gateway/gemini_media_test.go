@@ -38,16 +38,14 @@ func TestGeminiRequestHasOnlyImageTypesGeminiReads(t *testing.T) {
 		}},
 		{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: "t1", Text: "ok", Images: []Part{{MediaType: "image/gif", Data: gifData(t)}}}}},
 	}}
-	for _, agent := range []string{"antigravity", "gemini"} {
-		body := string(buildCodeAssist(r, "gemini-4-carbon", agent))
-		for _, bad := range []string{`"mimeType":"image/gif"`, `"mimeType":"image/svg+xml"`, `"mimeType":""`} {
-			if strings.Contains(body, bad) {
-				t.Errorf("%s: request carries %s", agent, bad)
-			}
+	body := string(buildCodeAssistSent(r, "gemini-4-carbon"))
+	for _, bad := range []string{`"mimeType":"image/gif"`, `"mimeType":"image/svg+xml"`, `"mimeType":""`} {
+		if strings.Contains(body, bad) {
+			t.Errorf("request carries %s", bad)
 		}
-		if !strings.Contains(body, `"mimeType":"image/png"`) || !strings.Contains(body, "image of type image/svg+xml was left out") {
-			t.Errorf("%s: GIF not as PNG or SVG not noted: %s", agent, body)
-		}
+	}
+	if !strings.Contains(body, `"mimeType":"image/png"`) || !strings.Contains(body, "image of type image/svg+xml was left out") {
+		t.Errorf("GIF not as PNG or SVG not noted: %s", body)
 	}
 	var pngOK bool
 	if m := geminiInline("image/gif", gifData(t))["inlineData"].(map[string]any); m["mimeType"] == "image/png" {

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yetone/magpie/internal/capre"
@@ -33,86 +32,12 @@ type routeJSON struct {
 	Unpriced     int     `json:"unpriced"`
 }
 
-// Name polling reuses the history evidence already loaded by this view. Never
-// reread a day's routing log every 15 seconds just to notice a title write.
-var titleHistory struct {
-	sync.Mutex
-	days map[string][]gateway.Route
-}
-
-func rememberTitleHistory(day string, rows []gateway.Route) {
-	if day == "" {
-		return
-	}
-	evidence := make([]gateway.Route, 0, len(rows))
-	for _, r := range rows {
-		if r.Agent != "codex" || (r.TitleLink == nil && r.ParentSession == "") {
-			continue
-		}
-		failed := ""
-		if r.Error != "" {
-			failed = "failed"
-		}
-		evidence = append(evidence, gateway.Route{ID: r.ID, Agent: r.Agent, Session: r.Session,
-			ParentSession: r.ParentSession, Kind: r.Kind, Time: r.Time, Millis: r.Millis,
-			Done: r.Done, Status: r.Status, Error: failed, TitleLink: r.TitleLink})
-	}
-	titleHistory.Lock()
-	defer titleHistory.Unlock()
-	if titleHistory.days == nil {
-		titleHistory.days = map[string][]gateway.Route{}
-	}
-	if _, exists := titleHistory.days[day]; !exists && len(titleHistory.days) >= 4 {
-		for key := range titleHistory.days {
-			delete(titleHistory.days, key)
-			break
-		}
-	}
-	titleHistory.days[day] = evidence
-}
-
-func recalledTitleHistory(day string) []gateway.Route {
-	titleHistory.Lock()
-	defer titleHistory.Unlock()
-	return titleHistory.days[day] // immutable after publication
-}
-
 func pricedRoutes(routes []gateway.Route) []routeJSON {
-	gw := served.Load()
-	if gw == nil {
-		gw = &gateway.Server{}
-	}
-	routes = gw.ResolveTitleParents(routes)
 	out := make([]routeJSON, 0, len(routes))
 	priceOf := usage.NewPricer()
-	ids := make([]string, 0, len(routes))
-	for _, r := range routes {
-		if r.Agent == "codex" {
-			id := r.Session
-			if r.ParentSession != "" {
-				id = r.ParentSession
-			}
-			ids = append(ids, id)
-		}
-	}
-	titles := sessions.CodexTitles(ids)
-	var loose []string
-	need, now := false, time.Now()
-	for _, r := range routes {
-		need = need || looseRoute(r)
-		loose = append(loose, looseKeys(r, now)...)
-	}
-	owners := routeSessions(need, loose)
 	pub := publicRefs()
 	for _, r := range routes {
 		r = publicRoute(r, pub)
-		if looseRoute(r) {
-			if id := ownerOfRoute(r, owners); id != "" {
-				r.Session = id
-			}
-		}
-		r.LastConvs = nil // the page names no session by them
-		r.Usage = cacheCounted(r.Usage)
 		recs := make([]usage.Record, len(r.Usage))
 		for i, u := range r.Usage {
 			recs[i] = u.PricingRecord()
@@ -120,125 +45,9 @@ func pricedRoutes(routes []gateway.Route) []routeJSON {
 		sum := priceOf(recs)
 		// Old history and calls without token counts stay unknown, not free.
 		priced := sum.Calls > sum.Unpriced && sum.Input+sum.Output > 0
-		name := ""
-		if r.Agent == "codex" {
-			id := r.Session
-			if r.ParentSession != "" {
-				id = r.ParentSession
-			}
-			name = titles[id]
-		}
-		out = append(out, routeJSON{Route: r, SessionTitle: name, Cost: sum.Cost, Priced: priced, Unpriced: sum.Unpriced})
+		out = append(out, routeJSON{Route: r, Cost: sum.Cost, Priced: priced, Unpriced: sum.Unpriced})
 	}
 	return out
-}
-
-// convAgents are the agents whose own session files say which of the
-// gateway's reply and conversation ids are theirs (sessions' ResponseIDs
-// and Convs): dsh's, whose chat-completions and messages routes send no
-// session id (changqiu4890 on Discord: Routing put every dsh request under
-// "No session ID").
-var convAgents = map[string]bool{"dsh": true}
-
-// looseKeys are the agent and ids (ownerKey's) a route of such an agent
-// that names no session is to be found by, and whose absence from the
-// listing means it is behind: its conversation's, and its reply's while
-// dsh may still be writing the reply down — up to convsKept after the
-// route ended. A reply dsh keeps no id of (a title call's, a refusal's)
-// is never listed, and the page polls every second or two: past that it
-// would list every agent's sessions again each convsFresh. None for any
-// other route.
-func looseKeys(r gateway.Route, now time.Time) []string {
-	if !looseRoute(r) {
-		return nil
-	}
-	var out []string
-	if r.ResponseID != "" && r.Done && now.Sub(r.Time.Add(time.Duration(r.Millis)*time.Millisecond)) < convsKept {
-		out = append(out, ownerKey(r.Agent, ownerResponse, r.ResponseID))
-	}
-	if r.Conv != "" {
-		out = append(out, ownerKey(r.Agent, ownerConv, r.Conv))
-	}
-	// the messages its turn carried, while it is still answering: a
-	// session's file gains them before the request goes out, and a listing
-	// read before that has no key to name it by (Route.LastConvs). Only
-	// for convsKept from its start, as a reply's: a message no file keeps
-	// as sent (an image, a rewritten one) would list every agent's
-	// sessions again each convsFresh for as long as it answers
-	if !r.Done && now.Sub(r.Time) < convsKept {
-		for _, c := range r.LastConvs {
-			out = append(out, ownerKey(r.Agent, ownerLast, c))
-		}
-	}
-	return out
-}
-
-// looseRoute says r is a route of such an agent that names no session.
-func looseRoute(r gateway.Route) bool {
-	return r.Session == "" && r.ParentSession == "" && convAgents[r.Agent] && (r.ResponseID != "" || r.Conv != "")
-}
-
-// routeConvs is routeOwners of the sessions listed, for every trace the
-// Routing page polls: listing the sessions reads every agent's folder, so
-// it is made again only when it is convsKept old, or convsFresh old and a
-// route's id isn't in it (a reply or a session begun since).
-var routeConvs struct {
-	sync.Mutex
-	at time.Time
-	of map[string]string // replaced, never changed: read outside the lock
-}
-
-var convsFresh, convsKept = 2 * time.Second, time.Minute
-
-// routeSessions is routeOwners for the routes of a page that has a route
-// that names no session (need), nil for one with none, so it lists
-// nothing; keys are looseKeys'.
-func routeSessions(need bool, keys []string) map[string]string {
-	if !need {
-		return nil
-	}
-	routeConvs.Lock()
-	defer routeConvs.Unlock()
-	age := time.Since(routeConvs.at)
-	stale := routeConvs.of == nil || age >= convsKept
-	if !stale && age >= convsFresh {
-		for _, k := range keys {
-			if _, ok := routeConvs.of[k]; !ok {
-				stale = true
-				break
-			}
-		}
-	}
-	if stale {
-		routeConvs.of, routeConvs.at = routeOwners(sessions.List(0)), time.Now()
-	}
-	return routeConvs.of
-}
-
-// cacheCounted marks the usage of a vendor that counts no cache as such,
-// kept before its plugin said so (usage.CountsNoCache): its hit rate is
-// none rather than 0% (#3464). us is copied before it is changed.
-func cacheCounted(us []gateway.RouteUsage) []gateway.RouteUsage {
-	var out []gateway.RouteUsage
-	for i, u := range us {
-		if u.CacheUnknown || !cacheNotCounted(u) {
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(us)
-		}
-		out[i].CacheUnknown = true
-	}
-	if out == nil {
-		return us
-	}
-	return out
-}
-
-// cacheNotCounted is whether u's vendor counted no cache for it: it said
-// so, or it never does and none was recorded.
-func cacheNotCounted(u gateway.RouteUsage) bool {
-	return u.CacheUnknown || u.CacheRead+u.CacheWrite == 0 && usage.CountsNoCache(u.Provider)
 }
 
 // publicRefs is provider.PublicRef, each ref looked up once: a page of
@@ -380,6 +189,33 @@ func quotaView(id string) string {
 	return view
 }
 
+// gatewayTitleLookup applies the Sessions page's recording visibility to
+// other views that name gateway sessions.
+func gatewayTitleLookup() func(agent, id string) string {
+	lookup := usage.GatewaySessionLookup()
+	visibility := sessions.GatewayVisibilityNow()
+	title := sessions.GatewayTitlerSources()
+	return func(agent, id string) string {
+		if agent == "" || id == "" {
+			return ""
+		}
+		displayed := usage.ReportedAs(agent)
+		if g, ok := lookup(displayed, id); ok {
+			return title(g.VisibleGatewaySources(visibility), id)
+		}
+		// A recording can outlive its ledger entry. Its own and any legacy
+		// displayed deletion cutoff still apply to a direct title lookup.
+		source := sessions.GatewaySource{Agent: agent}
+		if at, ok := visibility.Deleted(agent, id); ok {
+			source.After = at
+		}
+		if at, ok := visibility.Legacy(displayed, id); ok && at.After(source.After) {
+			source.After = at
+		}
+		return title([]sessions.GatewaySource{source}, id)
+	}
+}
+
 // withGatewayTitles fills in, for each agent:id key the agent's own files
 // left without a title, the first words its user said through the gateway,
 // as the Sessions page heads a session it knows only from there
@@ -393,16 +229,9 @@ func withGatewayTitles(out map[string]string, keys []string) map[string]string {
 			continue
 		}
 		if title == nil {
-			title = sessions.GatewayTitler()
+			title = gatewayTitleLookup()
 		}
-		// recorded under the agent its User-Agent named, as a route's
-		// agent may not have been
 		name := title(agent, id)
-		if name == "" {
-			if a := usage.AgentOf(agent); a != agent {
-				name = title(a, id)
-			}
-		}
 		if name != "" {
 			out[k] = name
 		}
@@ -410,15 +239,13 @@ func withGatewayTitles(out map[string]string, keys []string) map[string]string {
 	return out
 }
 
-// codexReadableTitles is each Codex thread's name from Codex's index, else
-// the title its own files give (its first prompt, as the Sessions page
-// heads it), else the first words recorded through the gateway: a thread
-// never named was headed by its folder and id alone.
+// codexReadableTitles finds first prompts recorded by the gateway for Codex
+// threads, using the same title lookup as other routing sessions.
 func codexReadableTitles(ids []string) map[string]string {
-	out := sessions.CodexTitles(ids)
+	out := map[string]string{}
 	var keys []string
 	for _, id := range ids {
-		if id != "" && out[id] == "" {
+		if id != "" {
 			keys = append(keys, "codex:"+id)
 		}
 	}
@@ -445,9 +272,8 @@ func traceRoutes(mux *http.ServeMux) {
 			Groups   bool     `json:"groups"`
 			RouteIDs []int64  `json:"routeIds"`
 			Day      string   `json:"day"`
-			// Sessions are other agents' sessions as agent:id, named
-			// from their own files (sessions.Titles) rather than Codex's
-			// index (#1293)
+			// Sessions are other agents' sessions as agent:id, named from
+			// their local files when readable or the gateway recording.
 			Sessions []string `json:"sessions"`
 		}
 		r.Body = http.MaxBytesReader(rw, r.Body, 256<<10)
@@ -460,7 +286,7 @@ func traceRoutes(mux *http.ServeMux) {
 			return
 		}
 		if !in.Groups {
-			writeJSON(rw, sessions.CodexTitles(in.IDs))
+			writeJSON(rw, map[string]string{})
 			return
 		}
 		var rows []gateway.Route
@@ -470,14 +296,9 @@ func traceRoutes(mux *http.ServeMux) {
 				http.Error(rw, "invalid route day", http.StatusBadRequest)
 				return
 			}
-			rows = recalledTitleHistory(in.Day)
 		} else if gw != nil {
 			rows = gw.Trace(r.Context(), 0, 0).Routes
 		}
-		if gw == nil {
-			gw = &gateway.Server{}
-		}
-		rows = gw.ResolveTitleParents(rows)
 		wanted := make(map[int64]bool, len(in.RouteIDs))
 		for _, id := range in.RouteIDs {
 			wanted[id] = true
@@ -547,7 +368,6 @@ func traceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/gateway/history", func(rw http.ResponseWriter, r *http.Request) {
 		day := r.URL.Query().Get("day")
 		days, routes, cut := gateway.History(day)
-		rememberTitleHistory(day, routes)
 		out := map[string]any{"days": days, "routes": pricedRoutes(routes), "cut": cut}
 		if day == "" {
 			// the live page's accounts and keys say tried and answered of

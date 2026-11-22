@@ -15,15 +15,6 @@ import (
 
 // A model's cap on the images of one request.
 //
-// Copilot's Gemini models take at most 10 images in a request, the whole
-// conversation's counted: past them every turn is refused 400 "too many
-// images: maximum allowed for model gemini-4-carbon is 10, got 12", and a
-// conversation that has shown the model ten screenshots can't go on
-// (yuushabu_buyinn on X). Copilot's /models lists a max_prompt_images
-// for every model, but only Gemini's is held to (probed live: gpt-4.1,
-// listed at 1, took 3; claude-sonnet-5, listed at 5, took 7), so the cap
-// is learned from the refusal, which names it, by account and model.
-//
 // The refused request is sent again with its oldest images each replaced
 // by a short text, as many as bring it to the cap, and the account's
 // later requests to that model are fitted the same way before they are
@@ -43,41 +34,21 @@ import (
 // A request under the cap, and one to a provider with none set or
 // learned, goes as it came.
 
-// imageCapRefusal is a vendor's words for a request over a model's image
-// cap, with the cap; copilot is whether only a Copilot account's are
-// read, its words naming no vendor.
-type imageCapRefusal struct {
-	words   *lazyre.RE
-	copilot bool
-}
-
-// imageCapWords are the refusals a cap is learned from, as each vendor
-// says them (the bytes are quoted above).
-var imageCapWords = []imageCapRefusal{
-	{lazyre.New(`(?i)too many images: maximum allowed for model \S+ is (\d+)`), true},
-	{lazyre.New(`100milionseek: At most (\d+) images per request \(MAX_IMAGES\)`), false},
-	{lazyre.New(`Coarena: A request may carry at most (\d+) images\.`), false},
+// imageCapWords are error messages that name the maximum image count.
+var imageCapWords = []*lazyre.RE{
+	lazyre.New(`100milionseek: At most (\d+) images per request \(MAX_IMAGES\)`),
+	lazyre.New(`Coarena: A request may carry at most (\d+) images\.`),
 }
 
 // imageOverCap stands where an image over the cap was left out. It goes
 // to the vendor, so it names neither magpie nor the vendor.
 const imageOverCap = "[An earlier image was omitted here to keep this request within the model's image limit.]"
 
-// copilotAccount is whether p is a Copilot account, whose refusal of too
-// many images names no vendor.
-func copilotAccount(p provider.Provider) bool {
-	return p.Account != nil && p.Account.Agent == "copilot"
-}
-
-// learnedImageCap is the cap res's body b names for a request over it, as
-// p's vendor words it, 0 for none.
-func learnedImageCap(p provider.Provider, b []byte) int {
+// learnedImageCap reads a positive image limit from an upstream refusal.
+func learnedImageCap(b []byte) int {
 	words := string(wordsOf(b))
-	for _, r := range imageCapWords {
-		if r.copilot && !copilotAccount(p) {
-			continue
-		}
-		if m := r.words.FindStringSubmatch(words); m != nil {
+	for _, re := range imageCapWords {
+		if m := re.FindStringSubmatch(words); m != nil {
 			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
 				return n
 			}
@@ -191,7 +162,7 @@ func (s *Server) refitImageCap(ctx context.Context, p provider.Provider, to prov
 		return res, nil
 	}
 	b := peekError(res)
-	n := learnedImageCap(p, b)
+	n := learnedImageCap(b)
 	if n <= 0 {
 		return res, nil
 	}

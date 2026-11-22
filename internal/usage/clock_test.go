@@ -101,7 +101,7 @@ func TestAnswerReadsTheClockOnce(t *testing.T) {
 	}
 	// a session file last written at 23:00, with a call of that time
 	at := day.Add(23 * time.Hour)
-	path := filepath.Join(sessions.ClaudeDir(), "projects", "p", "s.jsonl")
+	path := filepath.Join(sessions.PiDir(), "sessions", "--p--", "2026-09-30T23-00-00-000Z_s.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}

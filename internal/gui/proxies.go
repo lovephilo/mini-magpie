@@ -216,7 +216,6 @@ func handleProxySave(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	netproxy.CloseSSH(p.ID) // its tunnel logs in again, as saved
-	provider.ProxyEdited()  // Claude Code's env holds an address, not the name
 	// what it was checked as no longer says anything about it
 	proxyTestsMu.Lock()
 	delete(proxyTests, p.ID)

@@ -13,17 +13,42 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// A plugin's Gemini model (@ai-sdk/google, the GCP AI plugin's
-// gemini-4-argon, plugins#734) is asked through the plugin's fetch with the
-// contents the gateway's Code Assist build makes, so Codex's compaction on
-// it never reaches the vendor ending with the model's turn, nor with a
-// tool's response and the compaction prompt in one user turn: Vertex AI
-// answers either with 400 "Requests ending with a model turn are not
-// supported" (vertexTurnsAway).
+// issue1533 reproduces the reported compaction with the plugin's model id.
+const issue1533 = `{
+    "model": "fakeco/fake-gemini",
+    "stream": true,
+    "store": false,
+    "max_output_tokens": 64,
+    "reasoning": {"effort": "none"},
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "Read a sample file."}]
+      },
+      {
+        "type": "function_call",
+        "name": "read_sample",
+        "call_id": "call_diagnostic_1",
+        "arguments": "{\"path\":\"sample.txt\"}"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call_diagnostic_1",
+        "output": "Sample file content: hello."
+      },
+      {"type": "compaction_trigger"}
+    ]
+  }`
+
+// The plugin's Gemini fetch receives a final user turn and a separate
+// turn for the compaction prompt after a tool response.
 func TestPluginGeminiNeverAskedEndingWithModel(t *testing.T) {
 	bun := testenv.Bun(t)
 	fresh(t)
@@ -40,13 +65,14 @@ func TestPluginGeminiNeverAskedEndingWithModel(t *testing.T) {
 		mu.Lock()
 		bodies = append(bodies, q)
 		mu.Unlock()
-		if code, out := vertexTurnsAway(0, q); code != http.StatusOK {
+		contents := gjson.GetBytes(b, "contents").Array()
+		if len(contents) > 0 && contents[len(contents)-1].Get("role").String() == "model" || geminiMixesResponseAndText(b) {
 			mu.Lock()
 			refused++
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(code)
-			io.WriteString(w, out)
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, geminiModelLast)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -80,16 +106,15 @@ func TestPluginGeminiNeverAskedEndingWithModel(t *testing.T) {
 		{"codex turn ending with the assistant's message", CodexPath + "/responses",
 			`{` + model + `,"instructions":"You are Codex.","stream":true,"input":[` + history + `]}`,
 			continueText},
-		{"codex compaction after a tool's output", CodexPath + "/responses",
-			strings.Replace(issue1533, `"model": "google-vertex/gemini-3.8-flash"`, model, 1), codexCompactPrompt},
-		{"compaction after a tool's output on /v1/responses", "/v1/responses",
-			strings.Replace(issue1533, `"model": "google-vertex/gemini-3.8-flash"`, model, 1), codexCompactPrompt},
+		{"codex compaction after a tool's output", CodexPath + "/responses", issue1533, codexCompactPrompt},
+		{"compaction after a tool's output on /v1/responses", "/v1/responses", issue1533, codexCompactPrompt},
 	} {
 		var rec *httptest.ResponseRecorder
 		if c.path == CodexPath+"/responses" {
 			rec = codexPostTo(s, c.body)
 		} else {
-			rec = vertexPost(s, c.path, c.body)
+			rec = httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(c.body)))
 		}
 		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "model turn") {
 			t.Errorf("%s: %d %s", c.name, rec.Code, rec.Body.String())

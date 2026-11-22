@@ -129,52 +129,6 @@ func TestSideLoginsNotCollapsed(t *testing.T) {
 	}
 }
 
-func TestClaudeLogins(t *testing.T) {
-	home := claudeHome(t)
-	cred := claudeSignIn(t, home, time.Now().Add(time.Hour))
-	profile := filepath.Join(home, ".claude.json")
-	writeFile(t, profile, map[string]any{
-		"numStartups":  1234567890123,
-		"oauthAccount": map[string]any{"emailAddress": "a@example.com", "accountUuid": "u-a"},
-	})
-	rememberLogins(true)
-
-	// signing in to another account in Claude Code
-	writeFile(t, cred, map[string]any{
-		"claudeAiOauth": map[string]any{"accessToken": "sk-ant-oat01-b", "refreshToken": "sk-ant-ort01-b",
-			"expiresAt": time.Now().Add(time.Hour).UnixMilli(), "subscriptionType": "pro"},
-		"mcpOAuth": map[string]any{"keep": true},
-	})
-	writeFile(t, profile, map[string]any{
-		"numStartups":  1234567890123,
-		"oauthAccount": map[string]any{"emailAddress": "b@example.com", "accountUuid": "u-b"},
-	})
-	forgetClaudeCredential()
-	rememberLogins(true)
-
-	users, active := loginUsers(Logins("claude"))
-	if strings.Join(users, ",") != "a@example.com,b@example.com" || active != "b@example.com" {
-		t.Fatalf("logins %v, active %q", users, active)
-	}
-	if err := SwitchLogin("claude", "a@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	var c map[string]any
-	readJSON(cred, &c)
-	if o, _ := c["claudeAiOauth"].(map[string]any); o["refreshToken"] != "sk-ant-ort01-old" {
-		t.Fatalf("credentials not switched: %v", o)
-	}
-	b, _ := os.ReadFile(profile)
-	var p map[string]json.RawMessage
-	json.Unmarshal(b, &p)
-	if string(p["numStartups"]) != "1234567890123" || !strings.Contains(string(p["oauthAccount"]), "a@example.com") {
-		t.Fatalf(".claude.json after switch: %s", b)
-	}
-	if _, active := loginUsers(Logins("claude")); active != "a@example.com" {
-		t.Fatalf("active after switch: %q", active)
-	}
-}
-
 func TestRemovedAccountIsNotRemembered(t *testing.T) {
 	home := signIn(t)
 	if err := Delete("codex"); err != nil {

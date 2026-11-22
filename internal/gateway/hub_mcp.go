@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/sessions"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -868,9 +867,9 @@ var hubRootsWait = 3 * time.Second
 
 // hubRoots are the folders of the agent calling, as file URIs: what it
 // answers roots/list with, asked on the call's own stream (Claude Code
-// answers), else the workspaces of Codex's turn the call names, else the
-// folder of the Codex thread it names (Codex declares no roots, and
-// answers none). An agent on another machine has none here.
+// answers), else the workspaces of Codex's turn the call names (Codex
+// declares no roots, and answers none). An agent on another machine has
+// none here.
 func hubRoots(r *http.Request, meta hubCallMeta) []string {
 	if !local(r) {
 		return nil
@@ -890,17 +889,10 @@ func hubRoots(r *http.Request, meta hubCallMeta) []string {
 		}
 	}
 	if len(roots) == 0 {
-		// what the call says itself first; a thread's rollout is read
-		// only when it says no workspace (a folder that isn't a repository)
 		for _, dir := range slices.Sorted(maps.Keys(meta.Turn.Workspaces)) {
 			if filepath.IsAbs(dir) {
 				roots = append(roots, fileURI(dir))
 			}
-		}
-	}
-	if len(roots) == 0 && meta.ThreadID != "" {
-		if dir := sessions.CodexThreadCwd(meta.ThreadID); dir != "" {
-			roots = append(roots, fileURI(dir))
 		}
 	}
 	return roots

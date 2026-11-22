@@ -49,8 +49,8 @@ func TestProviderCompactionPair(t *testing.T) {
 	if err := applyPairs(&c, []string{"compaction=native"}); err == nil {
 		t.Fatalf("a chat-only provider took it")
 	}
-	cp := provider.Provider{ID: "copilot", Name: "GitHub Copilot", Responses: "https://api.githubcopilot.com", Account: &provider.Account{Agent: "copilot"}}
+	cp := provider.Provider{ID: "copilot", Name: "Saved endpoint", Responses: "https://relay.example/v1", Key: "k"}
 	if err := applyPairs(&cp, []string{"compaction=native"}); err != nil || !cp.NativeCompaction {
-		t.Fatalf("copilot: %v %v", cp.NativeCompaction, err)
+		t.Fatalf("saved Responses endpoint: %v %v", cp.NativeCompaction, err)
 	}
 }

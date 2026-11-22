@@ -167,18 +167,10 @@ func (n *netTrace) timing(began time.Time, queued int64) *TryNet {
 	return t
 }
 
-// sentBy is what sends a request to p's vendor when magpie's own client
-// doesn't, which TryNet can't follow: "plugin", its plugin's fetch in the
-// plugin host; "claude", Claude Code's own run (the subscription bridge,
-// attempt); "" for magpie's client. The Routing page says it in place of
-// where the time went (Discord, lute: some requests had it and some
-// didn't, with nothing said).
+// sentBy identifies plugin fetches whose timing runs in the plugin host.
 func sentBy(p provider.Provider) string {
-	switch {
-	case p.IsPlugin():
+	if p.IsPlugin() {
 		return "plugin"
-	case p.Account != nil && p.Account.Agent == "claude":
-		return "claude"
 	}
 	return ""
 }

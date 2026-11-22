@@ -1,6 +1,6 @@
-// Library's tabs in the sidebar come in sections, as a source list's: what every
-// agent shares, what one agent has, magpie's own. A section none of whose tabs
-// shows has no name, and a list of one section has none at all.
+// Library's sidebar groups shared tabs, Pi's tabs and magpie's own tools
+// and definitions. Only sections with visible tabs get a heading, and a
+// list with just one section has none.
 // Chromium and WebKit, every language; no backend, the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -10,14 +10,13 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/aimer";
-const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
-let AGENTS = [agent("codex", "Codex"), agent("pi", "Pi")];
+const PI_DIR = `${HOME}/.pi/agent`;
 const lib = {
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: AGENTS,
+  agents: [{ id: "pi", name: "Pi", icon: "pi", skills: `${PI_DIR}/skills`, mcp: `${PI_DIR}/mcp.json` }],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [],
-  skills: Array.from({ length: 30 }, (_, i) => ({ name: `skill-${i + 1}`, description: "Grill a plan", kind: "folder", agents: ["codex"], source: `${HOME}/skills/skill-${i + 1}` })),
-  servers: Array.from({ length: 30 }, (_, i) => ({ name: `server-${i + 1}`, transport: "stdio", command: "npx", args: ["fs-mcp"], agents: ["codex"] })),
+  skills: Array.from({ length: 30 }, (_, i) => ({ name: `skill-${i + 1}`, description: "Grill a plan", kind: "folder", agents: ["pi"], source: `${HOME}/skills/skill-${i + 1}` })),
+  servers: Array.from({ length: 30 }, (_, i) => ({ name: `server-${i + 1}`, transport: "stdio", command: "npx", args: ["fs-mcp"], agents: ["pi"] })),
 };
 
 function server(lang) {
@@ -28,6 +27,7 @@ function server(lang) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/library") return json(lib);
+    if (url.pathname === "/api/library/pi") return json({ pis: [{ id: "pi", name: "Pi", dir: PI_DIR, extensions: [], packages: [] }] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [] });
@@ -40,17 +40,23 @@ function server(lang) {
 }
 
 
-const names = {
-  en: ["Every agent", "One agent", "magpie"],
-  zh: ["所有智能体", "特定智能体", "magpie"],
-  "zh-TW": ["所有智慧體", "特定智慧體", "magpie"],
-  ja: ["すべてのエージェント", "特定のエージェント", "magpie"],
-  de: ["Jeder Agent", "Ein Agent", "magpie"],
+const sharedNames = {
+  en: "Every agent",
+  zh: "所有智能体",
+  "zh-TW": "所有智慧體",
+  ja: "すべてのエージェント",
+  de: "Jeder Agent",
 };
-const heads = (page) => page.locator("#side .nav-sub:not(.leaving) .nav-sl").allTextContents();
-// the list's children in order: a name is "#name", a tab its data-of
-const order = (page) => page.locator("#side .nav-sub:not(.leaving)").evaluate((box) =>
-  [...box.children].filter((c) => c.matches(".nav-sl, .nav-s")).map((c) => (c.matches(".nav-sl") ? "#" + c.textContent : c.dataset.of || c.textContent)));
+const side = (page) => page.locator('#side .nav-sub[data-view="library"]:not(.leaving)');
+const strip = (page) => page.locator("#view-library .lib-tabs");
+const heads = (page) => side(page).locator(".nav-sl").allTextContents();
+// Match the rows to the page's tabs by label, independently of the counts.
+const order = (page) => side(page).evaluate((box) => {
+  const tabs = new Map([...document.querySelectorAll("#view-library .lib-tabs button")]
+    .map((b) => [b.textContent.trim().split(" · ")[0], b.dataset.seg]));
+  return [...box.children].filter((c) => c.matches(".nav-sl, .nav-s"))
+    .map((c) => c.matches(".nav-sl") ? "#" + c.textContent : tabs.get(c.querySelector(":scope > span").textContent));
+});
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(`${engine}: Library's sidebar list is in sections`, async (t) => {
@@ -69,52 +75,48 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/");
       await page.waitForSelector("#nav button.on");
       await page.locator('#nav button[data-view="library"]').click();
-      await page.locator("#side .nav-sub:not(.leaving) .nav-s").first().waitFor();
+      await side(page).locator('.nav-s .ic[data-icon="pi"]').waitFor();
       return { page, context, errors };
     };
 
-    for (const [lang, [a, b, c]] of Object.entries(names)) await t.test(lang, async () => {
-      AGENTS = [agent("codex", "Codex"), agent("pi", "Pi")];
+    for (const [lang, shared] of Object.entries(sharedNames)) await t.test(lang, async (t) => {
       const { page, context, errors } = await open(lang, 1100);
       t.after(() => context.close());
-      await page.waitForFunction(() => document.querySelector("#side .nav-sub .nav-sl"));
-      const rows = await order(page);
-      assert.equal(rows.length, 16, rows.join(","));
-      assert.deepEqual(rows.filter((x) => x[0] === "#"), ["#" + a, "#" + b, "#" + c]);
-      // the order inside each: the shared nine, then Claude's and Pi's, then magpie's
-      assert.equal(rows[0], "#" + a);
-      assert.equal(rows[10], "#" + b);
-      assert.equal(rows[13], "#" + c);
-      // a name is no tab: picking by keyboard skips it, the rows are still the tabs
-      assert.equal(await page.locator("#side .nav-sub .nav-s").count(), 13);
-      // the page's own strip is as it was: no names in it
-      assert.equal(await page.locator("#view-library .lib-tabs .nav-sl").count(), 0);
+      assert.deepEqual(await order(page), [
+        "#" + shared, "instructions", "memory", "mcp", "skills",
+        "#Pi", "env", "commands", "pi",
+        "#magpie", "hooks", "subagents", "rules", "plugins", "rtk",
+      ]);
+      assert.equal(await strip(page).locator(".nav-sl").count(), 0);
       // the name is quiet: the muted ink, no left border, no ground
-      const css = await page.locator("#side .nav-sub .nav-sl").first().evaluate((e) => { const s = getComputedStyle(e); return [s.borderLeftWidth, s.backgroundImage, s.backgroundColor]; });
+      const css = await side(page).locator(".nav-sl").first().evaluate((e) => { const s = getComputedStyle(e); return [s.borderLeftWidth, s.backgroundImage, s.backgroundColor]; });
       assert.deepEqual(css, ["0px", "none", "rgba(0, 0, 0, 0)"]);
-      // a tab still opens its page
-      await page.locator("#side .nav-sub .nav-s").nth(3).click();
-      await page.waitForFunction(() => document.querySelector("#view-library .lib-tabs .on")?.dataset.seg === "skills");
+      const tabs = side(page).getByRole("tab");
+      await tabs.nth(3).click();
+      await strip(page).locator('[data-seg="skills"].on').waitFor({ state: "attached" });
+      await tabs.nth(3).focus();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await strip(page).locator('[data-seg="env"].on').waitFor({ state: "attached" });
+      await tabs.nth(6).click();
+      await page.locator('.lib-pi-head[data-pi="pi"]').waitFor();
       assert.deepEqual(errors, []);
     });
 
-    await t.test("a section with nothing showing has no name", async () => {
-      AGENTS = [agent("codex", "Codex"), agent("pi", "Pi")];
+    await t.test("a section with nothing showing has no name", async (t) => {
       const { page, context } = await open("en", 1100);
       t.after(() => context.close());
-      await page.waitForFunction(() => document.querySelector("#side .nav-sub .nav-sl"));
-      // Claude plugins and Pi packages hidden: "One agent" has nothing to list
-      await page.evaluate(() => { for (const b of document.querySelectorAll("#view-library .lib-tabs button")) if (["plugins", "pi"].includes(b.dataset.seg)) b.hidden = true; navSubs(); });
-      await page.waitForFunction(() => !document.querySelector("#side .nav-sub .nav-s[data-of]") || document.querySelectorAll("#side .nav-sub .nav-s").length === 11);
+      const hide = (ids) => strip(page).evaluate((bar, ids) => {
+        for (const b of bar.querySelectorAll("button")) if (ids.includes(b.dataset.seg)) b.hidden = true;
+        navSubs();
+      }, ids);
+      await hide(["env", "commands", "pi"]);
       assert.deepEqual(await heads(page), ["Every agent", "magpie"]);
-      // one section left: no names at all
-      await page.evaluate(() => { for (const b of document.querySelectorAll("#view-library .lib-tabs button")) if (["rtk", "bili"].includes(b.dataset.seg)) b.hidden = true; navSubs(); });
-      await page.waitForFunction(() => document.querySelectorAll("#side .nav-sub .nav-s").length === 9);
-      assert.deepEqual(await heads(page), []);
+      await hide(["hooks", "subagents", "rules", "plugins", "rtk"]);
+      assert.deepEqual(await order(page), ["instructions", "memory", "mcp", "skills"]);
     });
 
-    await t.test("narrow and dark", async () => {
-      AGENTS = [agent("codex", "Codex"), agent("pi", "Pi")];
+    await t.test("narrow and dark", async (t) => {
       const { page, context } = await open("zh", 420);
       t.after(() => context.close());
       await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));

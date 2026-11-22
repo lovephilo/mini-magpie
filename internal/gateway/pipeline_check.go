@@ -84,9 +84,6 @@ func FirstServing(kind string) string {
 				ids = append(ids, m.ID)
 			}
 		}
-		for _, m := range p.PlanRetrieval(kind) {
-			ids = append(ids, m.ID)
-		}
 		for _, id := range ids {
 			if !slices.ContainsFunc(off, func(pat string) bool { return provider.DisabledBy(pat, p.ID, id) }) {
 				return p.ID + "/" + id

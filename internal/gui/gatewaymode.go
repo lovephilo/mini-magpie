@@ -57,11 +57,9 @@ func gatewayMode(web bool) (bool, string) {
 	return false, ""
 }
 
-// agentsHere says whether an agent is found on this computer, stopping at
-// the first: each agent's check can read app bundles and ask Spotlight.
-// WSL's agents are those last listed: a hung wsl.exe doesn't hold the
-// Sessions page (sessions.Dirs asks this). A test's own.
-var agentsHere = func() bool { return slices.ContainsFunc(agent.AllKnown(), (*agent.Agent).Detected) }
+// agentsHere stops at the first detected agent. Each check can read app
+// bundles or ask Spotlight. Tests can provide their own detector.
+var agentsHere = func() bool { return slices.ContainsFunc(agent.All(), (*agent.Agent).Detected) }
 
 // gatewayModeRoutes: POST /api/settings/gateway-mode {"mode": "on" | "off"
 // | ""} sets Settings' choice, "" leaving it to magpie again.

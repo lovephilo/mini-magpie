@@ -488,11 +488,8 @@ func (t *responsesTextCalls) whole(b []byte) []byte {
 }
 
 // geminiTextCalls does the same in a Gemini reply relayed as it came
-// (#4743): a Gemini client (Gemini CLI) on a custom provider's Gemini URL
-// or Vertex AI, whose model wrote its calls into its text. Text parts are
-// read as the chunks come; at the candidate's finishReason the held calls
-// become functionCall parts after the text. A reply that came whole
-// (Vertex AI's generateContent) is read the same over its
+// (#4743). At the candidate's finishReason, calls held from its text
+// become functionCall parts. Whole replies are read from
 // candidates[].content.parts.
 
 type gemHold struct {

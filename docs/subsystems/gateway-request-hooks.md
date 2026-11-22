@@ -71,15 +71,13 @@ are never used to guess it.
 forwarding headers or a named gateway key; `magpie-key` for the sharing key
 magpie made itself (`access.Identity.Default`: the key marked `lan`, the one
 `LANKeyID` names, or an older magpie's settings-only key) when it comes from
-this computer (`ownComputer`: loopback, one of this computer's own
-addresses, or a WSL distro's network; never with forwarding headers, a
-trusted proxy's included, nor through magpie web's page port), which is
-where magpie writes it into the owner's own agents; `gateway-key` for any
-other named key, on loopback too (one the owner made for someone else, a
-value a user brought, a `sk-magpie-` key that didn't authenticate), and for
-the sharing key from anywhere else: Gateway keys lists it with a Copy
-button and offers it to connect other computers, so a friend may hold it;
-otherwise `remote`. magpie has no "this named key is mine" mark, so every
+this computer, where magpie writes it into the owner's own agents.
+`ownComputer` checks direct loopback and calls to this computer's own
+addresses. Forwarded requests and requests through the Web page port
+count as remote. `gateway-key` applies to other named keys, including on
+loopback and when a `sk-magpie-` key fails authentication. It also applies
+to the sharing key when another computer sends it. Other requests are
+classified as `remote`. magpie has no "this named key is mine" mark, so every
 key the owner made reads `gateway-key`. A plugin that serves the owner's own
 agents beyond `local` checks `magpie-key`, never `gateway-key`
 (plugins#526). Hosts before `magpie-key` (v0.1.2208) sent `gateway-key` for

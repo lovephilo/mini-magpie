@@ -57,7 +57,7 @@ func keptBackups(t *testing.T, name string) []string {
 // the changed version is in the backups. An unchanged one updates as
 // before, with no backup of GitHub's old files.
 func TestUpdateKeepsASkillChangedHere(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version := "one"
 	fakeSkillTarball(t, &version)
 	ok(t)(InstallSkills("owner/repo", []string{"skills/pdf", "skills/docx"}, []string{"claude"}))
@@ -126,7 +126,7 @@ func TestUpdateKeepsASkillChangedHere(t *testing.T) {
 // edit in, the library's folder is GitHub's, and the copy is what was
 // changed. An update asks all the same.
 func TestUpdateKeepsACopyEditedInAnAgent(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version := "one"
 	fakeSkillTarball(t, &version)
 	ok(t)(InstallSkills("owner/repo", []string{"skills/pdf"}, []string{"claude"}))
@@ -229,7 +229,7 @@ func TestCheckSkillsMarksItDone(t *testing.T) {
 // an edit may be in it. The skill's edit state is then unknown, so an
 // update keeps the library's version aside, and the sync keeps the copy.
 func TestEditStateUnknownForAnUnreadableCopy(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version := "one"
 	fakeSkillTarball(t, &version)
 	ok(t)(InstallSkills("owner/repo", []string{"skills/pdf"}, []string{"claude"}))

@@ -23,9 +23,7 @@ func TestRTKOffPath(t *testing.T) {
 	testenv.Program(t, filepath.Join(local, "rtk"), fakeRTK)
 	tools := filepath.Join(h, "tools")
 	testenv.Program(t, filepath.Join(tools, "curl"), "#!/bin/sh\n")
-	// Claude Code's CLI on this PATH too: its folder alone is gone (#2254)
-	testenv.Program(t, filepath.Join(tools, "claude"), "#!/bin/sh\n")
-	write(t, filepath.Join(tools, "claude.exe"), "")
+	testenv.Program(t, filepath.Join(tools, "pi"), "#!/bin/sh\n")
 	t.Setenv("PATH", tools)
 
 	v := ReadRTK()
@@ -38,7 +36,7 @@ func TestRTKOffPath(t *testing.T) {
 	if _, err := PathRTK(); err == nil || !strings.Contains(err.Error(), local) {
 		t.Fatalf("PathRTK with nowhere to put rtk: %v; want it to say to add %s to PATH", err, local)
 	}
-	if _, err := SetRTK("claude", true); err != nil {
+	if _, err := SetRTK("pi", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -52,11 +50,11 @@ func TestRTKOffPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.OffPath || !slices.Contains(v.Restart, "claude") {
+	if v.OffPath || !slices.Contains(v.Restart, "pi") {
 		t.Fatalf("after PathRTK: off PATH %v, restart %v", v.OffPath, v.Restart)
 	}
 	if to, err := os.Readlink(filepath.Join(userBin, "rtk")); err != nil || to != filepath.Join(local, "rtk") {
-		t.Fatalf("~/bin/rtk links to %q (%v)", to, err)
+		t.Fatalf("%s links to %q (%v)", filepath.Join(userBin, "rtk"), to, err)
 	}
 	// upgraded with its script into ~/.local/bin, where the link points,
 	// not over the link

@@ -106,8 +106,7 @@ func squash(s string) string { return strings.Join(strings.Fields(s), "") }
 // withdrawn, only that entry goes; a declaration the project has of the same
 // package is left byte for byte.
 func TestProjectPluginPiPackage(t *testing.T) {
-	h := sandbox(t)
-	pluginAgents(t, h)
+	sandbox(t)
 	src := filepath.Join(t.TempDir(), "acme")
 	writePlugin(t, src)
 	if err := os.WriteFile(filepath.Join(src, "package.json"), []byte(`{"name":"acme-kit","pi":{"skills":["./skills"],"extensions":["./extension.ts"]}}`), 0o644); err != nil {
@@ -124,14 +123,14 @@ func TestProjectPluginPiPackage(t *testing.T) {
 	count := func(p string) int { return strings.Count(read(t, p), dir) }
 
 	// not for Pi: no package
-	ok(t)(ProjectPlugin(a, "acme-kit", []string{"claude"}))
+	ok(t)(ProjectPlugin(a, "acme-kit", nil))
 	gone(t, file)
 	ok(t)(ProjectPlugin(a, "acme-kit", []string{"pi"}))
 	if count(file) != 1 {
 		t.Fatalf("one entry for the plugin:\n%s", read(t, file))
 	}
 	ok(t)(ProjectPlugin(a, "acme-kit", []string{"pi"}))
-	ok(t)(ProjectPlugin(a, "acme-kit", []string{"pi", "claude"}))
+	ok(t)(ProjectPlugin(a, "acme-kit", []string{"pi"}))
 	if count(file) != 1 {
 		t.Fatalf("applied again:\n%s", read(t, file))
 	}
@@ -167,8 +166,7 @@ func TestProjectPluginPiPackage(t *testing.T) {
 // finds it by its package.json, shows its extension and names it by the
 // package, and a project giving it to Pi gets one entry, its folder.
 func TestPiExtensionOnlyPackageIsAPlugin(t *testing.T) {
-	h := sandbox(t)
-	pluginAgents(t, h)
+	sandbox(t)
 	src := filepath.Join(t.TempDir(), "folder")
 	write(t, filepath.Join(src, "package.json"), `{"name":"@acme/pi-guard","version":"1.2.0","description":"Guards","pi":{"extensions":["./extension.ts"]}}`)
 	write(t, filepath.Join(src, "extension.ts"), "export default function (pi: any) { pi.on('session_start', async () => {}) }\n")

@@ -6,10 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -316,76 +313,6 @@ func TestFarFromCapTurnsGoTogether(t *testing.T) {
 		if r := <-replies; r.code != 200 {
 			t.Fatalf("%d %s", r.code, r.body)
 		}
-	}
-}
-
-// dyzdyz010's own case: Claude Code accounts, each capped at 90% of its
-// five hours, Stop at the caps on. Turns sent together while the first
-// account is a point under its cap: one goes to it, the other to the
-// second account, not both past the first's cap on one reading.
-func TestNearCapClaudeAccountsTakeOneTurnEach(t *testing.T) {
-	gate := filepath.Join(t.TempDir(), "gate")
-	log := claudeSubscriptionFirstSays(t, `    while [ ! -f `+gate+` ]; do sleep 0.05; done
-    echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m","model":"claude-sonnet-5","usage":{"input_tokens":1}}}}'
-    echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"pong"}}}'
-    echo '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}}'
-    echo '{"type":"stream_event","event":{"type":"message_stop"}}'
-    echo '{"type":"result","subtype":"success","is_error":false,"result":"pong"}'
-`)
-	t.Cleanup(func() { os.WriteFile(gate, nil, 0o600) })
-	old := allowances
-	allowances = provider.Allowances
-	t.Cleanup(func() { allowances = old })
-	if err := provider.SetRouting("claude", provider.Ordered); err != nil {
-		t.Fatal(err)
-	}
-	for _, u := range []string{"me@example.com", "spare@example.com"} {
-		if err := provider.SetAccountCap("claude", u, 90); err != nil {
-			t.Fatal(err)
-		}
-	}
-	five, week := time.Now().Add(2*time.Hour).Unix(), time.Now().Add(4*24*time.Hour).Unix()
-	provider.NoteClaudeLimits("me@example.com", []provider.ClaudeLimit{{Kind: "five_hour", Used: 0.89, ResetsAt: five}, {Kind: "seven_day", Used: 0.1, ResetsAt: week}})
-	provider.NoteClaudeLimits("spare@example.com", []provider.ClaudeLimit{{Kind: "five_hour", Used: 0.2, ResetsAt: five}, {Kind: "seven_day", Used: 0.1, ResetsAt: week}})
-	t.Cleanup(func() {
-		provider.StaleAllowance("claude", "me@example.com")
-		provider.StaleAllowance("claude", "spare@example.com")
-	})
-	if n, _ := provider.Allowances("claude")["me@example.com"].For("claude-sonnet-5", time.Now()); n != 89 {
-		t.Fatalf("read at %v%%", n)
-	}
-	s := New()
-	t.Cleanup(s.subscription.abortAll)
-	out := make(chan nearReply, 2)
-	for i := range 2 {
-		go func() {
-			code, body := sendTo(s, "/v1/messages", `{"model":"claude/claude-sonnet-5","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"ping `+strconv.Itoa(i)+`"}]}`)
-			out <- nearReply{code, body}
-		}()
-	}
-	// a Claude Code run on each account the turns went to: the account
-	// near its cap may have a run started ahead for its next turn too
-	waitFor(t, "a run on each account", func() bool {
-		b, _ := os.ReadFile(log)
-		return strings.Contains(string(b), "own") && strings.Contains(string(b), "tok-spare")
-	})
-	os.WriteFile(gate, nil, 0o600)
-	for range 2 {
-		if r := <-out; r.code != 200 || !strings.Contains(r.body, "pong") {
-			t.Fatalf("%d %s", r.code, r.body)
-		}
-	}
-	var got []string
-	s.trace.mu.Lock()
-	for _, r := range s.trace.routes {
-		for _, try := range r.Tries {
-			got = append(got, try.ID)
-		}
-	}
-	s.trace.mu.Unlock()
-	slices.Sort(got)
-	if strings.Join(got, ",") != "claude,claude@spare@example.com" {
-		t.Fatalf("tried %v; want one turn on the account near its cap, one on the spare", got)
 	}
 }
 

@@ -7,16 +7,11 @@ import (
 	"time"
 )
 
-// codexFollowSetup is Codex signed in to ChatGPT, its conversation put on
-// a relay's model (third/gpt-6-astra) through magpie, and Codex's config
-// naming no model for its subagents or memories unless set says so.
-func codexFollowSetup(t *testing.T, set bool) (*chatgptSeen, *relayOfChatGPT, *Server) {
+// codexFollowSetup sends the conversation's first turn to a relay.
+func codexFollowSetup(t *testing.T) (*chatgptSeen, *relayOfChatGPT, *Server) {
 	t.Helper()
 	up := codexSubagentSetup(t)
 	relay := relayOn(t, "third")
-	was := CodexSideSet
-	CodexSideSet = func(string) bool { return set }
-	t.Cleanup(func() { CodexSideSet = was })
 	s := New()
 	if rec := codexSubTurn(s, "third/gpt-6-astra", "lead-1", "", leadAsk); rec.Code != 200 {
 		t.Fatalf("lead: %d %s", rec.Code, rec.Body.String())
@@ -39,7 +34,7 @@ func codexSide(t *testing.T, s *Server, kind, input string) {
 // Codex's own models under a lead on magpie's was named that model: it
 // goes on it, through the ChatGPT sign-in, and the trace marks no move.
 func TestCodexSubagentKeepsTheModelItWasNamed(t *testing.T) {
-	up, relay, s := codexFollowSetup(t, false)
+	up, relay, s := codexFollowSetup(t)
 	codexSide(t, s, "collab_spawn", plainTask)
 	if got := up.asked(); len(got) != 1 || got[0] != "gpt-5.5" {
 		t.Fatalf("ChatGPT was asked for %v", got)
@@ -52,23 +47,9 @@ func TestCodexSubagentKeepsTheModelItWasNamed(t *testing.T) {
 	}
 }
 
-// Codex's memories, written on gpt-5.6-luna and -terra whatever the
-// conversation is on, follow it too.
-func TestCodexMemoriesFollowTheSession(t *testing.T) {
-	up, relay, s := codexFollowSetup(t, false)
-	codexSide(t, s, "memgen", leadAsk)
-	if got := up.asked(); len(got) != 0 {
-		t.Fatalf("ChatGPT was asked for %v", got)
-	}
-	if reqs := relay.requests(); len(reqs) != 2 {
-		t.Fatalf("the relay got %d requests", len(reqs))
-	}
-}
-
-// A model Codex's config names for them is the user's own pick: the side
-// calls go as Codex sent them.
-func TestCodexSideCallsKeepTheConfigsModel(t *testing.T) {
-	up, relay, s := codexFollowSetup(t, true)
+// Memory and subagent requests for a backend model stay on that model.
+func TestCodexSideCallsKeepTheRequestedBackendModel(t *testing.T) {
+	up, relay, s := codexFollowSetup(t)
 	codexSide(t, s, "collab_spawn", plainTask)
 	codexSide(t, s, "memgen", leadAsk)
 	if got := up.asked(); len(got) != 2 || got[0] != "gpt-5.5" || got[1] != "gpt-5.5" {
@@ -84,9 +65,6 @@ func TestCodexSideCallsKeepTheConfigsModel(t *testing.T) {
 func TestCodexSideCallsStayOnChatGPT(t *testing.T) {
 	up := codexSubagentSetup(t)
 	relay := relayOn(t, "third")
-	was := CodexSideSet
-	CodexSideSet = func(string) bool { return false }
-	t.Cleanup(func() { CodexSideSet = was })
 	s := New()
 	codexSide(t, s, "", leadAsk)
 	codexSide(t, s, "collab_spawn", plainTask)
@@ -120,14 +98,11 @@ func codexAppSide(t *testing.T, s *Server, source, session string) {
 }
 
 // cybercaius on Discord: with the conversation put on one of magpie's
-// models in the Codex app, and nothing in Codex's config, the app's thread
+// models in the Codex app, with no override setting, the app's thread
 // titles, descriptions and composer predictions still went to ChatGPT on
-// its own models. They follow the session now, as the memories do.
+// its own models. They follow the session.
 func TestCodexAppSideTurnsFollowTheSession(t *testing.T) {
-	up, relay, s := codexFollowSetup(t, false)
-	was := CodexSideModel
-	CodexSideModel = func() string { return "" }
-	t.Cleanup(func() { CodexSideModel = was })
+	up, relay, s := codexFollowSetup(t)
 	for _, src := range []string{"composer_predictions", "thread_title", "thread_description"} {
 		codexAppSide(t, s, src, "lead-1")
 		if got := up.asked(); len(got) != 0 {
@@ -150,14 +125,13 @@ func TestCodexAppSideTurnsFollowTheSession(t *testing.T) {
 // conversation's first turn, when the key's last turn is still the old
 // conversation's. It waits for the turn now, and goes on its model.
 func TestCodexTitleBeforeTheFirstTurnFollowsTheSwitch(t *testing.T) {
-	up, old, s := codexFollowSetup(t, false)
+	up, old, s := codexFollowSetup(t)
 	switched := relayOn(t, "fourth")
-	wasModel, wasFresh, wasWait := CodexSideModel, codexSideFresh, codexSideWait
-	CodexSideModel = func() string { return "" }
+	wasFresh, wasWait := codexSideFresh, codexSideWait
 	// the old conversation's turn is long past; the title waits on the
 	// new one's, not on the clock
 	codexSideFresh, codexSideWait = 0, time.Minute
-	t.Cleanup(func() { CodexSideModel, codexSideFresh, codexSideWait = wasModel, wasFresh, wasWait })
+	t.Cleanup(func() { codexSideFresh, codexSideWait = wasFresh, wasWait })
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -193,21 +167,13 @@ func TestCodexTitleBeforeTheFirstTurnFollowsTheSwitch(t *testing.T) {
 	}
 }
 
-// tenacious_eagle_96548 on Discord: Codex's config on one provider's model
-// (third), the conversation put on another's (fourth) in the Codex app,
-// and the first new conversation after magpie started had its title
-// written by the config's model. Nothing had come through magpie yet, so
-// the title, there before the conversation's first turn, took the config's
-// model at once. It waits for the turn now, and goes on the model picked.
-func TestCodexFirstTitleFollowsThePickNotTheConfig(t *testing.T) {
+// The first title waits for the conversation's first turn.
+func TestCodexFirstTitleWaitsForTheFirstTurn(t *testing.T) {
 	up := codexSubagentSetup(t)
-	config := relayOn(t, "third")
 	picked := relayOn(t, "fourth")
-	wasSet, wasModel, wasWait := CodexSideSet, CodexSideModel, codexSideWait
-	CodexSideSet = func(string) bool { return false }
-	CodexSideModel = func() string { return "third/gpt-6-astra" }
+	wasWait := codexSideWait
 	codexSideWait = time.Minute
-	t.Cleanup(func() { CodexSideSet, CodexSideModel, codexSideWait = wasSet, wasModel, wasWait })
+	t.Cleanup(func() { codexSideWait = wasWait })
 	s := New()
 	beforeTheTurn(t, s, func() { codexAppSide(t, s, "thread_title", "title-thread") }, func() {
 		if rec := codexSubTurn(s, "fourth/gpt-6-astra", "lead-1", "", leadAsk); rec.Code != 200 {
@@ -216,9 +182,6 @@ func TestCodexFirstTitleFollowsThePickNotTheConfig(t *testing.T) {
 	})
 	if got := up.asked(); len(got) != 0 {
 		t.Fatalf("ChatGPT was asked for %v", got)
-	}
-	if reqs := config.requests(); len(reqs) != 0 {
-		t.Fatalf("the config's model got %d requests, the title among them", len(reqs))
 	}
 	if reqs := picked.requests(); len(reqs) != 2 {
 		t.Fatalf("the picked model got %d requests, want the turn and the title", len(reqs))
@@ -250,10 +213,9 @@ func TestCodexOwnTitleFollowsThePickNotTheAppsChoice(t *testing.T) {
 	fresh(t)
 	appChose := relayOn(t, "third")
 	picked := relayOn(t, "fourth")
-	wasModel, wasWait := CodexSideModel, codexSideWait
-	CodexSideModel = func() string { return "" }
+	wasWait := codexSideWait
 	codexSideWait = time.Minute
-	t.Cleanup(func() { CodexSideModel, codexSideWait = wasModel, wasWait })
+	t.Cleanup(func() { codexSideWait = wasWait })
 	s := New()
 	beforeTheTurn(t, s, func() { codexOwnCall(t, s, "third/gpt-6-astra", "title-thread", "thread_title") }, func() {
 		codexOwnCall(t, s, "fourth/gpt-6-astra", "conv-1", "")
@@ -273,11 +235,8 @@ func TestCodexOwnTitleFollowsThePickNotTheAppsChoice(t *testing.T) {
 // its own: it follows the conversation it was forked from, not whichever
 // one this key's Codex last had a turn in.
 func TestCodexPredictionFollowsTheThreadItForks(t *testing.T) {
-	_, lead, s := codexFollowSetup(t, false)
+	_, lead, s := codexFollowSetup(t)
 	other := relayOn(t, "fourth")
-	was := CodexSideModel
-	CodexSideModel = func() string { return "" }
-	t.Cleanup(func() { CodexSideModel = was })
 	if rec := codexSubTurn(s, "fourth/gpt-6-astra", "lead-2", "", leadAsk); rec.Code != 200 {
 		t.Fatalf("other conversation: %d %s", rec.Code, rec.Body.String())
 	}
@@ -299,11 +258,10 @@ func TestCodexPredictionFollowsTheThreadItForks(t *testing.T) {
 // A title for a conversation magpie has seen a turn of goes on its model
 // at once, however long ago that turn was, with no wait.
 func TestCodexTitleOfAKnownThreadDoesNotWait(t *testing.T) {
-	_, relay, s := codexFollowSetup(t, false)
-	wasModel, wasFresh, wasWait := CodexSideModel, codexSideFresh, codexSideWait
-	CodexSideModel = func() string { return "" }
+	_, relay, s := codexFollowSetup(t)
+	wasFresh, wasWait := codexSideFresh, codexSideWait
 	codexSideFresh, codexSideWait = 0, time.Minute
-	t.Cleanup(func() { CodexSideModel, codexSideFresh, codexSideWait = wasModel, wasFresh, wasWait })
+	t.Cleanup(func() { codexSideFresh, codexSideWait = wasFresh, wasWait })
 	start := time.Now()
 	codexAppSide(t, s, "thread_title", "lead-1")
 	if d := time.Since(start); d > 30*time.Second {
@@ -314,15 +272,10 @@ func TestCodexTitleOfAKnownThreadDoesNotWait(t *testing.T) {
 	}
 }
 
-// A conversation on Codex's own model keeps its side turns on ChatGPT,
-// even with one of magpie's models in Codex's config: they follow the
-// session, not the config.
+// A conversation on a backend model keeps its side turns on ChatGPT.
 func TestCodexAppSideTurnsStayWithAnOwnModelSession(t *testing.T) {
 	up := codexSubagentSetup(t)
 	relay := relayOn(t, "third")
-	was := CodexSideModel
-	CodexSideModel = func() string { return "third/gpt-6-astra" }
-	t.Cleanup(func() { CodexSideModel = was })
 	s := New()
 	codexSide(t, s, "", leadAsk)
 	codexAppSide(t, s, "thread_title", "worker-1")
@@ -331,26 +284,6 @@ func TestCodexAppSideTurnsStayWithAnOwnModelSession(t *testing.T) {
 	}
 	if reqs := relay.requests(); len(reqs) != 0 {
 		t.Fatalf("the relay got %d requests", len(reqs))
-	}
-}
-
-// Codex consolidates its memories as it starts, before any turn of its
-// has come through magpie: with one of magpie's models in its config,
-// they go on that model, not to ChatGPT.
-func TestCodexMemoriesBeforeAnyTurnFollowTheConfig(t *testing.T) {
-	up := codexSubagentSetup(t)
-	relay := relayOn(t, "third")
-	wasSet, wasModel := CodexSideSet, CodexSideModel
-	CodexSideSet = func(string) bool { return false }
-	CodexSideModel = func() string { return "third/gpt-6-astra" }
-	t.Cleanup(func() { CodexSideSet, CodexSideModel = wasSet, wasModel })
-	s := New()
-	codexSide(t, s, "memgen", leadAsk)
-	if got := up.asked(); len(got) != 0 {
-		t.Fatalf("ChatGPT was asked for %v", got)
-	}
-	if reqs := relay.requests(); len(reqs) != 1 || modelOf([]byte(reqs[0])) != "gpt-6-astra" {
-		t.Fatalf("the relay got %v", reqs)
 	}
 }
 
@@ -399,9 +332,7 @@ func beforeTheTurn(t *testing.T, s *Server, side, turn func()) {
 // each side call go on the new model, as the title does? Each kind, sent
 // before the first turn on the new model reaches magpie: a new
 // conversation's title and description (a temporary thread of the app's),
-// its composer prediction (a fork of it), and its memories, which Codex
-// starts with every turn of a conversation (phase 1 under the
-// conversation's thread, phase 2 on a consolidation thread of its own).
+// and its composer prediction (a fork of it).
 // Each goes on the model switched to, none on the one before, none to
 // ChatGPT.
 func TestCodexSideCallsBeforeTheFirstTurnFollowTheSwitch(t *testing.T) {
@@ -412,16 +343,13 @@ func TestCodexSideCallsBeforeTheFirstTurnFollowTheSwitch(t *testing.T) {
 		{"title", map[string]string{"session_id": "title-thread", "x-codex-turn-metadata": `{"thread_source":"thread_title"}`}},
 		{"description", map[string]string{"session_id": "desc-thread", "x-codex-turn-metadata": `{"thread_source":"thread_description"}`}},
 		{"prediction", map[string]string{"session_id": "fork-of-lead-2", "x-codex-turn-metadata": `{"thread_source":"composer_predictions","forked_from_thread_id":"lead-2"}`}},
-		{"memory extraction", map[string]string{"session_id": "lead-2", "x-codex-turn-metadata": `{"thread_source":"memory_consolidation","request_kind":"memory"}`}},
-		{"memory consolidation", map[string]string{"session_id": "consolidation-thread", "x-openai-memgen-request": "true", "x-codex-turn-metadata": `{"thread_source":"memory_consolidation"}`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			up, old, s := codexFollowSetup(t, false)
+			up, old, s := codexFollowSetup(t)
 			switched := relayOn(t, "fourth")
-			wasModel, wasFresh, wasWait := CodexSideModel, codexSideFresh, codexSideWait
-			CodexSideModel = func() string { return "" }
+			wasFresh, wasWait := codexSideFresh, codexSideWait
 			codexSideFresh, codexSideWait = 0, time.Minute
-			t.Cleanup(func() { CodexSideModel, codexSideFresh, codexSideWait = wasModel, wasFresh, wasWait })
+			t.Cleanup(func() { codexSideFresh, codexSideWait = wasFresh, wasWait })
 			beforeTheTurn(t, s, func() { codexSideAsk(s, "gpt-5.6-luna", c.h) }, func() {
 				if rec := codexSubTurn(s, "fourth/gpt-6-astra", "lead-2", "", leadAsk); rec.Code != 200 {
 					t.Errorf("new conversation: %d %s", rec.Code, rec.Body.String())
@@ -437,36 +365,6 @@ func TestCodexSideCallsBeforeTheFirstTurnFollowTheSwitch(t *testing.T) {
 				t.Fatalf("the model switched to got %d requests, want the turn and the %s", len(reqs), c.name)
 			}
 		})
-	}
-}
-
-// The model switched in a conversation already under way: Codex starts its
-// memories with the conversation's next turn, under that thread, and the
-// memory call that beats the turn to magpie goes on the new model, not on
-// the thread's last. A composer prediction of that thread asked after the
-// turn is on the new model too.
-func TestCodexMemoryOfASwitchedConversationFollowsTheSwitch(t *testing.T) {
-	up, old, s := codexFollowSetup(t, false)
-	switched := relayOn(t, "fourth")
-	wasModel, wasFresh, wasWait := CodexSideModel, codexSideFresh, codexSideWait
-	CodexSideModel = func() string { return "" }
-	codexSideFresh, codexSideWait = 0, time.Minute
-	t.Cleanup(func() { CodexSideModel, codexSideFresh, codexSideWait = wasModel, wasFresh, wasWait })
-	memory := map[string]string{"session_id": "lead-1", "x-codex-turn-metadata": `{"thread_source":"memory_consolidation","request_kind":"memory"}`}
-	beforeTheTurn(t, s, func() { codexSideAsk(s, "gpt-5.6-luna", memory) }, func() {
-		if rec := codexSubTurn(s, "fourth/gpt-6-astra", "lead-1", "", leadAsk); rec.Code != 200 {
-			t.Errorf("the switched turn: %d %s", rec.Code, rec.Body.String())
-		}
-	})
-	codexSideAsk(s, "gpt-6-luna", map[string]string{"session_id": "fork-of-lead-1", "x-codex-turn-metadata": `{"thread_source":"composer_predictions","forked_from_thread_id":"lead-1"}`})
-	if got := up.asked(); len(got) != 0 {
-		t.Fatalf("ChatGPT was asked for %v", got)
-	}
-	if reqs := old.requests(); len(reqs) != 1 {
-		t.Fatalf("the model switched from got %d requests", len(reqs))
-	}
-	if reqs := switched.requests(); len(reqs) != 3 {
-		t.Fatalf("the model switched to got %d requests, want the turn, the memory and the prediction", len(reqs))
 	}
 }
 

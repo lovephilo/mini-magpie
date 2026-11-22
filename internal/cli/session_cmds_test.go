@@ -15,7 +15,6 @@ func TestSessionCommandsSkipStartUp(t *testing.T) {
 	startUp = func() { ran++ }
 	t.Cleanup(func() { startUp = was })
 	t.Setenv("MAGPIE_ADDR", "127.0.0.1:1")
-	t.Setenv("MAGPIE_MCP_CALLBACK", "")
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +26,6 @@ func TestSessionCommandsSkipStartUp(t *testing.T) {
 	for _, args := range [][]string{
 		{"mcp", "image"},
 		{"mcp", "nope"},
-		{"claude-mcp-helper"},
-		{"statusline"},
 	} {
 		_ = run(args)
 		if ran != 0 {

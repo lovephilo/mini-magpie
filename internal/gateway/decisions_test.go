@@ -35,8 +35,7 @@ type decisionHit struct {
 	body                     map[string]any
 }
 
-// decider is a vendor that serves the Decisions API at /v1/decisions and
-// Azure's /openai/v1/decisions, and keeps each request.
+// decider is a vendor that serves the Decisions API and keeps each request.
 type decider struct {
 	mu   sync.Mutex
 	hits []decisionHit
@@ -49,7 +48,7 @@ func (d *decider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.hits = append(d.hits, decisionHit{host: r.Host, path: r.URL.Path, auth: r.Header.Get("Authorization"), apiKey: r.Header.Get("api-key"), body: body})
 	d.mu.Unlock()
-	if r.URL.Path != "/v1/decisions" && r.URL.Path != "/openai/v1/decisions" {
+	if r.URL.Path != "/v1/decisions" {
 		w.WriteHeader(404)
 		return
 	}
@@ -64,8 +63,8 @@ func (d *decider) all() []decisionHit {
 }
 
 // decidingProviders saves an OpenAI API key (reached through the
-// provider's proxy, so its host is OpenAI's own), an Azure OpenAI
-// resource and a relay that lists gpt-6-luna among its chat models.
+// provider's proxy, so its host is OpenAI's own), and a relay that
+// lists gpt-6-luna among its chat models.
 func decidingProviders(t *testing.T) (*decider, *decider) {
 	t.Helper()
 	fresh(t)
@@ -81,15 +80,6 @@ func decidingProviders(t *testing.T) (*decider, *decider) {
 	other := &decider{}
 	au := httptest.NewServer(other)
 	t.Cleanup(au.Close)
-	az, err := provider.FromPreset(provider.AzurePreset)
-	if err != nil {
-		t.Fatal(err)
-	}
-	az.Key, az.Chat, az.Models = "azure-key", au.URL+"/openai/v1", []string{"luna-deploy"}
-	az.Responses = az.Chat
-	if err := provider.Save(az); err != nil {
-		t.Fatal(err)
-	}
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "relay-key", Chat: au.URL + "/v1", Models: []string{"gpt-6-luna"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -115,13 +105,12 @@ func decisionRecords(t *testing.T, n int) []usage.Record {
 }
 
 // POST /v1/decisions (a Discord user had a 404) goes as the agent sent it
-// to OpenAI with its key, to Azure OpenAI at its v1 API's
-// /openai/v1/decisions with the key in api-key, and on the bare
+// to OpenAI with its key, including on the bare
 // /decisions an SDK given magpie's root posts to. The answer comes back
 // as OpenAI said it, and the call is recorded as decisions: its input
 // apart from the cached and cache-written tokens, each priced at its
 // rate, and no output.
-func TestDecisionsReachOpenAIAndAzure(t *testing.T) {
+func TestDecisionsReachOpenAI(t *testing.T) {
 	openai, other := decidingProviders(t)
 	s := New()
 	for _, tc := range []struct {
@@ -132,7 +121,6 @@ func TestDecisionsReachOpenAIAndAzure(t *testing.T) {
 		// a relay lists the same id, but only OpenAI can serve the API
 		{"the bare id", "/v1/decisions", "gpt-6-luna", "gpt-6-luna", "api.openai.com", "/v1/decisions", openai},
 		{"the bare path", "/decisions", "openai/gpt-6-luna", "gpt-6-luna", "api.openai.com", "/v1/decisions", openai},
-		{"azure", "/v1/decisions", "azure/luna-deploy", "luna-deploy", "", "/openai/v1/decisions", other},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(tc.up.all())
@@ -155,11 +143,7 @@ func TestDecisionsReachOpenAIAndAzure(t *testing.T) {
 			if b, _ := json.Marshal(in); !strings.Contains(string(b), `"image_url":"data:image/png;base64,iVBORw0KGgo="`) {
 				t.Fatalf("input sent: %s", b)
 			}
-			if tc.up == other {
-				if h.apiKey != "azure-key" || h.auth != "" {
-					t.Fatalf("azure signed with %q %q", h.apiKey, h.auth)
-				}
-			} else if h.auth != "Bearer sk-openai" {
+			if h.auth != "Bearer sk-openai" {
 				t.Fatalf("openai signed with %q", h.auth)
 			}
 		})
@@ -169,7 +153,7 @@ func TestDecisionsReachOpenAIAndAzure(t *testing.T) {
 			t.Fatal("the relay was sent a decision")
 		}
 	}
-	recs := decisionRecords(t, 4)
+	recs := decisionRecords(t, 3)
 	for _, r := range recs {
 		if r.Status != 200 || r.Input != 150 || r.CacheRead != 1000 || r.CacheWrite != 50 || r.Output != 0 {
 			t.Fatalf("recorded %+v", r)
@@ -186,7 +170,7 @@ func TestDecisionsReachOpenAIAndAzure(t *testing.T) {
 func TestDecisionsRefusedWhereNotServed(t *testing.T) {
 	_, other := decidingProviders(t)
 	code, raw := postJSON(t, New(), "/v1/decisions", decisionAsked("relay/gpt-6-luna"))
-	if code != 400 || !strings.Contains(raw, "Relay can't serve OpenAI's Decisions API") || !strings.Contains(raw, "Azure OpenAI") {
+	if code != 400 || !strings.Contains(raw, "Relay can't serve OpenAI's Decisions API") {
 		t.Fatalf("%d %s", code, raw)
 	}
 	if hits := other.all(); len(hits) != 0 {
@@ -198,7 +182,7 @@ func TestDecisionsRefusedWhereNotServed(t *testing.T) {
 	}
 }
 
-// canDecide: OpenAI's API with a key, Azure OpenAI and another magpie;
+// canDecide: OpenAI's API with a key and another magpie;
 // never a ChatGPT sign-in on OpenAI's host, a plugin, or a relay.
 func TestCanDecide(t *testing.T) {
 	for _, tc := range []struct {
@@ -207,8 +191,6 @@ func TestCanDecide(t *testing.T) {
 		want bool
 	}{
 		{"openai key", provider.Provider{ID: "openai", Key: "sk", Chat: "https://api.openai.com/v1"}, true},
-		{"azure", provider.Provider{ID: "az", Preset: provider.AzurePreset, Key: "k", Chat: "https://res.openai.azure.com/openai/v1"}, true},
-		{"azure by its host", provider.Provider{ID: "az2", Key: "k", Chat: "https://res.openai.azure.com/openai/v1"}, true},
 		{"another magpie", provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Key: "k", Chat: "http://192.168.1.20:3425/v1"}, true},
 		{"a chatgpt sign-in", provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex", User: "me@example.com"}, Chat: "https://api.openai.com/v1"}, false},
 		{"a plugin", provider.PluginForTest("grok", "grok"), false},

@@ -5,37 +5,15 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pelletier/go-toml/v2"
-	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/lazyre"
 )
 
-// Slash commands are prompts kept once and typed as /name in the agents
-// ticked for each (miantiao_me on X): a name, what it is for, and the
-// prompt the agent is sent, with the words typed after the name put in
-// where it says $ARGUMENTS, and the first, second… of them where it says
-// $1, $2… Each is written into the agent's own folder of commands, in its
-// own shape (each read from the agent's docs and source):
-//
-//	Claude Code     <claude dir>/commands/<name>.md    description; $n is $ARGUMENTS[n-1] there, counted from 0
-//	OpenCode        <config>/commands/<name>.md        description; $ARGUMENTS and $1… as magpie's
-//	Pi              <agent dir>/prompts/<name>.md      description; $ARGUMENTS and $1… as magpie's
-//	Gemini CLI      ~/.gemini/commands/<name>.toml     description, prompt; $ARGUMENTS is {{args}}, no $1…
-//	Qwen Code       <qwen home>/commands/<name>.md     description; $ARGUMENTS is {{args}}, no $1…
-//	Factory Droid   ~/.factory/commands/<name>.md      description; $ARGUMENTS, no $1…
-//
-// A command that uses $1… isn't written for an agent that has no such
-// thing: the page says why. Codex's custom prompts (~/.codex/prompts) are
-// listed but greyed: Codex reads them no more, its skills having taken
-// their place. What magpie wrote is recorded file by file with its hash
-// (Applied.Commands), as subagents' are (syncOwnFiles): a file still as
-// magpie wrote it is magpie's to rewrite or remove, one the user changed
-// is theirs from then on, and a file by that name magpie didn't write is
-// never touched.
+// Slash commands are saved as Markdown prompts in Pi's prompts folder.
+// Applied.Commands records their hashes so magpie can tell its own files
+// from the user's files.
 
 // Command is a slash command the agents ticked for it are given.
 type Command struct {
@@ -48,9 +26,7 @@ type Command struct {
 	Taken map[string]*TakenFile `json:"taken,omitempty"`
 }
 
-// commandNameRe is a name each agent takes as one command of its folder:
-// a file's name, no / (a folder there makes a namespace) and no :
-// (Gemini CLI's namespace mark).
+// commandNameRe validates a slash command's file name.
 var commandNameRe = lazyre.New(`^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$`)
 
 const (
@@ -60,101 +36,22 @@ const (
 
 // CommandAgents are the agents a slash command can be given, in the order
 // the page lists them.
-var CommandAgents = []string{"claude", "codex", "opencode", "pi", "gemini", "qwen", "droid"}
+var CommandAgents = []string{"pi"}
 
-// commandSpec is where an agent keeps its slash commands and how it reads
-// one.
-type commandSpec struct {
-	dir string
-	ext string
-	// args: it puts the first, second… word typed in for $1, $2…
-	args   bool
-	render func(c *Command) []byte
+const commandExt = ".md"
+
+func commandDir(t *Target) string {
+	if t.Agent.Plugin == "" && t.Agent.ID == "pi" {
+		return filepath.Join(t.Agent.Dir, "prompts")
+	}
+	return ""
 }
 
-func (sp *commandSpec) path(name string) string { return filepath.Join(sp.dir, name+sp.ext) }
-
-const (
-	// wslNoCommands is why an agent in WSL is given no slash commands,
-	// its distro running or not.
-	wslNoCommands = "magpie gives no slash commands to an agent in WSL yet"
-	// codexNoCommands is why Codex is given none: custom prompts were
-	// deprecated for skills, and Codex no longer reads ~/.codex/prompts.
-	codexNoCommands = "Codex reads custom prompts no more: its skills took their place"
-)
-
-// argRe is a word typed in, by its place: $1, $2…
-var argRe = lazyre.New(`\$([0-9]+)`)
-
-// usesArgs says whether a prompt takes words typed in by their place.
-func usesArgs(prompt string) bool {
-	for _, m := range argRe.FindAllStringSubmatch(prompt, -1) {
-		if m[1] != "0" {
-			return true
-		}
+func renderCommand(c *Command) []byte {
+	if c.Description == "" {
+		return []byte(strings.TrimRight(c.Prompt, "\n") + "\n")
 	}
-	return false
-}
-
-func commandSpecOf(t *Target) (*commandSpec, string) {
-	a := t.Agent
-	if a.WSL != "" {
-		return nil, wslNoCommands
-	}
-	md := func(dir string, body func(string) string) *commandSpec {
-		return &commandSpec{dir: dir, ext: ".md", render: func(c *Command) []byte {
-			if c.Description == "" {
-				// each takes the prompt's first line for what it is for
-				return []byte(strings.TrimRight(body(c.Prompt), "\n") + "\n")
-			}
-			return frontmatter([][2]string{{"description", yamlStr(c.Description)}}, body(c.Prompt))
-		}}
-	}
-	same := func(p string) string { return p }
-	args := func(p string) string { return strings.ReplaceAll(p, "$ARGUMENTS", "{{args}}") }
-	switch a.ID {
-	case "claude":
-		// Claude Code counts $0 as the first word, and reads \$ as a $
-		sp := md(filepath.Join(claudeDir(), "commands"), claudeArgs)
-		sp.args = true
-		return sp, ""
-	case "codex":
-		return nil, codexNoCommands
-	case "opencode":
-		// it reads command/ and commands/; commands/ is the one its docs name
-		sp := md(filepath.Join(filepath.Dir(a.Path), "commands"), same)
-		sp.args = true
-		return sp, ""
-	case "pi":
-		sp := md(filepath.Join(a.Dir, "prompts"), same)
-		sp.args = true
-		return sp, ""
-	case "gemini":
-		return &commandSpec{dir: filepath.Join(home(), ".gemini", "commands"), ext: ".toml", render: func(c *Command) []byte {
-			b, _ := toml.Marshal(struct {
-				Description string `toml:"description,omitempty"`
-				Prompt      string `toml:"prompt,multiline"`
-			}{c.Description, strings.TrimRight(args(c.Prompt), "\n") + "\n"})
-			return b
-		}}, ""
-	case "qwen":
-		return md(filepath.Join(a.Dir, "commands"), args), ""
-	case "droid":
-		return md(filepath.Join(a.Dir, "commands"), same), ""
-	}
-	return nil, "magpie can't give " + a.Name + " slash commands: it reads none from a folder of its own"
-}
-
-// claudeArgs is a prompt as Claude Code reads one: $n is $ARGUMENTS[n-1],
-// and a $0 that is no word typed in is written \$0, as its docs have it.
-func claudeArgs(p string) string {
-	return argRe.ReplaceAllStringFunc(p, func(m string) string {
-		n, err := strconv.Atoi(m[1:])
-		if err != nil || n == 0 {
-			return `\` + m
-		}
-		return "$ARGUMENTS[" + strconv.Itoa(n-1) + "]"
-	})
+	return frontmatter([][2]string{{"description", yamlStr(c.Description)}}, c.Prompt)
 }
 
 func (c *Command) check() error {
@@ -187,13 +84,11 @@ func (l *Library) command(name string) *Command {
 	return nil
 }
 
-// noArgs is why an agent that has no $1… isn't given a command that uses
-// them.
-func noArgs(name string) error {
-	return fmt.Errorf("%s takes no words by their place ($1, $2…): only $ARGUMENTS, all of them", name)
-}
-
 func (l *Library) syncCommands(t *Target, b *backups, res *Result) {
+	dir := commandDir(t)
+	if dir == "" {
+		return
+	}
 	id := t.Agent.ID
 	a := l.applied(id)
 	var want []*Command
@@ -205,32 +100,17 @@ func (l *Library) syncCommands(t *Target, b *backups, res *Result) {
 	if len(a.Commands) == 0 && len(want) == 0 {
 		return
 	}
-	sp, why := commandSpecOf(t)
-	if sp == nil {
-		for _, c := range want {
-			res.fail(id, "command:"+c.Name, errors.New(why))
-		}
-		return
-	}
 	var files []ownFile
 	for _, c := range want {
-		path, body, taken := takenFor(c, id, sp)
-		if body != nil {
-			// the user's own file it was imported from, as it was
-			files = append(files, ownFile{name: c.Name, path: path, body: func() []byte { return body }})
-			continue
-		}
-		if !sp.args && usesArgs(c.Prompt) {
-			// not written: what magpie wrote of it before goes
-			res.fail(id, "command:"+c.Name, noArgs(t.Agent.Name))
-			continue
-		}
-		if !taken {
-			path = sp.path(c.Name)
-		}
-		files = append(files, ownFile{name: c.Name, path: path, body: func() []byte { return sp.render(c) }})
+		path := filepath.Join(dir, c.Name+commandExt)
+		files = append(files, ownFile{name: c.Name, path: path, body: func() []byte {
+			if k := c.Taken[id]; k != nil && k.Path == path && k.Hash == commandHash(c.Description, c.Prompt) {
+				return []byte(k.Body)
+			}
+			return renderCommand(c)
+		}})
 	}
-	// a stub the skill router wrote by that name (routerCommands) is
+	// a stub recorded by the former router command writer is
 	// magpie's to write over: the library's command takes its place
 	had := a.Commands
 	for _, f := range files {
@@ -328,31 +208,16 @@ type CommandAgentView struct {
 	// Dir is where its commands are; No is why magpie can't give it any
 	Dir string `json:"dir,omitempty"`
 	No  string `json:"no,omitempty"`
-	WSL bool   `json:"wsl,omitempty"`
 	// Args: it takes $1, $2…; one without takes only $ARGUMENTS
 	Args bool `json:"args,omitempty"`
 }
 
-// commandsView is the Slash commands page for these agents, and those in
-// stopped WSL distros (asleep), greyed as while their distro runs.
-func (l *Library) commandsView(targets []*Target, asleep []*agent.Agent, of func(string) map[string]string) ([]CommandView, []CommandAgentView) {
+// commandsView reports slash commands and the local targets that can take them.
+func (l *Library) commandsView(targets []*Target, of func(string) map[string]string) ([]CommandView, []CommandAgentView) {
 	agents := []CommandAgentView{}
-	names := map[string]string{}
 	for _, t := range targets {
-		names[t.Agent.ID] = t.Agent.Name
-		if base, _, _ := strings.Cut(t.Agent.ID, "@wsl:"); !slices.Contains(CommandAgents, base) {
-			continue
-		}
-		sp, why := commandSpecOf(t)
-		av := CommandAgentView{ID: t.Agent.ID, No: why, WSL: t.Agent.WSL != ""}
-		if sp != nil {
-			av.Dir, av.Args = sp.dir, sp.args
-		}
-		agents = append(agents, av)
-	}
-	for _, a := range asleep {
-		if base, _, _ := strings.Cut(a.ID, "@wsl:"); slices.Contains(CommandAgents, base) && shapeOf(a) != nil {
-			agents = append(agents, CommandAgentView{ID: a.ID, No: wslNoCommands, WSL: true})
+		if dir := commandDir(t); dir != "" {
+			agents = append(agents, CommandAgentView{ID: t.Agent.ID, Dir: dir, Args: true})
 		}
 	}
 	views := []CommandView{}
@@ -368,21 +233,6 @@ func (l *Library) commandsView(targets []*Target, asleep []*agent.Agent, of func
 					}
 					cv.Files[id] = f.Path
 				}
-			}
-		}
-		for _, av := range agents {
-			if slices.Contains(c.Agents, av.ID) && cv.Problems[av.ID] == "" {
-				why := av.No
-				if why == "" && !av.Args && usesArgs(c.Prompt) {
-					why = noArgs(names[av.ID]).Error()
-				}
-				if why == "" {
-					continue
-				}
-				if cv.Problems == nil {
-					cv.Problems = map[string]string{}
-				}
-				cv.Problems[av.ID] = why
 			}
 		}
 		views = append(views, cv)

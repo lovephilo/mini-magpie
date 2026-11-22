@@ -1,7 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // The add sheet's tools follow the reader down (the owner, 11-12: 向上滑动，
 // 然后这些区域不在可视区域的时候，这些区域应该自动浮现在Header处). Beside
-// the sidebar, the sheet's search, Custom provider and Import… scrolled out
+// the sidebar, the sheet's search and Custom provider button scrolled out
 // of sight show in the title bar's empty right, left of its buttons, where
 // Settings' search is; scrolled back they are in their row again. They are
 // the same nodes, so there is one search: what was typed and the focus go
@@ -18,12 +18,8 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 
-const preset = (id, name, kind) => ({ id, name, icon: "openai", kind, chat: `https://api.${id}.example.com/v1`, added: false });
-// enough rows that the sheet runs far past the window
-const presets = [
-  ...Array.from({ length: 90 }, (_, i) => preset("vendor-" + i, "Vendor " + i, "vendor")),
-  ...Array.from({ length: 30 }, (_, i) => preset("relay-" + i, "Relay " + i, "relay")),
-];
+// enough plugin providers that the sheet runs far past the window
+const plugins = Array.from({ length: 72 }, (_, i) => ({ id: `fixture-${i}`, name: `Fixture ${i}`, icon: "generic", spec: "fixture-provider" }));
 const providers = [{ id: "openai", name: "OpenAI", icon: "openai", preset: "", models: [], agents: [], key: { set: true, masked: "sk-…ab12" } }];
 
 function server(lang) {
@@ -33,7 +29,7 @@ function server(lang) {
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-    if (url.pathname === "/api/providers") return json({ providers, presets, excluded: [], gateway: { running: true, window: true } });
+    if (url.pathname === "/api/providers") return json({ providers, presets: [], plugins, excluded: [], gateway: { running: true, window: true } });
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/gateway/trace") return json({ routes: [] });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -120,11 +116,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             assert(w.find.top >= w.top.top - 1 && w.find.bottom <= w.top.bottom + 1, "in the title bar: " + JSON.stringify([w.find, w.top]));
             assert(w.tools.right <= w.actions.left + 0.5, "left of the bar's buttons: " + JSON.stringify([w.tools, w.actions]));
             assert(w.tools.left >= w.crumb.left, "right of where the reader is");
-            // Custom provider and Import… with it (the two with a title);
-            // Close stays in the sheet
-            const bs = await page.locator("#addSheet .row-head button[title]").evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
-            assert.equal(bs.length, 2);
-            for (const b of bs) assert(b.top >= w.top.top - 1 && b.bottom <= w.top.bottom + 1, "Custom provider and Import… in the bar too: " + JSON.stringify(b));
+            const b = await sheet.locator(".row-head .custom").boundingBox();
+            assert(b.y >= w.top.top - 1 && b.y + b.height <= w.top.bottom + 1, "Custom provider in the bar too: " + JSON.stringify(b));
           } else {
             assert(!w.afloat, "no room in a narrow bar");
             assert(Math.abs(w.head.top - w.view.top) <= 4, "the head held at the page's top: " + JSON.stringify([w.head, w.view]));
@@ -138,13 +131,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           w = await where(page);
           assert.equal(w.scroll, before, "nothing scrolled on the click");
           assert(w.focused, "the search has the focus");
-          await page.keyboard.type("Relay 2");
+          await page.keyboard.type("Fixture 2");
           await page.waitForTimeout(250);
           const names = await shown(page);
-          assert(names.length > 0 && names.every((n) => n.includes("Relay 2")), "the list found: " + names.join(", "));
+          assert(names.length > 0 && names.every((n) => n.includes("Fixture 2")), "the list found: " + names.join(", "));
           w = await where(page);
           assert.equal(w.finds, 1, "still one search");
-          assert(w.focused && w.value === "Relay 2", "the focus and the words kept: " + JSON.stringify([w.focused, w.value]));
+          assert(w.focused && w.value === "Fixture 2", "the focus and the words kept: " + JSON.stringify([w.focused, w.value]));
 
           // back up: in their row again, the words and the focus with them
           for (let i = 0; i < 80 && (await page.evaluate(() => document.getElementById("view-providers").scrollTop)) > 0; i++) {
@@ -154,7 +147,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           w = await where(page);
           assert(!w.afloat, "in their row once scrolled back");
           assert(w.find.top >= w.head.top - 1 && w.find.bottom <= w.head.bottom + 1, "back in the sheet's head");
-          assert(w.focused && w.value === "Relay 2", "the words and focus kept going back");
+          assert(w.focused && w.value === "Fixture 2", "the words and focus kept going back");
           assert.deepEqual(errors, []);
           await context.close();
         });

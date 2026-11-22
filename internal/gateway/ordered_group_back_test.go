@@ -11,49 +11,43 @@ import (
 )
 
 // A group routed In order tries its members in the order the user put
-// them in, and a conversation is kept on a later member only until the
-// first can take it again: yyhhyyyyyy on Discord set an API key first and
-// a Claude subscription second for Opus, and 8 of 10 Claude Code requests
-// went to the subscription. One failure of the key sent a conversation to
-// the subscription, and its cache kept it there at every turn after,
-// the key ready. Now the next turn goes back to the key; within a turn
-// it stays where the turn's reasoning was sealed, and Stays: Session, the
-// user's own, keeps it too. Both healthy, every request goes to the key.
+// them in. After the first member recovers, the next turn returns to it.
+// A tool loop or Stays: Session still keeps the conversation on the member
+// that already answered it. With both healthy, every request goes to the first.
 func TestOrderedGroupGivesTheConversationBackToItsFirstMember(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		keyFails bool   // the key's first answer is a 429
 		routing  string // the group's
 		mode     string // the group's Stays
-		want     string // who answers each of the 10 requests: k the key, s the subscription
+		want     string // who answers each of the 10 requests: k the first key, s the spare
 		why      string // the affinity of the first request of turn 2
 	}{
 		{"both healthy", false, provider.Ordered, "", "kkkkkkkkkk", "cache"},
 		{"the key failed once", true, provider.Ordered, "", "ssskkkkkkk", "order"},
 		{"the key failed once, Stays: Session", true, provider.Ordered, provider.AffinitySession, "ssssssssss", "session"},
-		{"the key failed once, Smart", true, "", "", "ssssssssss", "cache"},
+		{"the key failed once, Smart", true, "", "", "ssskkkkkkk", "back"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			claudeCaching(t)
-			restingUntil.Lock()
-			restingUntil.m = map[string]time.Time{}
-			restingUntil.Unlock()
-			sticks.Lock()
-			sticks.m = map[string]stick{}
-			sticks.Unlock()
-			forgetRouting()
+			fresh(t)
 			key := &downThenUp{cacheWriter: cacheWriter{wrote: 3000}, down: c.keyFails}
-			ku := httptest.NewServer(key)
-			t.Cleanup(ku.Close)
-			if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "relay-key", Models: []string{"claude-opus-5-5"}, Anthropic: ku.URL + "/v1"}); err != nil {
-				t.Fatal(err)
+			primary := httptest.NewServer(key)
+			spare := httptest.NewServer(&cacheWriter{wrote: 3000})
+			t.Cleanup(primary.Close)
+			t.Cleanup(spare.Close)
+			for _, p := range []provider.Provider{
+				{ID: "relay", Name: "Relay", Key: "relay-key", Models: []string{"claude-opus-5-5"}, Anthropic: primary.URL + "/v1"},
+				{ID: "spare", Name: "Spare", Key: "spare-key", Models: []string{"claude-opus-5-5"}, Anthropic: spare.URL + "/v1"},
+			} {
+				if err := provider.Save(p); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := provider.SaveGroup(provider.Group{ID: "opus", Name: "opus 5.5", Routing: c.routing, Affinity: c.mode,
-				Members: []string{"relay/claude-opus-5-5", "claude/claude-opus-5-5"}}); err != nil {
+				Members: []string{"relay/claude-opus-5-5", "spare/claude-opus-5-5"}}); err != nil {
 				t.Fatal(err)
 			}
 			s := New()
-			t.Cleanup(s.subscription.abortAll)
 			h := s.Handler()
 			// Claude Code's conversation: turn 1 is requests 0 to 2 (two
 			// tool loops), turn 2 is 3 to 5, turn 3 is 6 to 8, turn 4 is 9
@@ -82,7 +76,7 @@ func TestOrderedGroupGivesTheConversationBackToItsFirstMember(t *testing.T) {
 				switch out := rec.Body.String(); {
 				case strings.Contains(out, "from relay-key"):
 					got.WriteByte('k')
-				case strings.Contains(out, "tok-"):
+				case strings.Contains(out, "from spare-key"):
 					got.WriteByte('s')
 				default:
 					t.Fatalf("request %d answered by nobody known: %s", i, out)
@@ -99,7 +93,7 @@ func TestOrderedGroupGivesTheConversationBackToItsFirstMember(t *testing.T) {
 				}
 			}
 			if want := c.want; got.String() != want {
-				t.Fatalf("answered by %s, want %s (k the key first in order, s the subscription)", got.String(), want)
+				t.Fatalf("answered by %s, want %s (k the first key, s the spare)", got.String(), want)
 			}
 		})
 	}

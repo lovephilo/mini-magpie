@@ -15,8 +15,8 @@ const { provPrefsProviders, openProvPrefs } = require("./reader.cjs");
 const assets = path.resolve(__dirname, "../assets");
 
 function serve(lang) {
-  const settings = { theme: "light", lang, currency: "usd", guideHidden: true, claudeUsers: ["ann@example.test"], claudeWarmup: "week" };
-  const providers = provPrefsProviders(["claude"], { claude: "Claude Code" });
+  const settings = { theme: "light", lang, currency: "usd", guideHidden: true, codexUsers: ["ann@example.test"], codexWarmup: "week" };
+  const providers = provPrefsProviders(["codex"], { codex: "ChatGPT" });
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
@@ -37,7 +37,7 @@ function serve(lang) {
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const width of [1100, 420]) {
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
-      test(`${engine} ${width} ${lang}: Claude's short prompt switch is one line, and a row's card sits at its row`, async (t) => {
+      test(`${engine} ${width} ${lang}: the warm-up help card sits at its row`, async (t) => {
         const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
         t.after(() => browser.close());
         const page = await (await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" })).newPage();
@@ -47,19 +47,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         page.on("pageerror", (e) => { if (!/^ResizeObserver loop completed with undelivered notifications/.test(e.message) && !(engine === "webkit" && /due to access control checks/.test(e.message))) errors.push(e.message); });
         await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
         await page.route("**/*", serve(lang));
-        await openProvPrefs(page, "claude");
-
-        // the switch: its buttons on one line, ending where the Warm up row's switch ends
-        const lean = page.locator("#claudeLeanRow");
-        await lean.scrollIntoViewIfNeeded();
-        const opts = await lean.locator(".segs .opt").evaluateAll((os) => os.map((o) => { const r = o.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), right: Math.round(r.right) }; }));
-        assert.equal(opts.length, 2);
-        assert.equal(opts[0].top, opts[1].top, `the buttons are stacked: ${JSON.stringify(opts)}`);
-        const sib = await page.locator("#claudeWarmList .row.pref .segs").first().evaluate((e) => Math.round(e.getBoundingClientRect().right));
-        assert.ok(Math.abs(opts[1].right - sib) <= 12, `the switch ends at ${opts[1].right}, its sibling's at ${sib}`);
+        await openProvPrefs(page, "codex");
 
         // the card of Warm up now, resting the pointer on its name
-        const row = page.locator("#claudeWarmNowRow");
+        const row = page.locator("#warmNowRow");
         await row.scrollIntoViewIfNeeded();
         await page.mouse.move(1, 1);
         await row.locator(":scope > .who > .name").hover();

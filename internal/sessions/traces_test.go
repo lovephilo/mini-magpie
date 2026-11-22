@@ -11,116 +11,12 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-func traceLine(t *testing.T, c *traceCursor, at time.Time, typ string, payload any, bodies bool) []TraceSpan {
-	t.Helper()
-	line, err := json.Marshal(map[string]any{"timestamp": at, "type": typ, "payload": payload})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c.line(line, bodies)
-}
 func traceTestCursor(agent string) *traceCursor {
 	return &traceCursor{agent: agent, turns: map[string]*traceTurn{}, tools: map[string]TraceSpan{}, parents: map[string]string{}}
 }
 
-func TestCodexTraceRootWaitsForCompleteImageFirstTurn(t *testing.T) {
-	for _, bodies := range []bool{false, true} {
-		c := traceTestCursor("codex")
-		at := time.Now().UTC()
-		traceLine(t, c, at, "session_meta", map[string]any{"id": "session"}, bodies)
-		root := traceLine(t, c, at, "event_msg", map[string]any{"type": "task_started", "turn_id": "turn"}, bodies)[0]
-		if !root.Pending {
-			t.Fatal("empty start root must not be exported")
-		}
-		input := json.RawMessage(`[{"type":"local_image","path":"/tmp/image.png"},{"type":"text","text":"Describe this image"}]`)
-		traceLine(t, c, at.Add(time.Second), "event_msg", map[string]any{"type": "item_completed", "turn_id": "turn", "item": map[string]any{"type": "UserMessage", "content": input}}, bodies)
-		model := traceLine(t, c, at.Add(2*time.Second), "token_usage_record", map[string]any{"turn_id": "turn", "response_id": "response"}, bodies)[0]
-		finished := traceLine(t, c, at.Add(3*time.Second), "event_msg", map[string]any{"type": "task_complete", "turn_id": "turn", "last_agent_message": "An image"}, bodies)[0]
-		if finished.Pending || finished.ID != root.ID || model.Parent != root.ID {
-			t.Fatal("completion or child ancestry lost")
-		}
-		if bodies && (finished.Input != string(input) || model.Input != string(input) || finished.Output != "An image") {
-			t.Fatal("image-first input or final output lost")
-		}
-		if !bodies && (finished.Input != "" || finished.Output != "" || model.Input != "") {
-			t.Fatal("bodies exported when disabled")
-		}
-	}
-}
-
-func TestCodexTraceRecordedToolsAndInterruptedTurns(t *testing.T) {
-	c := traceTestCursor("codex")
-	base := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
-	traceLine(t, c, base, "session_meta", map[string]any{"id": "session"}, false)
-	root := traceLine(t, c, base, "event_msg", map[string]any{"type": "task_started", "turn_id": "turn", "started_at": base.Unix()}, false)[0]
-	traceLine(t, c, base, "turn_context", map[string]any{"turn_id": "turn", "model": "model"}, false)
-	tools := traceLine(t, c, base.Add(3*time.Second), "event_msg", map[string]any{"type": "item_completed", "turn_id": "turn", "started_at_ms": base.Add(time.Second).UnixMilli(), "completed_at_ms": base.Add(3 * time.Second).UnixMilli(), "item": map[string]any{"type": "CommandExecution", "id": "tool", "command": "PRIVATE-COMMAND", "aggregated_output": "PRIVATE-OUTPUT", "exit_code": 1}}, false)
-	if len(tools) != 1 || tools[0].Inferred || !tools[0].Error || tools[0].Parent != root.ID || tools[0].End.Sub(tools[0].Start) != 2*time.Second || tools[0].Input != "" || tools[0].Output != "" {
-		t.Fatalf("tool: %+v", tools)
-	}
-	model := traceLine(t, c, base.Add(4*time.Second), "token_usage_record", map[string]any{"turn_id": "turn", "response_id": "response", "usage": map[string]int{"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 10}}, false)[0]
-	if model.Parent != root.ID || model.Tokens.Input != 60 || model.Tokens.CacheRead != 40 || model.Model != "model" || !model.Inferred {
-		t.Fatalf("model: %+v", model)
-	}
-	end := base.Add(5*time.Second + 100*time.Millisecond)
-	finished := traceLine(t, c, end, "event_msg", map[string]any{"type": "turn_aborted", "turn_id": "turn", "duration_ms": 5100, "completed_at": end.Unix()}, false)[0]
-	if !finished.Error || finished.ID != root.ID || finished.Start != base || finished.End != end {
-		t.Fatalf("finished: %+v", finished)
-	}
-	// The next interaction must have its own root, even in the same session.
-	next := traceLine(t, c, end, "event_msg", map[string]any{"type": "task_started", "turn_id": "next"}, false)[0]
-	if next.ID == root.ID || TraceID(next.Agent, next.Session, next.Turn) == TraceID(root.Agent, root.Session, root.Turn) {
-		t.Fatal("two turns share a trace")
-	}
-}
-
-func TestCodexTraceNewTurnClosesMissingCompletion(t *testing.T) {
-	for _, first := range []string{"task_started", "turn_context"} {
-		t.Run(first, func(t *testing.T) {
-			c := traceTestCursor("codex")
-			at := time.Now().UTC()
-			traceLine(t, c, at, "session_meta", map[string]any{"id": "session"}, true)
-			root := traceLine(t, c, at, "event_msg", map[string]any{"type": "task_started", "turn_id": "old"}, true)[0]
-			traceLine(t, c, at.Add(time.Second), "event_msg", map[string]any{"type": "item_completed", "turn_id": "old", "item": map[string]any{"type": "UserMessage", "content": "question"}}, true)
-			traceLine(t, c, at.Add(2*time.Second), "response_item", map[string]any{"type": "function_call", "call_id": "tool", "name": "exec", "arguments": "command"}, true)
-			typ := "event_msg"
-			if first == "turn_context" {
-				typ = "turn_context"
-			}
-			end := at.Add(3 * time.Second)
-			spans := traceLine(t, c, end, typ, map[string]any{"type": first, "turn_id": "new", "model": "model"}, true)
-			var roots, tools int
-			for _, s := range spans {
-				if s.Turn != "old" {
-					continue
-				}
-				if !s.Error || s.Pending || s.End != end {
-					t.Fatalf("unfinished observation: %+v", s)
-				}
-				if s.Kind == "span" {
-					roots++
-					if s.ID != root.ID || !s.Inferred || s.Input != `"question"` {
-						t.Fatalf("interrupted root: %+v", s)
-					}
-				} else if s.Kind == "tool" {
-					tools++
-					if s.Parent != root.ID {
-						t.Fatal("tool ancestry lost")
-					}
-				}
-			}
-			if roots != 1 || tools != 1 || c.turns["old"] != nil || len(c.tools) != 0 {
-				t.Fatal("interrupted turn or tool not closed")
-			}
-			if spans := traceLine(t, c, end, "event_msg", map[string]any{"type": "task_started", "turn_id": "new"}, true); len(spans) != 1 || !spans[0].Pending || spans[0].ID == root.ID {
-				t.Fatal("next turn duplicated the interrupted root")
-			}
-		})
-	}
-}
-
 func TestPiAndOMPTraceStartRootIsPending(t *testing.T) {
-	for _, agent := range []string{"pi", "omp"} {
+	for _, agent := range []string{"pi"} {
 		t.Run(agent, func(t *testing.T) {
 			c := traceTestCursor(agent)
 			c.session = "session"
@@ -129,7 +25,7 @@ func TestPiAndOMPTraceStartRootIsPending(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			spans := c.line(line, true)
+			spans := c.pi(line, true)
 			if len(spans) != 1 || !spans[0].Pending || spans[0].Input != `"question"` {
 				t.Fatalf("start root must stay pending: %+v", spans)
 			}
@@ -143,7 +39,7 @@ func TestPiTracePairsToolsAndUsesFinalTiming(t *testing.T) {
 	feed := func(at time.Time, o map[string]any) []TraceSpan {
 		o["timestamp"] = at
 		b, _ := json.Marshal(o)
-		return c.line(b, true)
+		return c.pi(b, true)
 	}
 	feed(base, map[string]any{"type": "session", "id": "session"})
 	root := feed(base, map[string]any{"type": "message", "id": "user", "message": map[string]any{"role": "user", "content": []any{map[string]string{"type": "text", "text": "question"}}}})[0]
@@ -166,7 +62,7 @@ func TestPiTracePairsToolsAndUsesFinalTiming(t *testing.T) {
 }
 
 func TestPiCompletedRootWithoutTimingExportsOnce(t *testing.T) {
-	for _, agent := range []string{"pi", "omp"} {
+	for _, agent := range []string{"pi"} {
 		t.Run(agent, func(t *testing.T) {
 			c := traceTestCursor(agent)
 			c.session = "session"
@@ -174,7 +70,7 @@ func TestPiCompletedRootWithoutTimingExportsOnce(t *testing.T) {
 			feed := func(o map[string]any) []TraceSpan {
 				o["timestamp"] = at
 				b, _ := json.Marshal(o)
-				return c.line(b, true)
+				return c.pi(b, true)
 			}
 			root := feed(map[string]any{"type": "message", "id": "user", "message": map[string]any{"role": "user", "content": "question"}})[0]
 			feed(map[string]any{"type": "message", "id": "final", "parentId": "user", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": "answer"}})
@@ -354,7 +250,7 @@ func TestPiTraceInterruptedInteractionClosesPendingTool(t *testing.T) {
 	feed := func(at time.Time, o map[string]any) []TraceSpan {
 		o["timestamp"] = at
 		b, _ := json.Marshal(o)
-		return c.line(b, false)
+		return c.pi(b, false)
 	}
 	feed(base, map[string]any{"type": "session", "id": "session"})
 	root := feed(base, map[string]any{"type": "message", "id": "user", "message": map[string]any{"role": "user"}})[0]

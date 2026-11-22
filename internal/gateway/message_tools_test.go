@@ -4,16 +4,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/testenv"
 )
 
 // piAddedTool is Pi 1.2.0's own Chat request for the turn after an
@@ -174,44 +170,6 @@ func TestPiAddedToolReachesEveryRoute(t *testing.T) {
 		// the client's system is the developer message ahead of its turns
 		noEmptySystem(t, namesAt(body, `input.#(role=="developer")#.content.#.text|@flatten`))
 	})
-}
-
-// Through a Claude subscription, whose Claude Code is offered the client's
-// tools by magpie's MCP helper, the added tool is offered too, once.
-func TestPiAddedToolOfferedToClaudeCode(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a shell script stands in for Claude Code")
-	}
-	dir := t.TempDir()
-	// answers with the names in the tools file its MCP config names
-	script := `#!/bin/sh
-for a in "$@"; do
-  case "$a" in *mcpServers*) tp=$(printf '%s' "$a" | sed 's/.*"\([^"]*tools\.json\)".*/\1/');; esac
-done
-while read -r line; do
-  names=$(grep -o '"name":"[^"]*"' "$tp" | sed 's/"name":"//; s/"$//' | tr '\n' ',')
-  echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m","model":"claude-opus-5-5","usage":{"input_tokens":1}}}}'
-  echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"tools '"$names"'"}}}'
-  echo '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}}'
-  echo '{"type":"stream_event","event":{"type":"message_stop"}}'
-  echo '{"type":"result","subtype":"success","is_error":false,"result":""}'
-done
-`
-	testenv.Program(t, filepath.Join(dir, "claude"), script)
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	runsEndWithTest(t, dir)
-	s := New()
-	t.Cleanup(s.subscription.abortAll)
-	p := provider.Provider{ID: "claude", Account: &provider.Account{Agent: "claude", User: "u"}}
-	body := piAsking("claude-opus-5-5")
-	rec := httptest.NewRecorder()
-	var u Usage
-	if code, msg := s.serveClaudeSubscription(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)), provider.Chat, p, "claude-opus-5-5", []byte(body), &u); code != 200 {
-		t.Fatalf("%d %s", code, msg)
-	}
-	if !strings.Contains(rec.Body.String(), "tools lookup_pantry,lookup_recipe,") {
-		t.Errorf("Claude Code was not offered %v once each: %s", piTools, rec.Body)
-	}
 }
 
 // A name already offered keeps its first definition: the request's own,

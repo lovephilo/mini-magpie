@@ -14,7 +14,10 @@ import (
 // the file magpie writes into a fresh project of its own for that agent,
 // and a server the agent can't reach that way is said, not left in.
 func TestConfigOfServersIsTheProjectFile(t *testing.T) {
-	sandbox(t)
+	toySandbox(t)
+	if target := targetByID("toy"); target == nil || target.MCP == nil {
+		t.Fatal("the plugin's user-wide MCP target wasn't detected")
+	}
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "fs"}, Env: map[string]string{"ROOT": "${HOME}/src"}}))
 	ok(t)(SaveServer("", Server{Name: "docs", Transport: "http", URL: "https://docs.example/mcp", Headers: map[string]string{"Authorization": "Bearer ${DOCS_TOKEN}"}}))
 	ok(t)(SaveServer("", Server{Name: "feed", Transport: "sse", URL: "https://feed.example/sse"}))
@@ -23,41 +26,27 @@ func TestConfigOfServersIsTheProjectFile(t *testing.T) {
 	ok(t)(AddProject(proj))
 	names := []string{"docs", "feed", "fs"}
 	for _, n := range names {
-		// a server an agent can't take is said in the result's problems
-		if _, err := ProjectServer(proj, n, projectAgents()); err != nil {
+		if _, err := ProjectServer(proj, n, []string{"pi"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range projectAgents() {
-		c, err := ConfigOfServers(id, names)
-		if err != nil {
-			t.Fatalf("%s: %v", id, err)
-		}
-		if c.File != ProjectMCPFile(id) {
-			t.Errorf("%s: file %q, want %q", id, c.File, ProjectMCPFile(id))
-		}
-		want := read(t, filepath.Join(proj, filepath.FromSlash(c.File)))
-		// left out where a project of magpie's leaves it out: SSE for
-		// Codex and Pi, a reference to a variable where it can't be one
-		var skip []string
-		f := &mcpFile{Format: projectMCPFiles[id].format}
-		for _, n := range names {
-			if f.supports(serverNamed(t, n)) != nil {
-				skip = append(skip, n)
-			}
-		}
-		if !slices.Equal(c.Skipped, skip) {
-			t.Errorf("%s left out %v, want %v", id, c.Skipped, skip)
-		}
-		if id == "codex" && !slices.Contains(skip, "feed") {
-			t.Errorf("codex took an SSE server")
-		}
-		if c.Text != want {
-			t.Errorf("%s: copied\n%s\nbut a project of magpie's has in %s\n%s", id, c.Text, c.File, want)
-		}
-		if !slices.Contains(skip, "docs") && !strings.Contains(c.Text, "docs.example") {
-			t.Errorf("%s: no docs server in\n%s", id, c.Text)
-		}
+	c, err := ConfigOfServers("pi", names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.File != ".pi/mcp.json" || !slices.Equal(c.Skipped, []string{"feed"}) {
+		t.Fatalf("Pi project file %q, skipped %v", c.File, c.Skipped)
+	}
+	projectFile := filepath.Join(proj, filepath.FromSlash(c.File))
+	if want := read(t, projectFile); c.Text != want {
+		t.Errorf("copied\n%s\nbut the project has\n%s", c.Text, want)
+	}
+	servers := piServers(t, projectFile)
+	docsHeaders, _ := servers["docs"]["headers"].(map[string]any)
+	fsEnv, _ := servers["fs"]["env"].(map[string]any)
+	if len(servers) != 2 || servers["docs"]["url"] != "https://docs.example/mcp" || docsHeaders["Authorization"] != "Bearer ${DOCS_TOKEN}" ||
+		servers["fs"]["command"] != "npx" || fsEnv["ROOT"] != "${HOME}/src" {
+		t.Errorf("Pi project servers: %+v", servers)
 	}
 	// one magpie is signed in to is reached through the gateway, as a
 	// project of magpie's is given it (#615)
@@ -66,17 +55,17 @@ func TestConfigOfServersIsTheProjectFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	fk.SignIn(t, "neon")
-	if c, err := ConfigOfServers("claude", []string{"neon"}); err != nil || !strings.Contains(c.Text, "/mcp/neon") || strings.Contains(c.Text, fk.URL) {
+	if c, err := ConfigOfServers("pi", []string{"neon"}); err != nil || !strings.Contains(c.Text, "/mcp/neon") || strings.Contains(c.Text, fk.URL) {
 		t.Errorf("a signed-in server: %+v %v", c, err)
 	}
-	if _, err := ConfigOfServers("claude", []string{"nope"}); err == nil {
+	if _, err := ConfigOfServers("pi", []string{"nope"}); err == nil {
 		t.Error("a server the library hasn't was copied")
 	}
-	if _, err := ConfigOfServers("copilot", names); err == nil {
-		t.Error("an agent with no project file was given one")
+	if _, err := ConfigOfServers("toy", names); err == nil {
+		t.Error("an agent with only a user-wide MCP file was given a project file")
 	}
-	if c, err := ConfigOfServers("codex", []string{"feed"}); err != nil || c.Text != "" || !slices.Equal(c.Skipped, []string{"feed"}) {
-		t.Errorf("only an SSE server, for Codex: %+v %v", c, err)
+	if c, err := ConfigOfServers("pi", []string{"feed"}); err != nil || c.Text != "" || !slices.Equal(c.Skipped, []string{"feed"}) {
+		t.Errorf("only an SSE server, for Pi: %+v %v", c, err)
 	}
 }
 
@@ -87,13 +76,4 @@ func serverNamed(t *testing.T, name string) *Server {
 		t.Fatal(err)
 	}
 	return l.server(name)
-}
-
-func projectAgents() []string {
-	var ids []string
-	for id := range projectMCPFiles {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
 }

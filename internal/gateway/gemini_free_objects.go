@@ -24,7 +24,7 @@ import (
 // and gemini-4-argon). Whoever relays a Chat, Responses or Messages body
 // to Gemini turns its schemas into that Schema object, so it is keyed on
 // the model, not the provider, as geminiToolTypes is. Google's own
-// Gemini API, Vertex AI and Code Assist are sent parametersJsonSchema,
+// Gemini endpoints and Code Assist are sent parametersJsonSchema,
 // which takes JSON Schema whole, and their bodies aren't walked.
 //
 // Such a parameter, under the root, goes to a Gemini model as a string

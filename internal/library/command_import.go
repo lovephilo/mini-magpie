@@ -9,33 +9,15 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pelletier/go-toml/v2"
 	"github.com/yetone/magpie/internal/lazyre"
 )
 
-// Slash commands the user already made in their agents, taken into the
-// library (miantiao_me on X: "can the ones I defined in Pi be
-// imported?"). Each agent the Slash commands tab gives commands to is
-// read in the folder magpie writes them to (commandSpecOf), at its top
-// only, as the agent reads it: Pi's prompts/*.md, Claude Code's
-// commands/*.md, OpenCode's commands/*.md and command/*.md, Gemini CLI's
-// commands/*.toml, Qwen Code's commands/*.md and *.toml, Droid's
-// commands/*.md. The file's name is the command's; the description is
-// the front matter's (Gemini's TOML description), the prompt the body
-// (Gemini's prompt), with the agent's way of saying the words typed in
-// put back as magpie's: Claude Code's $ARGUMENTS[n] and $n (counted from
-// 0) as $n+1, Pi's $@ and Gemini's and Qwen's {{args}} as $ARGUMENTS. A
-// file magpie wrote, still as it wrote it, is not one.
-//
-// Files of one name saying the same in several agents are one command
-// for all of them; saying different things, they are listed apart, one
-// to pick. A name the library has for a command saying the same gets the
-// agent ticked; for another command, it is listed and can't be picked:
-// the user's file stays, and the library's isn't written over it.
+// Read a user's Markdown prompts from Pi's prompts folder. An imported
+// prompt keeps its original bytes for as long as its text is unchanged.
+// Pi's $@ is shown in the Library as $ARGUMENTS.
 //
 // An imported command keeps each file it came from as it was (Taken):
 // while the command says what it did then, that file is what magpie
@@ -93,89 +75,12 @@ func commandHash(description, prompt string) string {
 	return hex.EncodeToString(h[:8])
 }
 
-// commandReads are the folders and extensions an agent reads its commands
-// from, beyond the one magpie writes to.
-func commandReads(id string, sp *commandSpec) [][2]string {
-	r := [][2]string{{sp.dir, sp.ext}}
-	switch id {
-	case "opencode":
-		// it reads command/ as well (opencode's config.ts globs both)
-		r = append(r, [2]string{filepath.Join(filepath.Dir(sp.dir), "command"), ".md"})
-	case "qwen":
-		// Qwen Code reads *.toml as Gemini CLI does, and *.md
-		// (FileCommandLoader.ts)
-		r = append(r, [2]string{sp.dir, ".toml"})
-	}
-	return r
-}
-
-// takenFor is the file c was imported from that magpie keeps for this
-// agent: its place, and its bytes while c says what it did then.
-func takenFor(c *Command, id string, sp *commandSpec) (path string, body []byte, ok bool) {
-	k := c.Taken[id]
-	if k == nil {
-		return "", nil, false
-	}
-	in := false
-	for _, r := range commandReads(id, sp) {
-		if filepath.Dir(k.Path) == r[0] && filepath.Ext(k.Path) == r[1] && strings.TrimSuffix(filepath.Base(k.Path), r[1]) == c.Name {
-			in = true
-		}
-	}
-	if !in {
-		return "", nil, false
-	}
-	if k.Hash == commandHash(c.Description, c.Prompt) {
-		return k.Path, []byte(k.Body), true
-	}
-	if filepath.Ext(k.Path) == sp.ext {
-		// changed here: written in the agent's shape at the same place
-		return k.Path, nil, true
-	}
-	return "", nil, false
-}
-
-// claudeBackRe is a word typed in as Claude Code says it.
-var claudeBackRe = lazyre.New(`\\\$([0-9]+)|\$ARGUMENTS\[([0-9]+)\]|\$([0-9]+)`)
-
-// claudeBack is a Claude Code prompt as magpie's: $ARGUMENTS[n] and $n,
-// counted from 0, are $n+1, and the \$0 claudeArgs writes is $0.
-func claudeBack(p string) string {
-	return claudeBackRe.ReplaceAllStringFunc(p, func(m string) string {
-		g := claudeBackRe.FindStringSubmatch(m)
-		if g[1] != "" {
-			if g[1] == "0" {
-				return "$0"
-			}
-			return m // a $ the user kept from being a word
-		}
-		n, err := strconv.Atoi(g[2] + g[3])
-		if err != nil {
-			return m
-		}
-		return "$" + strconv.Itoa(n+1)
-	})
-}
-
 // piAllRe is Pi's $@, every word typed in; ${@:…} is left as Pi's own
 var piAllRe = lazyre.New(`\$@`)
 
-// commandBack is a prompt read from an agent's file, as magpie says it.
-func commandBack(id, p string) string {
-	switch id {
-	case "claude":
-		return claudeBack(p)
-	case "pi":
-		return piAllRe.ReplaceAllString(p, "$$ARGUMENTS")
-	case "gemini", "qwen":
-		return strings.ReplaceAll(p, "{{args}}", "$ARGUMENTS")
-	}
-	return p
-}
-
 // readCommandAt is the command in one of an agent's files; nil with no
 // why for a file that isn't one.
-func readCommandAt(id, f, ext string) (*Command, string, []byte) {
+func readCommandAt(id, f string) (*Command, string, []byte) {
 	fi, err := os.Stat(f)
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, "", nil
@@ -187,31 +92,18 @@ func readCommandAt(id, f, ext string) (*Command, string, []byte) {
 	if err != nil {
 		return nil, err.Error(), nil
 	}
-	name := strings.TrimSuffix(filepath.Base(f), ext)
+	name := strings.TrimSuffix(filepath.Base(f), commandExt)
 	if !commandNameRe.MatchString(name) {
 		return nil, "magpie names a command with lowercase letters, digits, - and _ only", nil
 	}
-	var desc, prompt string
-	if ext == ".toml" {
-		var t struct {
-			Description string `toml:"description"`
-			Prompt      string `toml:"prompt"`
-		}
-		if err := toml.Unmarshal(b, &t); err != nil {
-			return nil, "it isn't TOML magpie can read", nil
-		}
-		desc, prompt = t.Description, t.Prompt
-	} else {
-		front, body := splitFront(b)
-		desc, prompt = plStr(front["description"]), body
-	}
-	desc = strings.Join(strings.Fields(desc), " ")
+	front, prompt := splitFront(b)
+	desc := strings.Join(strings.Fields(plStr(front["description"])), " ")
 	if utf8.RuneCountInString(desc) > maxCommandDescription {
 		desc = string([]rune(desc)[:maxCommandDescription-1]) + "…"
 	}
 	// as SaveCommand keeps a prompt, for an unchanged save to keep it
 	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
-	prompt = strings.TrimRight(strings.TrimLeft(commandBack(id, prompt), "\n"), " \n\t")
+	prompt = strings.TrimRight(strings.TrimLeft(piAllRe.ReplaceAllString(prompt, "$$ARGUMENTS"), "\n"), " \n\t")
 	c := &Command{Name: name, Description: desc, Prompt: prompt, Agents: []string{id}}
 	if err := c.check(); err != nil {
 		return nil, err.Error(), nil
@@ -229,47 +121,36 @@ func (l *Library) findCommands(targets []*Target) *CommandProbe {
 		body []byte
 	}
 	var all []found
-	seen := map[string]bool{}
 	for _, t := range targets {
+		dir := commandDir(t)
+		if dir == "" {
+			continue
+		}
 		id := t.Agent.ID
-		if !slices.Contains(CommandAgents, id) {
-			continue
-		}
-		sp, _ := commandSpecOf(t)
-		if sp == nil {
-			continue
-		}
 		var mine []SubagentFile
 		if a := l.Applied[id]; a != nil {
-			// the skill router's stubs (routerCommands) are magpie's too
 			mine = slices.Concat(a.Commands, a.RouterCommands)
 		}
-		for _, r := range commandReads(id, sp) {
-			ents, err := os.ReadDir(r[0])
-			if err != nil {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), commandExt) {
 				continue
 			}
-			for _, e := range ents {
-				if e.IsDir() || !strings.HasSuffix(e.Name(), r[1]) {
-					continue
+			f := filepath.Join(dir, e.Name())
+			c, why, b := readCommandAt(id, f)
+			if c == nil {
+				if why != "" {
+					p.Left = append(p.Left, SubagentLeft{Path: f, Error: why})
 				}
-				f := filepath.Join(r[0], e.Name())
-				if seen[id+"\x00"+f] {
-					continue
-				}
-				seen[id+"\x00"+f] = true
-				c, why, b := readCommandAt(id, f, r[1])
-				if c == nil {
-					if why != "" {
-						p.Left = append(p.Left, SubagentLeft{Path: f, Error: why})
-					}
-					continue
-				}
-				if slices.ContainsFunc(mine, func(m SubagentFile) bool { return m.Path == f && m.Hash == subagentHash(b) }) {
-					continue // magpie's own, as it wrote it
-				}
-				all = append(all, found{c, id, f, b})
+				continue
 			}
+			if slices.ContainsFunc(mine, func(m SubagentFile) bool { return m.Path == f && m.Hash == subagentHash(b) }) {
+				continue
+			}
+			all = append(all, found{c, id, f, b})
 		}
 	}
 	// one candidate for each name and what it says, in the order the
@@ -290,8 +171,6 @@ func (l *Library) findCommands(targets []*Target) *CommandProbe {
 			return x.Name == f.c.Name && commandHash(x.Description, x.Prompt) == h
 		})
 		if i >= 0 && p.Candidates[i].files[f.id] != nil {
-			// a second file of this agent (OpenCode's command/ and
-			// commands/): the first is the one
 			continue
 		}
 		if i < 0 {

@@ -1,55 +1,49 @@
 package provider
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
-// Fireworks Nexus (CNSA0422 on X) is the platform's /inference API with a
-// key from nexus.fireworks.ai, on all three APIs. Pro and Team refuse every
-// model but `auto` (docs.fireworks.ai/nexus/open-models: 403), so `auto` is
-// its list, and no list is asked for: the platform's would offer models the
-// plan refuses.
-func TestFireworksNexusPreset(t *testing.T) {
-	detectHome(t)
-	p, err := FromPreset("fireworks-nexus")
+// An existing Nexus provider uses the saved endpoint for its list. Users
+// whose key serves only auto can turn the list off and pick auto themselves.
+func TestSavedNexusProviderUsesConfiguredModels(t *testing.T) {
+	providerTestHome(t)
+	const listed = "accounts/fireworks/models/glm-5p3"
+	var asked atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/inference/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		asked.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"object":"list","data":[{"id":"` + listed + `","object":"model"}]}`))
+	}))
+	defer up.Close()
+	p := Provider{ID: "nexus", Preset: "fireworks-nexus", Key: "fixture-key", Chat: up.URL + "/inference/v1"}
+	if ms, err := p.ListAll(t.Context()); err != nil || !slices.Equal(modelIDs(ms), []string{listed}) {
+		t.Fatalf("ListAll = %v, %v, want the model the endpoint listed", modelIDs(ms), err)
+	}
+	p.ListOff, p.Models = true, []string{"auto"}
+	if err := Save(p); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Find(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Chat != "https://api.fireworks.ai/inference/v1" || p.Responses != "https://api.fireworks.ai/inference/v1" ||
-		p.Anthropic != "https://api.fireworks.ai/inference" {
-		t.Fatalf("endpoints %q %q %q", p.Chat, p.Responses, p.Anthropic)
+	if _, err := saved.ListAll(t.Context()); !errors.Is(err, ErrListOff) {
+		t.Errorf("ListAll with the list off = %v, want ErrListOff", err)
 	}
-	if p.KeysURL != "https://nexus.fireworks.ai/settings/api-keys" {
-		t.Fatalf("keys at %q", p.KeysURL)
+	if got := modelIDs(saved.Exposed()); !slices.Equal(got, []string{"auto"}) {
+		t.Errorf("exposed models %v, want the configured model auto", got)
 	}
-	if pr := Preset("fireworks-nexus"); !slices.Equal(pr.HeaderHints, []string{"x-anthropic-api-key", "x-openai-api-key"}) {
-		t.Fatalf("header hints %v", pr.HeaderHints)
-	}
-	asked := false
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = true
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"object":"list","data":[{"id":"accounts/fireworks/models/glm-5p3","object":"model"}]}`))
-	}))
-	defer up.Close()
-	p.Key = "fw_test"
-	p.Chat, p.Responses, p.Anthropic = up.URL+"/inference/v1", up.URL+"/inference/v1", up.URL+"/inference"
-	for name, list := range map[string]func() ([]string, error){
-		"fetch": func() ([]string, error) { ms, err := p.fetch(t.Context()); return modelIDs(ms), err },
-		"all":   func() ([]string, error) { ms, err := p.ListAll(t.Context()); return modelIDs(ms), err },
-	} {
-		got, err := list()
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if !slices.Equal(got, []string{"auto"}) {
-			t.Fatalf("%s: models %v", name, got)
-		}
-	}
-	if asked {
-		t.Fatal("the platform's /models was asked")
+	if n := asked.Load(); n != 1 {
+		t.Errorf("model list asked %d times, want one", n)
 	}
 }

@@ -28,10 +28,6 @@ const (
 	ToolResult Kind = "tool_result"
 	Thinking   Kind = "thinking"
 	Search     Kind = "web_search" // a web search run for the model: its query and hits
-	// Advice is Claude Code's advisor run by magpie for the model
-	// (advisor_serve.go): ID the call's, Text the advice, or Name an
-	// error_code and nothing in Text
-	Advice Kind = "advisor"
 )
 
 // Part is one block of a message.
@@ -181,84 +177,15 @@ type Tool struct {
 
 // Request is a call to a model, whichever API it arrived in.
 type Request struct {
-	// clientCache is non-nil only for a request read with its client's
-	// marks: the Claude bridge's explicit opt-in, and a Messages ask
-	// translated to an Anthropic upstream (parseTranslated, #4571).
+	// clientCache holds cache marks preserved in a rebuilt Messages request.
 	clientCache *clientCache
-	// cacheTTL is how long a Claude bridge run started for the request
-	// keeps its prompt cache (claudeRunTTL), which the marks magpie adds
-	// follow (runMark); "" is an hour
-	cacheTTL string
-	// askedTTL is the longest TTL the request's own cache marks ask for
-	// (askedCacheTTL), "" for one that marks nothing or came in another API
-	askedTTL string
-	// pickedTTL is the cache lifetime the user of the computer the
-	// request's Claude Code runs on picked, "default" for none, "" when
-	// unknown (claudeTTLOf)
-	pickedTTL string
-	// leanPrompt has the Claude bridge give the caller's instructions as
-	// the run's system prompt, in place of Claude Code's (ClaudeLeanPrompt).
-	leanPrompt bool
-	// appendPrompt: the Claude bridge gives the caller's instructions
-	// after Claude Code's own system prompt (appendsPrompt), set as the
-	// run starts.
-	appendPrompt bool
-	// envElsewhere: the caller's instructions name a working directory the
-	// Claude bridge's run is not in (a client on another computer, or in
-	// Windows with Claude Code in WSL), so the run's own prompt describes
-	// another machine than the one the tools run on (envElsewhereNote).
-	envElsewhere bool
-	// envInTurns: that working directory is named in a message (Claude
-	// Code's environment as a {role: "system"} message), not in the
-	// caller's instructions (envTurnsNote).
-	envInTurns bool
-	// envDir: that working directory, as the caller names it.
-	envDir string
-	// envUnknown: the caller is on another computer (remoteCaller) and its
-	// instructions name no working directory, so the run's own prompt
-	// describes a machine no tool runs on, and nothing says which does
-	// (envUnknownNote).
-	envUnknown bool
-	// remoteCaller: the request came from another computer (not local).
-	remoteCaller bool
 	// instructionsKept is set on a request whose read kept the client's
 	// instruction roles in its messages (readResponsesFor, #2532): a
 	// Responses client's own system and developer items, which a relay
 	// may be checking them by. A translated request's system message
-	// (Claude Code's environment, envInTurns) has no such standing:
 	// buildResponses folds it into the instructions, as the Chat and
 	// Anthropic builds do (#4632).
 	instructionsKept bool
-	// branch, for the Claude bridge, is the session of the run whose
-	// reply made the calls this request answers after another request
-	// did: its run branches off it there (subscriptionBridge.branch).
-	branch *savedSession
-	// runTold, for the Claude bridge, sets what a run started for this
-	// request is told (its tools, magpie's search and answer tools)
-	// before its agent starts, so the first call it reads is named by them
-	runTold func(*subscriptionRun)
-	// told, for the Claude bridge's interactive mode, is a run's being
-	// told the conversation whole, not given it as a transcript
-	// (replaySession), as after Claude Code couldn't go on from one
-	told bool
-	// replayed: the run started was given the conversation as a
-	// transcript (replaySession)
-	replayed bool
-	// interactive, for the Claude bridge, is that the run answering this
-	// request is Claude Code's interactive mode, not claude -p: what a
-	// refusal it ends in is told with (thirdPartyRefused, #4503)
-	interactive bool
-	// tuiRefused, for the Claude bridge, is a request whose agent's
-	// system prompt Anthropic refused in the interactive mode as a
-	// third-party app's (#4503): its run is claude -p, which is served
-	// such prompts, with the interactive mode on all the same
-	// (thirdPartyPrint)
-	tuiRefused bool
-	// unpasted, for the Claude bridge, is a request whose message Claude
-	// Code's interactive mode didn't take, or one with images on a
-	// machine where it didn't take an image (ok123now on X): its run is
-	// claude -p, with the interactive mode on all the same
-	unpasted bool
 	// hourMarks has the cache marks magpie adds on Anthropic's Messages
 	// (anthropicBody) last an hour: a Responses client's (Codex's), whose
 	// turns are often more than five minutes apart and whose own vendor
@@ -277,11 +204,6 @@ type Request struct {
 	// draws asks the model for images beside text: a drawing asked on
 	// Gemini's API of a model not named for images (drawCodeAssist).
 	draws bool
-
-	// strictSaid has a Chat request's tools say strict as each is set,
-	// false included, as OpenCode's own do: Zen's free tier
-	// (zenFreeTools).
-	strictSaid bool
 
 	// subagent: the request is from a subagent the agent started, as
 	// Claude Code (x-claude-code-agent-id) and Codex (collab_spawn) tell
@@ -324,10 +246,6 @@ type Request struct {
 	// client's URL context and code execution were dropped on every
 	// translated route (daoche_wuzui on X). No other API runs them.
 	GoogleTools []json.RawMessage
-	// Advisor is the model of Claude Code's advisor that magpie runs
-	// itself (advisor_serve.go), "" when it doesn't: its calls and results
-	// in the conversation are ToolCall and ToolResult parts then
-	Advisor string
 	// WebAccess is the external_web_access of the client's web_search
 	// tool, as it sent it: Codex's web_search mode (false for "cached",
 	// true for "live"), which magpie's own search for a model that can't
@@ -385,7 +303,7 @@ type Request struct {
 	Metadata json.RawMessage
 	// ImageConfig is a Gemini client's generationConfig.imageConfig, the
 	// size and shape it asks an image model to draw at (imageSize,
-	// aspectRatio, and Vertex AI's fields beside them), which goes on as
+	// aspectRatio and other fields), which goes on as
 	// it was sent when the request is built again for an upstream that
 	// speaks Gemini, inside Code Assist's envelope too
 	// (buildCodeAssistSent). Left out, the picture came back at the
@@ -394,9 +312,8 @@ type Request struct {
 	// GenConfig holds a Gemini client's generationConfig keys magpie
 	// doesn't read or write itself — topK, seed, the penalties, responseModalities, mediaResolution, speechConfig,
 	// responseFormat — which go on as they were sent when the request is
-	// built again for an upstream that speaks Gemini's own API (the Gemini
-	// one and Vertex AI, geminiRequest): left out, everything else the
-	// client asked was dropped (#3937). Code Assist's and Antigravity's
+	// built again for a Gemini endpoint (geminiRequest, #3937). Code
+	// Assist's and Antigravity's
 	// envelope has no documented spelling of them, so they are not passed
 	// there.
 	GenConfig map[string]json.RawMessage
@@ -491,9 +408,6 @@ const (
 	// keepaliveGap of nothing else: a reply read in rounds (searchReply)
 	// keeps its client alive with it as a translated stream does (#2316)
 	KAlive
-	// KAdvice: Claude Code's advisor run by magpie (advisor_serve.go), ID
-	// the call's, Text the advice, or Code its error_code
-	KAdvice
 )
 
 // Event is one thing a streaming reply said.
@@ -589,39 +503,6 @@ type Usage struct {
 	// credits, nil when it said none: WorkBuddy's usage.credit, the
 	// figure its app shows on each reply as "Credits Consumed" (#2512)
 	Credits *float64 `json:"credits,omitempty"`
-	// advised is what the reply says its server-side advisor's calls cost
-	// (Anthropic's usage.iterations, advisor_message entries): billed at
-	// the advisor model's rates and never in the counts above, so each is
-	// a usage row of its own (advisorRows, #6977). A pointer, so Usage is
-	// still compared as a value; nil when the reply listed no iterations.
-	advised *advisedUse
-}
-
-// advisedUse is the advisor calls one reply reported, in the order its
-// iterations listed them.
-type advisedUse struct {
-	// model is magpie's id of the advisor model the request named, which
-	// its rows are priced by; "" until the route names it (advisedAs)
-	model string
-	calls []advisorCall
-}
-
-// advisorCall is one advisor_message iteration: the model the vendor
-// says ran it and its own token counts.
-type advisorCall struct {
-	served string
-	use    Usage
-}
-
-// advisedAs is u with its advisor calls named by magpie's id of the
-// advisor model the request asked for: the iterations name the vendor's.
-func (u Usage) advisedAs(model string) Usage {
-	if u.advised != nil && model != "" {
-		a := *u.advised
-		a.model = model
-		u.advised = &a
-	}
-	return u
 }
 
 // billed is what the request is billed for: its own count, and what it
@@ -707,9 +588,6 @@ func (u *Usage) add(v Usage) {
 	}
 	// a stream's message_delta lists every iteration so far, the earlier
 	// ones again: the latest list stands for the reply's
-	if v.advised != nil {
-		u.advised = v.advised
-	}
 }
 
 // Result is a whole reply, for non-streaming clients.
@@ -869,9 +747,6 @@ func (c *collector) add(ev Event) {
 	case KImage:
 		c.closeTool()
 		c.res.Parts = append(c.res.Parts, Part{Kind: Image, MediaType: ev.Name, Data: ev.Text})
-	case KAdvice:
-		c.closeTool()
-		c.res.Parts = append(c.res.Parts, Part{Kind: Advice, ID: ev.ID, Text: ev.Text, Name: ev.Code})
 	}
 	switch ev.Kind {
 	case KStart, KUsage, KError, KAlive:

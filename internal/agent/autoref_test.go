@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
@@ -23,11 +24,11 @@ func TestFoundGroupRenamedOnlyWhereMagpieSetIt(t *testing.T) {
 	if got := provider.PublicRef("group/auto-glm-4-6"); got != "auto/glm-4.6" {
 		t.Fatalf("the found group is listed as %q", got)
 	}
-	a, err := Find("opencode")
+	a, err := Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Apply("model", "relay/glm-4.6"); err != nil {
+	if err := a.Apply("model", "magpie/relay/glm-4.6"); err != nil {
 		t.Fatal(err)
 	}
 	set := a.Values()["model"]
@@ -37,7 +38,7 @@ func TestFoundGroupRenamedOnlyWhereMagpieSetIt(t *testing.T) {
 	// what an older magpie wrote and recorded: the group by its old id,
 	// beside a key of the user's own
 	old := "magpie/group/auto-glm-4-6"
-	if err := edit.SetJSON(a.Path, edit.KV{Path: "model", Value: old}, edit.KV{Path: "theme", Value: "mine"}); err != nil {
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "defaultModel", Value: strings.TrimPrefix(old, "magpie/")}, edit.KV{Path: "theme", Value: "mine"}); err != nil {
 		t.Fatal(err)
 	}
 	record(a.ID, "model", old)
@@ -60,7 +61,7 @@ func TestFoundGroupRenamedOnlyWhereMagpieSetIt(t *testing.T) {
 	// the user's own value, the group by its old id at an effort of their
 	// choosing, where magpie had set the group plain: theirs, kept
 	theirs := "magpie/group/auto-glm-4-6:high"
-	if err := edit.SetJSON(a.Path, edit.KV{Path: "model", Value: theirs}); err != nil {
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "defaultModel", Value: strings.TrimPrefix(theirs, "magpie/")}); err != nil {
 		t.Fatal(err)
 	}
 	record(a.ID, "model", old)
@@ -74,7 +75,7 @@ func TestFoundGroupRenamedOnlyWhereMagpieSetIt(t *testing.T) {
 	delete(m, a.ID)
 	appliedSave(m)
 	appliedMu.Unlock()
-	if err := edit.SetJSON(a.Path, edit.KV{Path: "model", Value: old}); err != nil {
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "defaultModel", Value: strings.TrimPrefix(old, "magpie/")}); err != nil {
 		t.Fatal(err)
 	}
 	SyncCatalog()
@@ -86,10 +87,9 @@ func TestFoundGroupRenamedOnlyWhereMagpieSetIt(t *testing.T) {
 // A found group's auto/<model> follows the spelling models.dev gives the
 // model most (XYenon on Discord), so one magpie listed before as
 // auto/glm-5-3-flash is auto/glm-5.3-flash now. An agent magpie set to the
-// old spelling is moved onto the new one on the next catalog sync, as one
-// set to group/auto-<slug> is: OpenCode checks its model against the list
-// magpie writes, which names the group by its new spelling only. One the
-// user set to it themselves keeps their value, which is still the group.
+// old spelling is moved onto the new one on the next catalog sync. Pi
+// receives the new spelling in its catalog. A value the user set keeps
+// its spelling.
 func TestFoundGroupMovedOffAnOldSpelling(t *testing.T) {
 	syncHome(t)
 	os.WriteFile(catalog.CachePath(), []byte(`{
@@ -104,17 +104,17 @@ func TestFoundGroupMovedOffAnOldSpelling(t *testing.T) {
 	if got := provider.PublicRef("group/auto-glm-5-3-flash"); got != "auto/glm-5.3-flash" {
 		t.Fatalf("the found group is listed as %q", got)
 	}
-	a, err := Find("opencode")
+	a, err := Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Apply("model", "spare/glm-5.3-flash"); err != nil {
+	if err := a.Apply("model", "magpie/spare/glm-5.3-flash"); err != nil {
 		t.Fatal(err)
 	}
 	// what magpie wrote and recorded while the group was listed by the
 	// first provider's spelling
 	old := "magpie/auto/glm-5-3-flash"
-	if err := edit.SetJSON(a.Path, edit.KV{Path: "model", Value: old}); err != nil {
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "defaultModel", Value: strings.TrimPrefix(old, "magpie/")}); err != nil {
 		t.Fatal(err)
 	}
 	record(a.ID, "model", old)
@@ -137,7 +137,7 @@ func TestFoundGroupMovedOffAnOldSpelling(t *testing.T) {
 	delete(m, a.ID)
 	appliedSave(m)
 	appliedMu.Unlock()
-	if err := edit.SetJSON(a.Path, edit.KV{Path: "model", Value: old}); err != nil {
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "defaultModel", Value: strings.TrimPrefix(old, "magpie/")}); err != nil {
 		t.Fatal(err)
 	}
 	SyncCatalog()

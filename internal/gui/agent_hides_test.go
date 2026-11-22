@@ -13,7 +13,6 @@ import (
 // page looked ticked in the provider's editor, as if the two were one
 // setting. They are two (the picks are every agent's), so the editor is
 // told, by agent, which of the provider's models each list leaves out.
-// A WSL copy of the agent shares its list and is told once.
 func TestProviderInfoSaysAnAgentsHiddenModels(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
@@ -28,9 +27,8 @@ func TestProviderInfoSaysAnAgentsHiddenModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	codex := &agent.Agent{ID: "codex", Name: "Codex", Bin: "codex"}
-	wsl := &agent.Agent{ID: "codex@wsl:Ubuntu", Name: "Codex (WSL)", Bin: "codex"}
 	claude := &agent.Agent{ID: "claude", Name: "Claude Code", Bin: "claude"}
-	agents := []*agent.Agent{codex, wsl, claude}
+	agents := []*agent.Agent{codex, claude}
 	hides := func() map[string][]string {
 		t.Helper()
 		out := map[string][]string{}

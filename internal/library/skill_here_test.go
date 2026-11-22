@@ -57,11 +57,11 @@ func given(h, agentDir, name string) bool {
 // give it to an agent here again. Turned on again here, it is as the
 // others have it.
 func TestSkillOffHereStaysHere(t *testing.T) {
-	a := sandbox(t)
+	a := sandbox(t, "claude", "codex")
 	setUpLibrary(t, a) // pdf, given to Claude Code
 	fromA := carry(t)
 
-	b := sandbox(t)
+	b := sandbox(t, "claude", "codex")
 	ok(t)(Put(&fromA))
 	if !given(b, ".claude", "pdf") {
 		t.Fatal("the other computer's sync didn't give pdf to claude")
@@ -121,7 +121,7 @@ func TestSkillOffHereStaysHere(t *testing.T) {
 // A library.json from before, with no offHere, reads as on: nothing
 // changes for a user who never turned a skill off here.
 func TestSkillOffHereOldLibraryIsOn(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	setUpLibrary(t, h)
 	raw, err := os.ReadFile(path())
 	if err != nil {

@@ -53,12 +53,12 @@ func TestSpellRefusesMagpieModelNotOffered(t *testing.T) {
 	if err := provider.Save(provider.Provider{ID: "remote", Name: "Remote magpie", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"group/smart", "codex/gpt-5.5"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := settings.Save(settings.Settings{Visible: map[string][]string{"pi": {"relay"}, "codex": {"relay"}}}); err != nil {
+	if err := settings.Save(settings.Settings{Visible: map[string][]string{"pi": {"relay"}}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { settings.Save(settings.Settings{}) })
 	home := os.Getenv("HOME")
-	for _, a := range []*Agent{pi(home), codex(home)} {
+	for _, a := range []*Agent{pi(home)} {
 		for _, v := range []string{"remote/group/smart", "remote/codex/gpt-5.5", "remote/group/new-pool", "group/nope"} {
 			if got, err := a.Spell(a.Fields[0].Key, v); err == nil {
 				t.Errorf("%s: %s spelled %q, want refused", a.ID, v, got)

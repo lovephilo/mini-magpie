@@ -2,7 +2,6 @@ package egress
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -52,13 +51,6 @@ func sandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { settings.Save(settings.Settings{}) })
-}
-
-func holdOn(t *testing.T) {
-	t.Helper()
-	if err := settings.Save(settings.Settings{ClaudeRegionHold: true}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestSupportedIsThePolicysList(t *testing.T) {
@@ -137,7 +129,6 @@ func TestCheckReadsTheTrace(t *testing.T) {
 // never Unsupported, and it holds nothing.
 func TestFailedLookupIsUnknown(t *testing.T) {
 	sandbox(t)
-	holdOn(t)
 	var loc atomic.Value
 	var status atomic.Int32
 	loc.Store("CN")
@@ -149,60 +140,10 @@ func TestFailedLookupIsUnknown(t *testing.T) {
 	if r := Check(context.Background(), ""); r.State != Unknown || r.Error == "" {
 		t.Fatalf("a 503 read as %+v", r)
 	}
-	if err := Hold(context.Background(), ""); err != nil {
-		t.Fatalf("an unknown way out held: %v", err)
-	}
 	// and one that can't be reached at all
 	TraceURL = "http://127.0.0.1:1/cdn-cgi/trace"
 	if r := Check(context.Background(), ""); r.State != Unknown {
 		t.Fatalf("an unreachable trace read as %+v", r)
-	}
-}
-
-func TestHoldOnlyWhenTurnedOnAndUnsupported(t *testing.T) {
-	sandbox(t)
-	var loc atomic.Value
-	var status atomic.Int32
-	loc.Store("CN")
-	asked := fakeTrace(t, &loc, &status)
-	Check(context.Background(), "")
-	if err := Hold(context.Background(), ""); err != nil {
-		t.Fatalf("held with the hold off: %v", err)
-	}
-	holdOn(t)
-	err := Hold(context.Background(), "")
-	var he *HeldError
-	if !errors.As(err, &he) || !strings.HasPrefix(err.Error(), HeldWords) || !strings.Contains(err.Error(), "CN") {
-		t.Fatalf("not held: %v", err)
-	}
-	for _, w := range []string{"ban", "Ban", "safe"} {
-		if strings.Contains(err.Error(), w) {
-			t.Errorf("the hold's text says %q: %s", w, err)
-		}
-	}
-	// a stale Unsupported is looked up again first: the proxy back on,
-	// the request goes
-	before := asked.Load()
-	mu.Lock()
-	r := results[""]
-	r.At = time.Now().Add(-time.Minute)
-	results[""] = r
-	mu.Unlock()
-	loc.Store("US")
-	if err := Hold(context.Background(), ""); err != nil {
-		t.Fatalf("held after the proxy came back: %v", err)
-	}
-	if asked.Load() != before+1 {
-		t.Fatalf("looked up %d times, want 1", asked.Load()-before)
-	}
-	// a choice never looked up goes, and is looked up for the next one
-	if err := Hold(context.Background(), "socks5://127.0.0.1:9"); err != nil {
-		t.Fatalf("a choice not looked up yet held: %v", err)
-	}
-	select {
-	case <-kick:
-	default:
-		t.Fatal("a choice not looked up yet wasn't asked for")
 	}
 }
 

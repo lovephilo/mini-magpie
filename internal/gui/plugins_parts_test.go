@@ -22,7 +22,7 @@ func TestPluginMarketInParts(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("MAGPIE_PLUGIN_MARKET", "off")
-	const pkg = "@magpie-community/opencode-zcode-auth"
+	const pkg = "@magpie-community/middleware-param-override"
 	// a listing the market gives no icon (yetone: 这里的 agent plugin 为什么
 	// 没有 logo): the picture its package gives (magpie.icon) is kept here,
 	// and the page gets it as a file, never the data URI
@@ -67,7 +67,7 @@ func TestPluginMarketInParts(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("listings took %v", took)
 	}
-	if len(ls.Listings) < 10 {
+	if len(ls.Listings) < 5 {
 		t.Fatalf("%d listed", len(ls.Listings))
 	}
 	for _, l := range ls.Listings {

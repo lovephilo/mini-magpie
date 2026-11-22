@@ -57,7 +57,7 @@ func (l *Library) hubSkills(agentID string) []gateway.HubSkill {
 		p = l.projectByKey(key)
 	}
 	if p != nil {
-		given, _, _ = l.withPlugins(p)
+		given, _ = l.withPlugins(p)
 	}
 	var out []gateway.HubSkill
 	for _, s := range l.Skills {

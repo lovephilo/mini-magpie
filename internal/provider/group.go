@@ -909,8 +909,8 @@ func mergeKeyIn(cs []string, pid, model string, same map[string]string) string {
 func mergeName(id string) string { return sameModel(windowless(id)) }
 
 // windowless is id without the context window it names after an "@"
-// (modelWindow, and a Grok one without its k: grokWindow); any other id,
-// a Vertex snapshot's @20260801 included, as it is.
+// (modelWindow, and a Grok one without its k: grokWindow). A snapshot
+// date such as @20260801 remains part of the ID here.
 func windowless(id string) string {
 	if !strings.Contains(id, "@") {
 		return id

@@ -12,12 +12,8 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// commandCodeChat stands in for Command Code's Provider API, which turns a
-// Responses request for a chat model into chat: a web_search_call in the
-// input becomes an assistant tool call nothing answers, and DeepSeek
-// refuses it, as it refused mxmllln's summary request (Discord,
-// deepseek-v4-flash-vision-exp). It keeps the bodies it was sent.
-func commandCodeChat(t *testing.T, models ...string) *[][]byte {
+// searchHistoryRelay records requests to a relay that may handle web search.
+func searchHistoryRelay(t *testing.T, searches bool, models ...string) *[][]byte {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -28,7 +24,7 @@ func commandCodeChat(t *testing.T, models ...string) *[][]byte {
 		mu.Lock()
 		*got = append(*got, b)
 		mu.Unlock()
-		if bytes.Contains(b, []byte(`"web_search_call"`)) && bytes.Contains(b, []byte("deepseek")) {
+		if bytes.Contains(b, []byte(`"web_search_call"`)) && !searches {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(400)
 			io.WriteString(w, `{"error":{"message":"An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. The following tool_call_ids did not have response messages: ws_0c7e789f31e92725016ac8f91213cc87d0ac350b2fd39a94a2","type":"invalid_request_error"}}`)
@@ -41,7 +37,7 @@ func commandCodeChat(t *testing.T, models ...string) *[][]byte {
 			`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":9,"output_tokens":2}}}`))
 	}))
 	t.Cleanup(up.Close)
-	if err := provider.Save(provider.Provider{ID: "commandcode", Name: "Command Code", Preset: "commandcode", Key: "k", Models: models,
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Models: models, Searches: searches,
 		Chat: up.URL + "/provider/v1", Responses: up.URL + "/provider/v1", Anthropic: up.URL + "/provider"}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,17 +57,17 @@ const searchedWithCalls = `{"type":"function_call","call_id":"call_1","name":"ex
 // searches; the calls and their outputs go as they were.
 func TestSearchedThreadCompactsOnARelayThatDoesntSearch(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
-		{"compaction_trigger", `{"model":"commandcode/deepseek/deepseek-v4-flash-vision-exp","stream":true,"store":false,
+		{"compaction_trigger", `{"model":"relay/flash","stream":true,"store":false,
 			"tools":[{"type":"function","name":"exec_command","parameters":{"type":"object"}},{"type":"web_search"}],
 			"input":[` + searchedWithCalls + `,{"type":"compaction_trigger"}]}`},
-		{"Codex's own summary request", `{"model":"commandcode/deepseek/deepseek-v4-flash-vision-exp","stream":true,"store":false,"tools":[],"tool_choice":"auto",
+		{"Codex's own summary request", `{"model":"relay/flash","stream":true,"store":false,"tools":[],"tool_choice":"auto",
 			"input":[` + searchedWithCalls + `,{"type":"message","role":"user","content":[{"type":"input_text","text":"You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task."}]}]}`},
-		{"a turn with search off", `{"model":"commandcode/deepseek/deepseek-v4-flash-vision-exp","stream":true,"store":false,
+		{"a turn with search off", `{"model":"relay/flash","stream":true,"store":false,
 			"tools":[{"type":"function","name":"exec_command","parameters":{"type":"object"}}],
 			"input":[` + searchedWithCalls + `,{"type":"message","role":"user","content":[{"type":"input_text","text":"and the one before?"}]}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := commandCodeChat(t, "deepseek/deepseek-v4-flash-vision-exp")
+			got := searchHistoryRelay(t, false, "flash")
 			code, body := post(t, "/v1/responses", tc.body)
 			if code != 200 || !strings.Contains(body, "response.completed") || strings.Contains(body, "tool_calls") {
 				t.Fatalf("status %d: %s", code, body)
@@ -91,11 +87,10 @@ func TestSearchedThreadCompactsOnARelayThatDoesntSearch(t *testing.T) {
 	}
 }
 
-// A model the provider runs web search for (Command Code's gpt-6-luna on
-// Responses, #1590) reads its searches back as they were.
+// A relay configured for native search gets its search history back.
 func TestSearchedThreadKeepsItsSearchesWhereTheProviderSearches(t *testing.T) {
-	got := commandCodeChat(t, "gpt-6-luna")
-	code, body := post(t, "/v1/responses", `{"model":"commandcode/gpt-6-luna","stream":true,"store":false,"tools":[],
+	got := searchHistoryRelay(t, true, "search-model")
+	code, body := post(t, "/v1/responses", `{"model":"relay/search-model","stream":true,"store":false,"tools":[],
 		"input":[`+searchedWithCalls+`,{"type":"message","role":"user","content":[{"type":"input_text","text":"summarise"}]}]}`)
 	if code != 200 {
 		t.Fatalf("status %d: %s", code, body)

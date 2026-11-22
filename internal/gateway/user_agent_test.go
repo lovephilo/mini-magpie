@@ -158,26 +158,8 @@ func TestUserAgentPassedOn(t *testing.T) {
 	}
 }
 
-// Claude Code's and Codex's own headers still go on to a key+URL provider
-// as before (#179, #1758), whether it passes the agent's User-Agent or
-// not: the passing on is the same User-Agent.
-func TestUserAgentClaudeCodeAsBefore(t *testing.T) {
-	const cc = "claude-cli/2.1.0 (external, cli)"
-	for _, pass := range []bool{false, true} {
-		v := uaSetup(t, pass, nil)
-		askAs(t, New(), "/v1/messages", uaRoutes[0].body, cc)
-		if got, _ := v.sent("/v1/messages"); got != cc {
-			t.Errorf("pass %v: Claude Code's request went as %q", pass, got)
-		}
-	}
-}
-
-// Which providers pass it on: a key+URL one unless set to go as magpie, and
-// not a signed-in
-// account (ZCode's Coding Plan signs without a User-Agent of its own, and
-// goes as magpie), a plugin's, a vendor's own client's gateway (OpenCode,
-// Cline, Kilo) or another magpie, each of which goes as the client it
-// signs as.
+// Key and URL providers can forward the client's User-Agent. Signed-in
+// accounts and Remote magpie use their own request identity.
 func TestUserAgentFor(t *testing.T) {
 	const pi = "pi/1"
 	magpie := "magpie/" + Version
@@ -189,9 +171,6 @@ func TestUserAgentFor(t *testing.T) {
 		{"key", provider.Provider{Chat: "https://api.example.com/v1"}, pi},
 		{"key, as magpie", provider.Provider{Chat: "https://api.example.com/v1", MagpieUserAgent: true}, magpie},
 		{"account", provider.Provider{Chat: "https://api.z.ai/api/coding/paas/v4", Account: &provider.Account{Agent: "zcode"}}, magpie},
-		{"opencode", provider.Provider{Chat: "https://opencode.ai/zen/v1"}, magpie},
-		{"cline", provider.Provider{Preset: "clinepass", Chat: "https://api.cline.bot/api/v1"}, magpie},
-		{"kilo", provider.Provider{Preset: "kilo", Chat: "https://api.kilo.ai/api/gateway"}, magpie},
 		{"remote magpie", provider.Provider{Preset: provider.RemoteMagpiePreset, Chat: "http://10.0.0.2:3425/v1"}, magpie},
 	} {
 		if got := userAgentFor(tt.p, pi); got != tt.want {

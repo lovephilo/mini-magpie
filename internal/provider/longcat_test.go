@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
@@ -29,24 +27,7 @@ func TestLongCatPreset(t *testing.T) {
 	if pr := Preset("longcat"); pr.Kind != KindVendor || pr.Hosts || pr.NoKey {
 		t.Fatalf("kind %q hosts %v noKey %v", pr.Kind, pr.Hosts, pr.NoKey)
 	}
-	// CC Switch's Claude Code entry (ANTHROPIC_BASE_URL) and its Codex one
-	// (base_url), as LongCat's cc-switch page shows them
-	for _, e := range []endpoints{{anthropic: "https://api.longcat.chat/anthropic"}, {responses: "https://api.longcat.chat/openai/v1"}} {
-		im, why := imported("Longcat", "k", e, nil)
-		if why != "" || im.Preset != "longcat" || im.Icon != "longcat" || im.Anthropic != "https://api.longcat.chat/anthropic" {
-			t.Fatalf("imported %+v: %q %+v", e, why, im)
-		}
-	}
-	// OpenCode keeps models.dev's provider id, longcat, in auth.json
-	dir := t.TempDir()
-	path := filepath.Join(dir, "auth.json")
-	if err := os.WriteFile(path, []byte(`{"longcat": {"type": "api", "key": "lc-key"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ims, err := readOpenCodeAuth(path)
-	if err != nil || len(ims) != 1 || ims[0].Skip != "" || ims[0].Provider.Preset != "longcat" || ims[0].Provider.Key != "lc-key" {
-		t.Fatalf("OpenCode import: %v %+v", err, ims)
-	}
+
 }
 
 // Its list, /openai/v1/models with the key as a Bearer, as the docs'

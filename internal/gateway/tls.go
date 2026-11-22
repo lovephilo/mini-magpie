@@ -279,28 +279,16 @@ func (l *tlsListener) accept() {
 			return
 		}
 		wait = 0
-		if !fromThisComputer(c) {
-			// a WSL distro's agent may call over plain HTTP, and shows no
-			// client certificate: the guards judge it by its key
-			wsl := fromWSLNet(c)
-			cfg := l.serve.config(!wsl)
-			// (with --tls-cert alone, as before: TLS, and nothing asked)
-			switch {
-			case cfg == nil:
-				l.taken(c)
-			case wsl && (MTLSOn() || HTTPSOn()):
-				go l.sniff(c, cfg)
-			default:
-				l.taken(tls.Server(c, cfg))
-			}
-			continue
-		}
-		cfg := l.serve.config(false)
-		if cfg == nil {
+		here := fromThisComputer(c)
+		cfg := l.serve.config(!here)
+		switch {
+		case cfg == nil:
 			l.taken(c)
-			continue
+		case here:
+			go l.sniff(c, cfg)
+		default:
+			l.taken(tls.Server(c, cfg))
 		}
-		go l.sniff(c, cfg)
 	}
 }
 

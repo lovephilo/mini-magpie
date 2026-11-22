@@ -72,7 +72,7 @@ func pluginIcon(pp plugin.Provider) string {
 		return "claude-color"
 	case "openai":
 		return "openai"
-	case "google", "google-vertex":
+	case "google":
 		return "gemini-color"
 	case "qwen", "alibaba":
 		return "qwen-color"
@@ -122,12 +122,7 @@ type pluginEntryJSON struct {
 	// differ, whatever the version in its package.json says
 	Commit string `json:"commit,omitempty"`
 	Head   string `json:"head,omitempty"`
-	// Moved are the built-in subscriptions moved onto it, which stop
-	// with it when it is removed or turned off (no built-in to go back to)
-	Moved []string `json:"moved"`
-	// Serves are the names of the other providers it registers, which
-	// the row's "Serves" chip names after Moved's (#3902): only when the
-	// two come to two or more, as one provider alone is the row's title
+	// Serves lists the providers when a plugin registers more than one.
 	Serves []string `json:"serves,omitempty"`
 	// AutoUpdated is the update magpie made to it by itself lately
 	AutoUpdated *plugin.Updated `json:"autoUpdated,omitempty"`
@@ -227,9 +222,6 @@ type pluginsJSON struct {
 	// Picker is whether this magpie can show the system's folder picker:
 	// `magpie web` has none, and the page then offers no button for it
 	Picker bool `json:"picker"`
-	// Movable are the built-ins with accounts a plugin could run, which
-	// its card and its row offer to move
-	Movable []provider.MoveCandidate `json:"movable"`
 	// Mirror is the 「国内镜像」 switch: the list, npm and Bun asked of
 	// mirrors in China first (settings.ChinaMirror)
 	Mirror bool `json:"mirror"`
@@ -252,7 +244,7 @@ func registryJSON() plugin.RegistryInUse {
 }
 
 func pluginsState(ctx context.Context, w Windows) pluginsJSON {
-	s := pluginsJSON{Plugins: []pluginEntryJSON{}, Bun: plugin.HasBun(), BunVer: plugin.BunInUse(), Movable: provider.MoveCandidates(), Picker: w != nil && !isWeb(w), Mirror: settings.Shared().ChinaMirror, Registry: registryJSON(), Leftovers: plugin.Leftovers()}
+	s := pluginsJSON{Plugins: []pluginEntryJSON{}, Bun: plugin.HasBun(), BunVer: plugin.BunInUse(), Picker: w != nil && !isWeb(w), Mirror: settings.Shared().ChinaMirror, Registry: registryJSON(), Leftovers: plugin.Leftovers()}
 	if s.Leftovers == nil {
 		s.Leftovers = []plugin.Leftover{}
 	}
@@ -402,11 +394,7 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 				j.ToolsServer = &sv
 			}
 		}
-		j.Moved = provider.MovedOnto(e.Spec)
-		if j.Moved == nil {
-			j.Moved = []string{}
-		}
-		j.Serves = servesBeside(j.Moved, provs[e.Spec])
+		j.Serves = pluginProviderNames(provs[e.Spec])
 		s.Plugins = append(s.Plugins, j)
 	}
 	// each plugin's own picture, kept and checked as a listed one's; at
@@ -421,25 +409,19 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 	return s
 }
 
-// servesBeside is what a plugin's "Serves" chip names besides the
-// built-ins moved onto it: the providers it registers, each once, but for
-// the moved ones (a moved built-in's id is the plugin's provider id, and
-// the page names it as the built-in). Nothing when none is moved and it
-// registers fewer than two: a lone provider is what the row's title
-// already says (#3902).
-func servesBeside(moved []string, ps []plugin.Provider) []string {
+func pluginProviderNames(ps []plugin.Provider) []string {
 	var out []string
 	for _, p := range ps {
 		n := strings.TrimSpace(p.Name)
 		if n == "" {
 			n = p.ID
 		}
-		if slices.Contains(moved, p.ID) || slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, n) }) {
+		if slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, n) }) {
 			continue
 		}
 		out = append(out, n)
 	}
-	if len(moved) == 0 && len(out) < 2 {
+	if len(out) < 2 {
 		return nil
 	}
 	return out
@@ -800,12 +782,6 @@ func pluginRoutes(mux *http.ServeMux, w Windows) {
 		if err != nil {
 			fail(rw, err)
 			return
-		}
-		// a deprecated built-in the plugin now serves is the plugin's, so
-		// it isn't listed twice; one with accounts moves in the background
-		// loop (provider.KeepRetiringMoved)
-		if op := r.PathValue("op"); op == "add" || op == "update" || op == "upgrade" {
-			provider.HandOver(ctx, false)
 		}
 		writeJSON(rw, pluginsState(ctx, w))
 	})

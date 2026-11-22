@@ -43,10 +43,6 @@ const CASES = [
   ["codex", "nothing", {}, false, "#codexWarmList"],
   ["codex", "warm up on reset", { codexWarmup: "week" }, true, "#codexWarmList"],
   ["codex", "daily warm-up", { codexWarmAts: ["06:00"], codexWarmAt: "06:00" }, true, "#codexWarmList"],
-  ["claude", "nothing", {}, false, "#claudeWarmList"],
-  ["claude", "warm up on reset", { claudeWarmup: "all" }, true, "#claudeWarmList"],
-  ["claude", "daily warm-up", { claudeWarmAts: ["07:30"], claudeWarmAt: "07:30" }, true, "#claudeWarmList"],
-  ["claude", "Codex's warm-up only", { codexWarmup: "week" }, false, "#claudeWarmList"],
   ["trae-cn", "nothing", {}, false, ".ci-plugin"],
   ["trae-cn", "daily check-in", { checkinPlugins: [{ id: "trae-cn", name: "Trae CN", on: true }] }, true, ".ci-plugin"],
 ];

@@ -14,7 +14,7 @@ import (
 // SSE server, the agents are given the server's own address as before. A
 // rename keeps the sign-in, and a server taken out of the library loses it.
 func TestSignedInServerGoesThroughMagpie(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex", "cursor")
 	f := mcpauthtest.New(t)
 	agents := []string{"claude", "codex", "cursor"}
 	neon := Server{Name: "neon", Transport: "http", URL: f.URL, Headers: map[string]string{"Authorization": "Bearer mine", "X-Team": "acme"}, Agents: agents}

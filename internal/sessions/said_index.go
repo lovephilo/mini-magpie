@@ -28,11 +28,11 @@ package sessions
 // is brought up to date, and out of every answer at once.
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -382,21 +382,7 @@ func saidRead(db *sql.DB, key string, ss saidSession, from int64, whole bool) er
 		return true
 	}
 	upto := ss.size
-	var err error
-	if ss.grow {
-		upto = lineEnd(ss.s.Path, ss.size)
-		if whole {
-			from = 0
-		}
-		c := Call{Agent: ss.s.Agent, File: ss.s.Path, From: from, To: upto}
-		if ss.s.Agent == "codex" {
-			err = codexContentOf(c, codexSaidLine, add)
-		} else {
-			err = claudeContentOf(c, claudeSaidLine, add)
-		}
-	} else {
-		err = readTranscriptOf(ss.s, nil, add)
-	}
+	err := readTranscriptOf(ss.s, nil, add)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
@@ -429,18 +415,6 @@ func saidRead(db *sql.DB, key string, ss saidSession, from int64, whole bool) er
 	}
 	return tx.Commit()
 }
-
-// claudeSaidLine: a line that may say something, not a tool's answer
-// (most of a session's bytes)
-func claudeSaidLine(b []byte) bool { return !bytes.Contains(b, ccToolAnswer) }
-
-var (
-	ccToolAnswer = []byte(`"tool_use_id":`)
-	cxMessage    = []byte(`"type":"message"`)
-)
-
-// codexSaidLine: a message, not a tool call, its output or reasoning
-func codexSaidLine(b []byte) bool { return bytes.Contains(b, cxMessage) }
 
 // lineEnd is where the last whole line of a file ends, at or before size:
 // a line still being written is read when it is whole.
@@ -638,6 +612,11 @@ func (x *saidIndex) searchSince(ctx context.Context, needle, agent string, since
 	return out, nil
 }
 
+func sqliteURL(path, q string) string {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: q}
+	return u.String()
+}
+
 // saidSessions are every session whose conversation can be read, of the
 // agents magpie may read, as the Sessions page lists them.
 func saidSessions() []saidSession {
@@ -646,23 +625,19 @@ func saidSessions() []saidSession {
 	mu.Lock()
 	defer mu.Unlock()
 	loadCache()
-	defer useDBs()()
 	files := allFiles()
 	refresh(files, files)
 	groups := byKey(files, nil)
-	copies, branches := ccFamily(files)
-	titles := codexTitleOf()
 	price := func(string) *catalog.Price { return nil }
 	out := make([]saidSession, 0, len(groups))
-	for k, fs := range groups {
-		if copies[k] != "" || len(fs) == 0 || !HasTranscript(fs[0].agent) || !Reads(fs[0].agent) {
+	for _, fs := range groups {
+		if len(fs) == 0 || !HasTranscript(fs[0].agent) || !Reads(fs[0].agent) {
 			continue
 		}
-		s, ok := assembleListed(fs, price, titles)
+		s, ok := assembleListed(fs, price)
 		if !ok || !readable(s) || s.Path == "" {
 			continue
 		}
-		setBranch(&s, branches[k], groups)
 		ss := saidSession{s: s}
 		var mod modTime
 		var size int64
@@ -674,17 +649,7 @@ func saidSessions() []saidSession {
 			}
 		}
 		ss.sig = strconv.FormatInt(size, 10) + "/" + strconv.FormatInt(int64(mod), 10)
-		ss.grow = saidGrows(s)
 		out = append(out, ss)
 	}
 	return out
-}
-
-// saidGrows: a session whose file is only added to, line by line.
-func saidGrows(s Session) bool {
-	switch s.Agent {
-	case "claude", "qoder", "qoder-cn", "codex":
-		return !packed(s.Path) && linesFile(s)
-	}
-	return false
 }

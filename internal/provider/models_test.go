@@ -249,19 +249,6 @@ func TestRejectsTemperatureFromFetchedList(t *testing.T) {
 	}
 }
 
-func TestIsOpenCode(t *testing.T) {
-	for base, want := range map[string]bool{
-		"https://opencode.ai/zen/go/v1": true,
-		"https://api.opencode.ai/v1":    true,
-		"https://notopencode.ai/v1":     false,
-		"https://api.deepseek.com/v1":   false,
-	} {
-		if got := (Provider{Chat: base}).IsOpenCode(); got != want {
-			t.Errorf("%s: %v", base, got)
-		}
-	}
-}
-
 // A plan with no list to ask gives its own models and asks nothing.
 func TestFetchPlanWithoutList(t *testing.T) {
 	own := []catalog.Model{{ID: "auto", Name: "Auto"}, {ID: "hy3", Name: "Hy3"}}
@@ -290,4 +277,12 @@ func TestEntryForUnnamedModel(t *testing.T) {
 	if e.Name != "Mine" || e.Default != "m-1" {
 		t.Fatalf("name %q, default %q", e.Name, e.Default)
 	}
+}
+
+func modelIDs(ms []catalog.Model) []string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.ID)
+	}
+	return out
 }

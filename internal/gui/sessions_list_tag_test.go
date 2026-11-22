@@ -1,10 +1,10 @@
 package gui
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,27 +13,11 @@ import (
 	"github.com/yetone/magpie/internal/usage"
 )
 
-// TestSessionsSameWithoutRows: an unchanged Sessions poll made every row,
-// encoded and hashed the whole list again only to answer X-Magpie-Same,
-// ~135 ms of CPU and ~22 MB a poll over ~17k real sessions. While the
-// listing, the usage log and the aliases stand, an ask with the last
-// tag is answered without the rows; a gateway call, an alias and a
-// session file each make them again.
 func TestSessionsSameWithoutRows(t *testing.T) {
 	h := sandboxHome(t)
-	proj := filepath.Join(h, ".claude", "projects", "-work")
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write := func(id, at string) {
-		b := `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"hi"},"uuid":"u","timestamp":"` + at + `","cwd":"/work","sessionId":"` + id + `"}` + "\n" +
-			`{"parentUuid":"u","isSidechain":false,"message":{"model":"claude-sonnet-5","id":"msg_` + id + `","type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":2}},"requestId":"req_1","type":"assistant","uuid":"a","timestamp":"` + at + `","cwd":"/work","sessionId":"` + id + `"}` + "\n"
-		if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(b), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("00000001-1111-2222-3333-444444444444", "2026-09-20T10:00:00.000Z")
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(h, ".claude"))
+	at1, _ := time.Parse(time.RFC3339, "2026-09-20T10:00:00Z")
+	at2, _ := time.Parse(time.RFC3339, "2026-09-21T10:00:00Z")
+	writePiSession(t, h, "00000001-1111-2222-3333-444444444444", "/work", "claude-sonnet-5", "hi", "done", "", at1, 10, 2)
 	sessions.Reset()
 	t.Cleanup(sessions.Reset)
 
@@ -76,15 +60,65 @@ func TestSessionsSameWithoutRows(t *testing.T) {
 	poll("after an alias", false)
 	poll("the poll after it", true)
 
-	write("00000002-1111-2222-3333-444444444444", "2026-09-21T10:00:00.000Z")
+	p := writePiSession(t, h, "00000002-1111-2222-3333-444444444444", "/work", "claude-sonnet-5", "hi", "done", "", at2, 10, 2)
 	future := time.Now().Add(time.Minute)
-	if err := os.Chtimes(filepath.Join(proj, "00000002-1111-2222-3333-444444444444.jsonl"), future, future); err != nil {
+	if err := os.Chtimes(p, future, future); err != nil {
 		t.Fatal(err)
 	}
 	poll("after a new session", false)
 	poll("the poll after it", true)
 
-	// another tag than the last sent is answered whole
 	tag = "0123"
 	poll("an ask with another tag", false)
+}
+
+func TestSessionsConditionalPollFollowsClientReassignment(t *testing.T) {
+	sandboxHome(t)
+	sessions.Reset()
+	t.Cleanup(sessions.Reset)
+	const client, id = "review-bridge", "conditional-session"
+	usage.Append(usage.Record{Time: time.Now(), Agent: client, Session: id, Provider: "fake", Model: "m", Input: 1, Status: http.StatusOK})
+	mux := http.NewServeMux()
+	sessionRoutes(mux, folderOnly{})
+	poll := func(tag string, wantSame bool, wantAgent string) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/sessions?limit=20", nil)
+		r.Header.Set("X-Magpie-Had", tag)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || (w.Header().Get("X-Magpie-Same") == "1") != wantSame {
+			t.Fatalf("poll as %s: %d, same=%q, body=%s", wantAgent, w.Code, w.Header().Get("X-Magpie-Same"), w.Body)
+		}
+		if !wantSame {
+			var result struct {
+				Sessions []struct {
+					Agent string `json:"agent"`
+					ID    string `json:"id"`
+				} `json:"sessions"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Sessions) != 1 || result.Sessions[0].Agent != wantAgent || result.Sessions[0].ID != id {
+				t.Fatalf("poll as %s: %s (%v)", wantAgent, w.Body, err)
+			}
+		}
+		if next := w.Header().Get("X-Magpie-Tag"); next != "" {
+			return next
+		}
+		t.Fatal("poll returned no cache tag")
+		return ""
+	}
+	tag := poll("", false, client)
+	tag = poll(tag, true, client)
+	cfg := settings.Load()
+	cfg.ClientAgents = map[string]string{client: "pi"}
+	if err := settings.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	tag = poll(tag, false, "pi")
+	tag = poll(tag, true, "pi")
+	cfg = settings.Load()
+	cfg.ClientAgents = nil
+	if err := settings.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	poll(tag, false, client)
 }

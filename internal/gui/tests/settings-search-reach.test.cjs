@@ -24,7 +24,6 @@ function server(lang, posts) {
     proxy: "", redact: false, redactPersonal: false, redactWords: [], trayUsage: "", trayUsageEvery: 3,
     version: "0.1.400", dir: "~/.config/magpie", gateway: "http://127.0.0.1:3425",
     proxyNow: "none", proxySource: "none", visionModels: [], imageGenModels: [], workbuddyCheckins: [], lanURLs: [],
-    claudeCache: [{ knob: "cache_ttl", value: "1h" }, { knob: "subagent_cache_ttl" }],
     fx: { rate: 7.2, at: new Date().toISOString(), stale: false },
   };
   const claude = { ...agentRow("claude", "Claude Code"), own: [{ key: "permissions.defaultMode", label: "permission mode", value: "", options: [{ value: "plan" }] }] };
@@ -36,7 +35,6 @@ function server(lang, posts) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [claude, agentRow("codex", "Codex")], profiles: [], settings: { lang, theme: "light", textSize: 100 }, fx: cur.fx });
     if (url.pathname === "/api/settings") return json(cur);
-    if (url.pathname === "/api/claude/mode") return json({ why: "", tui: true });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/providers") return json(provPrefsProviders(["codex", "claude"], { codex: "ChatGPT", claude: "Claude" }));
     if (url.pathname === "/api/usage/quotas") return json([]);
@@ -97,24 +95,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await type(page, "");
         assert.equal(await page.locator("#netMore").evaluate((d) => d.open), false, "folded again after the search");
 
-        // Claude Code's sheet's rows, found as links
-        for (const [word, name] of [["Co-Authored", "Commit signature (Co-Authored-By)"], [(await tr("Prompt cache · subagents")).split(" · ")[0], "Prompt cache · subagents"], [await tr("Permission mode"), "Permission mode"]]) {
-          await type(page, word);
-          const l = link(page, await tr(name));
-          assert.equal(await l.count(), 1, `"${word}" finds ${name}`);
-          assert.equal(await l.locator(".sub").textContent(), await tr("In {agent}'s settings, on the Agents page", { agent: "Claude Code" }));
-        }
-        // and the Claude editor's run mode, by claude -p
-        await type(page, "claude -p");
-        assert.equal(await link(page, await tr("Claude Code runs as")).count(), 1, "claude -p finds Claude Code's run mode");
+        const permission = await tr("Permission mode");
+        await type(page, permission);
+        assert.equal(await link(page, permission).count(), 1);
+        assert.equal(await link(page, permission).locator(".sub").textContent(), await tr("In {agent}'s settings, on the Agents page", { agent: "Claude Code" }));
         assert.deepEqual(posts, [], "searching posts nothing");
 
-        // Open reaches the row in the sheet, lit
-        await type(page, "Co-Authored");
-        await link(page, await tr("Commit signature (Co-Authored-By)")).locator("button").click();
-        await page.locator("#modal .claude-attribution.flash").waitFor();
-        await page.keyboard.press("Escape");
-        await page.locator("#modal").waitFor({ state: "hidden" });
         // its own field, under the sheet's folded Advanced, unfolded
         await page.goto("http://magpie.test/?view=settings&tab=general");
         await page.locator("#themeSegs .opt").first().waitFor();
@@ -123,12 +109,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator("#modal .own-fields[open] .own-field.flash").waitFor();
         await page.keyboard.press("Escape");
         await page.locator("#modal").waitFor({ state: "hidden" });
-        // the run mode's Open reaches the Claude editor's row
-        await page.goto("http://magpie.test/?view=settings&tab=general");
-        await page.locator("#themeSegs .opt").first().waitFor();
-        await type(page, "claude -p");
-        await link(page, await tr("Claude Code runs as")).locator("button").click();
-        await page.locator(".editor .claude-mode.flash").waitFor();
         assert.deepEqual(page.errors, []);
         await page.context().close();
       });

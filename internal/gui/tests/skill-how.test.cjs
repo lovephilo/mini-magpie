@@ -3,7 +3,7 @@
 // some want each agent to have a copy of its own. The Skills tab says how
 // they're given, Links or Copies, and switching posts the library's way;
 // By agent lists the agents that take skills, each with Library's way /
-// Links / Copies (Claude Desktop only ever takes copies, says why, and
+// Links / Copies (Crush on Windows only takes copies, says why, and
 // has no switch; one reading the folder of an agent given copies says
 // so), and a pick posts that agent's way; a skill whose copy in an
 // agent differs from the library's says so, and a click syncs. No select,
@@ -20,21 +20,31 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/ada";
+const PI_SKILLS = `${HOME}/.pi/agent/skills`;
+const targets = [
+  { id: "pi", name: "Pi", skills: PI_SKILLS },
+  { id: "goose", name: "Goose", skills: `${HOME}/.agents/skills` },
+  { id: "crush", name: "Crush", skills: `${HOME}/.config/crush/skills`, mustCopy: true, copyWhy: "junction" },
+  { id: "workspace-agent", name: "Workspace Agent", skills: PI_SKILLS },
+];
 
 function server(lang, posts, own = {}) {
-  const st = { copy: false, own: { ...own }, behind: ["codex"] };
+  const st = { copy: false, own: { ...own }, behind: true };
   const how = (id) => st.own[id] || (st.copy ? "copy" : "link");
-  const agent = (id, name, extra = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, how: how(id), howOwn: !!st.own[id], ...extra });
+  const agent = (a) => {
+    const mode = how(a.id), howOwn = !!st.own[a.id];
+    if (a.mustCopy) return { ...a, how: "copy", howOwn };
+    const copyWith = targets.filter((b) => b !== a && b.skills === a.skills && how(b.id) === "copy").map((b) => b.name);
+    if (mode === "link" && copyWith.length) return { ...a, how: "copy", howOwn, copyWhy: "shared", copyWith };
+    return { ...a, how: mode, howOwn };
+  };
   const lib = () => ({
     dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME, copySkills: st.copy,
-    agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("claude-desktop", "Claude Desktop", { how: "copy", mustCopy: true, copyWhy: "desktop" }),
-      // reads Codex's very folder: copies when Codex takes them
-      agent("kimi", "Kimi Code", how("codex") === "copy" && how("kimi") !== "copy" ? { how: "copy", copyWhy: "shared", copyWith: ["Codex"] } : {}),
-      agent("liveagent", "LiveAgent", { how: "copy", mustCopy: true })],
+    agents: targets.map(agent),
     instructions: { agents: [] }, servers: [], foundServers: [], projects: [], foundSkills: [],
     skills: [
-      { name: "pdf", description: "Read PDFs", kind: "", agents: ["claude", "codex"], behind: st.behind.length ? st.behind : undefined },
-      { name: "tdd", description: "Tests first", kind: "", agents: ["claude"] },
+      { name: "pdf", description: "Read PDFs", kind: "", agents: ["pi"], behind: st.behind && how("pi") === "copy" ? ["pi"] : undefined },
+      { name: "tdd", description: "Tests first", kind: "", agents: ["goose"] },
     ],
   });
   return async (route) => {
@@ -49,12 +59,12 @@ function server(lang, posts, own = {}) {
       if (!b.agent) st.copy = b.how === "copy";
       else if (b.how) st.own[b.agent] = b.how;
       else delete st.own[b.agent];
-      return route.fulfill({ json: { ...lib(), result: { changed: ["claude", "codex"], problems: [] } } });
+      return route.fulfill({ json: { ...lib(), result: { changed: b.agent ? [b.agent] : ["pi", "goose", "workspace-agent"], problems: [] } } });
     }
     if (url.pathname === "/api/library/all/sync") {
       posts.push({ path: "sync" });
-      st.behind = [];
-      return route.fulfill({ json: { ...lib(), result: { changed: ["codex"], problems: [] } } });
+      st.behind = false;
+      return route.fulfill({ json: { ...lib(), result: { changed: ["pi"], problems: [] } } });
     }
     if (url.pathname === "/api/plugins") return route.fulfill({ json: { plugins: [] } });
     if (url.pathname === "/api/usage/quotas") return route.fulfill({ json: [] });
@@ -67,6 +77,7 @@ function server(lang, posts, own = {}) {
   };
 }
 
+const waitStatus = (page, text) => page.waitForFunction((s) => document.querySelector("#status").textContent.trim() === s, text);
 const scrolled = (page) => page.evaluate(() => [window.scrollX, window.scrollY, ...[...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => `${e.className}:${e.scrollTop},${e.scrollLeft}`)].join(" "));
 // A click at the middle of loc, as a mouse gives it. The dialog grows in from
 // a third of its size: a box read while it does is where the button was, not
@@ -88,33 +99,33 @@ const words = {
     label: "Give skills as", links: "Links", copies: "Copies", byAgent: "By agent", byAgentOne: "By agent (1)",
     linkNote: "Links follow the library's skill: an update reaches the agents at once.",
     copyNote: "Each agent gets a folder of its own, made again when the library's skill changes. An edit made in a copy goes into the library and to the other agents.",
-    copied: "The agents get copies of their skills now", behind: "Copy out of date", behindTip: "The copy in Codex differs from the library's skill. Click to copy it again.",
-    synced: "Copies updated", sheet: "How each agent gets its skills", libWay: "Library's way", only: "Only ever takes copies", getsCopies: "Gets copies", getsLinks: "Gets links",
-    codexLinks: "Codex gets links to its skills now",
-    desktopOnly: "Only ever takes copies: Cowork skips a linked skill",
-    sharedCodex: "Gets copies: it reads the same folder as Codex, which gets copies",
+    copied: "The agents get copies of their skills now", behind: "Copy out of date", behindTip: "The copy in Pi differs from the library's skill. Click to copy it again.",
+    synced: "Copies updated", sheet: "How each agent gets its skills", libWay: "Library's way", getsCopies: "Gets copies", getsLinks: "Gets links",
+    gooseLinks: "Goose gets links to its skills now",
+    junctionOnly: "Only ever takes copies: on Windows it skips a linked skill",
+    sharedPi: "Gets copies: it reads the same folder as Pi, which gets copies",
   },
   zh: {
     label: "Skills 启用方式", links: "符号链接", copies: "副本", byAgent: "按 Agent", byAgentOne: "按 Agent（1）",
     linkNote: "符号链接跟着资源库里的 Skill 走：一更新，各 Agent 立刻就用上。",
     copyNote: "每个 Agent 拿到一份独立的文件夹，资源库里的 Skill 变了就重新复制。在副本里做的修改会收进资源库，再给其他 Agent。",
-    copied: "现在各 Agent 拿到的是 Skills 的副本", behind: "副本已落后", behindTip: "Codex 里的副本和资源库里的 Skill 不一样了。点一下重新复制。",
-    synced: "副本已更新", sheet: "各 Agent 的 Skills 启用方式", libWay: "跟随资源库", only: "只能用副本", getsCopies: "用副本", getsLinks: "用符号链接",
-    codexLinks: "Codex 现在用的是符号链接",
-    desktopOnly: "只能用副本：Cowork 会跳过链接进来的 Skill",
-    sharedCodex: "用副本：它和 Codex 读同一个文件夹，而 Codex 用副本",
+    copied: "现在各 Agent 拿到的是 Skills 的副本", behind: "副本已落后", behindTip: "Pi 里的副本和资源库里的 Skill 不一样了。点一下重新复制。",
+    synced: "副本已更新", sheet: "各 Agent 的 Skills 启用方式", libWay: "跟随资源库", getsCopies: "用副本", getsLinks: "用符号链接",
+    gooseLinks: "Goose 现在用的是符号链接",
+    junctionOnly: "只能用副本：在 Windows 上它会跳过链接进来的 Skill",
+    sharedPi: "用副本：它和使用副本的 Pi 读取同一个文件夹",
   },
   "zh-TW": {
-    only: "只能用副本", desktopOnly: "只能用副本：Cowork 會跳過連結進來的 Skill",
-    sharedCodex: "用副本：它和 Codex 讀同一個資料夾，而 Codex 用副本",
+    junctionOnly: "只能用副本：在 Windows 上它會跳過連結進來的 Skill",
+    sharedPi: "用副本：它和使用副本的 Pi 讀取同一個資料夾",
   },
   ja: {
-    only: "コピーのみ", desktopOnly: "コピーのみ：Cowork はリンクされたスキルを読み飛ばします",
-    sharedCodex: "コピー：Codex と同じフォルダーを読み、Codex がコピーを使うため",
+    junctionOnly: "コピーのみ：Windows ではリンクされたスキルを読み飛ばします",
+    sharedPi: "コピー：コピーを使う Pi と同じフォルダーを読み込むため",
   },
   de: {
-    only: "Nimmt nur Kopien", desktopOnly: "Nimmt nur Kopien: Cowork überspringt einen verlinkten Skill",
-    sharedCodex: "Bekommt Kopien: Es liest denselben Ordner wie Codex, das Kopien bekommt",
+    junctionOnly: "Nimmt nur Kopien: Unter Windows überspringt es einen verlinkten Skill",
+    sharedPi: "Bekommt Kopien: Es liest denselben Ordner wie Pi, das Kopien bekommt",
   },
 };
 
@@ -143,9 +154,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     };
 
     for (const lang of ["en", "zh"]) {
-      await t.test(lang, async () => {
+      await t.test(lang, async (t) => {
         const w = words[lang], posts = [];
         const page = await open(lang, posts);
+        t.after(() => page.context().close());
         const bar = page.locator("#lib-skillhow");
         assert.equal((await bar.locator(".label").textContent()).trim(), w.label);
         const segs = bar.locator(".segs .opt");
@@ -157,9 +169,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         // the library's way: copies
         await press(page, segs.nth(1));
-        await page.waitForTimeout(300);
+        await waitStatus(page, w.copied);
         assert.deepEqual(posts, [{ path: "how", agent: "", how: "copy" }]);
-        assert.equal((await page.locator("#status").textContent()).trim(), w.copied);
         assert.equal((await bar.locator(".segs .opt.on").textContent()).trim(), w.copies);
         assert.equal((await bar.locator(".note").textContent()).trim(), w.copyNote);
         assert.equal(await scrolled(page), before, "the switch scrolls nothing");
@@ -173,10 +184,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await behind.getAttribute("role"), "button");
         await behind.focus();
         await behind.press(lang === "en" ? "Enter" : "Space");
-        await page.waitForTimeout(300);
+        await waitStatus(page, w.synced);
         assert.deepEqual(posts[1], { path: "sync" });
         assert.equal(await page.locator("#view-library .lib-behind").count(), 0, "no copy is behind after the sync");
-        assert.equal((await page.locator("#status").textContent()).trim(), w.synced);
         assert.equal(await page.locator("#modal .lib-editor").count(), 0, "the tag's click doesn't open the skill");
         assert.equal(await scrolled(page), before, "the sync scrolls nothing");
 
@@ -186,34 +196,32 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await sheet.waitFor();
         assert.equal((await sheet.locator(".ehead b").textContent()).trim(), w.sheet);
         const rows = sheet.locator(".lib-how-row");
-        assert.deepEqual(await rows.evaluateAll((r) => r.map((x) => x.dataset.agent)), ["claude", "codex", "claude-desktop", "kimi", "liveagent"]);
-        const codex = rows.nth(1), desktop = rows.nth(2), kimi = rows.nth(3), live = rows.nth(4);
-        assert.equal((await codex.locator(".sub").textContent()).trim(), w.getsCopies);
-        assert.deepEqual(await codex.locator(".segs .opt").allTextContents(), [w.libWay, w.links, w.copies]);
-        assert.equal((await codex.locator(".segs .opt.on").textContent()).trim(), w.libWay);
-        assert.equal((await rows.nth(0).locator(".sub").textContent()).trim(), w.getsCopies, "Claude Code takes the library's way");
-        assert.equal(await rows.nth(0).locator(".segs").count(), 1, "Claude Code has a switch");
-        assert.equal((await desktop.locator(".sub").textContent()).trim(), w.desktopOnly, "Claude Desktop says why");
-        assert.equal(await desktop.locator(".segs").count(), 0, "Claude Desktop has no switch");
-        assert.equal((await live.locator(".sub").textContent()).trim(), w.only, "no reason known: the bare words");
-        assert.equal((await kimi.locator(".sub").textContent()).trim(), w.getsCopies, "Codex takes the library's way: no shared copies");
-        await press(page, codex.locator(".segs .opt").nth(1));
-        await page.waitForTimeout(300);
-        assert.deepEqual(posts[2], { path: "how", agent: "codex", how: "link" });
-        assert.equal((await page.locator("#status").textContent()).trim(), w.codexLinks);
-        assert.equal((await rows.nth(1).locator(".sub").textContent()).trim(), w.getsLinks);
-        assert.equal((await rows.nth(1).locator(".segs .opt.on").textContent()).trim(), w.links);
-        assert.equal((await rows.nth(0).locator(".sub").textContent()).trim(), w.getsCopies, "the others keep the library's way");
+        assert.deepEqual(await rows.evaluateAll((r) => r.map((x) => x.dataset.agent)), ["pi", "goose", "crush", "workspace-agent"]);
+        const row = (id) => sheet.locator(`.lib-how-row[data-agent="${id}"]`);
+        const pi = row("pi"), goose = row("goose"), crush = row("crush");
+        assert.equal((await goose.locator(".sub").textContent()).trim(), w.getsCopies);
+        assert.deepEqual(await goose.locator(".segs .opt").allTextContents(), [w.libWay, w.links, w.copies]);
+        assert.equal((await goose.locator(".segs .opt.on").textContent()).trim(), w.libWay);
+        assert.equal((await pi.locator(".sub").textContent()).trim(), w.getsCopies, "Pi takes the library's way");
+        assert.equal(await pi.locator(".segs").count(), 1, "Pi has a switch");
+        assert.equal((await crush.locator(".sub").textContent()).trim(), w.junctionOnly, "Crush says why");
+        assert.equal(await crush.locator(".segs").count(), 0, "Crush has no switch");
+        assert.equal((await row("workspace-agent").locator(".sub").textContent()).trim(), w.getsCopies);
+        await press(page, goose.locator(".segs .opt").nth(1));
+        await waitStatus(page, w.gooseLinks);
+        assert.deepEqual(posts[2], { path: "how", agent: "goose", how: "link" });
+        assert.equal((await goose.locator(".sub").textContent()).trim(), w.getsLinks);
+        assert.equal((await goose.locator(".segs .opt.on").textContent()).trim(), w.links);
+        assert.equal((await pi.locator(".sub").textContent()).trim(), w.getsCopies, "Pi keeps the library's way");
         assert.deepEqual(await leftBorders(page, "#modal .lib-howsheet"), []);
         // back to the library's way
-        await press(page, rows.nth(1).locator(".segs .opt").nth(0));
-        await page.waitForTimeout(300);
-        assert.deepEqual(posts[3], { path: "how", agent: "codex", how: "" });
+        await press(page, goose.locator(".segs .opt").nth(0));
         // the answer draws the rows again, every option replaced: the next press waits for it
-        await rows.nth(1).locator(".sub", { hasText: w.getsCopies }).waitFor();
-        assert.equal((await rows.nth(1).locator(".segs .opt.on").textContent()).trim(), w.libWay);
-        await press(page, rows.nth(1).locator(".segs .opt").nth(1));
-        await page.waitForTimeout(300);
+        await goose.locator(".sub", { hasText: w.getsCopies }).waitFor();
+        assert.deepEqual(posts[3], { path: "how", agent: "goose", how: "" });
+        assert.equal((await goose.locator(".segs .opt.on").textContent()).trim(), w.libWay);
+        await press(page, goose.locator(".segs .opt").nth(1));
+        await waitStatus(page, w.gooseLinks);
         await sheet.locator(".bar button.primary").click();
         await sheet.waitFor({ state: "detached" });
         assert.equal(await page.getByRole("alertdialog").count(), 0, "saved skill choices close without a discard question");
@@ -222,8 +230,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         await press(page, bar.locator(".lib-howagent"));
         await sheet.waitFor();
-        await press(page, sheet.locator('.lib-how-row[data-agent="codex"] .segs .opt').nth(2));
-        await page.waitForTimeout(300);
+        await press(page, goose.locator(".segs .opt").nth(2));
+        await goose.locator(".sub", { hasText: w.getsCopies }).waitFor();
         if (lang === "en") await page.keyboard.press("Escape");
         else await page.evaluate(() => { show("agents"); });
         await sheet.waitFor({ state: "detached" });
@@ -238,10 +246,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
   });
 }
 
-// Why an agent gets copies (4kT1FohCTP97031 on X: Claude Desktop's bare
-// "只能用副本" read as Claude Code's): Claude Desktop's row says Cowork's
-// reason, an agent reading Codex's folder while Codex takes copies says
-// so, Claude Code keeps links and its switch, in every language.
+// Crush explains the Windows copy requirement. A plugin that shares Pi's
+// skills folder names Pi when that folder receives copies.
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(engine + ": the sheet says why an agent gets copies", async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
@@ -251,15 +257,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await browser.close();
     });
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
-      await t.test(lang, async () => {
+      await t.test(lang, async (t) => {
         const w = words[lang];
         const ctx = await browser.newContext({ viewport: { width: 420, height: 760 } });
+        t.after(() => ctx.close());
         await ctx.addInitScript(() => { try { localStorage.setItem("magpie.libTab", "skills"); } catch {} });
         const page = await ctx.newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
         page.on("pageerror", (e) => errors.push(e.message));
-        await page.route("**/*", server(lang, [], { codex: "copy" }));
+        await page.route("**/*", server(lang, [], { pi: "copy" }));
         await page.goto("http://magpie.test/");
         await page.locator('button[data-view="library"]').click();
         await page.locator("#view-library .lib-body:not(.lib-skel) .lib-row").first().waitFor();
@@ -268,16 +275,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await sheet.waitFor();
         const row = (id) => sheet.locator(`.lib-how-row[data-agent="${id}"]`);
         const sub = async (id) => (await row(id).locator(".sub").textContent()).trim();
-        assert.equal(await row("claude").locator(".segs").count(), 1, "Claude Code has its switch");
-        assert.notEqual(await sub("claude"), w.only);
-        assert.equal(await sub("claude-desktop"), w.desktopOnly);
-        assert.equal(await row("claude-desktop").locator(".segs").count(), 0);
-        assert.equal(await sub("kimi"), w.sharedCodex);
-        assert.equal(await sub("liveagent"), w.only);
+        assert.equal(await row("pi").locator(".segs").count(), 1, "Pi has its switch");
+        assert.equal(await sub("crush"), w.junctionOnly);
+        assert.equal(await row("crush").locator(".segs").count(), 0);
+        assert.equal(await sub("workspace-agent"), w.sharedPi);
+        assert.equal(await row("workspace-agent").locator(".segs").count(), 1);
         // the longer line wraps inside the sheet at a phone's width
         const over = await sheet.evaluate((s) => [...s.querySelectorAll(".lib-how-row .sub")].filter((e) => e.getBoundingClientRect().right > s.getBoundingClientRect().right + 1).length);
         assert.equal(over, 0, "a reason runs out of the sheet");
-        await ctx.close();
       });
     }
     assert.deepEqual(errors, []);

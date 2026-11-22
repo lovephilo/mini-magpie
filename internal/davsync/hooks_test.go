@@ -3,17 +3,15 @@ package davsync
 import (
 	"context"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/yetone/magpie/internal/backup"
 	"github.com/yetone/magpie/internal/library"
 )
 
-// A hook made on one computer is written into the other's agents by its
-// next sync, and taken out of them when the first takes it out.
+// A saved hook and its historical assignment sync to the second computer's
+// Library. Deleting it there syncs the removal back to the first computer.
 func TestSyncHooks(t *testing.T) {
 	fake := &fakeDAV{files: map[string][]byte{}, etags: map[string]string{}, dirs: map[string]bool{"/dav": true}}
 	srv := httptest.NewServer(fake)
@@ -31,20 +29,27 @@ func TestSyncHooks(t *testing.T) {
 	}
 	a, b := newComputer(t), newComputer(t)
 	a.use(t)
-	os.MkdirAll(filepath.Join(string(a), ".claude"), 0o755)
-	if _, err := library.SaveHook("", library.Hook{Name: "done", Event: "turn-end", Command: "echo done", Agents: []string{"claude"}}); err != nil {
+	want := library.Hook{Name: "done", Event: "turn-end", Command: "echo done", Agents: []string{"claude"}}
+	hooks := []*library.Hook{&want}
+	if _, err := library.Put(&library.Bundle{Hooks: &hooks}); err != nil {
 		t.Fatal(err)
 	}
-	Configure(cfg)
+	if err := Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
 	now(t)
 
 	b.use(t)
-	os.MkdirAll(filepath.Join(string(b), ".claude"), 0o755)
-	Configure(cfg)
+	if err := Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
 	now(t)
-	settings := filepath.Join(string(b), ".claude", "settings.json")
-	if s, _ := os.ReadFile(settings); !strings.Contains(string(s), "echo done") {
-		t.Fatalf("b's Claude Code wasn't given the hook: %q", s)
+	v, err := library.Read(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := v.Hooks; len(h) != 1 || h[0].Name != want.Name || h[0].Event != want.Event || h[0].Command != want.Command || !slices.Equal(h[0].Agents, want.Agents) {
+		t.Fatalf("b's Library hook: %+v", h)
 	}
 	puts := fake.puts
 	now(t)
@@ -52,15 +57,18 @@ func TestSyncHooks(t *testing.T) {
 		t.Fatalf("b pushed back the hooks it brought in (%d puts)", fake.puts-puts)
 	}
 
-	a.use(t)
-	if _, err := library.RemoveHooks([]string{"done"}); err != nil {
+	if _, err := library.RemoveHooks([]string{want.Name}); err != nil {
 		t.Fatal(err)
 	}
 	now(t)
-	b.use(t)
+	a.use(t)
 	now(t)
-	if s, _ := os.ReadFile(settings); strings.Contains(string(s), "echo done") {
-		t.Errorf("the hook is still in b's Claude Code after a took it out: %q", s)
+	v, err = library.Read(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Hooks) != 0 {
+		t.Errorf("the hook is still in a's Library after b removed it: %+v", v.Hooks)
 	}
 }
 

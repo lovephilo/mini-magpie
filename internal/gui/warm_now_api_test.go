@@ -23,11 +23,11 @@ func TestWarmNowAPISaysWhy(t *testing.T) {
 	h := Handler(nil, nil)
 	for _, c := range []struct{ body, want string }{
 		{`{"agent":"codex","user":"nobody@example.com"}`, `no ChatGPT account "nobody@example.com"`},
-		{`{"agent":"claude","user":"nobody@example.com"}`, `no Claude account "nobody@example.com"`},
+		{`{"agent":"claude","user":"nobody@example.com"}`, `"claude" has no warm-up`},
 		{`{"agent":"copilot","user":"octocat"}`, `"copilot" has no warm-up`},
 		{`{"agent":"codex"}`, `no ChatGPT account ""`},
 		// Warm up all: no account, or no warm-up
-		{`{"agent":"claude","all":true}`, `no Claude account to warm up`},
+		{`{"agent":"claude","all":true}`, `"claude" has no warm-up`},
 		{`{"agent":"codex","all":true}`, `no ChatGPT account to warm up`},
 		{`{"agent":"copilot","all":true}`, `"copilot" has no warm-up`},
 	} {

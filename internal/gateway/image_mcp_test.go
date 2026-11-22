@@ -469,8 +469,7 @@ func TestImageMCPSlowDrawingIsWaitedOn(t *testing.T) {
 // it, and answers with the gateway's URL to download it from; one that
 // outlasts the call is waited on by its id.
 func TestImageMCPMakesVideos(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
+	newMediaUpstream(t)
 	t.Setenv("MAGPIE_PUBLIC_URL", "")
 	s := New()
 	h := lanGuard(s.Handler())
@@ -492,7 +491,7 @@ func TestImageMCPMakesVideos(t *testing.T) {
 	m = readImageReply(t, imagePost(h, "127.0.0.1:5000", imageToolCall(GenerationResultTool, map[string]any{"id": id})))
 	text = m.Result.Content[0].Text
 	urls := urlsIn(text)
-	if m.Result.IsError || len(urls) != 1 || urls[0] != "http://127.0.0.1:3425/v1/videos/"+id+"/content" || !strings.Contains(text, "6-second") || !strings.Contains(text, "grok/grok-imagine-video") {
+	if m.Result.IsError || len(urls) != 1 || urls[0] != "http://127.0.0.1:3425/v1/videos/"+id+"/content" || !strings.Contains(text, "6-second") || !strings.Contains(text, mediaVideoRef) {
 		t.Fatalf("video: %+v", m)
 	}
 	if got, want := m.meta(FilesMeta), `[{"url":"`+urls[0]+`"}]`; got != want || m.meta(PendingMeta) != "" {

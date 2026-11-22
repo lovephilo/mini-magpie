@@ -44,7 +44,6 @@ func TestReorderedAccountsTakeTheConversationAtItsNextTurn(t *testing.T) {
 			}
 			forgetRouting()
 			s := New()
-			t.Cleanup(s.subscription.abortAll)
 			conv := `{"role":"user","content":"fix the bug"}`
 			var got []string
 			for i := range 3 {

@@ -111,7 +111,7 @@ func replyNamingOf(r *http.Request) replyNaming {
 // the handler is done.
 func withMemberNames(w http.ResponseWriter, r *http.Request, from provider.Protocol, asked string) (http.ResponseWriter, *http.Request, func()) {
 	naming := replyNamingOf(r)
-	if naming == nameVendor || naming == nameAsked && (asked == "" || magpieAliasAsked(asked)) {
+	if naming == nameVendor || naming == nameAsked && asked == "" {
 		return w, r, func() {}
 	}
 	mw := &memberWriter{w: w, naming: naming, asked: asked, paths: memberPathsOf(from)}

@@ -14,7 +14,7 @@ import (
 // request with no function tools; Antigravity refuses googleSearch beside
 // them, so one with tools is given magpie's search instead (#757).
 func TestCodeAssistSearchesWithoutTools(t *testing.T) {
-	ag := provider.Provider{ID: "antigravity", Account: &provider.Account{Agent: "antigravity", User: "u"}}
+	ag := provider.PluginAtForTest("antigravity-plugin", "antigravity", "https://daily-cloudcode-pa.googleapis.com/v1beta")
 	plain := &Request{WebSearch: true, Messages: []Message{{Role: "user", Parts: []Part{{Kind: Text, Text: "news?"}}}}}
 	tools := &Request{WebSearch: true, Messages: plain.Messages, Tools: []Tool{{Name: "bash"}}}
 	if !searchesFor(ag, provider.CodeAssist, "gemini-3.8-flash", plain) {
@@ -34,12 +34,12 @@ func TestCodeAssistSearchesWithoutTools(t *testing.T) {
 	var env struct {
 		Request map[string]json.RawMessage `json:"request"`
 	}
-	json.Unmarshal(buildCodeAssist(plain, "gemini-3.8-flash", "antigravity"), &env)
+	json.Unmarshal(buildCodeAssistSent(plain, "gemini-3.8-flash"), &env)
 	if got := string(env.Request["tools"]); got != `[{"googleSearch":{}}]` {
 		t.Errorf("tools = %s", got)
 	}
 	env.Request = nil
-	json.Unmarshal(buildCodeAssist(tools, "gemini-3.8-flash", "antigravity"), &env)
+	json.Unmarshal(buildCodeAssistSent(tools, "gemini-3.8-flash"), &env)
 	if got := string(env.Request["tools"]); strings.Contains(got, "googleSearch") || !strings.Contains(got, "functionDeclarations") {
 		t.Errorf("tools with function tools = %s", got)
 	}
@@ -86,10 +86,10 @@ func TestCodeAssistDecodesGrounding(t *testing.T) {
 // answers in words only.
 func TestCodeAssistImageModelAsksForImages(t *testing.T) {
 	r := &Request{Messages: []Message{{Role: "user", Parts: []Part{{Kind: Text, Text: "draw a cat"}}}}}
-	if b := string(buildCodeAssist(r, "gemini-3.1-flash-image", "antigravity")); !strings.Contains(b, `"responseModalities":["TEXT","IMAGE"]`) {
+	if b := string(buildCodeAssistSent(r, "gemini-3.1-flash-image")); !strings.Contains(b, `"responseModalities":["TEXT","IMAGE"]`) {
 		t.Errorf("image model: %s", b)
 	}
-	if b := string(buildCodeAssist(r, "gemini-3.8-flash", "antigravity")); strings.Contains(b, "responseModalities") {
+	if b := string(buildCodeAssistSent(r, "gemini-3.8-flash")); strings.Contains(b, "responseModalities") {
 		t.Errorf("text model: %s", b)
 	}
 }

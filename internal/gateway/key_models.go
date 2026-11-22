@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -54,15 +56,29 @@ func keyHolds(r *http.Request) (access.Identity, bool) {
 	return who, who.Restricted() || len(who.Spent) > 0
 }
 
-// keyAllows is whether the calling key may use one of p's models, nil when
-// the key isn't held to any (keyHolds): for a model the client names inside
-// a request, beside the one it asks for (Claude Code's advisor).
-func keyAllows(r *http.Request, p provider.Provider) func(model string) bool {
-	who, held := keyHolds(r)
-	if !held {
-		return nil
+// secondaryModelHeld reports whether a scoped key is asking an upstream
+// tool to select a model outside the gateway's routing and accounting.
+func secondaryModelHeld(r *http.Request, body []byte) bool {
+	if !nativeHeld(access.Caller(r.Context())) {
+		return false
 	}
-	return func(model string) bool { return modelAllowed(who, p, model) }
+	held := false
+	gjson.ParseBytes(body).ForEach(func(field, tools gjson.Result) bool {
+		if !strings.EqualFold(field.String(), "tools") || !tools.IsArray() {
+			return true
+		}
+		for _, tool := range tools.Array() {
+			tool.ForEach(func(field, value gjson.Result) bool {
+				held = strings.EqualFold(field.String(), "type") && strings.HasPrefix(value.String(), "advisor_")
+				return !held
+			})
+			if held {
+				return false
+			}
+		}
+		return true
+	})
+	return held
 }
 
 // keyListHolds is keyHolds for a list of models shown to the key: a

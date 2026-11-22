@@ -258,9 +258,6 @@ func (a *Agent) drift(memo *valueMemo) *Drift {
 		if d := a.unreachable(on, vals[on.Key]); d != nil {
 			return d
 		}
-		if d := a.proxied(on, vals[on.Key]); d != nil {
-			return d
-		}
 	}
 	if a.Reached != nil && onMagpie {
 		if at, to, refused := a.Reached(rec.At); !at.IsZero() {
@@ -922,6 +919,10 @@ func connectWas(v string, opts []Option) string {
 // remembered setting is forgotten.
 func (a *Agent) Disconnect() (err error) {
 	defer func() { a.rewired(err) }()
+	return a.disconnect()
+}
+
+func (a *Agent) disconnect() error {
 	if a.Native != nil {
 		plan, err := a.Native.Disconnect()
 		if err != nil {
@@ -936,8 +937,6 @@ func (a *Agent) Disconnect() (err error) {
 	// by itself (a start's Sync, Codex's account failover) puts magpie back
 	// in, this Disconnect's own writes included (paynezhuang on Discord)
 	stash(map[string]string{a.ID + disconnectedKey: "1"})
-	// the user's own say over a harness Kiro Crew's connect put on
-	kiroCrewUserLeft(a.ID)
 	before, rec := a.Values(), appliedOf(a.ID)
 	if a.Unwire != nil {
 		if err := a.Unwire(); err != nil {

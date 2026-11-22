@@ -3,8 +3,6 @@ package gui
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,15 +13,8 @@ import (
 // disconnecting it puts back the model the user had and answers with the
 // agent no longer wired.
 func TestAgentDisconnectAPI(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
-	cfg := filepath.Join(home, ".codex", "config.toml")
-	os.WriteFile(cfg, []byte("model = \"gpt-5.4\"\n"), 0o600)
+	home := sandboxHome(t)
+	testPiModel(t, home, "openai/gpt-5.4")
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -43,23 +34,23 @@ func TestAgentDisconnectAPI(t *testing.T) {
 		json.Unmarshal(rec.Body.Bytes(), &s)
 		return s
 	}
-	codex := func(s stateJSON) agentJSON {
+	pi := func(s stateJSON) agentJSON {
 		for _, a := range s.Agents {
-			if a.ID == "codex" {
+			if a.ID == "pi" {
 				return a
 			}
 		}
-		t.Fatalf("no codex in %+v", s.Agents)
+		t.Fatalf("no pi in %+v", s.Agents)
 		return agentJSON{}
 	}
-	if codex(call("/api/state", "")).Wired {
+	if pi(call("/api/state", "")).Wired {
 		t.Fatal("wired before magpie set anything")
 	}
-	if !codex(call("/api/set", `{"agent":"codex","field":"model","value":"relay/m1"}`)).Wired {
+	if !pi(call("/api/set", `{"agent":"pi","field":"model","value":"magpie/relay/m1"}`)).Wired {
 		t.Fatal("not wired on a magpie model")
 	}
-	a := codex(call("/api/agents/disconnect/codex", "{}"))
-	if a.Wired || a.Fields[0].Value != "gpt-5.4" {
+	a := pi(call("/api/agents/disconnect/pi", "{}"))
+	if a.Wired || a.Fields[0].Value != "openai/gpt-5.4" {
 		t.Fatalf("after disconnect: wired %v, model %q", a.Wired, a.Fields[0].Value)
 	}
 }

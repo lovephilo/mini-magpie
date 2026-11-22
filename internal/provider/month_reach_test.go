@@ -1,8 +1,6 @@
 package provider
 
 import (
-	"encoding/json"
-	"fmt"
 	"testing"
 	"time"
 )
@@ -17,18 +15,12 @@ func TestMonthOutOfReachRanksByWeek(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	day, week := 24*time.Hour, 7*24*time.Hour
 	weekRenews := now.Add(23*time.Hour + 36*time.Minute)
-	// the Agent Plan's GetAFPUsage, its resets in milliseconds
 	plan := func(weekUsed, monthUsed float64, month time.Time) Allowance {
-		t.Helper()
-		ws, _ := volcReadAFP(json.RawMessage(fmt.Sprintf(`{"Tier":"Pro",
-			"AFPFiveHour":{"Quota":2000,"Used":0},
-			"AFPWeekly":{"Quota":7000,"Used":%v,"ResetTimestamp":%d},
-			"AFPMonthly":{"Quota":20000,"Used":%v,"ResetTimestamp":%d}}`,
-			weekUsed, weekRenews.UnixMilli(), monthUsed, month.UnixMilli())))
-		if len(ws) != 3 {
-			t.Fatalf("windows: %+v", ws)
-		}
-		return allowanceOf(ws, now)
+		return allowanceOf([]QuotaWindow{
+			{Name: "5 hours", Span: 5 * time.Hour, Limit: 2000},
+			{Name: "Weekly", Span: week, Amount: weekUsed, Limit: 7000, Used: weekUsed / 7000 * 100, ResetsAt: &weekRenews},
+			{Name: "Month", Span: 30 * day, Amount: monthUsed, Limit: 20000, Used: monthUsed / 20000 * 100, ResetsAt: &month},
+		}, now)
 	}
 	for _, c := range []struct {
 		name  string

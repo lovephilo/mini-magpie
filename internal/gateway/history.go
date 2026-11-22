@@ -142,7 +142,6 @@ var historyClock = time.Now
 // the history must never break a call.
 func saveRoute(r Route) {
 	r.Seq = 0
-	r.LastConvs = nil // a live request's, named by its reply once done
 	b, err := json.Marshal(r)
 	if err != nil {
 		return
@@ -561,14 +560,10 @@ func tally(d dayFile, c counted) counted {
 // routed to, and is routed (usage.GroupRouted). A try kept marked swapped
 // for its model spelled with other separators (deepseek-v4.1-flash
 // answered as deepseek-v4-1-flash) wasn't swapped (usage.SameSpelled), nor
-// was one answered under Google's name for the deployment serving its
-// Gemini model (gemini-3.8-flash as gemini-3.8-flash-n) or xAI's for a Grok
-// one (grok-4.7 as grok-4.7-build), usage.ServingName, nor one answered
-// under the name its provider's list gives it (usage.ListedAs). Its
-// agent is named again as usage.AgentOf names it now, as the ledger's
-// records are: Kimi Code's "kimi-code-cli", kept before AgentOf knew it,
-// is Kimi Code ("kimi") on the Routing page and the Context tab too, its
-// icon and name with it, not a card of its own drawn as the cube (jiabubu).
+// was one answered under its provider's name for the same deployment
+// (usage.ServingName) or under the name its model list gives it
+// (usage.ListedAs). The agent is named as usage.AgentOf names it now,
+// as the ledger's records are.
 func (r *Route) routedAgain() {
 	if r.Agent != "" {
 		r.Agent = usage.AgentOf(r.Agent)

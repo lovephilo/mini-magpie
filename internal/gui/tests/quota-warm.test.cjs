@@ -50,7 +50,7 @@ function serve(lang, asked) {
     if (url.pathname === "/api/warm-now") {
       const b = r.request().postDataJSON();
       asked.push([b.agent, b.user]);
-      return b.agent === "claude" ? json({ error: WHY }, 400) : json({ ok: true });
+      return b.user.toLowerCase() === "ran-out@example.com" ? json({ error: WHY }, 400) : json({ ok: true });
     }
     if (url.pathname === "/api/gateway/trace") {
       if (url.searchParams.get("wait")) return new Promise(() => {});
@@ -69,11 +69,11 @@ function serve(lang, asked) {
 }
 
 const W = {
-  en: { go: "Warm up", tip: "The 5-hour window hasn't started", done: "Warmed up idle-account-with-a-long-name@example.com", failed: "Couldn't warm up claude@example.com: " },
-  zh: { go: "预热", tip: "5 小时窗口还没开始", done: "已预热 idle-account-with-a-long-name@example.com", failed: "claude@example.com 预热失败：" },
-  "zh-TW": { go: "預熱", tip: "5 小時視窗還沒開始", done: "已預熱 idle-account-with-a-long-name@example.com", failed: "claude@example.com 預熱失敗：" },
-  ja: { go: "ウォームアップ", tip: "5 時間枠はまだ始まっていません", done: "idle-account-with-a-long-name@example.com をウォームアップしました", failed: "claude@example.com をウォームアップできませんでした: " },
-  de: { go: "Vorwärmen", tip: "Das 5-Stunden-Fenster hat noch nicht begonnen", done: "idle-account-with-a-long-name@example.com vorgewärmt", failed: "claude@example.com konnte nicht vorgewärmt werden: " },
+  en: { go: "Warm up", tip: "The 5-hour window hasn't started", done: "Warmed up idle-account-with-a-long-name@example.com", failed: "Couldn't warm up Ran-Out@Example.com: " },
+  zh: { go: "预热", tip: "5 小时窗口还没开始", done: "已预热 idle-account-with-a-long-name@example.com", failed: "Ran-Out@Example.com 预热失败：" },
+  "zh-TW": { go: "預熱", tip: "5 小時視窗還沒開始", done: "已預熱 idle-account-with-a-long-name@example.com", failed: "Ran-Out@Example.com 預熱失敗：" },
+  ja: { go: "ウォームアップ", tip: "5 時間枠はまだ始まっていません", done: "idle-account-with-a-long-name@example.com をウォームアップしました", failed: "Ran-Out@Example.com をウォームアップできませんでした: " },
+  de: { go: "Vorwärmen", tip: "Das 5-Stunden-Fenster hat noch nicht begonnen", done: "idle-account-with-a-long-name@example.com vorgewärmt", failed: "Ran-Out@Example.com konnte nicht vorgewärmt werden: " },
 };
 const launch = (engine) => engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" });
 // the account line's Warm up, by the account
@@ -117,12 +117,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await idle.innerText()).trim(), w.go);
         assert.ok((await idle.getAttribute("title")).startsWith(w.tip), await idle.getAttribute("title"));
         await warmOf(page, "Ran-Out@Example.com").waitFor();
-        await warmOf(page, "claude@example.com").waitFor();
+        assert.equal(await warmOf(page, "claude@example.com").count(), 0);
         for (const u of ["busy@example.com", "zero@example.com", "elsewhere@example.com", "ultra@example.com"]) {
           assert.equal(await page.locator(".subscription-account", { has: page.locator(`[title="${u}"]`) }).count(), 1, u + "'s line is there");
           assert.equal(await warmOf(page, u).count(), 0, u + " has no Warm up");
         }
-        assert.equal(await page.locator(".acct-warm").count(), 3);
+        assert.equal(await page.locator(".acct-warm").count(), 2);
         assert.deepEqual(await sideways(page), []);
         assert.deepEqual(asked, [], "drawing it sent nothing");
 
@@ -131,14 +131,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForFunction((s) => document.querySelector("#status")?.textContent.includes(s), w.done);
         assert.deepEqual(asked, [["codex", "idle-account-with-a-long-name@example.com"]]);
         await idle.waitFor({ state: "detached" });
-        assert.equal(await page.locator(".acct-warm").count(), 2);
+        assert.equal(await page.locator(".acct-warm").count(), 1);
 
         // refused: the vendor's reason in the status line, and it can be pressed again
-        const claude = warmOf(page, "claude@example.com");
-        await claude.click();
+        const denied = warmOf(page, "Ran-Out@Example.com");
+        await denied.click();
         await page.waitForFunction((s) => document.querySelector("#status")?.textContent.includes(s), w.failed + WHY);
-        assert.deepEqual(asked.at(-1), ["claude", "claude@example.com"]);
-        await page.waitForFunction(() => { const b = [...document.querySelectorAll(".acct-warm")].find((x) => x.closest(".subscription-account").textContent.includes("claude@example.com")); return b && !b.disabled; });
+        assert.deepEqual(asked.at(-1), ["codex", "Ran-Out@Example.com"]);
+        await page.waitForFunction(() => { const b = [...document.querySelectorAll(".acct-warm")].find((x) => x.closest(".subscription-account").textContent.includes("Ran-Out@Example.com")); return b && !b.disabled; });
         assert.equal(asked.length, 2);
         assert.deepEqual(await sideways(page), []);
         assert.equal(await page.locator("select").count(), 0);

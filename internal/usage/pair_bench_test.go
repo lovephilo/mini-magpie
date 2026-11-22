@@ -41,7 +41,7 @@ func BenchmarkPairRows(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		ps := pairRows(All, now, gateways, locals, nil, nil)
+		ps := pairRows(All, now, gateways, locals, nil)
 		if ps.matched.count() != 200000 {
 			b.Fatal(ps.matched.count())
 		}

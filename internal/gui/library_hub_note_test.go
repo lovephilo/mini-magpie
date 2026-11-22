@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/agent"
+	"github.com/yetone/magpie/internal/agentplug"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -106,9 +109,53 @@ func TestHubFindsItselfInTheView(t *testing.T) {
 		if a, err := agent.Find(id); err == nil && a.ID == id && v.HubFindsItself[i] != a.Name {
 			t.Fatalf("%s is said as %q, not %q", id, v.HubFindsItself[i], a.Name)
 		}
-		if v.HubFindsItself[i] == id && id != "omp" {
-			t.Fatalf("%s is said by its id", id)
+		if v.HubFindsItself[i] == "" {
+			t.Fatalf("%s has no display name", id)
 		}
+	}
+}
+
+// Hub labels follow an Agent plugin installed or disabled after Library opened.
+func TestHubFindsItselfFollowsAgentPlugins(t *testing.T) {
+	sandboxHome(t)
+	h := Handler(nil, nil)
+	index := slices.Index(gateway.HubFindsItself(), "codex")
+	if index < 0 {
+		t.Fatal("codex is not a Hub searcher")
+	}
+	name := func() string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/library", nil))
+		var view struct{ HubFindsItself []string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || rec.Code != http.StatusOK || len(view.HubFindsItself) <= index {
+			t.Fatalf("library: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		return view.HubFindsItself[index]
+	}
+	if got := name(); got != "codex" {
+		t.Fatalf("before install: got %q, want codex", got)
+	}
+	installAgentFixture(t, `
+export const agent = { id: "codex", name: "Fixture Codex", config: "~/.fixture-agent.json" };
+export function connect() { return { enabled: true }; }
+`)
+	if a, err := agent.Find("codex"); err != nil || a.Name != "Fixture Codex" {
+		t.Fatalf("plugin agent not loaded: %+v, %v", a, err)
+	}
+	if got := name(); got != "Fixture Codex" {
+		t.Fatalf("after install: got %q, want Fixture Codex", got)
+	}
+	installed := plugin.Load().Plugins
+	if len(installed) != 1 {
+		t.Fatalf("installed plugins: %+v", installed)
+	}
+	if err := plugin.SetOff(installed[0].Spec, true); err != nil {
+		t.Fatal(err)
+	}
+	agentplug.Reload()
+	if got := name(); got != "codex" {
+		t.Fatalf("after disable: got %q, want codex", got)
 	}
 }
 

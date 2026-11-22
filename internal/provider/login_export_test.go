@@ -18,14 +18,8 @@ func heldTokens(agent string) map[string]string {
 		if l.Agent != agent {
 			continue
 		}
-		who := l.User
-		if agent == "claude" {
-			e, org := claudeWho(l.Profile)
-			who = e + "/" + org
-		} else {
-			_, ws := codexWho(l.Auth)
-			who += "/" + ws
-		}
+		_, ws := codexWho(l.Auth)
+		who := l.User + "/" + ws
 		out[loginRefreshToken(l)] = who
 	}
 	return out
@@ -41,66 +35,6 @@ func equalMaps(a, b map[string]string) bool {
 		}
 	}
 	return true
-}
-
-// A Claude account exported in either format is imported again, here, as
-// the same two seats of one email (an organization apart), and the files
-// carry what Sub2API and CLIProxyAPI's own say.
-func TestExportClaudeRoundTrip(t *testing.T) {
-	claudeHome(t)
-	seats := `{"type":"sub2api-data","version":1,"proxies":[],"accounts":[
- {"name":"seat-a","platform":"anthropic","type":"oauth",
-  "credentials":{"access_token":"sk-ant-oat01-a","expires_at":1760000000,"refresh_token":"sk-ant-ort01-a","scope":"user:inference user:profile","org_uuid":"org-a","account_uuid":"acct-1","email_address":"team@example.com"}},
- {"name":"seat-b","platform":"anthropic","type":"oauth",
-  "credentials":{"access_token":"sk-ant-oat01-b","refresh_token":"sk-ant-ort01-b"},
-  "extra":{"org_uuid":"org-b","account_uuid":"acct-1","email_address":"team@example.com"}}]}`
-	if _, err := ImportLogins(context.Background(), "claude", []string{seats}); err != nil {
-		t.Fatal(err)
-	}
-	before := heldTokens("claude")
-	if len(before) != 2 {
-		t.Fatalf("held %v", before)
-	}
-
-	s2a, err := ExportLogins("claude", ExportSub2API, nil)
-	if err != nil || len(s2a.Files) != 1 || len(s2a.Accounts) != 2 {
-		t.Fatalf("%+v %v", s2a, err)
-	}
-	var doc struct {
-		Type     string
-		Accounts []struct {
-			Platform, Type string
-			Credentials    map[string]any
-		}
-	}
-	if err := json.Unmarshal(s2a.Files[0].Data, &doc); err != nil || doc.Type != "sub2api-data" || len(doc.Accounts) != 2 ||
-		doc.Accounts[0].Platform != "anthropic" || doc.Accounts[0].Type != "oauth" || doc.Accounts[0].Credentials["refresh_token"] == "" {
-		t.Fatalf("%s %v", s2a.Files[0].Data, err)
-	}
-	cpa, err := ExportLogins("claude", ExportCLIProxy, nil)
-	if err != nil || len(cpa.Files) != 2 {
-		t.Fatalf("%+v %v", cpa, err)
-	}
-	var one map[string]any
-	if json.Unmarshal(cpa.Files[0].Data, &one) != nil || one["type"] != "claude" || one["email"] != "team@example.com" ||
-		!strings.HasPrefix(cpa.Files[0].Name, "claude-team@example.com") || cpa.Files[0].Name == cpa.Files[1].Name {
-		t.Fatalf("%s %s", cpa.Files[0].Name, cpa.Files[0].Data)
-	}
-
-	for name, files := range map[string][]ExportFile{"sub2api": s2a.Files, "cliproxyapi": cpa.Files} {
-		claudeHome(t) // a new computer
-		var texts []string
-		for _, f := range files {
-			texts = append(texts, string(f.Data))
-		}
-		rs, err := ImportLogins(context.Background(), "claude", texts)
-		if err != nil {
-			t.Fatal(name, err)
-		}
-		if got := heldTokens("claude"); !equalMaps(got, before) {
-			t.Fatalf("%s: back as %v, was %v (%+v)", name, got, before, rs)
-		}
-	}
 }
 
 // A ChatGPT account makes the round trip too, each file refreshed on the
@@ -180,13 +114,13 @@ func TestExportCodexRoundTrip(t *testing.T) {
 // out: said, never written as a file that imports as nothing.
 func TestExportSkipsWhatHasNoRefreshToken(t *testing.T) {
 	claudeHome(t)
-	if _, err := ExportLogins("claude", ExportSub2API, nil); err == nil {
+	if _, err := ExportLogins("codex", ExportSub2API, nil); err == nil {
 		t.Fatal("an export of no accounts")
 	}
 	if _, err := ExportLogins("gemini", ExportSub2API, nil); err == nil {
 		t.Fatal("gemini exported")
 	}
-	if _, err := ExportLogins("claude", "csv", nil); err == nil {
+	if _, err := ExportLogins("codex", "csv", nil); err == nil {
 		t.Fatal("csv exported")
 	}
 }

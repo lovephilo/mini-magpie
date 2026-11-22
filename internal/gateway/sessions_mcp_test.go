@@ -31,9 +31,13 @@ func TestSessionsMCPOnlyForAgentsHere(t *testing.T) {
 	fresh(t)
 	h := lanGuard(New().Handler())
 	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
-	m := readMCP(t, mcpPostTo(h, SessionsMCPPath, "127.0.0.1:50000", list))
+	response := mcpPostTo(h, SessionsMCPPath, "127.0.0.1:50000", list)
+	m := readMCP(t, response)
 	if len(m.Result.Tools) != 2 || m.Result.Tools[0].Name != sessionsSearchTool || m.Result.Tools[1].Name != sessionsReadTool {
 		t.Fatalf("tools: %+v", m.Result.Tools)
+	}
+	if !strings.Contains(response.Body.String(), "local Pi sessions") {
+		t.Fatalf("search tool does not describe the local Pi scope: %s", response.Body)
 	}
 	for _, c := range []struct {
 		name, addr string
@@ -61,21 +65,21 @@ func TestSessionsMCPSearch(t *testing.T) {
 		asked = [3]any{needle, agent, limit}
 		return sessions.SaidFound{
 			Hits: []sessions.SaidHit{{
-				Session: sessions.Session{Agent: "codex", ID: "0190aaaa", Title: "Auth fix", Cwd: "/work/app", Last: time.Now()},
+				Session: sessions.Session{Agent: "pi", ID: "0190aaaa", Title: "Auth fix", Cwd: "/work/app", Last: time.Now()},
 				Hit:     sessions.Hit{Role: "user", Before: "the ", Match: "Rainbow table", After: " skips the salt"},
 			}},
 			Indexed: 3, Total: 5, Cut: true,
 		}, nil
 	}
 	t.Cleanup(func() { searchSaid = was })
-	text, isErr := sessionsCall(t, h, sessionsSearchTool, `{"query":"  Rainbow   TABLE ","agent":"codex","limit":"4"}`)
+	text, isErr := sessionsCall(t, h, sessionsSearchTool, `{"query":"  Rainbow   TABLE ","agent":"pi","limit":"4"}`)
 	if isErr {
 		t.Fatal(text)
 	}
-	if asked != [3]any{"rainbow table", "codex", 4} {
+	if asked != [3]any{"rainbow table", "pi", 4} {
 		t.Fatalf("searched %v", asked)
 	}
-	for _, want := range []string{"1 session says \"rainbow table\":", "1. codex:0190aaaa · Auth fix", "/work/app · ", "user: the [Rainbow table] skips the salt", "higher limit", "3 of 5 sessions", sessionsReadTool} {
+	for _, want := range []string{"1 session says \"rainbow table\":", "1. pi:0190aaaa · Auth fix", "/work/app · ", "user: the [Rainbow table] skips the salt", "higher limit", "3 of 5 sessions", sessionsReadTool} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
 		}
@@ -99,19 +103,30 @@ func TestSessionsMCPSearch(t *testing.T) {
 func TestSessionsMCPReadAtTheWords(t *testing.T) {
 	fresh(t)
 	home := os.Getenv("HOME")
-	claude := filepath.Join(home, ".claude")
-	t.Setenv("CLAUDE_CONFIG_DIR", claude)
+	piDir := filepath.Join(home, ".pi", "agent")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 	sessions.Reset()
 	t.Cleanup(sessions.Reset)
 	at := time.Now().Add(-time.Hour).UTC()
 	stamp := func(i int) string { return at.Add(time.Duration(i) * time.Second).Format(time.RFC3339Nano) }
-	var lines []string
-	for i := range 40 {
-		lines = append(lines, fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":"question %d"},"cwd":"/work/app","sessionId":"s1","uuid":"u%d"}`, stamp(2*i), i, i),
-			fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":"answer %d %s"}]},"cwd":"/work/app","sessionId":"s1","uuid":"a%d"}`, stamp(2*i+1), i, strings.Repeat("words ", 10), i))
+	lines := []string{
+		fmt.Sprintf(`{"type":"session","version":3,"id":"s1","timestamp":%q,"cwd":"/work/app"}`, stamp(0)),
 	}
-	lines[50] = fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":"where is the Zanzibar key"},"cwd":"/work/app","sessionId":"s1","uuid":"u25"}`, stamp(50))
-	path := filepath.Join(claude, "projects", "-work-app", "s1.jsonl")
+	for i := range 40 {
+		uText := fmt.Sprintf("question %d", i)
+		if i == 25 {
+			uText = "where is the Zanzibar key"
+		}
+		parent := "null"
+		if i > 0 {
+			parent = fmt.Sprintf(`"a%d"`, i-1)
+		}
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"message","id":"u%d","parentId":%s,"timestamp":%q,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`, i, parent, stamp(2*i), uText),
+			fmt.Sprintf(`{"type":"message","id":"a%d","parentId":"u%d","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":"answer %d %s"}]}}`, i, i, stamp(2*i+1), i, strings.Repeat("words ", 10)))
+	}
+	path := filepath.Join(piDir, "sessions", "--work-app--", "2026-10-03T00-00-00-000Z_s1.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +135,7 @@ func TestSessionsMCPReadAtTheWords(t *testing.T) {
 	}
 	h := lanGuard(New().Handler())
 
-	text, isErr := sessionsCall(t, h, sessionsReadTool, `{"session":"claude:s1","find":"zanzibar KEY","max_chars":1000}`)
+	text, isErr := sessionsCall(t, h, sessionsReadTool, `{"session":"pi:s1","find":"zanzibar KEY","max_chars":1000}`)
 	if isErr {
 		t.Fatal(text)
 	}
@@ -130,7 +145,7 @@ func TestSessionsMCPReadAtTheWords(t *testing.T) {
 	if !strings.Contains(text, "(more: "+sessionsReadTool+" with from=") {
 		t.Fatalf("no way on in\n%s", text)
 	}
-	whole, _ := sessionsCall(t, h, sessionsReadTool, `{"session":"claude:s1","from":"78"}`)
+	whole, _ := sessionsCall(t, h, sessionsReadTool, `{"session":"pi:s1","from":"78"}`)
 	if !strings.Contains(whole, "[79] assistant:\nanswer 39") || strings.Contains(whole, "[77]") {
 		t.Fatalf("from 78:\n%s", whole)
 	}
@@ -141,7 +156,7 @@ func TestSessionsMCPReadAtTheWords(t *testing.T) {
 	off := func() bool { return true }
 	sessions.OwnOff.Store(&off)
 	t.Cleanup(func() { sessions.OwnOff.Store(nil) })
-	if text, isErr := sessionsCall(t, h, sessionsReadTool, `{"session":"claude:s1"}`); !isErr || strings.Contains(text, "answer") {
+	if text, isErr := sessionsCall(t, h, sessionsReadTool, `{"session":"pi:s1"}`); !isErr || strings.Contains(text, "answer") {
 		t.Fatalf("read with no agent's files read: %s", text)
 	}
 }

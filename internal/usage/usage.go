@@ -486,9 +486,7 @@ func IsAgent(id string) bool {
 	return slices.ContainsFunc(knownAgents(), func(k Known) bool { return k.ID == id || slices.Contains(k.Names, id) })
 }
 
-// AgentName is the name people know the agent id by (Claude Code for
-// claude), its own plugin's for an agent a plugin adds; the id itself for
-// one magpie doesn't know, or knows by no other name.
+// AgentName returns the display name of a built-in or plugin agent.
 func AgentName(id string) string {
 	for _, k := range knownAgents() {
 		if k.ID == id && k.Name != "" {
@@ -526,21 +524,35 @@ var libraries = map[string]bool{
 // OpenAI/Python.
 func IsLibrary(id string) bool { return libraries[strings.ToLower(strings.TrimSpace(id))] }
 
-// AgentOf names the agent behind a client User-Agent. Known agents map to
-// their magpie id; anything else keeps its product name.
-func AgentOf(ua string) string {
-	ua = strings.TrimSpace(ua)
+func agentProduct(ua string) string {
 	name, _, _ := strings.Cut(ua, "/")
 	name, _, _ = strings.Cut(name, " ")
+	return name
+}
+
+// AgentOf resolves a client id or User-Agent to its magpie id. Anything
+// unknown keeps its product name.
+func AgentOf(ua string) string {
+	ua = strings.TrimSpace(ua)
+	name := agentProduct(ua)
 	l := strings.ToLower(name)
-	// a name first: cursor-local is its own, though Cursor's UA (cursor)
-	// begins it
-	for _, k := range knownAgents() {
+	agents := knownAgents()
+	// An exact id from a key, path or record can be a historical alias
+	// for another client (cc). A full User-Agent keeps its name matching.
+	if name == ua {
+		for _, k := range agents {
+			if k.ID == l {
+				return k.ID
+			}
+		}
+	}
+	// Match names before User-Agent prefixes.
+	for _, k := range agents {
 		if slices.Contains(k.Names, l) {
 			return k.ID
 		}
 	}
-	for _, k := range knownAgents() {
+	for _, k := range agents {
 		if slices.ContainsFunc(k.UA, func(p string) bool { return strings.HasPrefix(l, p) }) {
 			return k.ID
 		}
@@ -566,15 +578,14 @@ const (
 // Periods lists the windows in order.
 var Periods = []Period{Today, Week, Month, All}
 
-// CostAt is what the call costs at a price: at the tier its input reaches,
-// its 1-hour cache writes at theirs, and at the hour it was made (an
-// off-peak price doubles at peak, Price.In). A reported call that said
+// CostAt is what the call costs at a price: at the tier its input reaches
+// and its 1-hour cache writes at theirs. A reported call that said
 // what it cost costs that, at any price.
 func (r Record) CostAt(p catalog.Price) float64 {
 	if r.OwnCost != nil {
 		return *r.OwnCost // a reported call's own cost (#1874)
 	}
-	return p.In(r.Time).CostSplit(r.Input, r.Output, r.CacheRead, r.CacheWrite, r.CacheWrite1h)
+	return p.CostSplit(r.Input, r.Output, r.CacheRead, r.CacheWrite, r.CacheWrite1h)
 }
 
 // Totals is a sum of calls.
@@ -624,16 +635,7 @@ type Totals struct {
 	// whose speed was measured, which a speed is shown with, so a group of
 	// 260 calls whose speed is one reply's says so (Fallmonkey on Discord)
 	DecodeN int `json:"decode_n,omitempty"`
-	// FloorOut tokens over FloorMs are the least FloorN replies read from a
-	// session file wrote at, those whose speed wasn't measured (Row.Floor):
-	// what a group shows, as "≥", beside how many it is of, after its
-	// measured speed when it has one. They are never in Speed.
-	FloorOut int   `json:"floor_out,omitempty"`
-	FloorMs  int64 `json:"floor_ms,omitempty"`
-	FloorN   int   `json:"floor_n,omitempty"`
-	// Rates are the DecodeN replies' speeds and the FloorN floors one by
-	// one, what Speed and Floor take the median of; nil for none
-	// (speed_rank.go)
+	// Rates holds the measured speeds used to compute the median.
 	Rates *Rates `json:"rates,omitempty"`
 	// UpBytes, DownBytes and ImageFilesSaved are the rows' own summed
 	// (Record.UpBytes …): what went up to the vendors and came back, of
@@ -717,19 +719,6 @@ func (t Totals) Speed() float64 {
 		return 0
 	}
 	return t.Rates.Speed.median()
-}
-
-// Floor is the least the replies whose speed wasn't measured wrote at, in
-// tokens a second (Row.Floor): the median of the replies' own floors, as
-// Speed is, 0 for none.
-func (t Totals) Floor() float64 {
-	switch {
-	case t.FloorN == 1 && t.FloorMs > 0:
-		return float64(t.FloorOut) / (float64(t.FloorMs) / 1000)
-	case t.Rates == nil:
-		return 0
-	}
-	return t.Rates.Floor.median()
 }
 
 // A reply's speed is its output tokens over its decode window, the ms
@@ -904,37 +893,12 @@ func FormatCost(amountUSD float64, currency string, rate float64) string {
 	}
 }
 
-// countCache counts r's prompt as one whose cache wasn't counted when its
-// vendor said so, or never counts it (a record kept before it said so).
+// countCache tracks prompt tokens whose cache usage was reported as unknown.
 func (t *Totals) countCache(r Record) {
-	if r.cacheNotCounted() {
-		t.CacheUnknown += r.cacheUnknownIn()
+	if r.CacheUnknown {
+		t.CacheUnknown += r.Input + r.CacheRead + r.CacheWrite
 		t.CacheUnknownCalls++
 	}
-}
-
-// CountsNoCache is whether a provider's vendor never counts cache tokens,
-// so a call of it with none recorded was not a miss: Kiro caches but tells
-// only credits. Calls kept before its plugin said so (opencode-kiro-auth
-// 0.1.16's magpie_cache_unknown) carry no CacheUnknown, and are read as
-// having it (#3464). The provider is the built-in's id, or the plugin's
-// own when it is signed in under that.
-func CountsNoCache(provider string) bool {
-	return provider == "kiro" || provider == "kiro-plugin"
-}
-
-// cacheNotCounted is whether r's vendor counted no cache for it: it said
-// so, or it never counts any and r has none (kept before it said so).
-func (r Record) cacheNotCounted() bool {
-	return r.CacheUnknown || r.CacheRead+r.CacheWrite == 0 && CountsNoCache(r.Provider)
-}
-
-// cacheUnknownIn is r's prompt when its vendor counted no cache, else 0.
-func (r Record) cacheUnknownIn() int {
-	if !r.cacheNotCounted() {
-		return 0
-	}
-	return r.Input + r.CacheRead + r.CacheWrite
 }
 
 // HitRate is the share of the prompt read from the cache, of the calls
@@ -970,7 +934,7 @@ func HitPct(h float64) string {
 func (t *Totals) add(r Record, price *catalog.Price) { t.addFrom(Row{Record: r}, price) }
 
 // addFrom is add for a ledger row, whose speed is told as Row.Decode tells
-// it (a Codex turn of one call read from its session file, by its own rule).
+// it.
 func (t *Totals) addFrom(row Row, price *catalog.Price) {
 	r := row.Record
 	t.count(r)

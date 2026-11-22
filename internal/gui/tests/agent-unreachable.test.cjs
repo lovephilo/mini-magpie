@@ -1,10 +1,9 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // An agent connected by its config to an address where nothing answers
-// (#1013: Codex pointed at Windows as WSL sees it, through a portproxy gone
-// after a reboot) is no longer shown connected. Its row says it can't
+// (#1013: an agent through a local port forward that has stopped) is shown
+// disconnected. Its row says it can't
 // reach magpie; its pill says how to fix it, in a dialog (the advice is too
-// long for the status line), and sets nothing. When WSL reaches Windows at
-// another address now, the pill is "Use <address>" and reconnects there.
+// long for the status line), and sets nothing.
 // The window at 560px and the tray panel at 440px; nothing runs off the
 // side. English, Chinese, Japanese and German, Chromium and WebKit.
 const assert = require("node:assert/strict");
@@ -14,15 +13,14 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const kept = "http://172.28.96.1:3425";
-const detail = `Codex is pointed at magpie at ${kept}, where nothing answers from this computer, though magpie answers at http://127.0.0.1:3425. Under WSL's NAT networking, Windows as WSL sees it reaches magpie only while something listens on 172.28.96.1:3425: magpie itself with Settings › Network and sharing › Share on local network on, or a forward of your own (netsh interface portproxy, which may need setting up again after Windows restarts).`;
+const kept = "http://192.168.10.8:3425";
+const detail = `Codex is pointed at magpie at ${kept}, where nothing answers from this computer, though magpie answers at http://127.0.0.1:3425. Whatever forwarded 192.168.10.8:3425 to magpie isn't listening now; start it again, or point Codex at http://127.0.0.1:3425.`;
 const codex = { id: "codex", name: "Codex", icon: "codex", path: "/c", wired: true,
   fields: [{ key: "model", label: "model", value: "fake/m1", options: [{ value: "fake/m1", label: "m1", ref: "fake/m1" }] }] };
 const filler = Array.from({ length: 4 }, (_, i) => ({ id: "pi" + i, name: "Pi " + i, path: "/p", fields: [{ key: "model", label: "model", value: "", options: [] }] }));
 
-function serve(lang, move, calls) {
+function serve(lang, calls) {
   const drift = { kind: "unreachable", field: "model", now: "fake/m1", want: "fake/m1", addr: kept, detail };
-  if (move) drift.move = move;
   return async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
@@ -45,10 +43,10 @@ function serve(lang, move, calls) {
 }
 
 const words = {
-  en: { why: "Codex is set up, but nothing answers at the address it reaches magpie by", fix: "How to fix", use: "Use 172.29.0.1:3425" },
-  zh: { why: "Codex 已设好，但它连 magpie 用的地址没有回应", fix: "如何修复", use: "改用 172.29.0.1:3425" },
-  ja: { why: "Codex は設定済みですが、magpie につなぐアドレスから応答がありません", fix: "直し方", use: "172.29.0.1:3425 を使う" },
-  de: { why: "Codex ist eingerichtet, aber unter der Adresse, über die es magpie erreicht, antwortet nichts", fix: "So beheben", use: "172.29.0.1:3425 verwenden" },
+  en: { why: "Codex is set up, but nothing answers at the address it reaches magpie by", fix: "How to fix" },
+  zh: { why: "Codex 已设好，但它连 magpie 用的地址没有回应", fix: "如何修复" },
+  ja: { why: "Codex は設定済みですが、magpie につなぐアドレスから応答がありません", fix: "直し方" },
+  de: { why: "Codex ist eingerichtet, aber unter der Adresse, über die es magpie erreicht, antwortet nichts", fix: "So beheben" },
 };
 const row = `.row.agent[data-id="codex"]`;
 const noSideScroll = (page) => page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth);
@@ -63,12 +61,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         if (errors.length) console.log(errors);
         await browser.close();
       });
-      const open = async (mode, move, calls) => {
+      const open = async (mode, calls) => {
         const page = await (await browser.newContext({ viewport: { width: mode ? 440 : 560, height: 640 }, reducedMotion: "reduce" })).newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
         page.on("pageerror", (e) => errors.push(e.message));
-        await page.route("**/*", serve(lang, move, calls));
+        await page.route("**/*", serve(lang, calls));
         await page.goto("http://magpie.test/" + (mode ? "?mode=" + mode : ""));
         await page.locator(`${row}.drifted .ag-fix`).waitFor();
         return page;
@@ -77,7 +75,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       for (const mode of ["", "panel"]) {
         await t.test(`${mode || "window"}: how to fix`, async () => {
           const calls = [];
-          const page = await open(mode, "", calls);
+          const page = await open(mode, calls);
           const fix = page.locator(`${row} .ag-fix`);
           assert.equal(await fix.getAttribute("aria-label"), w.fix);
           assert.match(await fix.getAttribute("title"), new RegExp(w.why));
@@ -87,7 +85,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const dialog = page.locator("#modal:not([hidden])");
           await dialog.waitFor();
           assert.equal(await dialog.locator(".ehead b").textContent(), w.why);
-          assert.match(await dialog.locator(".drift-why").textContent(), /portproxy/);
+          assert.match(await dialog.locator(".drift-why").textContent(), /forwarded 192\.168\.10\.8:3425/);
           const box = await dialog.locator(".editor").boundingBox();
           const width = mode ? 440 : 560;
           assert(box.x >= 0 && box.x + box.width <= width, `the dialog runs off: ${JSON.stringify(box)}`);
@@ -99,23 +97,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
 
       await t.test("window: the line under the name", async () => {
-        const page = await open("", "", []);
+        const page = await open("", []);
         // what is wrong, in red, never "Connected"; the advice its tooltip
         const st = page.locator(`${row} .ag-st`);
         assert.match(await st.getAttribute("class"), /\bbad\b/);
         assert.equal(await st.locator(".ag-st-t").textContent(), w.why);
-        assert.match(await st.locator(".ag-st-t").getAttribute("title"), /Share on local network/);
-      });
-
-      await t.test("window: use the address WSL has now", async () => {
-        const calls = [];
-        const page = await open("", "http://172.29.0.1:3425", calls);
-        const fix = page.locator(`${row} .ag-fix`);
-        assert.equal((await fix.textContent()).trim(), w.use);
-        assert(await noSideScroll(page), "scrolls sideways");
-        await fix.click();
-        await page.waitForFunction(() => !document.querySelector('.row.agent[data-id="codex"] .ag-fix'));
-        assert.deepEqual(calls, ["/api/agents/reapply/codex"]);
+        assert.match(await st.locator(".ag-st-t").getAttribute("title"), /start it again/);
       });
 
       assert.deepEqual(errors, []);

@@ -30,17 +30,14 @@ var purposeKinds = func() map[string]PurposeKind {
 	add("Web search", "web_search")
 	add("Image description", "vision")
 	add("Routing classifier", "routing")
-	add("Connection check", "connection_check") // Claude Desktop's (gateway.KindDesktopCheck)
-	add("Test", "provider_test")                // magpie's own (probelog.KindTest)
-	add("Detect APIs", "api_detect")            // probelog.KindDetect
-	add("Model list", "model_list")             // probelog.KindList
-	add("MCP tool", KindMCP)                    // an MCP tool call (SourceMCP)
-	add("Cache keep-alive", KindKeepalive)      // a plugin's own ping (plugin_calls.go)
-	add("Advisor", KindAdvisor)                 // an advisor call its vendor ran (gateway's advisorRows)
-	// Claude Code names neither of these requests, so the gateway tells them
-	// by their content: the *_inferred kinds. They share the purpose of the
-	// plain kind (a client's own marker, were one sent), and say in their
-	// name that magpie read it from the body, not that the client said so.
+	add("Connection check", "connection_check")
+	add("Test", "provider_test")           // magpie's own (probelog.KindTest)
+	add("Detect APIs", "api_detect")       // probelog.KindDetect
+	add("Model list", "model_list")        // probelog.KindList
+	add("MCP tool", KindMCP)               // an MCP tool call (SourceMCP)
+	add("Cache keep-alive", KindKeepalive) // a plugin's own ping (plugin_calls.go)
+	add("Advisor", KindAdvisor)
+	// Keep saved inferred kinds under the same purposes as explicit client markers.
 	pair := func(name, kind string) {
 		out[kind] = PurposeKind{"kind:" + kind, name}
 		out[kind+InferredSuffix] = PurposeKind{"kind:" + kind, name + " (inferred)"}

@@ -306,7 +306,7 @@ func TestBorrowFromAMagpieWithAgentsKeepsNone(t *testing.T) {
 // givenHere is the agents found here with a skills folder, less those the
 // Agents page hides.
 func TestGivenHereLeavesOutHiddenAgents(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "gemini")
 	all := givenHere("skills")
 	if !slices.Contains(all, "gemini") {
 		t.Fatalf("gemini, found by its binary, isn't one: %v", all)

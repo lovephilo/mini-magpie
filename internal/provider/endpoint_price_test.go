@@ -95,6 +95,7 @@ func TestEndpointCatalogPrices(t *testing.T) {
 func TestEndpointCatalogOnlyItsOwn(t *testing.T) {
 	useEndpointCatalog(t)
 	qwen35 := catalog.Price{Input: 0.4, Output: 2.4}
+	zero := catalog.Price{}
 	gpt := catalog.Price{Input: 5, Output: 30, CacheRead: 0.5}
 	minimax := catalog.Price{Input: 0.3, Output: 1.2, CacheRead: 0.06}
 	for _, c := range []struct {
@@ -109,6 +110,7 @@ func TestEndpointCatalogOnlyItsOwn(t *testing.T) {
 		{"a catalog the user named", Provider{ID: "002", Key: "k", Chat: amdEndpoint, Catalog: "alibaba"}, "Qwen3.8-27B", nil},
 		// a plan's $0 is its membership's, not the model's: its maker's
 		{"a plan's endpoint", Provider{ID: "cp", Key: "k", Chat: "https://coding-intl.dashscope.aliyuncs.com/v1"}, "qwen3.5-plus", &qwen35},
+		{"an explicitly named plan catalog", Provider{ID: "cp", Key: "k", Chat: "https://coding-intl.dashscope.aliyuncs.com/v1", Catalog: "alibaba-coding-plan, alibaba"}, "qwen3.5-plus", &zero},
 		// two catalogs at one endpoint, the plan's $0 among them: which
 		// one isn't known, so its maker's (an Anthropic base is kept as its
 		// root, models.dev's has its /v1)

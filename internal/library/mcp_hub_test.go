@@ -20,8 +20,9 @@ import (
 )
 
 // hubSandbox is a sandbox with the hub's servers ended when the test is.
-func hubSandbox(t *testing.T) string {
-	h := sandbox(t)
+func hubSandbox(t *testing.T, plugins ...string) string {
+	t.Helper()
+	h := sandbox(t, plugins...)
 	t.Cleanup(hubStopAll)
 	return h
 }
@@ -221,7 +222,7 @@ func TestHubServerDiesAndIdles(t *testing.T) {
 // servers behind it; off, each server's own again. An agent with a
 // "magpie" of its own, or one that can't reach a URL, keeps each server's.
 func TestHubEntrySwap(t *testing.T) {
-	h := hubSandbox(t)
+	h := hubSandbox(t, "claude", "codex")
 	claude := filepath.Join(h, ".claude.json")
 	write(t, claude, `{"numStartups": 3, "mcpServers": {"mine": {"command": "x"}}}`)
 	codex := filepath.Join(h, ".codex/config.toml")
@@ -304,7 +305,7 @@ func TestHubEntrySwap(t *testing.T) {
 // (EveryServerAgents, servers/agents-all), and it then has the hub's one
 // entry and says on.
 func TestHubConnectAnAgent(t *testing.T) {
-	h := hubSandbox(t)
+	h := hubSandbox(t, "claude")
 	claude := filepath.Join(h, ".claude.json")
 	write(t, claude, `{"mcpServers": {}}`)
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "fs"}}))
@@ -345,7 +346,7 @@ func TestHubConnectAnAgent(t *testing.T) {
 // A library server called magpie keeps every agent on each server's own
 // entry, said why.
 func TestHubNameTaken(t *testing.T) {
-	hubSandbox(t)
+	hubSandbox(t, "claude")
 	ok(t)(SaveServer("", Server{Name: "magpie", Transport: "stdio", Command: "npx", Args: []string{"x"}, Agents: []string{"claude"}}))
 	ok(t)(SetMCPHub(true))
 	e, err := targetByID("claude").MCP.entries()
@@ -454,9 +455,8 @@ func TestHubPrune(t *testing.T) {
 	}
 }
 
-// An agent that reaches the gateway from another machine (a WSL distro
-// under NAT, a computer on the LAN) is given the hub at that address, with
-// the LAN key while sharing is on; one on this machine, with no key.
+// An agent on the LAN is given the hub at the address it reaches, with
+// the LAN key while sharing is on. A loopback agent needs no key.
 func TestHubEntryFromAnotherMachine(t *testing.T) {
 	hubSandbox(t)
 	const there = "http://172.20.0.1:3425"
@@ -531,7 +531,7 @@ func TestHubLink(t *testing.T) {
 // rest; switching it either way writes the agents again, the entry it had
 // the other way gone, and the hub neither lists nor runs it.
 func TestHubDirectServer(t *testing.T) {
-	h := hubSandbox(t)
+	h := hubSandbox(t, "claude", "codex")
 	claude := filepath.Join(h, ".claude.json")
 	write(t, claude, `{"mcpServers": {"mine": {"command": "x"}}}`)
 	codex := filepath.Join(h, ".codex/config.toml")
@@ -672,7 +672,7 @@ func TestHubPiDescription(t *testing.T) {
 }
 
 func TestHubGivesMagpieImage(t *testing.T) {
-	h := hubSandbox(t)
+	h := hubSandbox(t, "claude")
 	claude := filepath.Join(h, ".claude.json")
 	write(t, claude, `{"mcpServers": {}}`)
 	img := fakeStdio(t, "ok", nil)

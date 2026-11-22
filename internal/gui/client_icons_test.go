@@ -7,23 +7,20 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/memdistill"
 )
 
 // genericIcon are the clients magpie has no logo for yet, drawn with the
 // generic cube on purpose (#4487). Each leaves this list when its real
 // logo, from the app or its vendor, is added.
-var genericIcon = map[string]bool{"ante": true, "pencil": true, "paseo": true, "openpencil": true, "newmax": true, "kirocrew": true, "raft": true}
+var genericIcon = map[string]bool{"raft": true}
 
-// Every client a request can be recorded as is drawn by its own name and
-// icon in the Routing page's request list, Usage and Sessions, which all
-// look the request's client up in /api/state's clients (agent.Clients):
-// one not there shows its raw id and the cube (jiabubu on Discord:
-// kimi-code-cli and kimi-code-desktop). This holds the table to the ids
-// the gateway records, and each entry's icon to a file app.js's icon()
-// loads: a PNG only when pngIcons names it, else an SVG.
+// Every registered client has a name and a usable icon for Routing, Usage,
+// and Sessions. An unknown client keeps its own name and the generic icon;
+// a plugin may supply its own picture or use that icon until it has one.
 func TestEveryClientHasNameAndIcon(t *testing.T) {
+	sandboxHome(t)
+	installFixtureAgent(t)
 	js, err := os.ReadFile("assets/app.js")
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +43,11 @@ func TestEveryClientHasNameAndIcon(t *testing.T) {
 		}
 		switch {
 		case a.Icon == "generic":
-			if !genericIcon[a.ID] {
+			if !genericIcon[a.ID] && a.Plugin == "" {
 				t.Errorf("%s is drawn with the generic cube: give it its real logo", a.ID)
 			}
+		case a.Plugin != "" && strings.HasPrefix(a.Icon, "file:"):
+			// Plugin pictures are served by /api/icons, not bundled assets.
 		case a.Icon == "" || strings.HasPrefix(a.Icon, "file:") || strings.ContainsAny(a.Icon, ":/"):
 			t.Errorf("%s's icon %q isn't one of magpie's", a.ID, a.Icon)
 		case png[a.Icon]:
@@ -76,11 +75,9 @@ func TestEveryClientHasNameAndIcon(t *testing.T) {
 			t.Errorf("genericIcon names %s, which is no client", id)
 		}
 	}
-	// the ids the gateway gives a request by more than its User-Agent
-	// (gateway.agentOf), and those it names by one: each is a client
-	for _, id := range []string{"claude-desktop", gateway.ScienceID, "cursor-local", "codex", "magpie", "kimi", "kimi-code-desktop", memdistill.Agent} {
+	for _, id := range []string{"pi", "test-agent", "magpie", "kimi-code-desktop", memdistill.Agent} {
 		if !clients[id] {
-			t.Errorf("the gateway records requests as %s, which isn't among the clients", id)
+			t.Errorf("registered client %s is missing", id)
 		}
 	}
 }

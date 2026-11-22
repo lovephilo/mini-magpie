@@ -6,43 +6,23 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/provider"
 )
 
-// Empty values mean the agent's default, including quiet fields that
-// follow the main model. Saving and loading a snapshot must keep them.
+// Empty values mean Pi's default. Snapshots keep them through a save and load.
 func TestSnapshotRestoresDefaults(t *testing.T) {
-	for _, c := range []struct {
-		agent, field, value string
-		routed              bool
-	}{
-		{"claude", "model", "opus", false},
-		{"claude", "effort", "high", false},
-		{"claude", "ultracode", "on", false},
-		{"claude", "haiku", "relay/flash", true},
-		{"codex", "model", "gpt-5.5", false},
-		{"codex", "effort", "high", false},
-		{"codex", "subagent", "gpt-5.5", false},
-		{"codex", "login", "api", false},
+	for _, c := range []struct{ field, value string }{
+		{"model", "custom/demo"},
+		{"effort", "high"},
 	} {
-		t.Run(c.agent+"."+c.field, func(t *testing.T) {
+		t.Run("pi."+c.field, func(t *testing.T) {
 			sandbox(t)
-			a := must[*agent.Agent](t)(agent.Find(c.agent))
-			if c.routed {
-				if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example.com/v1",
-					Key: "synthetic-key", Models: []string{"pro", "flash"}}); err != nil {
-					t.Fatal(err)
-				}
-				if err := a.Apply("model", "relay/pro"); err != nil {
-					t.Fatal(err)
-				}
-			}
+			a := must[*agent.Agent](t)(agent.Find("pi"))
 			f := a.Field(c.field)
 			if f == nil || f.Get() != "" {
 				t.Fatalf("%s is not at its default", c.field)
 			}
 			p := must[Profile](t)(Snapshot())
-			key := c.agent + "." + c.field
+			key := "pi." + c.field
 			if v, ok := p.Fields[key]; !ok || v != "" {
 				t.Errorf("snapshot omitted default %s: %+v", key, p.Fields)
 			}
@@ -77,11 +57,9 @@ func TestSnapshotRestoresDefaults(t *testing.T) {
 // empty value, already supported by Apply, resets only that field.
 func TestPartialProfileKeepsMissingFields(t *testing.T) {
 	h := sandbox(t)
-	write(t, filepath.Join(h, ".claude/settings.json"), `{"model":"opus","theme":"dark"}`)
-	codex := filepath.Join(h, ".codex/config.toml")
-	original := "model = \"gpt-5.5\"\nmodel_reasoning_effort = \"high\"\n"
-	write(t, codex, original)
-	write(t, Path(), `{"legacy":{"claude.model":""}}`)
+	path := filepath.Join(h, ".pi/agent/settings.json")
+	write(t, path, `{"defaultProvider":"custom","defaultModel":"demo","defaultThinkingLevel":"high","theme":"dark"}`)
+	write(t, Path(), `{"legacy":{"pi.model":""}}`)
 	ps := must[map[string]Profile](t)(Load())
 	if len(ps["legacy"].Fields) != 1 {
 		t.Fatalf("legacy fields: %+v", ps["legacy"].Fields)
@@ -89,16 +67,16 @@ func TestPartialProfileKeepsMissingFields(t *testing.T) {
 	if got := must[Applied](t)(Apply(ps["legacy"])); got.Changed != 1 {
 		t.Fatalf("applied legacy profile: %+v", got)
 	}
-	a := must[*agent.Agent](t)(agent.Find("claude"))
-	if a.Field("model").Get() != "" || read(t, codex) != original {
-		t.Fatalf("an explicit reset changed missing fields: claude %q, codex %s", a.Field("model").Get(), read(t, codex))
+	a := must[*agent.Agent](t)(agent.Find("pi"))
+	if a.Field("model").Get() != "" || a.Field("effort").Get() != "high" {
+		t.Fatalf("an explicit reset changed missing fields: %+v", a.Values())
 	}
 	var settings map[string]any
-	if err := json.Unmarshal([]byte(read(t, filepath.Join(h, ".claude/settings.json"))), &settings); err != nil {
+	if err := json.Unmarshal([]byte(read(t, path)), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings) != 1 || settings["theme"] != "dark" {
-		t.Fatalf("unrelated Claude settings changed: %+v", settings)
+	if len(settings) != 2 || settings["theme"] != "dark" {
+		t.Fatalf("unrelated Pi settings changed: %+v", settings)
 	}
 }
 

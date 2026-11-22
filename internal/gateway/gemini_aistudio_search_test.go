@@ -26,16 +26,16 @@ type aiStudioCall struct {
 	body           []byte
 }
 
-// aiStudio saves the Google Gemini preset with an AI Studio key and gives
-// a server whose client answers for generativelanguage.googleapis.com:
+// aiStudio configures both APIs explicitly and gives a server whose
+// client answers for generativelanguage.googleapis.com:
 // the Gemini API with aiStudioGrounded, OpenAI-compatible Chat with chat's
 // stream (by the request's body and how many Chat requests came before), and
 // anything else with a 404 the test fails on.
 func aiStudio(t *testing.T, chat func(n int, body []byte) string) (*Server, func() []aiStudioCall) {
 	t.Helper()
 	fresh(t)
-	if err := provider.Save(provider.Provider{ID: "google", Name: "Google Gemini", Preset: "google",
-		Chat: provider.AIStudioChat, Key: "AIza-k", Models: []string{"gemini-2.5-flash"}}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "google", Name: "Google Gemini",
+		Chat: provider.AIStudioChat, Gemini: provider.AIStudioGemini, Key: "AIza-k", Models: []string{"gemini-2.5-flash"}}); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex

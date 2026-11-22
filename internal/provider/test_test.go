@@ -365,13 +365,9 @@ func TestTestModelsKeepsAModelOnItsAPI(t *testing.T) {
 	}
 }
 
-// Asked as Codex, a model the vendor turns away on Responses with its word
-// that Chat serves it is asked there with Codex's headers, as the gateway
-// sends them on both; asked as Claude Code it stays red on Messages, where
-// alone the gateway sends Claude Code's (#3766).
+// A Codex test follows Responses-to-Chat fallback with Codex headers.
 func TestTestModelsAsAClientMovesAsTheGatewayDoes(t *testing.T) {
 	oneHome(t)
-	SawClient(ClientClaudeCode, http.Header{"User-Agent": {"claude-cli/2.1.0 (external, cli)"}, "X-App": {"cli"}})
 	var mu sync.Mutex
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -382,9 +378,6 @@ func TestTestModelsAsAClientMovesAsTheGatewayDoes(t *testing.T) {
 		case "/v1/responses":
 			rw.WriteHeader(http.StatusBadRequest)
 			_, _ = rw.Write([]byte(`{"error":{"message":"This model is not supported in the v1/responses endpoint. Use v1/chat/completions."}}`))
-		case "/v1/messages":
-			rw.WriteHeader(http.StatusBadRequest)
-			_, _ = rw.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Model gpt-x is not supported for format anthropic"}}`))
 		default:
 			rw.Header().Set("Content-Type", "text/event-stream")
 			_, _ = rw.Write([]byte("data: {}\n\n"))
@@ -404,10 +397,5 @@ func TestTestModelsAsAClientMovesAsTheGatewayDoes(t *testing.T) {
 	if len(rs) != 1 || !rs[0].OK || rs[0].Protocol != Chat || len(got) != 2 || !strings.HasPrefix(got[0], "/v1/responses ") ||
 		!strings.HasPrefix(got[1], "/v1/chat/completions codex_cli_rs/") {
 		t.Errorf("as Codex: results %+v, asked %q", rs, got)
-	}
-	rs = p.TestModels(TestAs(context.Background(), ClientClaudeCode), []string{"gpt-x"})
-	got = took()
-	if len(rs) != 1 || rs[0].OK || rs[0].Protocol != Anthropic || len(got) != 1 || got[0] != "/v1/messages claude-cli/2.1.0 (external, cli)" {
-		t.Errorf("as Claude Code: results %+v, asked %q", rs, got)
 	}
 }

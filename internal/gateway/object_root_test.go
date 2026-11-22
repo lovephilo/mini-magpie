@@ -184,19 +184,3 @@ func TestRootUnionRefusalWordings(t *testing.T) {
 		}
 	}
 }
-
-// xAI's own API takes no union at a tool's root on any model, so its
-// requests go folded from the first (#1271); another vendor's go as sent
-// until one is refused.
-func TestRootUnionFoldedForXAI(t *testing.T) {
-	fresh(t)
-	s := New()
-	xai := provider.Provider{ID: "xai", Chat: "https://api.x.ai/v1", Responses: "https://api.x.ai/v1"}
-	other := provider.Provider{ID: "other", Chat: "https://api.example.com/v1"}
-	if !s.foldsRoots(xai, "grok-4.7", provider.Responses) || !s.foldsRoots(xai, "grok-4.7", provider.Chat) {
-		t.Fatal("xAI's API not folded")
-	}
-	if s.foldsRoots(other, "m1", provider.Chat) {
-		t.Fatal("another vendor folded before any refusal")
-	}
-}

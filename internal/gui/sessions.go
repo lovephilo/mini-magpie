@@ -25,7 +25,6 @@ import (
 
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/filememo"
-	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sessions"
@@ -67,11 +66,13 @@ func gatewayDays(g usage.GatewaySession) []sessions.ExternalDayUsage {
 }
 
 // gatewayListed is a gateway session as a list shows it: titled by what it
-// was first asked, when magpie recorded it, not by its ses_… id (YOU on
-// Discord). title is a sessions.GatewayTitler's.
-func gatewayListed(g usage.GatewaySession, title func(agent, id string) string) sessions.ExternalSession {
+// was first asked, when magpie recorded it, not by its ses_… id. title is a
+// sessions.GatewayTitlerFor's, which looks across the session's sources.
+func gatewayListed(g usage.GatewaySession, title func(sources []sessions.GatewaySource, id string) string, sources []sessions.GatewaySource) sessions.ExternalSession {
 	e := gatewayExternal(g)
-	e.Title = title(g.Agent, g.ID)
+	if len(sources) > 0 {
+		e.Title = title(sources, g.ID)
+	}
 	return e
 }
 
@@ -87,8 +88,9 @@ func listedExternal(nativeKeys map[string]bool, n int) []sessions.ExternalSessio
 	return usage.ListedGateway(nativeKeys, n)
 }
 
-func gatewaySession(g usage.GatewaySession) sessions.Session {
-	return sessions.MergeExternal(nil, []sessions.ExternalSession{gatewayListed(g, sessions.GatewayTitle)})[0]
+func gatewaySession(g usage.GatewaySession, sources []sessions.GatewaySource) sessions.Session {
+	e := gatewayListed(g, sessions.GatewayTitlerSources(), sources)
+	return sessions.MergeExternal(nil, []sessions.ExternalSession{e})[0]
 }
 
 func sessionRoutes(mux *http.ServeMux, w Windows) {
@@ -125,7 +127,7 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		// told so without the rows being made, encoded and hashed again,
 		// ~60% of an unchanged poll's ~22 MB over ~17k real sessions
 		logV, logKnown := usage.LogVersion()
-		now := listTag{log: logV, drawn: drawn.String(), names: provider.UsageNamesKey() + sessions.HiddenStamp()}
+		now := listTag{log: logV, drawn: drawn.String(), names: provider.UsageNamesKey() + sessions.HiddenStamp(), clients: usage.ClientAgentsKey()}
 		made := -1
 		listTags.Lock()
 		if t, ok := listTags.m[n]; ok && logKnown && t.same(now) && r.Header.Get("X-Magpie-Had") == t.tag {
@@ -139,8 +141,6 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 			rw.WriteHeader(http.StatusOK)
 			return
 		}
-		// an uninstalled agent's rows that were taken off the list
-		list = sessions.ForgottenOut(list)
 		nativeKeys := make(map[string]bool, len(list))
 		for _, s := range list {
 			// its copies' and subagents' ids among them
@@ -154,23 +154,16 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		// The rows are made from the list and the gateway's sessions as
 		// they merge, not from a merged copy of the list.
 		out.Sessions = make([]sessionJSON, 0, min(n, len(list)+len(ext)))
-		codex := false
 		sessions.EachMerged(list, ext, func(s *sessions.Session) bool {
 			if len(out.Sessions) == n {
 				return false
 			}
-			codex = codex || s.Agent == "codex"
 			out.Sessions = append(out.Sessions, sessionJSON{Session: *s})
 			return true
 		})
-		var modelEffort map[string][]sessions.ModelEffort
-		if codex {
-			modelEffort = usage.CodexModelEffort(usage.All)
-		}
 		since := time.Now()
 		for i := range out.Sessions {
 			s := &out.Sessions[i].Session
-			addCodexModelEffort(s, modelEffort)
 			if !s.Start.IsZero() && s.Start.Before(since) {
 				since = s.Start
 			}
@@ -179,13 +172,10 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		for i := range out.Sessions {
 			j := &out.Sessions[i]
 			s := j.Session
-			// drawn as the agent it ran in: Claude Desktop's Code tab's
-			// sessions are in Claude Code's folder (Session.App)
 			j.Name, j.Icon, j.Via = s.Agent, "generic", viaOf(vias, s)
-			if a, ok := agents[cmp.Or(s.App, s.Agent)]; ok {
+			if a, ok := agents[s.Agent]; ok {
 				j.Name, j.Icon = a.Shared, a.Icon
 			}
-			j.Name = wslName(j.Name, s)
 			j.Path = tilde(j.Path)
 		}
 		listsRowed.Add(1)
@@ -266,7 +256,8 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		if !ok {
 			if a, id, found := strings.Cut(key, ":"); found {
 				if g, gok := usage.GatewaySessionByID(a, id, nil); gok {
-					s = gatewaySession(g)
+					sources := g.VisibleGatewaySources(sessions.GatewayVisibilityNow())
+					s = gatewaySession(g, sources)
 					ok = true
 				}
 			}
@@ -277,16 +268,12 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 			_ = json.NewEncoder(rw).Encode(map[string]string{"error": "no such session"})
 			return
 		}
-		if s.Agent == "codex" {
-			addCodexModelEffort(&s, usage.CodexModelEffort(usage.All))
-		}
 		j := sessionJSON{Session: s, Name: s.Agent, Icon: "generic"}
 		for _, a := range agent.Looks() {
-			if a.ID == cmp.Or(s.App, s.Agent) {
+			if a.ID == s.Agent {
 				j.Name, j.Icon = a.Shared, a.Icon
 			}
 		}
-		j.Name = wslName(j.Name, s)
 		since := s.Start
 		if since.IsZero() {
 			since = s.Last
@@ -300,17 +287,17 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 	// which is only read.
 	mux.HandleFunc("GET /api/sessions/transcript", func(rw http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		s, ok := sessions.Find(q.Get("agent"), q.Get("id"))
-		if !ok {
-			if _, found := usage.GatewaySessionByID(q.Get("agent"), q.Get("id"), nil); found {
-				t, err := sessions.GatewayTranscript(q.Get("agent"), q.Get("id"))
-				if err != nil {
-					fail(rw, err)
-					return
-				}
-				writeJSON(rw, t)
+		s, g := findSessionForRead(q.Get("agent"), q.Get("id"))
+		if g != nil {
+			t, err := sessions.GatewayTranscriptSources(g.sources, q.Get("id"))
+			if err != nil {
+				fail(rw, err)
 				return
 			}
+			writeJSON(rw, t)
+			return
+		}
+		if s.ID == "" {
 			fail(rw, errors.New("no such session"))
 			return
 		}
@@ -361,11 +348,9 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, map[string]any{"path": tilde(path)})
 	})
-	// terminal opens Terminal on a session's resume command, or, with In, on
-	// the command that carries it on in that other agent. The command is
-	// made here from the session as listed, never taken from the page.
+	// terminal opens the session's resume command in the desktop app.
 	mux.HandleFunc("POST /api/sessions/terminal", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ Agent, ID, In string }
+		var in struct{ Agent, ID string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
 			return
@@ -375,19 +360,12 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 			return
 		}
 		s, ok := sessions.Find(in.Agent, in.ID)
-		run := s.Resume
-		if ok && in.In == "" {
-			run = sessions.ResumeNow(s)
+		if !ok {
+			fail(rw, errors.New("no such session"))
+			return
 		}
-		if in.In != "" {
-			run = ""
-			for _, c := range s.Carry {
-				if c.Agent == in.In {
-					run = c.Command
-				}
-			}
-		}
-		if !ok || run == "" {
+		run := sessions.ResumeNow(s)
+		if run == "" {
 			fail(rw, errors.New("no such session"))
 			return
 		}
@@ -401,26 +379,9 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 	// is made here from the agent as detected (agentCommand), and the page
 	// sends only its id.
 	mux.HandleFunc("POST /api/agents/open", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Agent string
-			// Terminal asks for the terminal even where Codex otherwise
-			// opens the app (the row menu's Open in terminal)
-			Terminal bool
-		}
+		var in struct{ Agent string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
-			return
-		}
-		if in.Agent == "codex" && !in.Terminal && codexOpensApp() {
-			if isWeb(w) {
-				fail(rw, errors.New("opening an app is only for the desktop app"))
-				return
-			}
-			if err := codexAppOpener(r.Context()); err != nil {
-				fail(rw, err)
-				return
-			}
-			rw.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if !terminalHere() || isWeb(w) {
@@ -479,42 +440,31 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		}
 		rw.WriteHeader(http.StatusNoContent)
 	})
-	// carry converts a session for another agent (one its Carry offers with
-	// Convert): a new session of that agent's, in its own folder, the
-	// source only read. It runs only when the user picks the agent, never
-	// on a listing. It answers with the line that opens the new one, and,
-	// with Open, opens Terminal on it.
-	mux.HandleFunc("POST /api/sessions/carry", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Agent, ID, To string
-			Open          bool
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		if in.Open && (!terminalHere() || isWeb(w)) {
-			fail(rw, errors.New("opening a terminal is only for the desktop app"))
-			return
-		}
-		s, ok := sessions.Find(in.Agent, in.ID)
-		if !ok {
-			fail(rw, errors.New("no such session"))
-			return
-		}
-		c, err := sessions.CarryOver(s, in.To)
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		if in.Open {
-			if err := openTerminal(c.Command, s.Title, settings.Shared().SessionTerminal); err != nil {
-				fail(rw, err)
-				return
-			}
-		}
-		writeJSON(rw, map[string]any{"agent": c.Agent, "id": c.ID, "command": c.Command})
-	})
+}
+
+type gatewayRead struct {
+	session usage.GatewaySession
+	sources []sessions.GatewaySource
+}
+
+// findSessionForRead gives a native session priority under both its own name
+// and a client's mapped name, matching the session listing's identity.
+func findSessionForRead(agent, id string) (sessions.Session, *gatewayRead) {
+	if s, ok := sessions.Find(agent, id); ok {
+		return s, nil
+	}
+	g, found := usage.GatewaySessionByID(agent, id, nil)
+	if !found {
+		return sessions.Session{}, nil
+	}
+	if s, ok := sessions.Find(g.Agent, id); ok {
+		return s, nil
+	}
+	sources := g.VisibleGatewaySources(sessions.GatewayVisibilityNow())
+	if len(sources) == 0 {
+		return sessions.Session{}, nil
+	}
+	return sessions.Session{}, &gatewayRead{session: g, sources: sources}
 }
 
 // sessionMarkdown is a session's conversation as Markdown, and the name its
@@ -527,17 +477,15 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 // remote magpie ran on another machine, so there is no file of it here, and
 // its download was a 400 "no such session" (akic404 on Discord).
 func sessionMarkdown(agentID, id string) (stem string, md []byte, err error) {
-	s, ok := sessions.Find(agentID, id)
+	s, g := findSessionForRead(agentID, id)
 	var t sessions.Transcript
-	if !ok {
-		g, found := usage.GatewaySessionByID(agentID, id, nil)
-		if !found {
-			return "", nil, errors.New("no such session")
-		}
-		if t, err = sessions.GatewayTranscript(agentID, id); err != nil {
+	if g != nil {
+		if t, err = sessions.GatewayTranscriptSources(g.sources, id); err != nil {
 			return "", nil, err
 		}
-		s = gatewaySession(g)
+		s = gatewaySession(g.session, g.sources)
+	} else if s.ID == "" {
+		return "", nil, errors.New("no such session")
 	}
 	name := s.Agent
 	for _, a := range agent.Looks() {
@@ -546,8 +494,8 @@ func sessionMarkdown(agentID, id string) (stem string, md []byte, err error) {
 		}
 	}
 	var b bytes.Buffer
-	if ok {
-		err = sessions.WriteMarkdown(&b, s, wslName(name, s))
+	if g == nil {
+		err = sessions.WriteMarkdown(&b, s, name)
 	} else {
 		err = sessions.WriteGatewayMarkdown(&b, s, name, t)
 	}
@@ -567,15 +515,6 @@ func sessionMarkdown(agentID, id string) (stem string, md []byte, err error) {
 	return "magpie-session-" + safe, b.Bytes(), nil
 }
 
-// wslName is an agent's name for a session it ran in a WSL distro, as the
-// agent there is named (Claude Code · WSL Ubuntu); its own name otherwise.
-func wslName(name string, s sessions.Session) string {
-	if s.WSL == "" {
-		return name
-	}
-	return name + " · WSL " + s.WSL
-}
-
 // statsFor is sessions.StatsFor for a range, kept: the page asks for the
 // stats and the overview one after the other, and for the same range again
 // each time it is shown. What was read is answered at once; when it is more
@@ -587,10 +526,11 @@ var statsMemo struct {
 }
 
 type statsKept struct {
-	at   time.Time
-	st   sessions.Stats
-	gen  uint64 // st's, new only when a read found st changed
-	busy bool
+	at       time.Time
+	st       sessions.Stats
+	identity string // client identities and gateway deletion markers
+	gen      uint64 // st's, new only when a read found st changed
+	busy     bool
 	// used is the memo's ask count when this range was last asked: a count,
 	// not a clock, since Windows' clock can give two asks the same time.
 	used uint64
@@ -632,27 +572,28 @@ var listTags struct {
 var listsRowed atomic.Int64
 
 type listTag struct {
-	made  int    // sessions.ListUnless's listing
-	log   uint64 // usage.LogVersion
-	drawn string // the agents' names and icons, and the folders
-	names string // usage aliases and found groups' public ids
-	tag   string
+	made    int    // sessions.ListUnless's listing
+	log     uint64 // usage.LogVersion
+	drawn   string // the agents' names and icons, and the folders
+	names   string // usage aliases and found groups' public ids
+	clients string // user mappings and plugin client identities
+	tag     string
 }
 
 func (t listTag) same(u listTag) bool {
-	return t.log == u.log && t.drawn == u.drawn && t.names == u.names
+	return t.log == u.log && t.drawn == u.drawn && t.names == u.names && t.clients == u.clients
 }
 
 // sameStats is whether a and b would be sent the same: a read again
 // behind finds the same stats most times, and keeping a's gen spares the
 // page's next ask the encoding.
 func sameStats(a, b sessions.Stats) bool {
-	return a.From == b.From && a.To == b.To && slices.Equal(a.Keys, b.Keys) && reflect.DeepEqual(a.Days, b.Days)
+	return a.From == b.From && a.To == b.To && slices.Equal(a.Keys, b.Keys) && reflect.DeepEqual(a.Days, b.Days) && a.SameGatewayTitles(b)
 }
 
 // overviewKey is what an overview's answer is made from: the stats it
 // was summed from (statsForGen's gen, which moves only when they do) and
-// the page's filters. The Codex rows' model and effort are added after.
+// the page's filters.
 type overviewKey struct {
 	days              int
 	gen               uint64
@@ -665,16 +606,7 @@ type overviewKey struct {
 // an ask.
 var overviews struct {
 	sync.Mutex
-	m map[overviewKey]*overviewKept
-}
-
-type overviewKept struct {
-	out   sessions.Overview // before the Codex rows' model and effort
-	codex bool              // a top row is Codex's
-	// the CodexModelEffort map body was made with, held so that a new one
-	// is never told from it by an address the old one gave back
-	effort map[string][]sessions.ModelEffort
-	body   []byte
+	m map[overviewKey][]byte
 }
 
 // overviewsMade counts the overviews summed, for tests.
@@ -691,41 +623,11 @@ func writeOverview(rw http.ResponseWriter, days int, agentID, model, cwd string)
 	st, gen := statsForGen(days)
 	key := overviewKey{days, gen, agentID, model, cwd}
 	overviews.Lock()
-	k := overviews.m[key]
+	body := overviews.m[key]
 	overviews.Unlock()
-	if k == nil {
+	if body == nil {
 		overviewsMade.Add(1)
-		k = &overviewKept{out: st.Overview(agentID, model, cwd, 8)}
-		for _, top := range k.out.Top {
-			for i := range top {
-				k.codex = k.codex || top[i].Agent == "codex"
-			}
-		}
-	}
-	var effort map[string][]sessions.ModelEffort
-	if k.codex {
-		period := usage.All
-		if days > 0 {
-			if p, ok := usage.RangeOf(st.From, st.To); ok {
-				period = p
-			}
-		}
-		effort = usage.CodexModelEffort(period)
-	}
-	body := k.body
-	if body == nil || reflect.ValueOf(effort).UnsafePointer() != reflect.ValueOf(k.effort).UnsafePointer() {
-		out := k.out
-		out.Top = make(map[string][]sessions.Summary, len(k.out.Top))
-		for by, top := range k.out.Top {
-			top = slices.Clone(top)
-			if k.codex {
-				for i := range top {
-					addCodexSummaryModelEffort(&top[i], effort)
-				}
-			}
-			out.Top[by] = top
-		}
-		b, err := json.Marshal(out)
+		b, err := json.Marshal(st.Overview(agentID, model, cwd, 8))
 		if err != nil {
 			fail(rw, err)
 			return
@@ -733,9 +635,9 @@ func writeOverview(rw http.ResponseWriter, days int, agentID, model, cwd string)
 		body = append(b, '\n')
 		overviews.Lock()
 		if overviews.m == nil || len(overviews.m) >= overviewsKept && overviews.m[key] == nil {
-			overviews.m = map[overviewKey]*overviewKept{} // the page asks a few at a time; the rest were left behind
+			overviews.m = map[overviewKey][]byte{}
 		}
-		overviews.m[key] = &overviewKept{out: k.out, codex: k.codex, effort: effort, body: body}
+		overviews.m[key] = body
 		overviews.Unlock()
 	}
 	rw.Header().Set("Content-Type", "application/json")
@@ -750,7 +652,11 @@ func statsFor(days int) sessions.Stats {
 func statsForGen(days int) (sessions.Stats, uint64) {
 	days = max(0, days)
 	keepStatsWhileAsked()
+	identity := sessions.HiddenStamp() + "\x00" + usage.ClientAgentsKey()
 	statsMemo.Lock()
+	if k := statsMemo.m[days]; k != nil && k.identity != identity {
+		delete(statsMemo.m, days)
+	}
 	if k := statsMemo.m[days]; k != nil {
 		statsMemo.asks++
 		k.used = statsMemo.asks
@@ -788,12 +694,12 @@ func statsForGen(days int) (sessions.Stats, uint64) {
 		return st, gen
 	}
 	statsMemo.Unlock()
-	return keepStats(days, combinedSessionStats(days))
+	return keepStats(days, combinedSessionStats(days), identity)
 }
 
 // keepStats keeps st as days' stats unless another ask kept them first,
 // and gives what is kept.
-func keepStats(days int, st sessions.Stats) (sessions.Stats, uint64) {
+func keepStats(days int, st sessions.Stats, identity string) (sessions.Stats, uint64) {
 	gen := statsGen.Add(1)
 	statsMemo.Lock()
 	defer statsMemo.Unlock()
@@ -811,7 +717,7 @@ func keepStats(days int, st sessions.Stats) (sessions.Stats, uint64) {
 			delete(statsMemo.m, oldest)
 		}
 		statsMemo.asks++
-		statsMemo.m[days] = &statsKept{at: time.Now(), st: st, gen: gen, used: statsMemo.asks}
+		statsMemo.m[days] = &statsKept{at: time.Now(), st: st, identity: identity, gen: gen, used: statsMemo.asks}
 	}
 	return st, gen
 }
@@ -827,9 +733,13 @@ var statsAndNative = sessions.StatsAndNativeAll
 // with a real account's history.
 func warmStats(days ...int) {
 	keepStatsWhileAsked()
+	identity := sessions.HiddenStamp() + "\x00" + usage.ClientAgentsKey()
 	statsMemo.Lock()
 	var todo []int
 	for _, d := range days {
+		if k := statsMemo.m[d]; k != nil && k.identity != identity {
+			delete(statsMemo.m, d)
+		}
 		if statsMemo.m[d] == nil {
 			todo = append(todo, d)
 		}
@@ -839,7 +749,7 @@ func warmStats(days ...int) {
 		return
 	}
 	for i, st := range combinedSessionStatsAll(todo) {
-		keepStats(todo[i], st)
+		keepStats(todo[i], st, identity)
 	}
 }
 
@@ -929,9 +839,15 @@ func withGatewaySessions(st sessions.Stats, days int, nativeKeys map[string]bool
 	}
 	gs, gd := usage.GatewaySessionWindowExcept(since, nativeKeys)
 	ext := make([]sessions.ExternalSession, 0, len(gs))
-	title := sessions.GatewayTitler()
+	title := sessions.GatewayTitlerSources()
+	lookup := usage.GatewaySessionLookup()
+	visibility := sessions.GatewayVisibilityNow()
 	for _, g := range gs {
-		e := gatewayListed(g, title)
+		full, ok := lookup(g.Agent, g.ID)
+		if !ok {
+			full = g
+		}
+		e := gatewayListed(g, title, full.VisibleGatewaySources(visibility))
 		e.Daily = gatewayDays(g)
 		ext = append(ext, e)
 	}
@@ -991,23 +907,12 @@ func warmStart() {
 }
 
 // warmSteps are the reads the warm-up makes before any page asks for them.
-// The last is Codex's per-thread effort, when there are Codex sessions: a
-// first Codex page after a start read it from the whole ledger while it
-// waited (#2776), and every later ask is answered from what it kept.
 func warmSteps() []func() {
 	return []func(){
 		func() { warmStats(0, 30) },
 		func() { underTightGC(func() { usage.QueryPage(usage.All, usage.Filter{}, 0, 50) }) },
-		func() {
-			if slices.ContainsFunc(statsFor(0).Keys, func(k string) bool { return strings.HasPrefix(k, "codex:") }) {
-				underTightGC(warmCodexEffort)
-			}
-		},
 	}
 }
-
-// warmCodexEffort reads what the Sessions page's Codex rows ask for.
-var warmCodexEffort = func() { usage.CodexModelEffort(usage.All) }
 
 // warmUp runs the warm-up's reads, then hands what they threw away back to
 // the system at once. Reading a long history allocates many times what it
@@ -1272,9 +1177,8 @@ func afterNextGC(fn func()) {
 
 // agentCommand is the shell line that starts a: its Launch where it has
 // one (agy, Claude Science, Cursor Private Inference), else its own
-// program, quoted; on Windows a PowerShell line, one in a WSL distro
-// through wsl.exe; "" for one in a WSL distro elsewhere or with no
-// program here (a desktop app). Nothing of the page's goes into it.
+// program, quoted for the local shell. It returns "" if the agent has no
+// program to open in a terminal. Nothing of the page's goes into it.
 func agentCommand(a *agent.Agent) string {
 	launch := ""
 	if a.Launch != nil {
@@ -1283,32 +1187,8 @@ func agentCommand(a *agent.Agent) string {
 	return agentLine(a, launch, runtime.GOOS)
 }
 
-// codexOpensApp says whether Codex opens in the desktop app:
-// the app where one is installed, unless the setting codexOpen asks for the
-// terminal (Yink88564391 on X).
-func codexOpensApp() bool {
-	return settings.Shared().CodexOpen != "terminal" && codexAppInstalled()
-}
-
-// codexAppInstalled and codexAppOpener are the agent package's, vars so a
-// test doesn't open a real app.
-var (
-	codexAppInstalled = agent.CodexAppInstalled
-	codexAppOpener    = agent.OpenCodexApp
-)
-
 // agentLine is agentCommand with a's Launch already asked, for goos.
 func agentLine(a *agent.Agent, launch, goos string) string {
-	if a.WSL != "" {
-		if goos != "windows" || !plainBin.MatchString(a.Bin) {
-			return ""
-		}
-		if launch == "" {
-			launch = a.Bin
-		}
-		ps := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-		return "wsl.exe -d " + ps(a.WSL) + " -e sh -lc " + ps(`exec "${SHELL:-sh}" -lic `+shellQuote(launch))
-	}
 	if launch != "" {
 		return launch
 	}
@@ -1320,9 +1200,6 @@ func agentLine(a *agent.Agent, launch, goos string) string {
 	}
 	return ""
 }
-
-// plainBin is a program name a distro's shell takes as it is.
-var plainBin = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
 // agentTerminal is openTerminal, a var so a test opens no terminal.
 var agentTerminal = openTerminal

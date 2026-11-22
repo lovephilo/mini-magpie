@@ -34,7 +34,7 @@ func TestProviderSaveKeepsUnredacted(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	do("POST", "/api/provider/save", `{"id":"ollama","name":"Ollama","preset":"ollama","unredacted":true,"new":true}`)
+	do("POST", "/api/provider/save", `{"id":"ollama","name":"Ollama","chat":"http://127.0.0.1:9/v1","unredacted":true,"new":true}`)
 	if p, err := provider.Find("ollama"); err != nil || !p.Unredacted || !p.SkipsRedaction() {
 		t.Fatalf("a new Ollama: %+v %v", p, err)
 	}

@@ -207,7 +207,7 @@ func responsesSearchReply(t *testing.T, stream bool, input ...Event) (map[string
 	}
 	close(events)
 	rec := httptest.NewRecorder()
-	relay(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", nil), provider.Responses, "Test provider", req, events, &Usage{}, func() {}, nil, func(string, string, bool) {})
+	relay(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", nil), provider.Responses, "Test provider", req, events, &Usage{}, func() {})
 	var body map[string]any
 	if !stream || rec.Code != http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

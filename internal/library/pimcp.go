@@ -97,23 +97,6 @@ var piGlobalRoots = func() []string {
 		"/usr/local/lib/node_modules", "/opt/homebrew/lib/node_modules", "/usr/lib/node_modules")
 }
 
-// wslPiRoots are piGlobalRoots for a Pi in a WSL distro whose home magpie
-// opens at h (\\wsl.localhost\<distro>\home\<user>): the distro's own
-// npm folders, under its root, never this machine's. npm's prefix there is
-// the distro's variable, which isn't read.
-func wslPiRoots(h string) []string {
-	out := []string{filepath.Join(h, ".npm-global", "lib", "node_modules")}
-	lh := linuxHome(h)
-	if lh == "" || !strings.HasSuffix(filepath.ToSlash(h), lh) {
-		return out
-	}
-	root := h[:len(h)-len(lh)]
-	for _, r := range []string{"/usr/local/lib/node_modules", "/usr/lib/node_modules"} {
-		out = append(out, root+filepath.FromSlash(r))
-	}
-	return out
-}
-
 // piPackageName is the package a settings.json packages entry installs, and
 // the version it is pinned to: npm:name@1.2.3, git:host/owner/name@v1.2.3,
 // https://host/owner/name.git, or a folder.
@@ -144,8 +127,7 @@ func piPackageName(spec string) (name, pin string) {
 // folders only tell a loaded adapter's version.
 func piDetect(d string) piPlugins { return piDetectIn(d, piGlobalRoots()) }
 
-// piDetectIn is piDetect with roots as npm's global folders: this
-// machine's, or a WSL distro's for the Pi there (wslPiRoots).
+// piDetectIn checks the supplied global npm folders.
 func piDetectIn(d string, roots []string) piPlugins {
 	var p piPlugins
 	var settings struct {

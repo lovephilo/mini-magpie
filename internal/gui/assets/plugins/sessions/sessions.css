@@ -78,18 +78,14 @@ body.window .sm-group .row.sm-sess { padding-left: 32px; }
 .row.sm-sess { min-height: 44px; }
 .sm-item .sess-detail { padding-left: 34px; }
 .row.sess .sm-del:hover { color: var(--red); background: var(--red-soft); }
-/* carrying a session on in another agent, and its conversation (#845) */
-.row.sm-sess .sess-carry { height: 24px; color: var(--fg); }
 /* a control's room on a row without it (the icons' are .copy, as wide), so every row's columns line up
    (ysm119 on Discord); and Resume is as wide when it says Copied */
 .sm-slot { visibility: hidden; pointer-events: none; }
 .sm-slot-resume { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 7px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
-.row.sm-sess .sm-slot-carry { height: 24px; }
 .row.sm-sess [data-wide]::before, .row.sm-sess [data-wide]::after { content: attr(data-wide); display: block; height: 0; overflow: hidden; visibility: hidden; }
 .row.sm-sess [data-wide]::after { content: attr(data-wide2); }
 .row.sess .sm-del.off { opacity: .4; cursor: default; }
 .row.sess .sm-del.off:hover { color: var(--muted); background: none; }
-.pop.proto-menu.sess-carry-menu { width: min(300px, calc(100vw - 16px)); background: var(--card); }
 .sess-talk-btn, .sess-export { height: 22px; padding: 0 8px; font-size: 11.5px; }
 .sess-talk { max-height: min(560px, 70vh); overflow-y: auto; margin-top: 4px; padding: 8px 10px 4px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--bg); }
 .sm-restore { display: inline-flex; align-items: center; gap: 5px; }
@@ -99,8 +95,6 @@ body.window .sm-group .row.sm-sess { padding-left: 32px; }
 .sm-ask-small { grid-column: 1 / -1; min-width: 0; margin: 0; font-size: 12px; color: var(--muted); }
 /* a field in a session dialog (#1991): its label above it, both across the
    dialog, never squeezed into the form's 72px label column */
-.editor label.sm-ask-field { grid-column: 1 / -1; min-width: 0; display: flex; flex-direction: column; gap: 6px; text-align: left; padding-top: 0; }
-.editor label.sm-ask-field input { width: 100%; min-width: 0; }
 .sm-ask-path { grid-column: 1 / -1; min-width: 0; margin: 0; font-family: var(--code-font, var(--code)); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 :where(html[data-fonts]) .sm-ask-path { font-style: var(--code-style, inherit); font-weight: var(--code-weight, inherit); font-stretch: var(--code-stretch, 100%); }
 @media (max-width: 560px) {
@@ -141,19 +135,6 @@ body.window .sm-group .row.sm-sess { padding-left: 32px; }
   .sm-toset { grid-column: 4; grid-row: 2; }
 }
 /* Codex sessions made with another provider, hidden from Codex's history (#887) */
-.row.sm-provider { gap: 10px; min-height: 40px; padding: 8px 11px; height: auto; }
-.sm-provider-text { min-width: 0; font-size: 12px; color: var(--fg-2); line-height: 1.45; }
-.sm-provider .grow { flex: 1; }
-.sm-provider .text { flex: none; display: inline-flex; align-items: center; gap: 5px; }
-.sm-prov { display: inline-block; padding: 0 5px; border-radius: 4px; background: var(--pill); color: var(--muted); font-family: var(--code-font, var(--code)); font-size: 10.5px; line-height: 16px; }
-:where(html[data-fonts]) .sm-prov { font-style: var(--code-style, inherit); font-weight: var(--code-weight, inherit); font-stretch: var(--code-stretch, 100%); }
-.sm-provider-list li label { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
-.sm-provider-list li .name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sm-provider-list li .note { flex: none; font-size: 11px; color: var(--faint); }
-.sm-provider-list { max-height: min(300px, 45vh); overflow-y: auto; }
-.sm-provider-pick { grid-column: 1 / -1; min-width: 0; display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
-.sm-provider-pick .grow { flex: 1; }
-.sm-provider-pick .text { flex: none; font-size: 12px; }
 /* Recording gateway conversations (#1355): a setting card above the list,
    its switch, what it keeps and where, and a labelled delete */
 .list.row.sm-record { gap: 6px 12px; min-height: 48px; padding: 9px 11px 9px 13px; height: auto; flex-wrap: wrap; }

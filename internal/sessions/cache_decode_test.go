@@ -80,7 +80,7 @@ func TestDecodeCacheSharesRepeats(t *testing.T) {
 		if i > 0 {
 			b.WriteString(",")
 		}
-		fmt.Fprintf(&b, `"/s/%d.jsonl":{"size":%d,"title":"重要执行方式 %d","cwd":"/w/p","model":"gpt-5.5","codex_identity":{"id":"c%d","role":"subagent"}}`, i, i, i%2, i)
+		fmt.Fprintf(&b, `"/s/%d.jsonl":{"size":%d,"title":"重要执行方式 %d","cwd":"/w/p","model":"gpt-5.5"}`, i, i, i%2)
 	}
 	b.WriteString(`}}`)
 	files, ok := decodeCache([]byte(b.String()), "z")
@@ -89,19 +89,19 @@ func TestDecodeCacheSharesRepeats(t *testing.T) {
 	}
 	held := map[string]map[*byte]bool{}
 	for _, st := range files {
-		for name, s := range map[string]string{"title": st.Title, "cwd": st.Cwd, "model": st.Model, "role": st.CodexIdentity.Role} {
+		for name, s := range map[string]string{"title": st.Title, "cwd": st.Cwd, "model": st.Model} {
 			if held[name] == nil {
 				held[name] = map[*byte]bool{}
 			}
 			held[name][unsafe.StringData(s)] = true
 		}
 	}
-	for name, want := range map[string]int{"title": 2, "cwd": 1, "model": 1, "role": 1} {
+	for name, want := range map[string]int{"title": 2, "cwd": 1, "model": 1} {
 		if len(held[name]) != want {
 			t.Errorf("%s: %d copies held, want %d", name, len(held[name]), want)
 		}
 	}
-	if st := files["/s/3.jsonl"]; st.Title != "重要执行方式 1" || st.CodexIdentity.ID != "c3" {
+	if st := files["/s/3.jsonl"]; st.Title != "重要执行方式 1" {
 		t.Fatalf("file 3: %+v", st)
 	}
 }
@@ -130,10 +130,6 @@ func TestDecodeCacheSharesOneDaysModels(t *testing.T) {
 	c.use("2026-10-24", "gpt-5.5", Tokens{Input: 1})
 	if c.Models.of("gpt-5.5").Input != 11 || c.Days.of("2026-10-24").Models.of("gpt-5.5").Input != 11 {
 		t.Fatalf("a parse counted %d and %d, want 11 in each", c.Models.of("gpt-5.5").Input, c.Days.of("2026-10-24").Models.of("gpt-5.5").Input)
-	}
-	c.dropUse("2026-10-24", "gpt-5.5", Tokens{Input: 11, Output: 2})
-	if len(c.Models) != 0 || c.Days.of("2026-10-24") == nil || len(c.Days.of("2026-10-24").Models) != 0 {
-		t.Fatalf("a parse took back to %v and %+v", c.Models, c.Days.of("2026-10-24"))
 	}
 	if one.Models.of("gpt-5.5").Input != 10 || one.Days.of("2026-10-24").Models.of("gpt-5.5").Input != 10 {
 		t.Fatalf("the kept state was written: %v", one.Models)

@@ -21,7 +21,7 @@ import (
 // vendor serves a certificate that checks) and a built-in's never do,
 // whatever providers.json says.
 func (p Provider) TakesInsecureTLS() bool {
-	return p.Account == nil && p.Preset == "" && !p.IsVertex() && hasEndpoint(p) && !subscriptionID(p.ID)
+	return p.Account == nil && p.Preset == "" && hasEndpoint(p) && !subscriptionID(p.ID)
 }
 
 // TakesClientCert is whether the provider may show a client certificate
@@ -29,7 +29,7 @@ func (p Provider) TakesInsecureTLS() bool {
 // user added with a base URL of its own, as TakesInsecureTLS, and Remote
 // magpie, whose other magpie may ask for one (`magpie mtls`).
 func (p Provider) TakesClientCert() bool {
-	return p.Account == nil && (p.Preset == "" || p.IsRemoteMagpie()) && !p.IsVertex() && hasEndpoint(p) && !subscriptionID(p.ID)
+	return p.Account == nil && (p.Preset == "" || p.IsRemoteMagpie()) && hasEndpoint(p) && !subscriptionID(p.ID)
 }
 
 // TakesResolve is whether the provider may have its hosts connected to
@@ -53,7 +53,7 @@ func (p Provider) PinHosts() []string {
 	if p.TakesClientCert() {
 		return p.UncheckedHosts()
 	}
-	if p.Account != nil || p.Preset == "" || p.IsVertex() || subscriptionID(p.ID) {
+	if p.Account != nil || p.Preset == "" || subscriptionID(p.ID) {
 		return nil
 	}
 	pr := Preset(p.Preset)

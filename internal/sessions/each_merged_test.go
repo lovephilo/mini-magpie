@@ -17,9 +17,9 @@ import (
 func TestEachMergedListsWhatMergeExternalDid(t *testing.T) {
 	at := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	native := []Session{
-		{Agent: "claude", ID: "c1", Last: at.Add(5 * time.Minute), Copies: []string{"c1-copy"}},
-		{Agent: "codex", ID: "x1", Last: at.Add(3 * time.Minute)},
-		{Agent: "claude", ID: "c2", Last: at.Add(3 * time.Minute)},
+		{Agent: "pi", ID: "c1", Last: at.Add(5 * time.Minute)},
+		{Agent: "pi", ID: "x1", Last: at.Add(3 * time.Minute)},
+		{Agent: "pi", ID: "c2", Last: at.Add(3 * time.Minute)},
 		{Agent: "pi", ID: "p1", Last: at},
 	}
 	external := []ExternalSession{
@@ -52,7 +52,7 @@ func TestEachMergedListsWhatMergeExternalDid(t *testing.T) {
 			}
 		}
 	}
-	if fmt.Sprint(mergedIDs(unsorted)) != "[claude:c2 claude:c1 pi:p1 codex:x1]" {
+	if fmt.Sprint(mergedIDs(unsorted)) != "[pi:c2 pi:c1 pi:p1 pi:x1]" {
 		t.Fatalf("the caller's list was sorted in place: %v", mergedIDs(unsorted))
 	}
 }
@@ -62,7 +62,7 @@ func TestEachMergedCopiesNoList(t *testing.T) {
 	native := make([]Session, 5000)
 	at := time.Now()
 	for i := range native {
-		native[i] = Session{Agent: "claude", ID: fmt.Sprint("s", i), Last: at.Add(-time.Duration(i) * time.Second)}
+		native[i] = Session{Agent: "pi", ID: fmt.Sprint("s", i), Last: at.Add(-time.Duration(i) * time.Second)}
 	}
 	ext := []ExternalSession{{Agent: "opencode", ID: "g", Last: at.Add(-time.Hour)}}
 	list := uint64(len(native)) * uint64(unsafe.Sizeof(Session{}))
@@ -98,7 +98,7 @@ func TestEachMergedMakesOnlyTheRowsItReaches(t *testing.T) {
 		ext[i] = ExternalSession{Agent: "opencode", ID: fmt.Sprint("g", i), Last: at.Add(time.Duration(i-len(ext)) * time.Second),
 			Models: []ExternalModel{{Model: "m"}}}
 	}
-	native := []Session{{Agent: "claude", ID: "c", Last: at.Add(-10 * time.Second)}}
+	native := []Session{{Agent: "pi", ID: "c", Last: at.Add(-10 * time.Second)}}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	var got []Session

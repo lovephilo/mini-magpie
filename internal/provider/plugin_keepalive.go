@@ -82,7 +82,7 @@ type pluginSignIn struct {
 var pluginSignInsKept = func() []pluginSignIn {
 	var out []pluginSignIn
 	for _, pp := range heldPlugins() {
-		if !pp.Renews || movingNow(pp.ID) || leftAlone(PluginID(pp.ID)) {
+		if !pp.Renews || leftAlone(PluginID(pp.ID)) {
 			continue
 		}
 		for _, l := range pluginLogins(pp) {

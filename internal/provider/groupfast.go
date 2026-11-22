@@ -56,10 +56,8 @@ func (g Group) IsFast(id string) bool {
 // models with a -fast one, an OpenAI key's GPT and o-series models on its
 // Responses API (priority processing), an Anthropic key's Opus models with
 // fast mode, and a plugin's models it says are served at priority.
-// A Claude subscription runs Claude Code itself, and a cloud (Bedrock,
-// Vertex) refuses the field, so neither is. A provider the user added by
-// its address (AddedByAddress) is asked for priority on a GPT model it
-// serves on an OpenAI API, when the user switches it fast themselves
+// A provider added by address (AddedByAddress) is asked for priority on
+// a GPT model served on an OpenAI API when the user enables Fast
 // (#1615): it is sent service_tier "priority" there, as Codex's own Fast
 // already is (#1234), and one that turns the field away is asked again
 // without it and not sent it again (the gateway's optional fields).
@@ -103,19 +101,9 @@ func CanFast(p Provider, model string) bool {
 		return slices.Contains(RemoteTiers(p, model), "priority")
 	}
 	if p.Account != nil {
-		switch p.Account.Agent {
-		case "codex":
+		if p.Account.Agent == "codex" {
 			return strings.HasPrefix(model, "gpt-")
-		case "cursor":
-			if strings.HasSuffix(model, "-fast") {
-				return false
-			}
-			_, ok := CursorVariants(model + "-fast")
-			return ok
 		}
-		return false
-	}
-	if p.IsBedrock() {
 		return false
 	}
 	// on OpenAI's Responses API: a request translated for its Chat API is
@@ -149,7 +137,7 @@ func RemoteTiers(p Provider, model string) []string {
 // and asks for it all the same when the user switches it fast. Not where
 // CanFast knows the vendor's (OpenAI's own API).
 func OwnFast(p Provider, model string) bool {
-	if !p.AddedByAddress() || p.IsBedrock() || HostOf(p.Responses) == "api.openai.com" {
+	if !p.AddedByAddress() || HostOf(p.Responses) == "api.openai.com" {
 		return false
 	}
 	return (p.Responses != "" || p.Chat != "") && openAIFast.MatchString(modelSlug(model))

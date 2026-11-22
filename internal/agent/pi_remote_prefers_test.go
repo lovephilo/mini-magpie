@@ -43,7 +43,7 @@ func TestPiAsksARemoteMagpiesModelWhereItPrefers(t *testing.T) {
 			continue
 		}
 		seen++
-		e := piModelJSON(piAsked("pi", m), "http://127.0.0.1:3425", true)
+		e := piModelJSON(piAsked(m), "http://127.0.0.1:3425", true)
 		if e["api"] != w {
 			t.Errorf("%s: api %v, want %v (%v)", m.ID, e["api"], w, e)
 		}

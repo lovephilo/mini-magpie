@@ -27,19 +27,9 @@ func TestInstallCommands(t *testing.T) {
 		id, goos string
 		want     []string
 	}{
-		{"claude", "darwin", []string{"script: curl -fsSL https://claude.ai/install.sh | bash", "npm: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code"}},
-		{"claude", "windows", []string{"powershell: irm https://claude.ai/install.ps1 | iex", "npm: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code"}},
-		{"codex", "darwin", []string{"script: curl -fsSL https://chatgpt.com/codex/install.sh | sh", "brew: brew install --cask codex", "npm: npm install -g @openai/codex"}},
-		{"codex", "linux", []string{"script: curl -fsSL https://chatgpt.com/codex/install.sh | sh", "npm: npm install -g @openai/codex"}},
-		{"gemini", "linux", []string{"brew: brew install gemini-cli", "npm: npm install -g @google/gemini-cli"}},
-		{"gemini", "windows", []string{"npm: npm install -g @google/gemini-cli"}},
-		{"opencode", "darwin", []string{"script: curl -fsSL https://opencode.ai/v2/install | bash", "npm: npm install -g --allow-scripts=@opencode/cli @opencode/cli"}},
-		{"opencode", "windows", []string{"npm: npm install -g --allow-scripts=@opencode/cli @opencode/cli"}},
-		{"deveco", "darwin", []string{"npm: npm install -g --allow-scripts=@deveco/deveco-code @deveco/deveco-code"}},
-		{"deveco", "windows", []string{"npm: npm install -g --allow-scripts=@deveco/deveco-code @deveco/deveco-code"}},
-		{"deveco", "linux", nil}, // no Linux build in its package
+
 		{"pi", "linux", []string{"npm: npm install -g @earendil-works/pi-coding-agent"}},
-		{"cursor", "darwin", nil}, // no command magpie knows
+		{"unknown", "darwin", nil},
 	} {
 		if got := cmds(c.id, c.goos); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s on %s: %q, want %q", c.id, c.goos, got, c.want)
@@ -47,16 +37,15 @@ func TestInstallCommands(t *testing.T) {
 	}
 }
 
-// Only the agents not on this machine are offered, and not WSL's twins.
+// Only missing built-in agents with known install commands are offered.
 func TestInstallsOnlyMissing(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
-	here := &Agent{ID: "codex", Name: "Codex", Path: filepath.Join(home, "codex.toml"), Dir: home}
-	gone := &Agent{ID: "gemini", Name: "Gemini CLI", Icon: "gemini", Path: filepath.Join(home, "nope", "settings.json"), Bin: "gemini"}
-	wsl := &Agent{ID: "claude@wsl:Ubuntu", Name: "Claude Code", WSL: "Ubuntu", Path: filepath.Join(home, "nope", "x")}
-	none := &Agent{ID: "cursor", Name: "Cursor CLI", Path: filepath.Join(home, "nope", "y")}
-	got := installsOf([]*Agent{here, gone, wsl, none}, "darwin", true)
-	if len(got) != 1 || got[0].ID != "gemini" || got[0].Name != "Gemini CLI" || got[0].Icon != "gemini" || len(got[0].Commands) != 2 {
+	here := &Agent{ID: "pi", Name: "Pi", Dir: home}
+	gone := &Agent{ID: "pi", Name: "Pi", Icon: "pi", Path: filepath.Join(home, "nope", "settings.json"), Bin: "pi"}
+	none := &Agent{ID: "unknown", Path: filepath.Join(home, "nope", "other")}
+	got := installsOf([]*Agent{here, gone, none}, "darwin", true)
+	if len(got) != 1 || got[0].ID != "pi" || got[0].Name != "Pi" || got[0].Icon != "pi" || len(got[0].Commands) != 1 {
 		t.Fatalf("installs: %+v", got)
 	}
 	if got := installsOf(nil, "linux", true); got == nil {
@@ -79,10 +68,6 @@ func TestInstallCommandsWithoutNode(t *testing.T) {
 		{"pi", "darwin", []InstallCmd{{Via: "npm", Node: "nvm-mac", Command: nvm + "@earendil-works/pi-coding-agent"}}},
 		{"pi", "linux", []InstallCmd{{Via: "npm", Node: "nvm", Command: nvm + "@earendil-works/pi-coding-agent"}}},
 		{"pi", "windows", []InstallCmd{{Via: "npm", Node: "winget", Command: winget + "@earendil-works/pi-coding-agent"}}},
-		{"claude", "linux", []InstallCmd{
-			{Via: "script", Command: "curl -fsSL https://claude.ai/install.sh | bash"},
-			{Via: "npm", Node: "nvm", Command: nvm + "--allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code"},
-		}},
 	} {
 		if got := installCommands(c.id, c.goos, false); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s on %s: %+v, want %+v", c.id, c.goos, got, c.want)

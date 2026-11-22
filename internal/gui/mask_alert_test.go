@@ -94,7 +94,7 @@ func TestMaskAlertNeverSaysTheValue(t *testing.T) {
 	f := newFakeMaskAlerts(t)
 	key := "sk-proj-" + strings.Repeat("Zx9Lm3Pq", 5)
 	mail, phone := "lfqzw.xu@xqjvb-yd.cn", "13987654321"
-	r := mask(t, "OPENAI_API_KEY="+key+"\ncontact "+mail+" or "+phone, "codex")
+	r := mask(t, "OPENAI_API_KEY="+key+"\ncontact "+mail+" or "+phone, "pi")
 	for _, v := range r.Values {
 		if v.Head == "" {
 			t.Fatalf("the record has no hint to leak, the test proves nothing: %+v", r.Values)
@@ -120,7 +120,7 @@ func TestMaskAlertNeverSaysTheValue(t *testing.T) {
 				t.Fatalf("%s says the hint %q: %s", lang, v.Head, text)
 			}
 		}
-		if !strings.Contains(body, "Codex") || !strings.Contains(title, "3") {
+		if !strings.Contains(body, "Pi") || !strings.Contains(title, "3") {
 			t.Fatalf("%s doesn't say how many or who: %s", lang, text)
 		}
 	}

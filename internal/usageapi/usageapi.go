@@ -133,7 +133,7 @@ func stateOf(s usage.Summary) Usage {
 
 // providerFaces names a provider id from the usage log as the Usage page
 // shows it: by the provider set up under it (all), by the name magpie
-// knows it by when none is (a Claude Code subscription signed out of, a
+// knows it by when none is (a ChatGPT subscription signed out of, or a
 // preset's removed since: provider.KnownFace), and by the id itself only
 // when neither knows it. A session file without route evidence is a local
 // source, not a supplier.
@@ -288,9 +288,7 @@ type Ledger struct {
 	By      map[string][]Share `json:"by"`
 	ChartBy map[string][]Share `json:"chartBy,omitempty"`
 	Day     string             `json:"day,omitempty"`
-	// Provider is the one provider the filter keeps, if any: every cost
-	// of the page is of its calls alone, so a page whose currency is "by
-	// provider" shows them in what that provider sells in
+	// Provider is the provider selected by the filter, when one was set.
 	Provider string `json:"provider,omitempty"`
 	usage.Totals
 	// Through and Direct: the rows the gateway served, and the rows read

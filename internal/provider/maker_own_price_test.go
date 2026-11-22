@@ -14,8 +14,9 @@ import (
 // $0.30/$1.20; Mistral resells Zhipu's GLM-5.2 too. Alibaba lists Qwen3.7
 // Max with no canonical and Alibaba (China) with one, at a price of its
 // own. StepFun's global API and its China one each list Step 5 Preview,
-// and its Step Plan lists it with no price. Meta, which no maker preset
-// is, lists Muse Spark 1.2 and a contributor edition; NVIDIA lists its own
+// and its Step Plan lists it with no price. The fixture adds a plan-only
+// zero-price model to check the fallback. Meta, which no maker preset is,
+// lists Muse Spark 1.2 and a contributor edition. NVIDIA lists its own
 // Nemotron at $0.
 const makerOwnCatalog = `
 {"deepseek":{"id":"deepseek","models":{
@@ -35,7 +36,8 @@ const makerOwnCatalog = `
 "stepfun":{"id":"stepfun","models":{
 "step-5-preview":{"id":"step-5-preview","name":"Step 5 Preview","description":"StepFun's next-generation flagship base model for coding and professional knowledge work, with native text, image, and video input and a 1M-token context window","attachment":true,"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","medium","high"]}],"tool_call":true,"interleaved":{"field":"reasoning_content"},"structured_output":true,"temperature":true,"release_date":"2026-09-16","last_updated":"2026-09-20","modalities":{"input":["text","image","video"],"output":["text"]},"open_weights":true,"limit":{"context":1000000,"input":1000000,"output":65536},"cost":{"input":1.04613,"output":2.98895,"cache_read":0.10461},"canonical_model_id":"stepfun/step-5-preview"}}},
 "stepfun-ai-step-plan":{"id":"stepfun-ai-step-plan","models":{
-"step-5-preview":{"id":"step-5-preview","name":"Step 5 Preview","description":"StepFun's next-generation flagship base model for coding and professional knowledge work, with native text, image, and video input and a 1M-token context window","attachment":true,"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","medium","high"]}],"tool_call":true,"interleaved":{"field":"reasoning_content"},"structured_output":true,"temperature":true,"release_date":"2026-09-16","last_updated":"2026-09-20","modalities":{"input":["text","image","video"],"output":["text"]},"open_weights":true,"limit":{"context":1000000,"input":1000000,"output":65536},"canonical_model_id":"stepfun/step-5-preview"}}},
+"step-5-preview":{"id":"step-5-preview","name":"Step 5 Preview","description":"StepFun's next-generation flagship base model for coding and professional knowledge work, with native text, image, and video input and a 1M-token context window","attachment":true,"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","medium","high"]}],"tool_call":true,"interleaved":{"field":"reasoning_content"},"structured_output":true,"temperature":true,"release_date":"2026-09-16","last_updated":"2026-09-20","modalities":{"input":["text","image","video"],"output":["text"]},"open_weights":true,"limit":{"context":1000000,"input":1000000,"output":65536},"canonical_model_id":"stepfun/step-5-preview"},
+"step-plan-only":{"id":"step-plan-only","cost":{"input":0,"output":0}}}},
 "meta":{"id":"meta","models":{
 "muse-spark-1.2":{"id":"muse-spark-1.2","name":"Muse Spark 1.2","description":"Muse Spark 1.2 is a coding-focused update to Muse Spark 1.1 with improvements in code generation, complex debugging, codebase understanding, and end-to-end developer workflows.","family":"muse","attachment":true,"reasoning":true,"reasoning_options":[{"type":"effort","values":["minimal","low","medium","high","xhigh"]}],"tool_call":true,"structured_output":true,"temperature":true,"release_date":"2026-08-05","last_updated":"2026-08-05","modalities":{"input":["text","image","video","pdf","audio"],"output":["text"]},"open_weights":false,"limit":{"context":1048576,"output":131072},"cost":{"input":1.25,"output":4.25,"cache_read":0.15},"canonical_model_id":"meta/muse-spark-1.2"},
 "muse-spark-1.2-contributor":{"id":"muse-spark-1.2-contributor","name":"Muse Spark 1.2 Contributor","description":"Muse Spark 1.2 is a coding-focused update to Muse Spark 1.1 with improvements in code generation, complex debugging, codebase understanding, and end-to-end developer workflows.","family":"muse","attachment":true,"reasoning":true,"reasoning_options":[{"type":"effort","values":["minimal","low","medium","high","xhigh"]}],"tool_call":true,"structured_output":true,"temperature":true,"release_date":"2026-08-05","last_updated":"2026-08-05","modalities":{"input":["text","image","video","pdf","audio"],"output":["text"]},"open_weights":false,"limit":{"context":1048576,"output":131072},"cost":{"input":0.1,"output":0.2,"cache_read":0.002},"canonical_model_id":"meta/muse-spark-1.2"}}},
@@ -98,6 +100,9 @@ func TestMakerPriceIsTheMakersOwn(t *testing.T) {
 	// a maker's own $0 entry is no price for the model
 	if pr, ok := MakerPrice("nvidia/nemotron-3-ultra-550b-a55b"); ok {
 		t.Errorf("MakerPrice(nemotron) = %+v; want unpriced", pr)
+	}
+	if pr, ok := MakerPrice("step-plan-only"); ok {
+		t.Errorf("MakerPrice(step-plan-only) = %+v; want unpriced, only a plan lists it", pr)
 	}
 	if pr, ok := MakerPrice("thinkingmachines/inkling"); ok {
 		t.Errorf("MakerPrice(inkling) = %+v; want unpriced, no catalog lists it", pr)

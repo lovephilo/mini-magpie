@@ -14,7 +14,7 @@ import (
 func TestAgentDefaultsRoundTrip(t *testing.T) {
 	home(t)
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
-	path := filepath.Join(os.Getenv("HOME"), ".claude", "settings.json")
+	path := filepath.Join(os.Getenv("HOME"), ".pi", "agent", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestAgentDefaultsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := b.Agents["claude.model"]; !ok || v != "" {
+	if v, ok := b.Agents["pi.model"]; !ok || v != "" {
 		t.Errorf("backup omitted the default model: %+v", b.Agents)
 	}
 	data, err := Seal(b, "pw")
@@ -36,28 +36,30 @@ func TestAgentDefaultsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := agent.Find("claude")
+	a, err := agent.Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Apply("model", "opus"); err != nil {
+	if err := a.Apply("model", "test/m1"); err != nil {
 		t.Fatal(err)
 	}
 	r, err := Restore(b, Parts{Agents: true})
 	if err != nil || r.Agents != 1 || len(r.Skipped) != 0 || a.Field("model").Get() != "" {
 		t.Errorf("restored %+v %v; model %q", r, err, a.Field("model").Get())
 	}
-	if _, ok := edit.GetJSON(path, "model"); ok {
-		t.Error("restoring the default kept the model key")
+	for _, key := range []string{"defaultProvider", "defaultModel"} {
+		if _, ok := edit.GetJSON(path, key); ok {
+			t.Errorf("restoring the default kept %s", key)
+		}
 	}
 	if v, _ := edit.GetJSON(path, "theme"); v != "dark" {
 		t.Error("restoring the default changed unrelated settings")
 	}
-	if err := a.Apply("model", "opus"); err != nil {
+	if err := a.Apply("model", "test/m1"); err != nil {
 		t.Fatal(err)
 	}
-	legacy := Bundle{Version: 1, Agents: map[string]string{"claude.effort": "low"}}
-	if r, err := Restore(legacy, Parts{Agents: true}); err != nil || r.Agents != 1 || a.Field("model").Get() != "opus" {
+	legacy := Bundle{Version: 1, Agents: map[string]string{"pi.effort": "low"}}
+	if r, err := Restore(legacy, Parts{Agents: true}); err != nil || r.Agents != 1 || a.Field("model").Get() != "test/m1" {
 		t.Fatalf("legacy restore: %+v %v; model %q", r, err, a.Field("model").Get())
 	}
 }

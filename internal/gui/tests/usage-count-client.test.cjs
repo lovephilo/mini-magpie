@@ -1,13 +1,11 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // A client magpie doesn't know is counted as one of the agents it does,
 // from the Usage page's Agents list (#1958, NorethSea): a bridge that
-// starts Codex's app-server under a name of its own
-// (hermes-codex-thread-bridge) was a row apart from Codex. Its row's "…"
-// offers "Count as an agent…", which lists the agents magpie knows; Codex
-// picked, it is saved (POST /api/usage/arrange, count) and the page is
-// drawn again from the ledger, the bridge's calls in Codex's row, which
-// says it has them. Codex's own "…" counts it on its own again. An agent
-// magpie knows (curl) isn't offered to be counted as another. Every
+// starts an agent under a name of its own (hermes-codex-thread-bridge).
+// Its row's "…" offers "Count as an agent…", listing Pi and installed
+// plugin agents, not ordinary clients. Pi picked, its calls join Pi's row;
+// Pi's own "…" counts the bridge on its own again. A known client (curl)
+// isn't offered to be counted as another. Every
 // language, a wide window and a narrow one, Chromium and WebKit; no
 // backend, the API is faked.
 const assert = require("node:assert/strict");
@@ -21,13 +19,13 @@ const assets = path.resolve(__dirname, "../assets");
 const BRIDGE = "hermes-codex-thread-bridge";
 
 const G = (id, name, calls, tokens, icon) => ({ id, name, icon: icon || "generic", calls, input: tokens - 100, output: 100, cache_read: 0, cache_write: 0, cost: 0 });
-const CLIENTS = [{ id: "codex", name: "Codex", icon: "codex" }, { id: "claude-code", name: "Claude Code", icon: "claude" }, { id: "curl", name: "curl", icon: "curl" }, { id: "magpie", name: "magpie", icon: "magpie" }];
+const CLIENTS = [{ id: "pi", name: "Pi", icon: "pi", agent: true }, { id: "test-agent", name: "Test Agent", icon: "generic", agent: true }, { id: "curl", name: "curl", icon: "curl" }, { id: "magpie", name: "magpie", icon: "magpie" }];
 
-// the summary as the backend counts it: the bridge apart, or in Codex's row
+// the summary as the backend counts it: the bridge apart, or in Pi's row
 function usageOf(counted) {
   const agents = counted
-    ? [G("codex", "Codex", 23, 900000 + 13000, "codex"), G("curl", "curl", 4, 40000, "curl")]
-    : [G("codex", "Codex", 10, 900000, "codex"), G(BRIDGE, BRIDGE, 13, 13000), G("curl", "curl", 4, 40000, "curl")];
+    ? [G("pi", "Pi", 23, 900000 + 13000, "pi"), G("curl", "curl", 4, 40000, "curl")]
+    : [G("pi", "Pi", 10, 900000, "pi"), G(BRIDGE, BRIDGE, 13, 13000), G("curl", "curl", 4, 40000, "curl")];
   const total = agents.reduce((n, g) => n + g.input + g.output, 0);
   return {
     calls: 27, errors: 0, input: total - 300, output: 300, reasoning: 0, cache_read: 0, cache_write: 0, unpriced: 0, cost: 0, bucket: "day",
@@ -56,7 +54,7 @@ function server(lang, saved, posts) {
     }
     if (url.pathname === "/api/settings") return json(settings());
     if (url.pathname === "/api/usage/quotas") return json([]);
-    if (url.pathname === "/api/usage") return json(usageOf(saved.clients[BRIDGE] === "codex"));
+    if (url.pathname === "/api/usage") return json(usageOf(saved.clients[BRIDGE] === "pi"));
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], models: [], gateway: { running: false } });
     if (url.pathname === "/api/sessions") return json({ sessions: [], dirs: [] });
     if (url.pathname === "/api/sessions/stats") return json({ from: "", to: "", days: [], agents: {} });
@@ -105,14 +103,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             await row(id).locator(".us-more").click();
             await p.locator(".row-menu").waitFor();
           };
-          assert.deepEqual(await ids(), ["codex", BRIDGE, "curl"]);
+          assert.deepEqual(await ids(), ["pi", BRIDGE, "curl"]);
 
           // an agent magpie knows isn't offered to be counted as another
           await openMenu("curl");
           assert.deepEqual(await items(), [w.hide]);
           await p.keyboard.press("Escape");
 
-          // the bridge's "…": Count as an agent…, then Codex
+          // the bridge's "…": Count as an agent…, then Pi
           await openMenu(BRIDGE);
           assert.deepEqual(await items(), [w.count, w.hide]);
           await p.locator(".row-menu .rm-item", { hasText: w.count }).click();
@@ -120,26 +118,26 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await pick.waitFor();
           assert.equal((await pick.locator(".pm-head").textContent()).trim(), w.head);
           const names = await pick.locator(".pm-item .pm-name").allTextContents();
-          assert(names.includes("Codex") && !names.includes("magpie"), "the agents offered: " + names);
-          await pick.locator(".pm-item", { hasText: "Codex" }).click();
+          assert(names.includes("Pi") && names.includes("Test Agent") && !names.includes("curl") && !names.includes("magpie"), "the agents offered: " + names);
+          await pick.locator(".pm-item", { hasText: "Pi" }).click();
           await p.waitForFunction((b) => !document.querySelector(`#usageAgents .row.stat[data-id="${b}"]`), BRIDGE);
-          assert.deepEqual(posts.at(-1), { count: { client: BRIDGE, as: "codex" } });
-          assert.deepEqual(await ids(), ["codex", "curl"]);
-          const sub = (await row("codex").locator(".sub").textContent()).trim();
-          assert(sub.startsWith(w.with), "Codex's row doesn't say it has the bridge: " + sub);
+          assert.deepEqual(posts.at(-1), { count: { client: BRIDGE, as: "pi" } });
+          assert.deepEqual(await ids(), ["pi", "curl"]);
+          const sub = (await row("pi").locator(".sub").textContent()).trim();
+          assert(sub.startsWith(w.with), "Pi's row doesn't say it has the bridge: " + sub);
 
           // nothing is wider than the page
           const wide = await p.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
           assert(wide[0] <= wide[1] + 1, "no sideways scroll: " + wide);
 
-          // Codex's "…" counts the bridge on its own again
-          await openMenu("codex");
+          // Pi's "…" counts the bridge on its own again
+          await openMenu("pi");
           assert.deepEqual(await items(), [w.own, w.hide]);
           await p.locator(".row-menu .rm-item", { hasText: w.own }).click();
           await p.waitForFunction((b) => !!document.querySelector(`#usageAgents .row.stat[data-id="${b}"]`), BRIDGE);
           assert.deepEqual(posts.at(-1), { count: { client: BRIDGE, as: "" } });
-          assert.deepEqual(await ids(), ["codex", BRIDGE, "curl"]);
-          assert(!(await row("codex").locator(".sub").textContent()).includes(BRIDGE));
+          assert.deepEqual(await ids(), ["pi", BRIDGE, "curl"]);
+          assert(!(await row("pi").locator(".sub").textContent()).includes(BRIDGE));
           assert.deepEqual(errors, []);
           await ctx.close();
         });

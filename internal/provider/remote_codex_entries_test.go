@@ -16,7 +16,7 @@ import (
 // (Darkf1ames on X: a remote ChatGPT subscription wasn't seamless in
 // Codex). Asked with the remote's key, once a fetch.
 func TestRemoteMagpieHandsOnItsCodexEntries(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	var asked atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

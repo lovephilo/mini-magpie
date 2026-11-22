@@ -15,7 +15,7 @@ import (
 // Each file is in the backups as it was. Gemini CLI's other server by
 // that name stays, and so does a file that doesn't parse.
 func TestRemoveFoundServer(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini", "opencode", "cursor")
 	cj := filepath.Join(h, ".claude.json")
 	claudeWas := `{
   "numStartups": 12,
@@ -138,7 +138,7 @@ model = "gpt-6-mini"
 // before anything is written: two agents have it, and neither file is
 // changed when one can't be read.
 func TestRemoveFoundServerUnreadable(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "gemini")
 	cj := filepath.Join(h, ".claude.json")
 	write(t, cj, `{"mcpServers": {"gone": {"command": "gone-mcp"}}}`+"\n")
 	gem := filepath.Join(h, ".gemini/settings.json")
@@ -163,7 +163,7 @@ func TestRemoveFoundServerUnreadable(t *testing.T) {
 // A server the agent's app writes into its config each time it starts
 // (Codex's node_repl) isn't removed: it would be back at the next start.
 func TestRemoveFoundServerOwn(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	codex := filepath.Join(h, ".codex/config.toml")
 	was := "[mcp_servers.node_repl]\ncommand = \"/Applications/Codex.app/Contents/Resources/node_repl\"\n"
 	write(t, codex, was)
@@ -182,7 +182,7 @@ func TestRemoveFoundServerOwn(t *testing.T) {
 // found, and removed from each file it is in, in that agent's own format;
 // the user's other server there, and a key of theirs in it, stay.
 func TestRemoveFoundServerEveryAgent(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex", "gemini", "cursor", "opencode")
 	gone := &Server{Name: "gone", Transport: "stdio", Command: "gone-mcp", Args: []string{"--x"}}
 	mine := &Server{Name: "mine", Transport: "stdio", Command: "my-mcp"}
 	var with []string
@@ -198,7 +198,7 @@ func TestRemoveFoundServerEveryAgent(t *testing.T) {
 		}
 		with = append(with, tg.Agent.ID)
 	}
-	if len(with) < 10 {
+	if len(with) < 6 {
 		t.Fatalf("only %v have an MCP file here", with)
 	}
 	f := foundOf(t, "gone")
@@ -223,7 +223,7 @@ func TestRemoveFoundServerEveryAgent(t *testing.T) {
 			t.Errorf("%s lost the user's other server", tg.Agent.ID)
 		}
 		es, _ := tg.MCP.entries()
-		if e := es["mine"]; tg.MCP.Format != fmtDsh && (e == nil || e["note"] != "the user's") {
+		if e := es["mine"]; e == nil || e["note"] != "the user's" {
 			t.Errorf("%s: the user's key in their server: %v", tg.Agent.ID, e)
 		}
 	}
@@ -238,9 +238,6 @@ func TestRemoveFoundEntryEveryFormat(t *testing.T) {
 	gone := &Server{Name: "gone", Transport: "stdio", Command: "gone-mcp", Args: []string{"--x"}}
 	mine := &Server{Name: "mine", Transport: "stdio", Command: "my-mcp"}
 	for fm := fmtClaude; fm <= fmtZed; fm++ {
-		if fm == fmtDsh {
-			continue // its profiles' files: TestRemoveFoundServerEveryAgent
-		}
 		ext := ".json"
 		switch fm {
 		case fmtCodex, fmtGrok:

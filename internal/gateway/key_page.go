@@ -6,6 +6,7 @@ import (
 
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/budget"
+	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/usage"
 )
@@ -112,6 +113,8 @@ func (s *Server) keyInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var keyPageClaudeFamily = lazyre.New(`^claude-(?:[0-9][0-9.-]*-)?(opus|sonnet|haiku)(?:[-.@:]|$)`)
+
 // keyPageTiers are the models the key page's Claude Code setup names for
 // Claude Code's opus, sonnet and haiku tiers (ANTHROPIC_DEFAULT_<TIER>_MODEL):
 // of the models the key may use, the newest Claude model of each family,
@@ -132,10 +135,11 @@ func keyPageTiers(shown []provider.Entry) map[string]string {
 		if m == "" {
 			m = e.ID
 		}
-		t := claudeTier(m)
-		if t == "" || t == "fable" {
+		family := keyPageClaudeFamily.FindStringSubmatch(bareModel(m))
+		if family == nil {
 			continue
 		}
+		t := family[1]
 		major, minor, ok := claudeVersionOf(m)
 		if !ok {
 			continue

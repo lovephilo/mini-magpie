@@ -82,7 +82,7 @@ func armRenewed(t *testing.T) func() {
 	}
 }
 
-// restByRefusal rests codex's account as restAfterMarked does a refusal
+// restByRefusal rests codex's account as restAfter does a refusal
 // that names its reset: out of quota, by "resets", till resets.
 func restByRefusal(t *testing.T, id string, resets time.Time) {
 	t.Helper()

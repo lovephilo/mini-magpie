@@ -62,8 +62,8 @@ func TestCanFast(t *testing.T) {
 
 // A GPT model on a provider the user added by its address may be switched
 // fast (#1615, iomect: 目前只有官key可以开启快速模式): it is asked for
-// priority on its OpenAI API. Not on a preset's, a cloud's, an account's,
-// another model's, or one served only on Anthropic's API.
+// priority on its OpenAI API. Presets, signed-in accounts, other models,
+// and models served only on Anthropic's API are ineligible here.
 func TestOwnFast(t *testing.T) {
 	fastHome(t)
 	rl, _ := Find("rl")
@@ -85,7 +85,6 @@ func TestOwnFast(t *testing.T) {
 		{*rl, "claude-opus-5-5", false},
 		{preset, "gpt-6.1-sol", false},
 		{Provider{ID: "ra", Anthropic: "https://relay.example", Models: []string{"gpt-6.1-sol"}}, "gpt-6.1-sol", false},
-		{Provider{ID: "br", Chat: "https://bedrock-runtime.us-east-1.amazonaws.com/v1"}, "gpt-6.1-sol", false},
 		{Provider{ID: "codex", Account: &Account{Agent: "codex"}, Chat: "https://relay.example/v1"}, "gpt-6.1-sol", false},
 	} {
 		if got := OwnFast(c.p, c.model); got != c.want {

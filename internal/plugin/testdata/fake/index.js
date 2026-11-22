@@ -165,12 +165,6 @@ export const FakePlugin = async ({ client }) => ({
       const budget = { low: 4096, high: 16000, max: 31999 }
       const variants = Object.fromEntries(["low", "high", "max"].map((e) => [e, { thinking: { type: "enabled", budgetTokens: budget[e] } }]))
       cfg.provider[ID].models["GLM-5.3"] = { name: "GLM-5.3", provider: { npm: "@ai-sdk/anthropic" }, reasoning: true, variants, limit: { context: 1000000, output: 128000 } }
-      // $FAKE_ZCODE_TRIAL: the Start Plan trial models beside the
-      // subscription's, as a ZCode account that once had them lists them
-      if (process.env.FAKE_ZCODE_TRIAL) {
-        cfg.provider[ID].models["GLM-5.3-Flash-Trial"] = { name: "GLM 5.3 Flash Trial", provider: { npm: "@ai-sdk/anthropic" }, reasoning: true, limit: { context: 1000000, output: 128000 } }
-        cfg.provider[ID].models["GLM-5.3-Trial"] = { name: "GLM 5.3 Trial", provider: { npm: "@ai-sdk/anthropic" }, reasoning: true, limit: { context: 1000000, output: 128000 } }
-      }
     }
     // $FAKE_SEARCHES: the provider's upstream searches by itself (#2027),
     // as a plugin in front of Claude's API says
@@ -422,9 +416,6 @@ export const FakePlugin = async ({ client }) => ({
       // credits ($FAKE_NO_FREE: a list with no free model, as ZCode's was
       // before 0.1.58 and a coding-plan-only account's is)
       if (!process.env.FAKE_NO_FREE) p.models["fake-1"].free = true
-      // $FAKE_ZCODE_FREE: the Start Plan's trial entries marked free, as
-      // zcode 0.1.58 on lists them (plugins#438)
-      if (process.env.FAKE_ZCODE_FREE) for (const id of ["GLM-5.3-Flash-Trial", "GLM-5.3-Trial"]) if (p.models[id]) p.models[id].free = true
       // fake-claude's credits are a number, discounted; fake-gemini's as
       // WorkBuddy's picker writes them
       if (p.models["fake-claude"]) Object.assign(p.models["fake-claude"], { rate: 0.5, rateWas: 1 })

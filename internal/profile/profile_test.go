@@ -2,7 +2,6 @@ package profile
 
 import (
 	"encoding/json"
-	"github.com/yetone/magpie/internal/testenv"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,34 +10,47 @@ import (
 
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/yetone/magpie/internal/agentplug"
 	"github.com/yetone/magpie/internal/library"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
+	"github.com/yetone/magpie/internal/testenv"
 )
 
-// sandbox is a home with Claude Code and Codex in it and nothing on PATH.
+// sandbox is a home with Pi and no other agent installed.
 func sandbox(t *testing.T) string {
 	t.Helper()
 	h := t.TempDir()
 	t.Setenv("HOME", h)
 	t.Setenv("USERPROFILE", h)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
-	// Claude Code's and Codex's CLIs are here: an agent whose CLI is gone
-	// is no Library target (#2254), and these tests carry its library
 	bin := filepath.Join(h, "bin")
-	for _, cli := range []string{"claude", "codex"} {
-		testenv.Program(t, filepath.Join(bin, cli), "#!/bin/sh\n")
-		write(t, filepath.Join(bin, cli+".exe"), "")
-	}
+	testenv.Program(t, filepath.Join(bin, "pi"), "#!/bin/sh\n")
+	write(t, filepath.Join(bin, "pi.exe"), "")
 	t.Setenv("PATH", bin)
 	for _, k := range agentenv.Vars {
 		t.Setenv(k, "")
 	}
 	t.Setenv("APPDATA", "")
 	t.Setenv("LOCALAPPDATA", "")
-	for _, f := range []string{".claude/settings.json", ".codex/config.toml"} {
-		write(t, filepath.Join(h, f), "")
-	}
+	write(t, filepath.Join(h, ".pi", "agent", "settings.json"), "{}\n")
+	agentplug.Reload()
+	t.Cleanup(agentplug.Reload)
 	return h
+}
+
+func installProfileAgent(t *testing.T, h string) {
+	t.Helper()
+	dir := filepath.Join(h, "plugins", "fixture")
+	write(t, filepath.Join(dir, "package.json"), `{"name":"fixture","magpie":{"agent":"./agent.js"}}`)
+	write(t, filepath.Join(dir, "agent.js"), `export const agent = {
+  id: "fixture", name: "Fixture", config: "~/.fixture/settings.json", model: "model",
+  library: {instructions: "~/.fixture/AGENTS.md", mcp: "~/.fixture/mcp.json", mcpFormat: "claude"},
+};`)
+	b := must[[]byte](t)(json.Marshal(plugin.List{Plugins: []plugin.Entry{{Spec: dir}}}))
+	write(t, filepath.Join(settings.Dir(), "plugins.json"), string(b))
+	agentplug.Reload()
 }
 
 func write(t *testing.T, p, s string) {
@@ -94,35 +106,37 @@ func TestOldProfiles(t *testing.T) {
 		t.Errorf("written back as\n%s", s)
 	}
 	shared := "Use tabs."
-	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &shared, Agents: []string{"claude"}}))
+	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &shared, Agents: []string{"pi"}}))
 	a := must[Applied](t)(Apply(p))
 	if a.Library != nil || len(Report(a)) != 0 {
 		t.Errorf("applied %+v", a)
 	}
-	if !strings.Contains(read(t, filepath.Join(h, ".claude/CLAUDE.md")), "Use tabs.") {
+	if !strings.Contains(read(t, filepath.Join(h, ".pi/agent/AGENTS.md")), "Use tabs.") {
 		t.Error("an old profile changed the library")
 	}
 }
 
 func TestProfileCarriesLibrary(t *testing.T) {
 	h := sandbox(t)
+	installProfileAgent(t, h)
+	write(t, filepath.Join(h, ".fixture", "settings.json"), "{}\n")
 	// an empty library: a profile carries none of it
 	p := must[Profile](t)(Snapshot())
 	if p.Library != nil {
 		t.Fatalf("empty library taken: %+v", p.Library)
 	}
 
-	must[*library.Result](t)(library.SaveServer("", library.Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"claude"}}))
-	must[*library.Result](t)(library.SaveServer("", library.Server{Name: "gone", Transport: "stdio", Command: "gone", Agents: []string{"codex"}}))
+	must[*library.Result](t)(library.SaveServer("", library.Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"pi"}}))
+	must[*library.Result](t)(library.SaveServer("", library.Server{Name: "gone", Transport: "stdio", Command: "gone", Agents: []string{"fixture"}}))
 	shared := "Use tabs."
-	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &shared, Agents: []string{"claude", "codex"}}))
+	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &shared, Agents: []string{"pi", "fixture"}}))
 	if err := Save("a", must[Profile](t)(Snapshot())); err != nil {
 		t.Fatal(err)
 	}
 
 	other := "Use spaces."
-	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &other, Agents: []string{"codex"}}))
-	must[*library.Result](t)(library.ServerAgents("fs", []string{"codex"}))
+	must[*library.Result](t)(library.SaveInstructions(library.InstructionsChange{Shared: &other, Agents: []string{"fixture"}}))
+	must[*library.Result](t)(library.ServerAgents("fs", []string{"fixture"}))
 	if err := Save("b", must[Profile](t)(Snapshot())); err != nil {
 		t.Fatal(err)
 	}
@@ -148,26 +162,26 @@ func TestProfileCarriesLibrary(t *testing.T) {
 	if r := Report(a); len(r) == 0 || !strings.Contains(strings.Join(r, "\n"), "skipped, no longer in the library: mcp:gone") {
 		t.Errorf("report %q", r)
 	}
-	cl := read(t, filepath.Join(h, ".claude/CLAUDE.md"))
+	cl := read(t, filepath.Join(h, ".pi/agent/AGENTS.md"))
 	if !strings.Contains(cl, "Use tabs.") {
-		t.Errorf("claude:\n%s", cl)
+		t.Errorf("Pi:\n%s", cl)
 	}
-	if !strings.Contains(read(t, filepath.Join(h, ".claude.json")), `"fs"`) {
-		t.Error("claude has no fs again")
+	if !strings.Contains(read(t, filepath.Join(h, ".pi/agent/mcp.json")), `"fs"`) {
+		t.Error("Pi has no fs again")
 	}
-	if strings.Contains(read(t, filepath.Join(h, ".codex/config.toml")), "mcp_servers.fs") {
-		t.Error("codex kept fs")
+	if strings.Contains(read(t, filepath.Join(h, ".fixture/mcp.json")), `"fs"`) {
+		t.Error("plugin kept fs")
 	}
 
 	must[Applied](t)(Apply(ps["b"]))
-	if s := read(t, filepath.Join(h, ".claude/CLAUDE.md")); strings.Contains(s, "Use") {
-		t.Errorf("claude after b:\n%s", s)
+	if s := read(t, filepath.Join(h, ".pi/agent/AGENTS.md")); strings.Contains(s, "Use") {
+		t.Errorf("Pi after b:\n%s", s)
 	}
-	if !strings.Contains(read(t, filepath.Join(h, ".codex/AGENTS.md")), "Use spaces.") {
-		t.Error("codex after b")
+	if !strings.Contains(read(t, filepath.Join(h, ".fixture/AGENTS.md")), "Use spaces.") {
+		t.Error("plugin after b")
 	}
-	if !strings.Contains(read(t, filepath.Join(h, ".codex/config.toml")), "mcp_servers.fs") {
-		t.Error("codex has no fs after b")
+	if !strings.Contains(read(t, filepath.Join(h, ".fixture/mcp.json")), `"fs"`) {
+		t.Error("plugin has no fs after b")
 	}
 }
 
@@ -175,33 +189,23 @@ func TestProfileCarriesLibrary(t *testing.T) {
 // between computers. Applying one leaves those agents alone, so it never
 // writes a config that makes an agent look installed here (qtwaiter on X).
 func TestApplySkipsUndetectedAgents(t *testing.T) {
-	sandbox(t)
+	h := sandbox(t)
+	installProfileAgent(t, h)
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example.com/v1",
 		Key: "synthetic-key", Models: []string{"pro"}}); err != nil {
 		t.Fatal(err)
 	}
-	p := Profile{Fields: map[string]string{"claude.model": "relay/pro"}}
-	for _, a := range agent.All() {
-		if a.Detected() || a.Field("model") == nil {
-			continue
+	p := Profile{Fields: map[string]string{"pi.model": "magpie/relay/pro", "fixture.model": "relay/pro", "claude.model": "relay/pro"}}
+	if changed, err := ApplyFields(p.Fields); err != nil || changed != 1 {
+		t.Fatalf("applied %d fields: %v", changed, err)
+	}
+	if got := must[*agent.Agent](t)(agent.Find("pi")).Field("model").Get(); got != "magpie/relay/pro" {
+		t.Errorf("Pi's model is %q", got)
+	}
+	for _, path := range []string{".fixture/settings.json", ".claude/settings.json"} {
+		if _, err := os.Stat(filepath.Join(h, path)); !os.IsNotExist(err) {
+			t.Errorf("applying the profile created %s: %v", path, err)
 		}
-		p.Fields[a.ID+".model"] = "relay/pro"
-	}
-	if len(p.Fields) < 2 {
-		t.Fatal("no undetected agent with a model field")
-	}
-	_, err := Apply(p)
-	if got := must[*agent.Agent](t)(agent.Find("claude")).Field("model").Get(); got != "relay/pro" {
-		t.Errorf("claude's model is %q", got)
-	}
-	for k := range p.Fields {
-		a := must[*agent.Agent](t)(agent.Find(strings.TrimSuffix(k, ".model")))
-		if a.ID != "claude" && a.Detected() {
-			t.Errorf("applying the profile made %s look installed", a.ID)
-		}
-	}
-	if err != nil {
-		t.Error(err)
 	}
 }
 

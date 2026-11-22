@@ -14,7 +14,6 @@ import (
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/mcpauth"
-	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -32,36 +31,6 @@ type libraryJSON struct {
 	// Problems are every one still standing, the page's list of what an
 	// agent couldn't be given: not only those a chip can carry
 	Problems []library.Problem `json:"problems,omitempty"`
-	// SubagentModels are what a subagent's model may be set to: the models
-	// and routing groups Codex's lists show, the only agent that takes one
-	// (library.Subagent.Model). CodexSubagentModel is the model the
-	// gateway puts every Codex subagent on when set on the Agents page,
-	// which a subagent's own then gives way to.
-	SubagentModels     []subagentModel `json:"subagentModels"`
-	CodexSubagentModel string          `json:"codexSubagentModel,omitempty"`
-}
-
-// subagentModel is a model a subagent may be set to run on.
-type subagentModel struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Note  string `json:"note,omitempty"`
-	Group bool   `json:"group,omitempty"`
-}
-
-func subagentModels() []subagentModel {
-	out := []subagentModel{}
-	for _, e := range provider.CodexSubagentModels() {
-		m := subagentModel{ID: e.ID, Name: e.Name, Note: e.Provider.Name, Group: e.Group != ""}
-		if a := e.Provider.Account; a != nil && a.User != "" {
-			m.Note = a.User
-		}
-		if m.Group {
-			m.Note = ""
-		}
-		out = append(out, m)
-	}
-	return out
 }
 
 func libraryView(res *library.Result) (libraryJSON, error) { return libraryRead(res, false) }
@@ -82,8 +51,7 @@ func libraryRead(res *library.Result, glance bool) (libraryJSON, error) {
 	}
 	v, err := read(p)
 	home, _ := os.UserHomeDir()
-	return libraryJSON{View: v, Result: res, Home: home, Problems: p,
-		SubagentModels: subagentModels(), CodexSubagentModel: provider.CodexSubagentModel()}, err
+	return libraryJSON{View: v, Result: res, Home: home, Problems: p}, err
 }
 
 // instructionsJSON answers a change to the instructions: what the page's
@@ -164,9 +132,6 @@ func revealable(v *library.View) []string {
 	for _, s := range v.FoundSkills {
 		out = append(out, s.Link, s.Shared)
 	}
-	for _, h := range v.FoundHooks {
-		out = append(out, h.File)
-	}
 	for _, s := range v.Subagents {
 		// the file it is kept in, to edit it in
 		if s.Path != "" {
@@ -233,10 +198,6 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		m := marketOf(list, err)
 		m.Direct = library.PiDirectAt(q, list)
 		writeJSON(rw, m)
-	})
-	mux.HandleFunc("GET /api/library/market/claude", func(rw http.ResponseWriter, r *http.Request) {
-		list, err := library.MarketClaudePlugins(r.URL.Query().Get("q"))
-		writeJSON(rw, marketOf(list, err))
 	})
 	mux.HandleFunc("POST /api/library/market/about", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct{ IDs []string }
@@ -345,15 +306,12 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			Regrouped int `json:"regrouped"`
 		}{v, n})
 	})
-	// Pi's extensions and packages, for each Pi here (this computer's and
-	// each WSL distro's): switched on or off as Pi itself does it, and
-	// copied from one Pi to another
+	// Pi's local extensions and packages, switched as Pi itself does it.
 	mux.HandleFunc("GET /api/library/pi", func(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, library.ReadPiExtensions())
 	})
-	// What the agents' own plugins (Codex's marketplaces) and packages (Pi's)
-	// declare, read and never written (#7244). Asked for when the Library
-	// is opened, not part of the polled /api/library.
+	// Skills declared by installed Pi packages. The Skills tab reads them
+	// separately from the polled /api/library.
 	mux.HandleFunc("GET /api/library/native", func(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, library.ReadNative())
 	})
@@ -376,19 +334,6 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		default:
 			err = errors.New("name one extension or one package")
 		}
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, v)
-	})
-	mux.HandleFunc("POST /api/library/pi/copy", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ From, To, Ext, Pkg string }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		v, err := library.CopyPi(in.From, in.To, in.Ext, in.Pkg)
 		if err != nil {
 			fail(rw, err)
 			return
@@ -423,8 +368,7 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, v)
 	})
-	// RTK:which agents have its hook, switching one on or off, and
-	// installing rtk when the page is asked to
+	// RTK's Pi extension and the local RTK installation.
 	mux.HandleFunc("GET /api/library/rtk", func(rw http.ResponseWriter, r *http.Request) {
 		v := library.ReadRTK()
 		// its latest release, and what the package manager it was installed
@@ -479,74 +423,14 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, v)
 	})
-	// distro: in that WSL distro, by rtk's own Linux installer run there
 	mux.HandleFunc("POST /api/library/rtk/install", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ Distro string }
-		// {} or no body: this computer; a body that can't be read, nowhere
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&struct{}{}); err != nil && !errors.Is(err, io.EOF) {
 			http.Error(rw, "bad body", http.StatusBadRequest)
 			return
 		}
-		var v *library.RTKView
-		var err error
-		if in.Distro != "" {
-			v, err = library.InstallRTKIn(in.Distro)
-		} else {
-			v, err = library.InstallRTK()
-		}
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, v)
-	})
-	// billion-context: which agents have its plugin, switching one on or
-	// off, and installing bili when the page is asked to
-	mux.HandleFunc("GET /api/library/bili", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, library.ReadBili())
-	})
-	mux.HandleFunc("POST /api/library/bili", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Agent string
-			On    bool
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		v, err := library.SetBili(in.Agent, in.On)
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, v)
-	})
-	// billion-context.json's settings the tab changes, with the models
-	// magpie can give its summaries; a change is written and every
-	// running billion-context asked to reload it
-	mux.HandleFunc("GET /api/library/bili/settings", func(rw http.ResponseWriter, r *http.Request) {
-		v, err := library.ReadBiliSettings()
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, biliSettingsView{v, servedModels()})
-	})
-	mux.HandleFunc("POST /api/library/bili/settings", func(rw http.ResponseWriter, r *http.Request) {
-		var c library.BiliChange
-		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
-			fail(rw, err)
-			return
-		}
-		v, err := library.SetBiliSettings(c)
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, biliSettingsView{v, servedModels()})
-	})
-	mux.HandleFunc("POST /api/library/bili/install", func(rw http.ResponseWriter, r *http.Request) {
-		v, err := library.InstallBili()
+		v, err := library.InstallRTK()
 		if err != nil {
 			fail(rw, err)
 			return
@@ -843,13 +727,6 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			res, err = library.RemoveHooks([]string{in.Name})
 		case "hooks/remove-all":
 			res, err = library.RemoveHooks(in.Names)
-		case "hooks/import":
-			// hooks the agents run that magpie didn't give them, by
-			// their keys (@InkCoalW on X)
-			res, err = library.ImportHooks(in.Names)
-		case "hooks/remove-found":
-			// out of the agents' own files, each copied to the backups first
-			res, err = library.RemoveFoundHooks(in.Names)
 		case "plugins/install":
 			res, err = library.InstallPlugins(in.Source, in.Names, in.Agents)
 		case "plugins/agents":
@@ -966,23 +843,10 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			res, err = library.ProjectSkill(in.Dir, in.Name, in.Agents)
 		case "projects/skills":
 			res, err = library.ProjectSkills(in.Dir, in.Names, in.Agents)
-		case "projects/subagents":
-			res, err = library.ProjectSubagents(in.Dir, oneOrMore(in.Name, in.Names), in.Agents)
 		case "projects/server":
 			res, err = library.ProjectServer(in.Dir, in.Name, in.Agents)
 		case "projects/plugin":
 			res, err = library.ProjectPlugin(in.Dir, in.Name, in.Agents)
-		case "projects/hooks":
-			// some library hooks in this project, for these agents
-			res, err = library.ProjectHooks(in.Dir, oneOrMore(in.Name, in.Names), in.Agents)
-		case "projects/claude-plugin":
-			// a plugin Claude Code has installed, on for this project alone
-			// (agents ["claude"]) or taken out of its settings ([])
-			if len(in.Agents) > 1 || len(in.Agents) == 1 && in.Agents[0] != "claude" {
-				http.Error(rw, "only Claude Code reads a project's enabledPlugins", http.StatusBadRequest)
-				return
-			}
-			res, err = library.ProjectClaudePlugin(in.Dir, in.Name, len(in.Agents) == 1)
 		case "projects/pi":
 			// a Pi package of the project's .pi/settings.json: "on", "off"
 			// (kept, loads nothing), "removed", or "adopt" for one it declares
@@ -991,11 +855,6 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			} else {
 				res, err = library.ProjectPi(in.Dir, in.Name, in.How)
 			}
-		case "projects/server-off":
-			// a Library server turned off in this project only
-			res, err = library.ProjectServerOff(in.Dir, in.Name, in.Agents)
-		case "projects/skill-off":
-			res, err = library.ProjectSkillsOff(in.Dir, oneOrMore(in.Name, in.Names), in.Agents)
 		case "projects/copy":
 			res, err = library.ProjectCopy(in.Dir, in.Copy)
 		case "projects/instructions":
@@ -1040,11 +899,4 @@ func oneOrMore(name string, names []string) []string {
 		return names
 	}
 	return []string{name}
-}
-
-// biliSettingsView is billion-context.json's settings with the models
-// the tab's picker offers
-type biliSettingsView struct {
-	*library.BiliSettings
-	Models []modelRef `json:"models"`
 }

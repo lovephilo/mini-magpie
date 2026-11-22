@@ -26,19 +26,16 @@ func problemAbout(r *Result, what string) bool {
 	return false
 }
 
-// A project is often a repository someone else wrote. A link in it that
-// leads out of the project (CLAUDE.md to the user's ~/.zshrc) never has
-// magpie write the user's instructions where it points, and a link to
-// nothing never has magpie make the file it names.
+// A repository can include links to files outside it. Pi's project
+// instructions leave both existing and dangling external links alone.
 func TestProjectInstructionsStayInTheProject(t *testing.T) {
 	h, dir := instrProject(t)
+	file := filepath.Join(dir, "AGENTS.md")
 	rc := filepath.Join(h, ".zshrc")
 	write(t, rc, "export A=1\n")
-	symlinkAt(t, rc, filepath.Join(dir, "CLAUDE.md"))
-	nothing := filepath.Join(h, "made-by-magpie")
-	symlinkAt(t, nothing, filepath.Join(dir, "AGENTS.md"))
+	symlinkAt(t, rc, file)
 	text := "Run `make` first."
-	r, err := ProjectInstructions(dir, ProjectInstr{Text: &text, Agents: &[]string{"claude", "codex"}})
+	r, err := ProjectInstructions(dir, ProjectInstr{Text: &text, Agents: &[]string{"pi"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,53 +45,71 @@ func TestProjectInstructionsStayInTheProject(t *testing.T) {
 	if got := read(t, rc); got != "export A=1\n" {
 		t.Errorf("~/.zshrc = %q", got)
 	}
+
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	nothing := filepath.Join(h, "made-by-magpie")
+	symlinkAt(t, nothing, file)
+	r, err = Sync()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !problemAbout(r, "project:instructions") {
+		t.Errorf("dangling link problems: %+v", r.Problems)
+	}
 	gone(t, nothing)
 }
 
-// A link inside the project (AGENTS.md to CLAUDE.md) still takes them.
+// A project instructions file can link to another file in the project.
 func TestProjectInstructionsThroughALinkInside(t *testing.T) {
 	_, dir := instrProject(t)
-	write(t, filepath.Join(dir, "docs", "CLAUDE.md"), "Mine.\n")
-	symlinkAt(t, filepath.Join("docs", "CLAUDE.md"), filepath.Join(dir, "CLAUDE.md"))
-	setInstr(t, dir, "Here.", "claude")
-	if got := read(t, filepath.Join(dir, "docs", "CLAUDE.md")); !strings.Contains(got, block("Here.")) {
-		t.Errorf("docs/CLAUDE.md = %q", got)
+	target := filepath.Join("docs", "AGENTS.md")
+	file := filepath.Join(dir, "AGENTS.md")
+	write(t, filepath.Join(dir, target), "Mine.\n")
+	symlinkAt(t, target, file)
+	setInstr(t, dir, "Here.", "pi")
+	if got := read(t, filepath.Join(dir, target)); got != "Mine.\n\n"+block("Here.")+"\n" {
+		t.Errorf("docs/AGENTS.md = %q", got)
+	}
+	if !isLink(t, file) {
+		t.Error("AGENTS.md no longer links to docs/AGENTS.md")
 	}
 }
 
-// A folder of the project's that is a link out of it (.claude to a folder
-// anyone can read) gets no skill and no settings of the user's.
+// A link to a shared folder outside the project receives no skills.
 func TestProjectSkillsStayInTheProject(t *testing.T) {
 	_, proj := projectLib(t)
-	out := filepath.Join(t.TempDir(), "shared")
-	symlinkAt(t, out, filepath.Join(proj, ".claude"))
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	r, err := ProjectSkill(proj, "pdf", []string{"claude"})
+	out := t.TempDir()
+	symlinkAt(t, out, filepath.Join(proj, ".agents"))
+	r, err := ProjectSkill(proj, "pdf", []string{"pi"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !problemAbout(r, "project:pdf") {
 		t.Errorf("problems: %+v", r.Problems)
 	}
-	if es, _ := os.ReadDir(out); len(es) != 0 {
+	es, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 0 {
 		t.Errorf("%s has %v", out, es)
 	}
 }
 
-// A project's .mcp.json that leads out of it gets none of the servers
+// A project's MCP file that leads out of it gets none of the servers
 // (and none of their keys).
 func TestProjectServersStayInTheProject(t *testing.T) {
 	h, proj := mcpProject(t)
 	out := filepath.Join(h, "public.json")
 	write(t, out, "{}\n")
-	mcp := filepath.Join(proj, ".mcp.json")
+	mcp := filepath.Join(proj, ".pi", "mcp.json")
 	if err := os.Remove(mcp); err != nil {
 		t.Fatal(err)
 	}
 	symlinkAt(t, out, mcp)
-	r, err := ProjectServer(proj, "fs", []string{"claude"})
+	r, err := ProjectServer(proj, "fs", []string{"pi"})
 	if err != nil {
 		t.Fatal(err)
 	}

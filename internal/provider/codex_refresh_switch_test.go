@@ -53,7 +53,7 @@ func TestCodexRefreshNeverUndoesASwitch(t *testing.T) {
 					// magpie switched to me@example.com meanwhile; with
 					// the refresh waited for, the switch is still waiting
 					// when the answer goes
-					go func() { _, err := switchSavedLogin("codex", "me@example.com"); switched <- err }()
+					go func() { switched <- switchCodexLogin("me@example.com") }()
 					select {
 					case <-switched:
 						switched <- nil // done before the refresh was: the old way

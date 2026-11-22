@@ -122,9 +122,6 @@ func (p Provider) warmPlugin(ctx context.Context) {
 // routing groups, when it is id-plugin — but for a built-in moved
 // onto the plugin, whose id the plugin has now.
 func PluginID(id string) string {
-	if PluginServes(id) {
-		return id
-	}
 	if slices.Contains(accountIDs, id) || Preset(id) != nil || id == "magpie" || id == autoID || id == strings.TrimSuffix(GroupPrefix, "/") || customIDs()[id] {
 		return id + "-plugin"
 	}
@@ -253,9 +250,6 @@ func PluginOf(id string) (plugin.Provider, bool) {
 func pluginAccounts() []Provider {
 	var out []Provider
 	for _, pp := range heldPlugins() {
-		if movingNow(pp.ID) {
-			continue // shown once the move is through (migrate.go)
-		}
 		if ls := pluginLogins(pp); len(ls) > 0 {
 			// the provider offers what any account switched on serves, as
 			// the requests reach each through its own list (#2554)
@@ -412,13 +406,6 @@ func pluginCatalog(pp plugin.Provider) []catalog.Model {
 			// window (#1286)
 			c.Context = window
 		}
-		// Cursor's own ids no catalog knows: one not named a 1M model
-		// holds what the catalog knows its base to, as the built-in's did
-		if pp.ID == "cursor" && c.Context <= cursorDefaultContext {
-			if n := cursorContext(m.ID, m.Name); c.Context == 0 || n < c.Context {
-				c.Context = n
-			}
-		}
 		if c.Name == "" {
 			c.Name = m.ID
 		}
@@ -442,7 +429,7 @@ func pluginCatalog(pp plugin.Provider) []catalog.Model {
 		// (levelsUnknown) with nothing borrowed, so Codex had no effort to
 		// pick (laomao04_65777 on Discord); a custom provider's same id
 		// borrows them (effortsOf)
-		if len(c.Efforts) == 0 && (m.Reasoning || PluginServes(pp.ID) || pp.ID == "cline") {
+		if len(c.Efforts) == 0 && (m.Reasoning || pp.ID == "cline") {
 			c.Efforts, c.EffortsBorrowed = borrowedEfforts(m.ID), true
 		}
 		// OpenCode's price of a model it has none for is 0, as the
@@ -599,21 +586,6 @@ func pluginProviderServing(pp plugin.Provider, l pluginLogin, keys []string) Pro
 		name = pp.ID
 	}
 	a := &Account{Agent: "plugin", User: user, Plan: l.Plan, Stream: true, plugin: &pp, pluginKey: acct.Key}
-	if pp.ID == "grok" {
-		// Codex's namespaced tools go to Grok flat, as the built-in sends
-		// them (#404): the plugin's own rewrite would leave them out; and
-		// a plain agent_message goes as the user's message, as the plugin
-		// itself sends it from 0.1.11. A lone tool_choice "none" stays,
-		// and so does a tool_choice object Grok's backend doesn't take (an
-		// allowed_tools names the client's tools), for the plugin to read
-		// (grokPluginBody, #3110, #3153)
-		a.body = grokPluginBody
-	}
-	if pp.ID == "zed" {
-		// an OpenAI model's request as Zed's cloud reads it: Codex's
-		// developer messages as system ones, its namespaced tools flat
-		a.body = ZedBody
-	}
 	a.models = func() []catalog.Model {
 		if cur, ok := PluginOf(id); ok {
 			return serves(cur)
@@ -627,9 +599,6 @@ func pluginProviderServing(pp plugin.Provider, l pluginLogin, keys []string) Pro
 		}
 		for _, cur := range ps {
 			if cur.ID == pp.ID {
-				// a Refresh that got the plugin's short defaults back says
-				// why, rather than "1 models" (gnayiab on X: Cursor in WSL
-				// listing Auto alone)
 				if e := PluginListError(cur, acct.Key); e != "" {
 					return nil, fmt.Errorf("%s couldn't list its models: %s", name, e)
 				}
@@ -641,17 +610,6 @@ func pluginProviderServing(pp plugin.Provider, l pluginLogin, keys []string) Pro
 	a.sign = func(ctx context.Context, req *http.Request, body []byte) error { return nil }
 	a.transport = func(req *http.Request) (*http.Response, error) { return pluginFetch(pp, acct.Key, req) }
 	p := Provider{ID: id, Name: name, Icon: PluginIcon(pp), Account: a}
-	if c, ok := movedCards[pp.ID]; ok && PluginServes(pp.ID) {
-		p.Name, p.Icon, p.Website = c.name, c.icon, c.site // as the built-in was
-		m, _ := MigrationOf(pp.ID)
-		a.moved, a.wasHost = true, m.Host
-		if a.wasHost == "" { // moved before the move kept it
-			a.wasHost = builtinHost(pp.ID)
-		}
-		if n, ok := movedNames[pp.ID]; ok {
-			p.Name = n
-		}
-	}
 	for _, m := range pp.Models {
 		for _, proto := range pluginProtocols(pp.ID, m) {
 			switch proto {
@@ -1042,10 +1000,9 @@ func firstOf(ss ...string) string {
 	return ""
 }
 
-// Do sends req, through the account's own transport when it has one (a
-// plugin's), the client the account asks for this request when it asks
-// for one (ZCode's Start Plan: zcodeStartClient), and client otherwise,
-// following a redirect only to the request's own origin (Keyed).
+// Do sends req through a plugin account's transport when available.
+// Otherwise it uses client and follows redirects only to the request's
+// own origin (Keyed).
 //
 // A request sent for magpie's own test (probelog.With) is written into the
 // request log here, whichever way it goes: a plugin's fetch and a client
@@ -1081,11 +1038,6 @@ func (p Provider) do(client *http.Client, req *http.Request) (*http.Response, er
 		done(res, err)
 		return res, err
 	}
-	if p.Account != nil && p.Account.clientFor != nil {
-		if c := p.Account.clientFor(req); c != nil {
-			client = c
-		}
-	}
 	req.Header.Del(ConversationHeader)
 	// the account's credential goes to its own origin only (redirect.go)
 	return Keyed(client).Do(req)
@@ -1109,4 +1061,50 @@ func pluginsOff() []string {
 		}
 	}
 	return out
+}
+
+// PluginAgentGoing, set by internal/agent, takes magpie out of the config
+// of the agent the plugin spec adds and puts back what the user had.
+var PluginAgentGoing func(spec string) error
+
+func agentGoing(name, left string) error {
+	spec := installedSpec(name)
+	if spec == "" || PluginAgentGoing == nil {
+		return nil
+	}
+	if err := PluginAgentGoing(spec); err != nil {
+		return fmt.Errorf("%s is left %s: magpie couldn't put back its agent's config as it was (%w); switch the agent off magpie first", name, left, err)
+	}
+	return nil
+}
+
+// RemovePlugin removes the plugin named and sets aside the model picks of
+// its providers it leaves in providers.json (plugin_left.go).
+func RemovePlugin(ctx context.Context, name string) error {
+	if err := agentGoing(name, "installed"); err != nil {
+		return err
+	}
+	spec := installedSpec(name)
+	ids, known := pluginRecordIDs(spec)
+	pkg := plugin.PackageName(spec)
+	if err := plugin.Remove(ctx, name); err != nil {
+		return err
+	}
+	if spec == "" || !known {
+		return nil
+	}
+	if err := setAside(pkg, ids); err != nil {
+		return fmt.Errorf("%s is removed; its model picks were left in providers.json: %w", name, err)
+	}
+	return nil
+}
+
+// SetPluginOff turns the plugin named off, or back on.
+func SetPluginOff(_ context.Context, name string, off bool) error {
+	if off {
+		if err := agentGoing(name, "on"); err != nil {
+			return err
+		}
+	}
+	return plugin.SetOff(name, off)
 }

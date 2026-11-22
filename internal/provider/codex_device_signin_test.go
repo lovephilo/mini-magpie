@@ -11,6 +11,18 @@ import (
 	"time"
 )
 
+// ChatGPT can give an interval of zero. Keep a minimum poll interval.
+func TestDevicePollKeepsItsFloor(t *testing.T) {
+	old := devicePollFloor
+	devicePollFloor = time.Second
+	defer func() { devicePollFloor = old }()
+	for in, want := range map[int]time.Duration{0: time.Second, -1: time.Second, 1: time.Second, 5: 5 * time.Second} {
+		if got := devicePoll(in); got != want {
+			t.Errorf("interval %d: %s, want %s", in, got, want)
+		}
+	}
+}
+
 // fakeCodexDevice answers Codex's device sign-in as auth.openai.com does:
 // a code, 403 until it is entered (polls before entered), then the
 // authorization code, traded at the token endpoint with the verifier and

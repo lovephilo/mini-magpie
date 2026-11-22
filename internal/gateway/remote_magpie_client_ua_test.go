@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,33 +14,21 @@ import (
 	"github.com/yetone/magpie/internal/usage"
 )
 
-// Claude Code's and Codex's requests, through this magpie, reach a Remote
-// magpie as magpie's own (linkaww: #179's copy of Claude Code's headers put
-// claude-cli/… over magpie/…, so the remote, which takes X-Magpie-* from a
-// magpie alone, dropped the cache lifetime, the agent, the computer, the
-// hops and the agent's User-Agent). The remote takes each of them, and
-// still sends its relay the agent's own client headers (#179) and ?beta=true.
+// Remote magpies preserve caller identity and pass the requested User-Agent.
 func TestRemoteMagpieTakesClientsHeaders(t *testing.T) {
 	for _, tc := range []struct {
-		name, path, body, ua, originator, agent, ttl, reply string
-		proto                                               provider.Protocol
+		name, path, body, ua, originator, agent, reply string
+		proto                                          provider.Protocol
 	}{
-		{"claude", "/v1/messages?beta=true", `{"model":"office/relay/m1","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`,
-			"claude-cli/2.1.319 (external, cli)", "", "claude", "5m",
+		{"messages", "/v1/messages", `{"model":"office/relay/m1","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`,
+			"example-client/1.0", "", "example-client",
 			`{"id":"m","type":"message","role":"assistant","model":"m1","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`, provider.Anthropic},
 		{"codex", "/v1/responses", `{"model":"office/relay/m1","input":"hi","stream":false}`,
-			"codex_cli_rs/0.159.2 (Mac OS 26.6.0; arm64) kitty", "codex_cli_rs", "codex", "",
+			"codex_cli_rs/0.159.2 (Mac OS 26.6.0; arm64) kitty", "codex_cli_rs", "codex",
 			`{"id":"r","object":"response","model":"m1","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`, provider.Responses},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fresh(t)
-			config := t.TempDir()
-			t.Setenv("CLAUDE_CONFIG_DIR", config)
-			t.Setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "")
-			t.Setenv("FORCE_PROMPT_CACHING_5M", "")
-			if err := os.WriteFile(filepath.Join(config, "settings.json"), []byte(`{"promptCacheTtl":"5m"}`), 0o600); err != nil {
-				t.Fatal(err)
-			}
 			var mu sync.Mutex
 			var atRelay, atRemote *http.Request
 			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +43,7 @@ func TestRemoteMagpieTakesClientsHeaders(t *testing.T) {
 			p := provider.Provider{ID: "relay", Key: "relay-key", Models: []string{"m1"}}
 			if tc.proto == provider.Anthropic {
 				p.Anthropic = relay.URL
+				p.MagpieUserAgent = false
 			} else {
 				p.Responses = relay.URL + "/v1"
 			}
@@ -110,18 +97,15 @@ func TestRemoteMagpieTakesClientsHeaders(t *testing.T) {
 			}
 			// and takes what it was told, as withCaller reads it there
 			c := callerFrom(atRemote)
-			if c.agent != tc.agent || c.via == "" || c.hops != 1 || c.ua != tc.ua || !c.relayed || c.cacheTTL != tc.ttl {
-				t.Errorf("the remote took agent %q via %q hops %d ua %q relayed %v ttl %q; want %s, a computer, 1, %q, true, %q",
-					c.agent, c.via, c.hops, c.ua, c.relayed, c.cacheTTL, tc.agent, tc.ua, tc.ttl)
+			if c.agent != tc.agent || c.via == "" || c.hops != 1 || c.ua != tc.ua || !c.relayed {
+				t.Errorf("the remote took agent %q via %q hops %d ua %q relayed %v; want %s, a computer, 1, %q, true",
+					c.agent, c.via, c.hops, c.ua, c.relayed, tc.agent, tc.ua)
 			}
 
 			// the remote's relay is sent the agent's own (#179), never
 			// magpie's headers
 			if atRelay.Header.Get("User-Agent") != tc.ua || atRelay.Header.Get("originator") != tc.originator {
 				t.Errorf("the relay was sent User-Agent %q originator %q", atRelay.Header.Get("User-Agent"), atRelay.Header.Get("originator"))
-			}
-			if tc.proto == provider.Anthropic && (atRelay.Header.Get("X-App") != "cli" || atRelay.URL.RawQuery != "beta=true") {
-				t.Errorf("the relay was sent x-app %q, query %q", atRelay.Header.Get("X-App"), atRelay.URL.RawQuery)
 			}
 			for k := range atRelay.Header {
 				if strings.HasPrefix(strings.ToLower(k), "x-magpie-") {

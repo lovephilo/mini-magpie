@@ -1,15 +1,5 @@
-// Run with Node's test runner and Playwright on the module path; see README.md.
-// A session's conversation and carrying it on in another agent (sxwedo,
-// #845). A session opened to its details has Show conversation, which reads
-// sessions/transcript for it (agent and id; the server finds the file) and
-// shows each part as the Usage page's calls do: the user's words, the
-// model's, a tool's call by its name and its result, thinking folded. An
-// agent whose sessions can't be read has no such button. A Pi session that
-// oh-my-pi can carry on has Continue in, an app menu (never a <select>)
-// that copies the command or opens it in the session terminal, which posts
-// its agent, id and in: "omp" (the command is made by the server); the
-// details say the command too. No click moves the page, nothing has a
-// left-border accent. In English and Chinese, Chromium and WebKit.
+// Run with Node's test runner and Playwright on the module path.
+// The Sessions page loads a Pi transcript on demand and reuses it when reopened.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -18,7 +8,6 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 const at = (min) => new Date(Date.now() - min * 60e3).toISOString();
-const FORK = "cd '/work/pi' && omp --fork '/Users/me/.pi/agent/sessions/--work-pi--/2026-10-01T08-00-00-000Z_p-1.jsonl'";
 const sess = (agent, id, title, min, extra) => ({
   agent, id, cwd: "/work/pi", title, start: at(min + 5), last: at(min), models: [],
   resume: `cd '/work/pi' && ${agent} --session ${id}`, path: `~/.pi/agent/sessions/--work-pi--/${id}.jsonl`, size: 4096, messages: 6, files: 1, deletable: true, ...extra,
@@ -35,8 +24,8 @@ const PARTS = [
 function serve(lang, calls) {
   const store = {
     pi: [
-      sess("pi", "p-1", "Rename foo", 5, { transcript: true, carry: [{ agent: "omp", command: FORK }] }),
-      sess("pi", "p-2", "an older one", 50, { transcript: true, carry: [{ agent: "omp", command: FORK.replace("p-1", "p-2") }] }),
+      sess("pi", "p-1", "Rename foo", 5, { transcript: true }),
+      sess("pi", "p-2", "an older one", 50, { transcript: true }),
     ],
     opencode: [{ ...sess("opencode", "o-1", "an opencode chat", 8), deletable: false, resume: "opencode -s o-1" }],
   };
@@ -80,16 +69,14 @@ function serve(lang, calls) {
 }
 
 const words = {
-  en: { nav: "Sessions", carry: "Continue in", head: "Continue in another agent", copyNote: "Copy the command", termNote: "Open in session terminal",
-    line: "Continue in omp", show: "Show conversation", hide: "Hide conversation", talk: "Conversation", you: "You", asst: "Assistant", call: "Tool call", result: "Tool result", thinking: "Thinking" },
-  zh: { nav: "会话", carry: "换 Agent 继续", head: "换个 Agent 继续", copyNote: "复制命令", termNote: "在所选终端中打开",
-    line: "用 omp 继续", show: "查看会话", hide: "收起会话", talk: "会话内容" },
+  en: { nav: "Sessions", show: "Show conversation", talk: "Conversation", you: "You", asst: "Assistant", call: "Tool call", result: "Tool result", thinking: "Thinking" },
+  zh: { nav: "会话", show: "查看会话", talk: "会话内容" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh"]) {
     const w = words[lang];
-    test(`${engine} ${lang}: a session's conversation is shown, and a Pi session is carried on in omp`, async (t) => {
+    test(`${engine} ${lang}: a session's conversation opens on demand`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
       const page = await (await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: "reduce" })).newPage();
       t.after(async () => {
@@ -119,37 +106,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await top(l), before, `${what} moved the page`);
       };
 
-      // Continue in: the app's menu, with omp's copy and terminal
-      const carry = row("p-1").locator(".sess-carry");
-      assert.equal(await carry.count(), 1, "a Pi session can be carried on in omp");
-      assert.equal((await carry.textContent()).trim(), w.carry);
-      await still(row("p-1"), "opening Continue in", () => carry.click());
-      const menu = page.locator(".proto-menu.sess-carry-menu");
-      await menu.waitFor();
-      assert.equal((await menu.locator(".pm-head").textContent()).trim(), w.head);
-      assert.deepEqual(await menu.locator(".pm-item .pm-name").allTextContents(), ["omp", "omp"]);
-      assert.deepEqual(await menu.locator(".pm-item > .ic").evaluateAll((l) => l.map((e) => e.dataset.icon)), ["omp", "omp"], "each agent to continue in shows its icon");
-      assert.deepEqual(await menu.locator(".pm-item .pm-note").allTextContents(), [w.copyNote, w.termNote]);
-      assert.equal(await page.locator("select").count(), 0, "no native select");
-      assert.equal(await carry.getAttribute("aria-expanded"), "true");
-      await still(row("p-1"), "opening it in the terminal", () => menu.locator(".pm-item").nth(1).click());
-      await menu.waitFor({ state: "detached" });
-      for (let i = 0; i < 40 && !calls.some((c) => c.path === "terminal"); i++) await page.waitForTimeout(50);
-      assert.deepEqual(calls.find((c) => c.path === "terminal"), { path: "terminal", body: { agent: "pi", id: "p-1", in: "omp" } });
-      assert.equal(calls.filter((c) => c.path === "transcript").length, 0, "the row didn't open");
-      await carry.click();
-      await menu.waitFor();
-      await menu.locator(".pm-item").nth(0).click();
-      for (let i = 0; i < 40 && !calls.some((c) => c.path === "copy"); i++) await page.waitForTimeout(50);
-      assert.deepEqual(calls.find((c) => c.path === "copy"), { path: "copy", body: { text: FORK } });
-
-      // the details say the command; Show conversation reads the session
       await still(row("p-1"), "opening the row", () => row("p-1").locator(".who").click());
       const detail = view.locator(".sess-detail");
       await detail.waitFor();
       const keys = await detail.locator(".sess-line .k").allInnerTexts();
-      assert(keys.includes(w.line), `the details have ${w.line}: ${keys}`);
-      assert((await detail.textContent()).includes(FORK));
       assert(keys.includes(w.talk));
       const show = detail.locator(".sess-talk-btn");
       assert.equal((await show.textContent()).trim(), w.show);
@@ -182,18 +142,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, `${engine}-${lang}-sessions-talk.png`), fullPage: true });
       }
 
-      // an agent whose sessions can't be read or carried has neither
+      // A session with no transcript has no conversation action.
       await view.locator(".sm-agents .opt", { hasText: "OpenCode" }).click();
       const o = view.locator('.row.sm-sess[data-id="o-1"]');
       await o.waitFor();
-      assert.equal(await o.locator(".sess-carry").count(), 0);
       await o.locator(".who").click();
       await view.locator(".sess-detail").waitFor();
       assert.equal(await view.locator(".sess-talk-btn").count(), 0);
 
       if (lang === "zh") {
-        const missing = await page.evaluate(() => ["Continue in {agent}", "Continue in", "Continue this session in another agent", "Continue in another agent",
-          "Copy the command", "Conversation", "Show conversation", "Top", "Bottom", "Previous turn", "Next turn", "Reading…"].filter((k) => !I18N.zh[k] || !I18N.ja[k] || !I18N.de[k]));
+        const missing = await page.evaluate(() => ["Conversation", "Show conversation", "Top", "Bottom", "Previous turn", "Next turn", "Reading…"].filter((k) => !I18N.zh[k] || !I18N.ja[k] || !I18N.de[k]));
         assert.deepEqual(missing, [], "every string has its Chinese, Japanese and German");
       }
       assert.deepEqual(errors, []);

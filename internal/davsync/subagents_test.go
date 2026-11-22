@@ -5,14 +5,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/backup"
 	"github.com/yetone/magpie/internal/library"
 )
 
-// A subagent made on one computer is written into the other's agents by
-// its next sync, and taken out of them when the first takes it out.
+// A saved subagent and its historical assignments sync to the second
+// computer's Library. Deleting it there removes the definition and the
+// Library's Markdown file on the first computer.
 func TestSyncSubagents(t *testing.T) {
 	fake := &fakeDAV{files: map[string][]byte{}, etags: map[string]string{}, dirs: map[string]bool{"/dav": true}}
 	srv := httptest.NewServer(fake)
@@ -30,23 +33,39 @@ func TestSyncSubagents(t *testing.T) {
 	}
 	a, b := newComputer(t), newComputer(t)
 	a.use(t)
-	os.MkdirAll(filepath.Join(string(a), ".claude"), 0o755)
-	if _, err := library.SaveSubagent("", library.Subagent{Name: "reviewer", Description: "Reviews a diff",
-		Prompt: "Report bugs only.", Agents: []string{"claude", "codex"}}); err != nil {
+	want := library.Subagent{Name: "reviewer", Description: "Reviews a diff",
+		Prompt: "Report bugs only.", Agents: []string{"claude", "codex"}}
+	subagents := []*library.Subagent{&want}
+	if _, err := library.Put(&library.Bundle{Subagents: &subagents}); err != nil {
 		t.Fatal(err)
 	}
-	Configure(cfg)
+	aFile := filepath.Join(library.Dir(), "subagents", "reviewer.md")
+	if _, err := os.Stat(aFile); err != nil {
+		t.Fatalf("a's Library subagent file: %v", err)
+	}
+	if err := Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
 	now(t)
 
 	b.use(t)
-	os.MkdirAll(filepath.Join(string(b), ".claude"), 0o755)
-	Configure(cfg)
+	if err := Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
 	now(t)
-	files := []string{filepath.Join(string(b), ".claude", "agents", "reviewer.md"), filepath.Join(string(b), ".codex", "agents", "reviewer.toml")}
-	for _, f := range files {
-		if _, err := os.Stat(f); err != nil {
-			t.Fatalf("b's agents weren't given the subagent: %v", err)
-		}
+	v, err := library.Read(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := v.Subagents; len(s) != 1 || s[0].Name != want.Name || s[0].Description != want.Description || s[0].Prompt != want.Prompt || !slices.Equal(s[0].Agents, want.Agents) {
+		t.Fatalf("b's Library subagent: %+v", s)
+	}
+	bFile := filepath.Join(library.Dir(), "subagents", "reviewer.md")
+	if got := v.Subagents[0].Path; got != bFile {
+		t.Fatalf("b's Library subagent path = %q, want %q", got, bFile)
+	}
+	if raw, err := os.ReadFile(bFile); err != nil || !strings.Contains(string(raw), want.Prompt) {
+		t.Fatalf("b's Library subagent file: %q, %v", raw, err)
 	}
 	puts := fake.puts
 	now(t)
@@ -54,17 +73,21 @@ func TestSyncSubagents(t *testing.T) {
 		t.Fatalf("b pushed back the subagents it brought in (%d puts)", fake.puts-puts)
 	}
 
-	a.use(t)
-	if _, err := library.RemoveSubagents([]string{"reviewer"}); err != nil {
+	if _, err := library.RemoveSubagents([]string{want.Name}); err != nil {
 		t.Fatal(err)
 	}
 	now(t)
-	b.use(t)
+	a.use(t)
 	now(t)
-	for _, f := range files {
-		if _, err := os.Stat(f); !os.IsNotExist(err) {
-			t.Errorf("%s is still there after a took the subagent out: %v", f, err)
-		}
+	v, err = library.Read(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Subagents) != 0 {
+		t.Errorf("the subagent is still in a's Library after b removed it: %+v", v.Subagents)
+	}
+	if _, err := os.Stat(aFile); !os.IsNotExist(err) {
+		t.Errorf("a's Library subagent file was not removed: %v", err)
 	}
 }
 

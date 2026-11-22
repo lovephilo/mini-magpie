@@ -222,9 +222,8 @@ func ToolTimeout() time.Duration { return videoWait + time.Minute }
 // The gateway gives a vendor up to Settings' Image generation timeout to
 // draw (settings.ImageTimeoutMost minutes at the most), and may then fetch
 // what it drew for as long again (gateway.FetchImage): a call is cut only
-// past both. The gateway ends it at the user's own timeout; this server
-// may run where the settings aren't (an agent in WSL), so it never cuts a
-// drawing the setting allows (neighbads on X).
+// past both. The gateway applies its own settings. The client uses the
+// supported maximum because the gateway may run on another machine.
 func callLongest() time.Duration {
 	return max(ToolTimeout(), 2*settings.ImageTimeoutMost*time.Minute+time.Minute)
 }
@@ -235,11 +234,7 @@ func Run(args []string) error {
 		return fmt.Errorf("unknown MCP server %q (there are: image, browser, search, vision)", args[0])
 	}
 	if len(args) > 1 {
-		w, err := options(args[1:])
-		if err != nil {
-			return err
-		}
-		wsl = w
+		return fmt.Errorf("mcp image: unknown option %q", args[1])
 	}
 	base := strings.TrimRight(os.Getenv("MAGPIE_GATEWAY"), "/")
 	if base == "" {
@@ -584,7 +579,7 @@ func (s *server) generate(raw json.RawMessage, used *string, c caller) (string, 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Generated with %s, saved to:\n", out.Model)
 	for _, p := range saved {
-		fmt.Fprintf(&b, "- %s\n", shownPath(p))
+		fmt.Fprintf(&b, "- %s\n", p)
 	}
 	b.WriteString(gateway.PixelsSaid(pixels, gateway.AskedTier(tier, a.Size)))
 	for _, l := range lost {
@@ -616,11 +611,6 @@ func (s *server) project(c caller) string {
 	var dir string
 	if !c.hub {
 		dir, _ = os.Getwd()
-	}
-	if wsl != nil && wsl.home != "" {
-		if d := wsl.shown(dir); d == "" || d == "/" || strings.TrimSuffix(d, "/") == strings.TrimSuffix(wsl.home, "/") {
-			return wsl.local(strings.TrimSuffix(wsl.home, "/") + "/Pictures/Magpie")
-		}
 	}
 	home, _ := os.UserHomeDir()
 	if dir == "" || dir == "/" || dir == home || filepath.Dir(dir) == dir {
@@ -668,9 +658,6 @@ func (s *server) root() string {
 func rootOf(uris []string) string {
 	for _, uri := range uris {
 		if u, err := url.Parse(uri); err == nil && u.Scheme == "file" && u.Path != "" {
-			if wsl != nil {
-				return wsl.local(u.Path)
-			}
 			return filePath(u)
 		}
 	}
@@ -701,12 +688,6 @@ func reference(project, ref string) (string, error) {
 	path := strings.TrimPrefix(ref, "file://")
 	if u, err := url.Parse(ref); err == nil && u.Scheme == "file" {
 		path = filePath(u)
-		if wsl != nil {
-			path = u.Path
-		}
-	}
-	if wsl != nil {
-		path = wsl.local(path)
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(project, path)
@@ -742,9 +723,6 @@ func target(project, path, prompt, ext string, i, n int) (string, error) {
 	dir, name := filepath.Join(project, folderFor(ext)), ""
 	if path != "" {
 		p := path
-		if wsl != nil {
-			p = wsl.local(p)
-		}
 		if strings.HasPrefix(p, "~/") {
 			home, _ := os.UserHomeDir()
 			p = filepath.Join(home, p[2:])
@@ -1007,7 +985,7 @@ func (s *server) film(raw json.RawMessage, used *string, c caller) (string, erro
 	if v.Seconds != "" {
 		length = v.Seconds + "-second "
 	}
-	return fmt.Sprintf("Generated a %svideo with %s, saved to:\n- %s\n", length, v.Model, shownPath(path)), nil
+	return fmt.Sprintf("Generated a %svideo with %s, saved to:\n- %s\n", length, v.Model, path), nil
 }
 
 // The model a generate tool takes is the gateway's to say: it knows the

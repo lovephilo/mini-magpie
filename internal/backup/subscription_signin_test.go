@@ -7,10 +7,8 @@ package backup
 // qianxunji and curtinp118 on Discord), tested in signins_carry_test.go;
 // nothing here asks for it, so these pin the default.
 //
-// The policy has two sides. A subscription the user has moved onto its
-// plugin still has a row in providers.json, and that row travels, so the
-// receiving machine offers the subscription. What stays behind is the
-// credential behind the row: the row travels, the credential does not.
+// A plugin subscription's settings row in providers.json travels with the
+// setup. Its credentials stay in the sign-in stores unless explicitly included.
 //
 // Both sides are pinned here, on the built-in store (logins.json) and the
 // plugin store (plugin-auth.json), under both credential policies of
@@ -43,42 +41,32 @@ import (
 // reviewer can confirm at a glance that they are fixtures and not values
 // copied out of a real machine.
 const (
-	// built-in sign-ins, logins.json
-	fixtureCodexRefresh  = "fixture-codex-refresh-token"
-	fixtureCodexAccess   = "fixture-codex-access-token"
-	fixtureClaudeRefresh = "fixture-claude-refresh-token"
-	// plugin sign-ins, plugin-auth.json: both accounts belong to OpenCode
-	// plugin providers, so the names say plugin rather than a vendor
+	// built-in ChatGPT sign-ins and a retired local account, logins.json
+	fixtureCodexRefresh       = "fixture-codex-refresh-token"
+	fixtureCodexAccess        = "fixture-codex-access-token"
+	fixtureCodexSecondRefresh = "fixture-codex-second-refresh-token"
+	fixtureCodexSecondAccess  = "fixture-codex-second-access-token"
+	fixtureClaudeRefresh      = "fixture-claude-refresh-token"
+	// plugin sign-ins, plugin-auth.json
 	fixturePluginRefresh = "fixture-plugin-refresh-token"
 	fixturePluginAccess  = "fixture-plugin-access-token"
 	fixturePluginSlot    = "fixture-plugin-work-refresh-token"
 	fixturePluginKey     = "fixture-plugin-api-key"
+	apiPluginID          = "acme-api"
 	// a user-typed key: this one is meant to sync
 	fixtureTypedKey  = "fixture-typed-key"
 	fixtureSecondKey = "fixture-typed-second-key"
 	fixtureBalance   = "fixture-balance-token"
 	typedProviderID  = "acme-typed"
-	// movedProviderID is a subscription the user moved onto its plugin, from
-	// the OpenCode catalog. The move retires the built-in's own id
-	// (tidyMoved) and what the user is left with is the plugin's provider:
-	// a row in providers.json with no key on it, its sign-in in
-	// plugin-auth.json, and the same account listed in logins.json under
-	// "plugin:"+id, which follows the plugin's auth
-	// (provider/plugin_accounts.go). That row is the one a backup has to
-	// carry, because it is the only thing on the receiving machine that
-	// offers the subscription at all.
-	//
-	// opencode-zen is a real NoKey preset, so a row with no key on it is a
-	// row magpie stores rather than one this test had to force past Save.
-	movedProviderID = "opencode-zen"
+	// The stored model selection and the plugin's sign-ins use the same provider ID.
+	movedProviderID    = "acme-subscription"
+	movedProviderModel = "acme-chat"
 )
 
-// signIns writes both sign-in stores the way magpie keeps them after the
-// user has signed in twice on this machine: two built-in agents in
-// logins.json, and the moved subscription in both stores, one plugin
-// account under its provider's id and a second under id#slot. More than
-// one of each, so a store that were read and then filtered down to its
-// first entry would still be caught.
+// signIns writes two ChatGPT accounts, a retired account kept on disk,
+// and the plugin subscription in both stores. The plugin has one account
+// under its provider's id and a second under id#slot. More than one active
+// account in each store catches collection that stops at its first entry.
 func signIns(t *testing.T) {
 	t.Helper()
 	if err := os.MkdirAll(settings.Dir(), 0o700); err != nil {
@@ -89,7 +77,11 @@ func signIns(t *testing.T) {
 		{"agent": "codex", "user": "me@example.com", "plan": "plus", "seen": seen, "on": true,
 			"auth": map[string]any{"tokens": map[string]any{
 				"refresh_token": fixtureCodexRefresh, "access_token": fixtureCodexAccess}}},
-		{"agent": "claude", "user": "me@example.com", "plan": "max", "seen": seen,
+		{"agent": "codex", "user": "work@example.com", "plan": "plus", "seen": seen, "on": true,
+			"auth": map[string]any{"tokens": map[string]any{
+				"refresh_token": fixtureCodexSecondRefresh, "access_token": fixtureCodexSecondAccess}}},
+		// A retired account may remain in an existing file, but is not carried.
+		{"agent": "claude", "user": "me@example.com", "plan": "max", "seen": seen, "on": true,
 			"auth": map[string]any{"refreshToken": fixtureClaudeRefresh}},
 		// a moved subscription is listed here too, under the plugin's id,
 		// with no auth of its own: the plugin's auth is the truth and
@@ -100,7 +92,7 @@ func signIns(t *testing.T) {
 	writeJSON(t, plugin.AuthPath(), map[string]map[string]any{
 		movedProviderID:           {"type": "oauth", "refresh": fixturePluginRefresh, "access": fixturePluginAccess},
 		movedProviderID + "#work": {"type": "oauth", "refresh": fixturePluginSlot},
-		"opencode-copilot":        {"type": "api", "key": fixturePluginKey},
+		apiPluginID:               {"type": "api", "key": fixturePluginKey},
 	})
 }
 
@@ -115,22 +107,20 @@ func writeJSON(t *testing.T, path string, v any) {
 	}
 }
 
-// subscriptionMachine is a machine with a subscription signed in on it,
-// moved onto its plugin, and one provider the user typed a key into. Both
-// sign-in stores hold credentials, so the two stores and providers.json
-// are three different places, and only one of them may reach a bundle.
+// subscriptionMachine has a plugin subscription's stored model selection,
+// accounts in both sign-in stores and a custom endpoint with typed credentials.
 func subscriptionMachine(t *testing.T) {
 	t.Helper()
-	for _, p := range []provider.Provider{
-		{ID: movedProviderID, Name: "OpenCode Zen", Preset: "opencode-zen",
-			Chat: "https://opencode.ai/zen/v1"},
-		{ID: typedProviderID, Name: "Acme Typed", Chat: "https://acme.example.com/v1",
-			Key: fixtureTypedKey, BalanceToken: fixtureBalance,
-			Keys: []provider.KeyAccount{{Name: "second", Key: fixtureSecondKey}}},
-	} {
-		if err := provider.Save(p); err != nil {
-			t.Fatal(err)
-		}
+	picks := provider.Provider{ID: movedProviderID, Models: []string{movedProviderModel}}
+	if _, _, err := provider.Restore([]provider.Provider{picks}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{
+		ID: typedProviderID, Name: "Acme Typed", Chat: "https://acme.example.com/v1",
+		Key: fixtureTypedKey, BalanceToken: fixtureBalance,
+		Keys: []provider.KeyAccount{{Name: "second", Key: fixtureSecondKey}},
+	}); err != nil {
+		t.Fatal(err)
 	}
 	signIns(t)
 }
@@ -197,11 +187,11 @@ func whereSignInIs(t *testing.T, b Bundle, credential string) string {
 	return ""
 }
 
-// signInSecrets is every credential signIns wrote. None of them is in
+// signInSecrets is every active credential signIns wrote. None of them is in
 // providers.json, so finding one in a bundle means a sign-in store was read.
 func signInSecrets() []string {
 	return []string{
-		fixtureCodexRefresh, fixtureCodexAccess, fixtureClaudeRefresh,
+		fixtureCodexRefresh, fixtureCodexAccess, fixtureCodexSecondRefresh, fixtureCodexSecondAccess,
 		fixturePluginRefresh, fixturePluginAccess, fixturePluginSlot, fixturePluginKey,
 	}
 }
@@ -226,7 +216,7 @@ func TestCollectLeavesSubscriptionSignInsOut(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, secret := range signInSecrets() {
+			for _, secret := range append(signInSecrets(), fixtureClaudeRefresh) {
 				if where := whereSignInIs(t, b, secret); where != "" {
 					t.Errorf("a subscription sign-in reached a %s bundle: %q is in it, in %s", name, secret, where)
 				}
@@ -242,11 +232,8 @@ func TestCollectLeavesSubscriptionSignInsOut(t *testing.T) {
 	}
 }
 
-// TestCollectCarriesTheRowOfAMovedSubscription is the asymmetry, said out
-// loud: a subscription the user moved onto its plugin still has a row in
-// providers.json, and that row travels, so the machine the bundle lands on
-// offers the subscription at all. What stays behind is the credential
-// behind the row.
+// The subscription's saved model selection travels under both key policies.
+// Each computer gets the selection when the plugin is available there.
 func TestCollectCarriesTheRowOfAMovedSubscription(t *testing.T) {
 	for _, keys := range []bool{false, true} {
 		name := "keyless"
@@ -263,31 +250,11 @@ func TestCollectCarriesTheRowOfAMovedSubscription(t *testing.T) {
 				t.Fatal(err)
 			}
 			row := providerRow(t, b, movedProviderID)
-			if row.Chat != "https://opencode.ai/zen/v1" {
-				t.Errorf("the moved subscription's row lost its details: %+v", row)
+			if !slices.Equal(row.Models, []string{movedProviderModel}) {
+				t.Errorf("the plugin subscription lost its model selection: %v", row.Models)
 			}
-			// The row travels as it is: Collect added no credential to it
-			// out of the sign-in store. Under a keyless policy the row's
-			// own key is blanked like any other provider's, and what is
-			// left is the local store's own — opencode-zen is a NoKey
-			// preset, so that is OpenCode's well-known anonymous key
-			// (provider.OpenCodeAnonymousKey), not anything the user
-			// signed in with. Headers is not compared here; a credential
-			// riding under a header name is caught by
-			// TestCollectLeavesSubscriptionSignInsOut, which looks for it
-			// anywhere in the bundle, and that is where the coverage lives.
-			local, err := provider.Stored()
-			if err != nil {
-				t.Fatal(err)
-			}
-			before := storedRow(t, local, movedProviderID)
-			want := before
-			if !keys {
-				want = withoutKeys(want)
-			}
-			if row.Key != want.Key || len(row.Keys) != len(want.Keys) || row.BalanceToken != want.BalanceToken {
-				t.Errorf("the moved subscription's row came back with a credential Collect added: local=%+v, in the bundle key=%q keys=%v balance=%q",
-					before, row.Key, row.Keys, row.BalanceToken)
+			if row.Key != "" || len(row.Keys) != 0 || row.BalanceToken != "" {
+				t.Errorf("the plugin subscription's row gained a credential: %+v", row)
 			}
 		})
 	}
@@ -376,7 +343,7 @@ func TestRestoreLeavesLocalSignInsAlone(t *testing.T) {
 	// was read before. Without this the two comparisons above would also
 	// pass on a pair of empty reads.
 	have := signInsString(builtInSignIns(t)) + pluginSignIns(t)
-	for _, secret := range signInSecrets() {
+	for _, secret := range append(signInSecrets(), fixtureClaudeRefresh) {
 		if !strings.Contains(have, secret) {
 			t.Errorf("the local sign-in %q is gone after a restore", secret)
 		}
@@ -485,20 +452,6 @@ func providerRow(t *testing.T, b Bundle, id string) provider.Provider {
 		}
 	}
 	t.Fatalf("the bundle has no row for %q; it has %v", id, providerIDs(b.Providers))
-	return provider.Provider{}
-}
-
-// storedRow finds one provider among a machine's own rows, the way
-// providerRow finds one in a bundle's, so a test can hold the two side by
-// side and say what did and did not change on the way.
-func storedRow(t *testing.T, rows []provider.Provider, id string) provider.Provider {
-	t.Helper()
-	for _, p := range rows {
-		if p.ID == id {
-			return p
-		}
-	}
-	t.Fatalf("the store has no row for %q; it has %v", id, providerIDs(rows))
 	return provider.Provider{}
 }
 

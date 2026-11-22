@@ -82,23 +82,3 @@ func TestCodexBodyInstructionsFirstInInputOnGPT62(t *testing.T) {
 		t.Fatalf("gpt-6-sol: %+v", m)
 	}
 }
-
-func TestSiwcBodyInstructionsFirstInInputOnGPT62(t *testing.T) {
-	var m map[string]any
-	if err := json.Unmarshal(siwcBody([]byte(`{"model":"gpt-6.2-astra","instructions":"Be brief.","input":"hello"}`)), &m); err != nil {
-		t.Fatal(err)
-	}
-	in, _ := m["input"].([]any)
-	first, _ := in[0].(map[string]any)
-	if _, ok := m["instructions"]; ok || len(in) != 2 || first["role"] != "developer" {
-		t.Fatalf("%v", m)
-	}
-	if k, _ := m["prompt_cache_key"].(string); k == "" {
-		t.Fatalf("no prompt_cache_key: %v", m)
-	}
-	m = nil
-	json.Unmarshal(siwcBody([]byte(`{"model":"gpt-6-astra","instructions":"Be brief.","input":"hello"}`)), &m)
-	if m["instructions"] != "Be brief." {
-		t.Fatalf("gpt-6-astra: %v", m)
-	}
-}

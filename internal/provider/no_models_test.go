@@ -16,7 +16,7 @@ import (
 func TestSelectNoneServesNone(t *testing.T) {
 	for _, unlisted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("unlisted=%v", unlisted), func(t *testing.T) {
-			azureHome(t)
+			providerTestHome(t)
 			var ms []catalog.Model
 			for i := range manyModels + 6 {
 				ms = append(ms, catalog.Model{ID: fmt.Sprintf("m%d", i)})
@@ -83,7 +83,7 @@ func TestSelectNoneServesNone(t *testing.T) {
 // A providers.json from before #1818 has no models key: the vendor's
 // list is served as ever, up to manyModels.
 func TestNoPicksStillServesTheVendorList(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	var ms []catalog.Model
 	for i := range manyModels + 6 {
 		ms = append(ms, catalog.Model{ID: fmt.Sprintf("m%d", i)})

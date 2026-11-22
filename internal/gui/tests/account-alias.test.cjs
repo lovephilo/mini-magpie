@@ -31,7 +31,6 @@ const fresh = () => ({
     ],
   },
   accountNames: { [ME]: "Personal" },
-  accountSeats: { [TEAM]: SEAT },
 });
 const quotas = () => [
   { provider: "zcode", name: "ZCode", icon: "zcode", plan: "Pro", user: TEAM, alias: SEAT, seat: SEAT,
@@ -104,8 +103,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const team = row(TEAM).locator(".acct-who");
         assert.equal(await team.locator(".n.rename").textContent(), TEAM);
         assert.equal(await team.locator(".n.rename").getAttribute("title"), await tr(page, "Name this account"));
-        assert.equal(await team.locator(".acct-seat").textContent(), "≡ " + SEAT);
-        assert.equal(await team.locator(".acct-seat").getAttribute("title"), await tr(page, KEYS[2], { name: SEAT }));
         // named: its name, the address beside it
         const me = row(ME).locator(".acct-who");
         assert.equal(await me.locator(".n.rename").textContent(), "Personal");
@@ -121,7 +118,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await b.click();
         const typed = row(TEAM).locator("input.rename-in");
         await typed.waitFor();
-        assert.equal(await typed.getAttribute("placeholder"), SEAT);
+        assert.equal(await typed.getAttribute("placeholder"), await tr(page, "Name, e.g. Personal or Team"));
         assert.equal(await row(TEAM).evaluate((e) => Math.round(e.getBoundingClientRect().top)), top, "the row moved");
         assert.equal(await scrolled(page), sc, "a click scrolled");
         await typed.fill("  Team seat ");

@@ -3,6 +3,7 @@ package provider
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
@@ -48,10 +49,43 @@ func TestSeveralCatalogs(t *testing.T) {
 	}
 }
 
-// OpenCode Go serves Grok on /responses only and MiniMax on /messages;
-// models.dev says so per model, and the rest are left to the endpoints.
-// Another vendor's per-model word isn't taken: it often means another host.
-func TestOpenCodeModelAPIs(t *testing.T) {
+// Editing a saved preset's endpoints keeps its configured catalogs.
+func TestSavedProviderKeepsExplicitCatalog(t *testing.T) {
+	providerTestHome(t)
+	const first = "https://tokenhub.tencentmaas.com/plan/v3"
+	const next = "https://tokenhub-intl.tencentmaas.com/v1"
+	for _, c := range []struct {
+		value string
+		want  []string
+	}{
+		{"", nil},
+		{"relay-plan, relay", []string{"relay-plan", "relay"}},
+		{"openrouter, relay", []string{"openrouter", "relay"}},
+	} {
+		p := Provider{ID: "relay", Name: "Relay", Preset: "tencent-cloud", Chat: first, Key: "k", Catalog: c.value}
+		if err := Save(p); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := Find(p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved.Chat = next
+		if err := Save(*saved); err != nil {
+			t.Fatal(err)
+		}
+		saved, err = Find(p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Chat != next || !slices.Equal(saved.Catalogs(), c.want) {
+			t.Errorf("saved with %q: URL %q, catalogs %v, want %q and %v", c.value, saved.Chat, saved.Catalogs(), next, c.want)
+		}
+	}
+}
+
+// Catalog metadata from another endpoint does not set the model's API.
+func TestListedAPIsIgnoresOtherEndpointCatalog(t *testing.T) {
 	isolate(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
@@ -60,10 +94,6 @@ func TestOpenCodeModelAPIs(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", cache)
 	os.MkdirAll(filepath.Join(cache, "magpie"), 0o755)
 	if err := os.WriteFile(catalog.CachePath(), []byte(`{
-	  "opencode-go": {"models": {
-	    "grok-4.7": {"id":"grok-4.7","provider":{"npm":"@ai-sdk/openai"}},
-	    "minimax-m3": {"id":"minimax-m3","provider":{"npm":"@ai-sdk/anthropic"}},
-	    "glm-5.3": {"id":"glm-5.3"}}},
 	  "zenmux": {"models": {"claude-x": {"id":"claude-x","provider":{"npm":"@ai-sdk/anthropic","api":"https://zenmux.ai/api/anthropic/v1"}}}}
 	}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -71,14 +101,6 @@ func TestOpenCodeModelAPIs(t *testing.T) {
 	catalog.Reset()
 	t.Cleanup(catalog.Reset)
 
-	oc := Provider{ID: "opencode-go", Catalog: "opencode-go", Chat: "https://opencode.ai/zen/go/v1",
-		Responses: "https://opencode.ai/zen/go/v1", Anthropic: "https://opencode.ai/zen/go"}
-	for model, want := range map[string]string{"grok-4.7": "responses", "minimax-m3": "anthropic", "glm-5.3": ""} {
-		got := oc.APIs(model)
-		if want == "" && got != nil || want != "" && (len(got) != 1 || string(got[0]) != want) {
-			t.Errorf("%s: %v, want %q", model, got, want)
-		}
-	}
 	zm := Provider{ID: "zenmux", Catalog: "zenmux", Chat: "https://zenmux.ai/api/v1", Anthropic: "https://zenmux.ai/api/anthropic"}
 	if got := zm.APIs("claude-x"); got != nil {
 		t.Errorf("zenmux claude-x: %v", got)

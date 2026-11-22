@@ -13,8 +13,8 @@ import (
 // writes it ("claude-opus-5.5" is claude-opus-5-5, and so is Fireworks'
 // "p" for the dot, "deepseek-v4p1"), a run of spaces, "_" and "-" as one
 // "-" (a relay that lists its display name as the id, "GPT-6 Sol", is
-// gpt-6-sol: Chill on Discord), and without the snapshot
-// date some add: "claude-opus-5-5-20260801", Vertex's "…@20260801", and
+// gpt-6-sol: Chill on Discord), and without a compact snapshot date
+// separated by "-" or "@" ("claude-opus-5-5-20260801", "…@20260801") or
 // Volcengine Ark's six digits ("deepseek-v4-1-flash-260910" is
 // deepseek-v4-1-flash, #583). Anything else stays: a variant after ":"
 // (":batch"), -flash, -thinking, and a four-digit release (qwen's -2507,

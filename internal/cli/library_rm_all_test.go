@@ -26,12 +26,12 @@ func TestLibrarySkillRmAll(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(h, ".claude/settings.json"), "")
+	write(filepath.Join(h, ".pi/agent/settings.json"), "")
 	src := filepath.Join(h, "src")
 	for _, n := range []string{"pdf", "xlsx"} {
 		write(filepath.Join(src, n, "SKILL.md"), "---\nname: "+n+"\ndescription: "+n+"\n---\n")
 	}
-	if _, err := library.InstallSkills(src, []string{"pdf", "xlsx"}, []string{"claude"}); err != nil {
+	if _, err := library.InstallSkills(src, []string{"pdf", "xlsx"}, []string{"pi"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -53,8 +53,8 @@ func TestLibrarySkillRmAll(t *testing.T) {
 		t.Errorf("left: %d", len(v.Skills))
 	}
 	for _, n := range []string{"pdf", "xlsx"} {
-		if _, err := os.Lstat(filepath.Join(h, ".claude/skills", n)); !os.IsNotExist(err) {
-			t.Errorf("claude still has %s", n)
+		if _, err := os.Lstat(filepath.Join(h, ".pi/agent/skills", n)); !os.IsNotExist(err) {
+			t.Errorf("Pi still has %s", n)
 		}
 		if _, err := os.Stat(filepath.Join(src, n, "SKILL.md")); err != nil {
 			t.Errorf("the user's %s went with it", n)
@@ -73,12 +73,7 @@ func TestLibraryMCPAddNoAgents(t *testing.T) {
 	for k, v := range map[string]string{"HOME": h, "USERPROFILE": h, "XDG_CONFIG_HOME": filepath.Join(h, ".config"), "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "APPDATA": "", "LOCALAPPDATA": ""} {
 		t.Setenv(k, v)
 	}
-	if err := os.MkdirAll(filepath.Join(h, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h, ".claude/settings.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writePiLibraryFixture(t)
 	out := func(args ...string) string {
 		t.Helper()
 		r, w, err := os.Pipe()
@@ -103,10 +98,10 @@ func TestLibraryMCPAddNoAgents(t *testing.T) {
 	if strings.Contains(got, "every agent") || !strings.Contains(got, "given to no agent yet") || !strings.Contains(got, "magpie library mcp agents ctx7") {
 		t.Fatalf("added to none: %q", got)
 	}
-	if got := out("agents", "ctx7", "claude"); !strings.Contains(got, "written into claude") {
-		t.Fatalf("given to claude: %q", got)
+	if got := out("agents", "ctx7", "pi"); !strings.Contains(got, "written into pi") {
+		t.Fatalf("given to Pi: %q", got)
 	}
-	if got := out("add", "other", "https://mcp.example.com/other", "agents=claude"); !strings.Contains(got, "written into claude") {
-		t.Fatalf("added to claude: %q", got)
+	if got := out("add", "other", "https://mcp.example.com/other", "agents=pi"); !strings.Contains(got, "written into pi") {
+		t.Fatalf("added to Pi: %q", got)
 	}
 }

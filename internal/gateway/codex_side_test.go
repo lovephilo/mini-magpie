@@ -36,14 +36,7 @@ const (
 	sideSummarySchema     = `{"type":"object","properties":{"summary":{"type":"string"},"compactSummary":{"type":"string","maxLength":60}},"required":["summary","compactSummary"],"additionalProperties":false}`
 )
 
-// With one of magpie's models picked beside Codex's ChatGPT sign-in, the
-// Codex app's titles, descriptions and summaries, which it asks for on
-// gpt-6-luna whatever the conversation is on, are written by the model
-// picked, not by ChatGPT, so a conversation on a third-party model spends
-// none of the ChatGPT account's allowance (atom_Ray on X: an hour took 2%
-// of the 5-hour window, and at 0% they failed). Each answer goes back in
-// the shape its schema asks for. On Codex's own model (no side model) they
-// go to ChatGPT as before, and so does a turn of the conversation.
+// A side request follows a known session model and gets its own response schema.
 func TestCodexSideTurnsOnThePickedModel(t *testing.T) {
 	f := &fake{t: t, reply: sse(
 		`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Fixed the login bug"}}]}`,
@@ -57,13 +50,9 @@ func TestCodexSideTurnsOnThePickedModel(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, sse(`data: {"type":"response.completed","response":{"id":"r1","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"summary\":\"From ChatGPT\"}"}]}],"usage":{"input_tokens":9,"output_tokens":2}}}`))
 	})
-	side := ""
-	CodexSideModel = func() string { return side }
-	// no turn comes before these side turns: each takes the config's
-	// model once its wait for one is over (codexLeads.sideOf)
 	wasWait := codexSideWait
 	codexSideWait = 0
-	t.Cleanup(func() { CodexSideModel, codexSideWait = nil, wasWait })
+	t.Cleanup(func() { codexSideWait = wasWait })
 	s := New()
 
 	// on Codex's own model: every side turn to ChatGPT, as before
@@ -74,7 +63,9 @@ func TestCodexSideTurnsOnThePickedModel(t *testing.T) {
 		t.Fatalf("own model: chatgpt %d, magpie model %d", chatgptCalls, f.calls)
 	}
 
-	side = "fake/m1"
+	if rec := codexSubTurn(s, "fake/m1", "side-thread", "", leadAsk); rec.Code != 200 {
+		t.Fatalf("session turn: %d %s", rec.Code, rec.Body.String())
+	}
 	for _, c := range []struct{ source, schema, want string }{
 		{"thread_title", sideTitleSchema, `{"description":"Fixed the login bug","title":"Fixed the login bug"}`},
 		{"thread_description", sideDescriptionSchema, `{"description":"Fixed the login bug"}`},
@@ -100,7 +91,7 @@ func TestCodexSideTurnsOnThePickedModel(t *testing.T) {
 	req := httptest.NewRequest("POST", CodexPath+"/responses", strings.NewReader(`{"model":"gpt-5.5","stream":true,"input":"hi"}`))
 	req.Header.Set("Authorization", "Bearer chatgpt-token")
 	s.Handler().ServeHTTP(rec, req)
-	if chatgptCalls != 4 || f.calls != 3 {
+	if chatgptCalls != 4 || f.calls != 4 {
 		t.Errorf("a plain turn: chatgpt %d, magpie model %d", chatgptCalls, f.calls)
 	}
 
@@ -108,7 +99,7 @@ func TestCodexSideTurnsOnThePickedModel(t *testing.T) {
 	for _, u := range usage.Load(time.Time{}) {
 		kinds = append(kinds, u.Provider+":"+u.Kind)
 	}
-	want := "openai:thread_title openai:thread_description openai:thread_summary fake:thread_title fake:thread_description fake:thread_summary openai:"
+	want := "openai:thread_title openai:thread_description openai:thread_summary fake: fake:thread_title fake:thread_description fake:thread_summary openai:"
 	if got := strings.Join(kinds, " "); got != want {
 		t.Errorf("ledger %s\nwant   %s", got, want)
 	}

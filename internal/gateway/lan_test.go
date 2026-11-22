@@ -13,6 +13,7 @@ import (
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
+	"github.com/yetone/magpie/internal/usage"
 )
 
 // Sharing gates remote access; each authorized remote call carries the same
@@ -143,6 +144,45 @@ func TestAgentOf(t *testing.T) {
 	}
 }
 
+// A registered client and an explicit token take precedence over the
+// User-Agent's product name.
+func TestAgentOfPluginBeforeProductName(t *testing.T) {
+	before := usage.PluginAgents
+	t.Cleanup(func() { usage.PluginAgents = before })
+	for _, c := range []struct {
+		name, ua, prefix, header, value, fallback string
+	}{
+		{"cursor", "cursor-fixture/1.0", "cursor-fixture", "", "", "cursor-fixture"},
+		{"desktop", "Mozilla/5.0 Claude/2.0", "mozilla", "", "", "Mozilla"},
+		{"science", "science-fixture/1.0", "science-fixture", "X-Anthropic-Surface", "operon", "science-fixture"},
+		{"codex", "Claude Code/1.0", "claude", "X-Codex-Window-Id", "window", "Claude"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			usage.PluginAgents = func() []usage.Known {
+				return []usage.Known{{ID: "fixture-agent", UA: []string{c.prefix}}}
+			}
+			r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+			r.Header.Set("Authorization", "Bearer "+Token)
+			r.Header.Set("User-Agent", c.ua)
+			if c.header != "" {
+				r.Header.Set(c.header, c.value)
+			}
+			if got := agentOf(r); got != "fixture-agent" {
+				t.Fatalf("registered client = %q, want fixture-agent", got)
+			}
+			r.Header.Set("Authorization", "Bearer "+TokenFor("explicit-agent"))
+			if got := agentOf(r); got != "explicit-agent" {
+				t.Fatalf("explicit token = %q, want explicit-agent", got)
+			}
+			r.Header.Set("Authorization", "Bearer "+Token)
+			usage.PluginAgents = nil
+			if got := agentOf(r); got != c.fallback {
+				t.Fatalf("unregistered client = %q, want %q", got, c.fallback)
+			}
+		})
+	}
+}
+
 // In a container magpie's own addresses are the container's (Docker's
 // bridge, 172.17.x), which a NAS's other devices can't reach: set,
 // MAGPIE_PUBLIC_URL is the address shared, and its host the one printed
@@ -204,7 +244,7 @@ func TestInContainer(t *testing.T) {
 		{"systemd host", map[string]string{"proc/1/cgroup": "0::/init.scope\n", "proc/1/comm": "systemd\n", "proc/1/mountinfo": ext4}, false},
 		{"systemd host on overlayroot", map[string]string{"proc/1/cgroup": "0::/init.scope\n", "proc/1/comm": "systemd\n", "proc/1/mountinfo": overlay}, false},
 		{"cgroup-less init host", map[string]string{"proc/1/cgroup": "0::/\n", "proc/1/comm": "init\n", "proc/1/mountinfo": btrfs}, false},
-		{"WSL", map[string]string{"proc/1/cgroup": "0::/\n", "proc/1/comm": "init\n", "proc/1/mountinfo": ext4}, false},
+		{"init host on ext4", map[string]string{"proc/1/cgroup": "0::/\n", "proc/1/comm": "init\n", "proc/1/mountinfo": ext4}, false},
 		{".dockerenv", map[string]string{".dockerenv": ""}, true},
 		{".containerenv", map[string]string{"run/.containerenv": ""}, true},
 		{"cgroup v1 docker", map[string]string{"proc/1/cgroup": "12:pids:/docker/4f1c…\n"}, true},
@@ -421,11 +461,6 @@ func TestNetworkGatewayGuardsEveryRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := lanGuard(New().Handler())
-	// a Claude subscription run is live: its callback token lets in its
-	// own callback alone (TestOnlyALiveRunsCallbackSkipsTheKey)
-	live := randomToken()
-	addCallback(live)
-	t.Cleanup(func() { dropCallback(live) })
 	routes := [][2]string{
 		{"GET", "/"}, {"GET", "/v1"}, {"GET", "/v1/models"}, {"GET", "/models"}, {"GET", "/v1/models/x"},
 		{"GET", "/muse-code/models"}, {"GET", "/api/hello"},
@@ -443,7 +478,7 @@ func TestNetworkGatewayGuardsEveryRoute(t *testing.T) {
 		{"POST", "/v1/audio/transcriptions"}, {"POST", "/v1/audio/translations"}, {"POST", "/v1/audio/speech"},
 		{"GET", "/v1/realtime?model=m"}, {"GET", "/realtime?model=m"},
 		{"POST", "/v1/videos"}, {"GET", "/v1/videos/v1"}, {"GET", "/v1/videos/v1/content"},
-		{"POST", "/_magpie/claude-mcp/tok"}, {"POST", "/mcp/neon"},
+		{"POST", "/mcp/neon"},
 		{"POST", CodexPath + "/responses"}, {"GET", CodexCatalogPath},
 		{"GET", "/v1beta/models"}, {"POST", "/v1beta/models/m:generateContent"},
 		{"GET", "/nowhere"},
@@ -466,7 +501,7 @@ func TestNetworkGatewayGuardsEveryRoute(t *testing.T) {
 	}
 	for _, rt := range routes {
 		for _, from := range []string{"172.17.0.1:40312", "192.168.1.9:5000"} {
-			for _, hdr := range [][]string{nil, {"Authorization", "Bearer magpie"}, {"x-api-key", "anything"}, {"x-goog-api-key", "magpie"}, {"Authorization", "Bearer " + live}} {
+			for _, hdr := range [][]string{nil, {"Authorization", "Bearer magpie"}, {"x-api-key", "anything"}, {"x-goog-api-key", "magpie"}} {
 				resetAuthThrottle() // test each route's own guard, not the flood limiter that would 429 later tries
 				if c, b := call(rt[0], rt[1], from, hdr...); c != http.StatusUnauthorized || !strings.Contains(b, "gateway key") {
 					t.Errorf("%s %s from %s with %v: %d %.120s", rt[0], rt[1], from, hdr, c, b)

@@ -17,16 +17,12 @@ import (
 // identity, StateMore) on some files.
 func richCache(t *testing.T) cacheFile {
 	t.Helper()
-	var claude *claudeUsageState
-	if err := json.Unmarshal([]byte(`[{"key":"message:1","m":{"request":"r1","usage":{"at":"2026-10-24T01:02:03Z","model":"m","input":3},"call":2}}]`), &claude); err != nil {
-		t.Fatal(err)
-	}
 	at := time.Date(2026, 10, 24, 1, 2, 3, 4, time.UTC)
 	east := time.Date(2026, 10, 24, 9, 0, 0, 0, time.FixedZone("", 8*3600))
 	tok := Tokens{Input: 1, Output: -2, CacheRead: 3, CacheWrite: 1 << 40, CacheWrite1h: 5}
 	full := &state{
-		Agent: "claude", Claude: claude, Head: digest{1, 2, 3}, HeadSize: 4096, CdRead: true, ContentHash: digest{9: 7},
-		Size: 1 << 33, Mod: -5, Off: 77, ID: "id-1", CodexIdentity: &CodexIdentity{ID: "c", Role: "subagent", ParentSession: "p", RootSession: "r"},
+		Agent: "pi", Head: digest{1, 2, 3}, HeadSize: 4096, ContentHash: digest{9: 7},
+		Size: 1 << 33, Mod: -5, Off: 77, ID: "id-1",
 		Cwd: "/w/é", Title: "a <b> & \"c\" \x00", Start: at, Last: east,
 		Models: named[Tokens]{{"a", tok}, {"b", Tokens{}}},
 		Days: named[*day]{
@@ -35,11 +31,10 @@ func richCache(t *testing.T) cacheFile {
 				Tools: named[int]{{"Bash", 4}, {"Read", 1}}, Skills: named[int]{{"pdf", 1}}}},
 			{"2026-10-25", &day{}},
 		},
-		Entry: "claude-desktop", Msg: "msg_1", MsgModel: "m", MsgUse: tok, MsgDay: "2026-10-24", Model: "gpt-5.5", Total: &Tokens{Input: 8},
-		Provider:  "openai",
-		StateMore: &StateMore{DBRevision: "rev", Named: "n", Convs: []string{"c1"}, Since: at, CodexSpawnNames: map[string]string{"a": "b"}},
+		Model:     "gpt-5.5",
+		StateMore: &StateMore{Named: "n", First: "hello", Since: at},
 	}
-	files := map[string]*state{"/full": full, "/nil": nil, "/empty": {}, "/k\x00e\"y": {Agent: "codex", Size: 1}}
+	files := map[string]*state{"/full": full, "/nil": nil, "/empty": {}, "/k\x00e\"y": {Agent: "pi", Size: 1}}
 	for i := range 3000 {
 		files[fmt.Sprintf("/s/%04d.jsonl", i)] = &state{Size: int64(i), Cwd: strings.Repeat("d", i%300), Title: "t", Start: at, Last: at.Add(time.Duration(i) * time.Second),
 			Models: named[Tokens]{{"m", Tokens{Input: i}}}, Days: named[*day]{{"2026-10-24", &day{Models: named[Tokens]{{"m", Tokens{Input: i}}}}}}}
@@ -138,7 +133,7 @@ func TestCacheBinaryKnowsEveryField(t *testing.T) {
 		v    any
 		want []string
 	}{
-		{state{}, []string{"Agent", "Codex", "parsePath", "Claude", "Head", "HeadSize", "CdRead", "ContentHash", "Size", "Mod", "Off", "ID", "CodexIdentity", "Cwd", "Title", "Start", "Last", "Models", "Days", "Entry", "Msg", "MsgModel", "MsgUse", "MsgDay", "Model", "Total", "Provider", "StateMore"}},
+		{state{}, []string{"Agent", "parsePath", "Head", "HeadSize", "ContentHash", "Size", "Mod", "Off", "ID", "Cwd", "Title", "Start", "Last", "Models", "Days", "Model", "StateMore"}},
 		{day{}, []string{"Models", "Active", "Hours", "Prompts", "Replies", "Tools", "Skills"}},
 		{Tokens{}, []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h"}},
 	} {
@@ -186,7 +181,7 @@ func savedIndex(t *testing.T) cacheFile {
 // again in the binary form on the first start: a save comes only when a
 // file changes, so it stayed JSON, read the slow way on every start.
 func TestCacheJSONRewrittenOnStart(t *testing.T) {
-	setup(t)
+	setupMore(t)
 	unraised(t)
 	List(0)
 	Saved()

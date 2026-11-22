@@ -53,7 +53,7 @@ func TestGeminiLaterGenerationsToldALevel(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, vertexPong)
+		io.WriteString(w, geminiPongStream)
 	}))
 	t.Cleanup(up.Close)
 	if err := provider.Save(provider.Provider{ID: "gv", Name: "Google", Key: "k", Catalog: "google-vertex",

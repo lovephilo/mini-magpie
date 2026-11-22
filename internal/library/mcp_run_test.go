@@ -361,7 +361,7 @@ func TestRunUnknownSession(t *testing.T) {
 // sync after reads it back as magpie's own; off magpie it gets the
 // command again.
 func TestRunCodexEntry(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	resetRuns(t)
 	runOn = true
 	wired := true
@@ -422,7 +422,7 @@ func TestRunCodexEntry(t *testing.T) {
 // in the thread's folder, where magpie's /mcp/run would start it from home.
 // No cwd is written, which is what makes Codex use the thread's.
 func TestRunDirectServerIsCodexsCommand(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	t.Cleanup(hubStopAll)
 	resetRuns(t)
 	runOn = true

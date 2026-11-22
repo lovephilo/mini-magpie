@@ -168,16 +168,8 @@ func (l *Library) memoryDigest(id string) string {
 	if l.Instructions.NoMemory {
 		return ""
 	}
-	d, _ := memory.Digest(memoryAgent(id))
+	d, _ := memory.Digest(id)
 	return d
-}
-
-// memoryAgent is the agent an agent's memories are kept under: its id
-// without where it runs (claude@wsl:Ubuntu is claude), as the gateway
-// names the agents that save them.
-func memoryAgent(id string) string {
-	a, _, _ := strings.Cut(id, "@")
-	return a
 }
 
 // PublishMemory makes what memory holds now the digest the agents are
@@ -348,9 +340,6 @@ func (l *Library) instructionsLost() bool {
 // written for the one of them switched on (instrOwner), never emptied by
 // another switched off.
 func (l *Library) syncInstructions(t *Target, all []*Target, b *backups, res *Result, auto bool) {
-	if res.unreached(t) {
-		return
-	}
 	if t.Instructions == "" {
 		return
 	}
@@ -374,14 +363,14 @@ func (l *Library) syncInstructions(t *Target, all []*Target, b *backups, res *Re
 			}
 		}
 		if !l.Instructions.NoMemory {
-			if _, err := memory.Digest(memoryAgent(id)); err != nil {
+			if _, err := memory.Digest(id); err != nil {
 				res.fail(id, "instructions", fmt.Errorf("memory: %w", err))
 				return
 			}
 		}
 	}
 	want := l.wanted(id)
-	raw, err := instrRead(t)
+	raw, err := edit.Read(t.Instructions)
 	if err != nil {
 		res.fail(id, "instructions", err)
 		return
@@ -450,12 +439,12 @@ func (l *Library) syncInstructions(t *Target, all []*Target, b *backups, res *Re
 			// an apply never takes a whole file away (#5709): what it
 			// empties it empties in place, the file staying for the
 			// agent that reads it
-			err = instrEmpty(t)
+			err = edit.WriteAtomic(t.Instructions, nil)
 		} else {
-			err = instrSave(t, "")
+			err = edit.Remove(t.Instructions)
 		}
 	} else if next != "" {
-		err = instrSave(t, next)
+		err = edit.WriteAtomic(t.Instructions, []byte(next))
 	}
 	if err != nil {
 		res.fail(id, "instructions", err)
@@ -473,7 +462,7 @@ func (l *Library) syncInstructions(t *Target, all []*Target, b *backups, res *Re
 func (l *Library) instrOwner(t *Target, all []*Target) string {
 	p := filepath.Clean(t.Instructions)
 	for _, o := range all {
-		if o.Instructions != "" && o.Field == t.Field && filepath.Clean(o.Instructions) == p && slices.Contains(l.Instructions.Agents, o.Agent.ID) {
+		if o.Instructions != "" && filepath.Clean(o.Instructions) == p && slices.Contains(l.Instructions.Agents, o.Agent.ID) {
 			return o.Agent.ID
 		}
 	}
@@ -500,13 +489,6 @@ type AgentInstructions struct {
 	Own      int    `json:"own"`                // lines of the user's own in the file
 	Edited   bool   `json:"edited,omitempty"`   // magpie's part was changed in the file
 	Override string `json:"override,omitempty"` // a file the agent reads instead
-	Profile  bool   `json:"profile,omitempty"`  // the file is the user's profile to the agent (Target.Profile)
-	// Asleep is the WSL distro, not running now, the agent is in: its row
-	// is what magpie last knew of it (asleepInstructions), its file isn't
-	// read, and a change is written there when the distro next runs.
-	// Unseen: magpie never saw where it keeps its instructions
-	Asleep string `json:"asleep,omitempty"`
-	Unseen bool   `json:"unseen,omitempty"`
 }
 
 // InstructionsView is the Instructions page.
@@ -533,14 +515,11 @@ func ReadInstructions() (*InstructionsView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return l.instructionsView(targetsAsleep(false)), nil
+	return l.instructionsView(Targets()), nil
 }
 
-// instructionsView is the Instructions page for these agents, and those in
-// stopped WSL distros (asleep). They are passed in: finding them looks
-// through every agent's folders, in WSL too, which one read of the Library
-// did three times over (#1624).
-func (l *Library) instructionsView(targets []*Target, asleep []*agent.Agent) *InstructionsView {
+// instructionsView reuses the targets already found for the Library page.
+func (l *Library) instructionsView(targets []*Target) *InstructionsView {
 	v := &InstructionsView{Shared: setText(l.sharedPath()), Agents: []AgentInstructions{}}
 	for _, s := range l.sets() {
 		v.Sets = append(v.Sets, SetView{ID: s.ID, Name: s.Name, Text: setText(l.textPath(s.ID)), Active: s.ID == l.active(), File: s.File})
@@ -551,8 +530,9 @@ func (l *Library) instructionsView(targets []*Target, asleep []*agent.Agent) *In
 		}
 		id := t.Agent.ID
 		ai := AgentInstructions{Agent: id, Name: t.Agent.Name, Icon: t.Agent.Icon, Path: t.Instructions,
-			On: slices.Contains(l.Instructions.Agents, id), Extra: readText(extraPath(id)), Profile: t.Profile}
-		file := instrText(t)
+			On: slices.Contains(l.Instructions.Agents, id), Extra: readText(extraPath(id))}
+		raw, _ := edit.Read(t.Instructions)
+		file := strings.TrimSpace(strings.ReplaceAll(string(raw), "\r\n", "\n"))
 		if o := own(file); o != "" {
 			ai.Own = strings.Count(o, "\n") + 1
 		}
@@ -563,13 +543,6 @@ func (l *Library) instructionsView(targets []*Target, asleep []*agent.Agent) *In
 			ai.Override = t.Override
 		}
 		v.Agents = append(v.Agents, ai)
-	}
-	// a stopped WSL distro's agents, by what magpie last knew of them:
-	// nothing of theirs is opened, which would start the distro (#3896)
-	for _, a := range asleep {
-		if ai, ok := l.asleepInstructions(a); ok {
-			v.Agents = append(v.Agents, ai)
-		}
 	}
 	return v
 }
@@ -668,16 +641,11 @@ func ImportInstructions(id string) (*Result, error) {
 	if t == nil || t.Instructions == "" {
 		return nil, fmt.Errorf("%s has no instructions file magpie knows", id)
 	}
-	if t.Profile {
-		// moved out, the profile would go into every agent's file, and the
-		// agent would lose who its owner is (Alma's USER.md, #2315)
-		return nil, fmt.Errorf("%s is %s's profile of its owner, not instructions alone: what is in it stays there", t.Instructions, t.Agent.Name)
-	}
 	return changeInstructions(func(l *Library) error {
 		if l.isSetFile(t.Instructions) {
 			return fmt.Errorf("%s is the file the instructions set is kept in already", t.Instructions)
 		}
-		raw, err := instrRead(t)
+		raw, err := edit.Read(t.Instructions)
 		if err != nil {
 			return err
 		}
@@ -697,12 +665,12 @@ func ImportInstructions(id string) (*Result, error) {
 		if err := b.keep(id, t.Instructions); err != nil {
 			return err
 		}
-		_, block, _, ok := split(file)
-		next := ""
-		if ok {
-			next = withBlock("", block)
+		_, block, _, _ := split(file)
+		if block != "" {
+			err = edit.WriteAtomic(t.Instructions, []byte(withBlock("", block)))
+		} else {
+			err = edit.Remove(t.Instructions)
 		}
-		err = instrSave(t, next)
 		if err != nil {
 			return err
 		}
@@ -882,7 +850,7 @@ func SyncLinked() (*Result, error) {
 	return changeInstructions(func(*Library) error { return nil })
 }
 
-// KeepLinked runs SyncLinked, Woken and a due PublishMemory every
+// KeepLinked runs SyncLinked and a due PublishMemory every
 // interval, until ctx ends:
 // the app's backend, which ends once it has handed the gateway to the
 // new version (gui/handover.go). Before, it ran for as long as the
@@ -899,17 +867,10 @@ func KeepLinked(ctx context.Context, interval time.Duration) {
 				log.Println("library: linked instructions:", p.Agent, p.What, p.Error)
 			}
 		}
-		// what was ticked for a stopped WSL distro's agents, once it runs
-		keepWoken()
 		// an edit made in a subagent's own file (subagent_file.go)
 		keepSubagentFiles()
 		// a git worktree made or removed beside a project follows it
 		keepProjectTrees()
-		// Claude Code's auto-compaction beside a bili plugin magpie
-		// installed before it kept it on
-		keepBiliCompact()
-		// bili start, while an agent goes through its /bili/ prefix
-		keepBiliServe(ctx)
 		// the skills and prompts of a Remote magpie's Library, when
 		// switched on (borrow.go)
 		keepBorrowed(ctx)

@@ -117,7 +117,7 @@ func TestPopularSerenaStarts(t *testing.T) {
 // and the agents. A server of the user's own with another line is left as
 // it is.
 func TestInstalledMarketLineHealed(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	seedLibrary(t,
 		Server{Name: "serena", Transport: "stdio", Command: "uvx", Args: []string{"serena-agent"}, Env: map[string]string{"A": "b"}, Agents: []string{"codex"}},
 		Server{Name: "mine", Transport: "stdio", Command: "uvx", Args: []string{"serena-agent", "start-mcp-server", "--context", "codex"}, Agents: []string{"codex"}},

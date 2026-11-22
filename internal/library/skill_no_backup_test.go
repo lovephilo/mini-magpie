@@ -50,7 +50,7 @@ func TestRemoveSkillWithoutBackup(t *testing.T) {
 // users' skills are there, @Eternalfate__ on X); a link only unlinked,
 // its folder kept, a link in ~/.agents/skills too.
 func TestRemoveFoundSkillWithoutBackup(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	claude := filepath.Join(h, ".claude/skills")
 	skill(t, filepath.Join(claude, "notes"), "notes", "Mine")
 	skill(t, filepath.Join(h, ".codex/skills/notes"), "notes", "Mine")

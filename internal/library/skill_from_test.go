@@ -73,7 +73,7 @@ func checkout(t *testing.T, dir, cfg string) {
 // git finds, past an empty .git on the way (#3675). A skill in ~/.claude
 // kept in git (the user's dotfiles) is not from that repository.
 func TestSkillRepoTraced(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	// npx skills add mattpocock/skills: in ~/.agents/skills, in its lock
 	skill(t, filepath.Join(h, ".agents/skills/grill-me"), "grill-me", "Grill")
 	write(t, filepath.Join(h, ".agents/.skill-lock.json"), `{"version":3,"skills":{
@@ -279,7 +279,7 @@ func TestRemoteRepo(t *testing.T) {
 // address): those whose SKILL.md is the repository's own. One of the same
 // name that differs is someone else's skill, and stays where it was.
 func TestInstallAgainNotesFrom(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	newFakeGitHub(t)
 	// the fake repository's skills/pdf/SKILL.md, as installed by hand
 	write(t, filepath.Join(h, ".claude/skills/pdf/SKILL.md"), "---\nname: pdf\ndescription: PDFs\n---\n")
@@ -295,7 +295,7 @@ func TestInstallAgainNotesFrom(t *testing.T) {
 	}
 
 	// another's pdf, not the same file: not noted
-	h = sandbox(t)
+	h = sandbox(t, "claude")
 	write(t, filepath.Join(h, ".claude/skills/pdf/SKILL.md"), "---\nname: pdf\ndescription: My own\n---\n")
 	ok(t)(ImportSkill("pdf"))
 	if _, err := ProbeSkills("someone/notmine"); err != nil {
@@ -322,7 +322,7 @@ func mustLoad(t *testing.T) *Library {
 // nowhere join the rest of it; one of the user's own it doesn't have, and
 // one traced to another repository, stay where they are.
 func TestRegroupOlderCopies(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	repos := map[string]map[string]string{
 		"someone/pack": {
 			"skills/eng/same/SKILL.md":    "---\nname: same\ndescription: Same\n---\nBody\n",
@@ -416,7 +416,7 @@ func TestRegroupOlderCopies(t *testing.T) {
 // grouped only: the user's file is never written over, and the skills CLI
 // keeps what it put in ~/.agents.
 func TestPastedRepoBindsSameCopy(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	var rmu sync.Mutex
 	repo := map[string]string{
 		"skills/same/SKILL.md":   "---\nname: same\ndescription: Same\n---\nBody\n",

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -64,12 +63,10 @@ func loginsUnchanged(t *testing.T, raw []byte, mod time.Time) bool {
 // whatever the gateway had written meanwhile.
 func TestReadOnlyRunLeavesLogins(t *testing.T) {
 	home := signIn(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	noAnthropic(t)
-	claudeSignIn(t, home, time.Now().Add(time.Hour))
-	writeFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{"emailAddress": "own@example.com"}})
 	rememberLogins(true)
-	if ls := Logins(""); len(ls) < 2 {
+	codexSignIn(t, home, "second@example.com", "r-second")
+	rememberLogins(true)
+	if ls := Logins(""); len(ls) != 2 {
 		t.Fatalf("listed: %+v", ls)
 	}
 
@@ -78,7 +75,6 @@ func TestReadOnlyRunLeavesLogins(t *testing.T) {
 		newProcess()
 		Logins("")
 		Logins("codex")
-		Logins("claude")
 		All()
 	}
 	if !loginsUnchanged(t, raw, mod) {
@@ -227,12 +223,8 @@ func TestLoginsReadAfreshUnderLock(t *testing.T) {
 // time still has them built anew.
 func TestSeenOnlyWriteBuildsNothingAnew(t *testing.T) {
 	home := signIn(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	noAnthropic(t)
-	claudeSignIn(t, home, time.Now().Add(time.Hour))
-	writeFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{"emailAddress": "own@example.com"}})
 	rememberLogins(true)
-	Logins("") // the side accounts (Copilot) found once, written as new
+	Logins("")
 
 	raw, mod := seenAgo(t, time.Hour)
 	stamp := StampNow()

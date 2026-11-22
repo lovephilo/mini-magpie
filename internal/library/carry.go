@@ -47,17 +47,6 @@ type Bundle struct {
 	// Put keeps this computer's. Applied.Env stays out. A backup made
 	// without keys carries the names with empty values (WithoutSecrets).
 	Env *[]*EnvVar `json:"env,omitempty"`
-	// Bili is billion-context's own billion-context.json, with magpie's
-	// recipe at the default gateway address (carriedBili). It is nil when
-	// this computer has none or it can't be read, and in a bundle from a
-	// magpie before it was carried: Put keeps this computer's then.
-	Bili *string `json:"bili,omitempty"`
-	// ClaudePlugins are the marketplaces and plugins installed in Claude
-	// Code itself (claude_plugins.go). nil when there are none, or they
-	// can't be read, and in a bundle from a magpie before them: Put adds
-	// nothing then. Put only adds, so one computer's never takes away
-	// another's.
-	ClaudePlugins *ClaudePlugins `json:"claudePlugins,omitempty"`
 	// Plugins are the library's own Claude plugins (plugin.go), each as a
 	// whole: its parts aren't among the skills, servers, hooks and
 	// subagents above, and each computer makes them again from it
@@ -252,8 +241,6 @@ func Collect() (*Bundle, error) {
 		envs = append(envs, &c)
 	}
 	b.Env = &envs
-	b.Bili = carriedBili()
-	b.ClaudePlugins = carriedClaudePlugins()
 	return b, nil
 }
 
@@ -506,12 +493,6 @@ func localFile(rel string) bool {
 // WithoutSecrets empties the values of the servers' environment variables
 // and headers that secret says hold one; their names stay, to be filled in.
 func (b *Bundle) WithoutSecrets(secret func(string) bool) {
-	// billion-context.json holds no keys (bili takes a key's variable or
-	// its own store's name), except a storage DSN's password: a file
-	// naming one stays out, kept on each computer as it is
-	if b.Bili != nil && strings.Contains(strings.ToLower(*b.Bili), "dsn") {
-		b.Bili = nil
-	}
 	// a variable's name says nothing of what its value is: every value
 	// goes, the names stay
 	if b.Env != nil {
@@ -626,7 +607,6 @@ func Put(b *Bundle) (*Result, error) {
 	if err := b.check(); err != nil {
 		return nil, err
 	}
-	biliWrote := false
 	var fetch []*CarriedPlugin
 	var gone, fetchS []string
 	var plProblems, skProblems []Problem
@@ -892,25 +872,8 @@ func Put(b *Bundle) (*Result, error) {
 		if b.Plugins != nil {
 			fetch, gone, plProblems = l.putPlugins(*b.Plugins, stage)
 		}
-		if b.Bili != nil {
-			wrote, err := putBili(*b.Bili, kept)
-			if err != nil {
-				return err
-			}
-			biliWrote = wrote
-		}
-		if b.ClaudePlugins != nil {
-			if err := putClaudePlugins(b.ClaudePlugins, kept); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
-	if err == nil && biliWrote {
-		// the running bilis read their settings again (best effort: one
-		// started later reads the file anyway)
-		biliReload()
-	}
 	if err == nil {
 		removePluginDirs(gone)
 		res.Problems = append(res.Problems, plProblems...)
@@ -990,19 +953,12 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// Changed is when the library was last changed: library.json, or a file
-// of its own (links not followed), or billion-context.json or Claude
-// Code's plugin records, which a sync carries with it.
+// Changed is the most recent change to library.json or a file under Dir.
+// The walk does not follow symlinks.
 func Changed() time.Time {
 	var t time.Time
 	if fi, err := os.Stat(path()); err == nil {
 		t = fi.ModTime()
-	}
-	if b := biliChanged(); b.After(t) {
-		t = b
-	}
-	if c := claudePluginsChanged(); c.After(t) {
-		t = c
 	}
 	filepath.WalkDir(Dir(), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

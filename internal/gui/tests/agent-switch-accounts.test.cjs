@@ -9,7 +9,7 @@
 // kept signed in to an account of the user's choosing moves that choice
 // (keeplogin). Codex has the same entry; with one account, no toggle.
 // With no models in magpie to connect (the switcher's case) it is there.
-// A connected Claude Code, and its WSL twin, have none. In every language,
+// A connected Claude Code has none. In every language,
 // at a narrow width too, in Chromium and WebKit; no click moves the page.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -23,7 +23,6 @@ const assets = path.resolve(__dirname, "../assets");
 const own = [{ value: "sonnet", label: "Sonnet" }];
 const agents = (wired, options = wired ? [...own, { value: "relay/m1", label: "m1", ref: "relay/m1" }] : own) => [
   { id: "claude", name: "Claude Code", icon: "generic", path: "/fixture/claude", source: "sub", wired, fields: [{ key: "model", label: "model", value: "sonnet", options }] },
-  { id: "claude@wsl:Ubuntu-24.04", name: "Claude Code", icon: "generic", path: "/fixture/wsl-claude", source: "sub", fields: [{ key: "model", label: "model", value: "sonnet", options }] },
   { id: "codex", name: "Codex", icon: "generic", path: "/fixture/codex", source: "chatgpt", fields: [{ key: "model", label: "model", value: "gpt-5.5", options }] },
 ];
 
@@ -120,8 +119,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await who.locator(".v").textContent(), "work@example.com");
         assert.equal(await who.getAttribute("title"), await tr(K.title, { ...cc, user: "work@example.com" }));
         assert.equal(await who.locator(".ok").isVisible(), false);
-        // the WSL twin has no list of its own here: no entry
-        assert.equal(await page.locator(`${row("claude@wsl:Ubuntu-24.04")} .ag-who`).count(), 0);
         const wide = await page.evaluate(() => document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth);
         assert.ok(wide <= 0, `the page scrolls sideways by ${wide}px`);
         const box = await who.boundingBox();

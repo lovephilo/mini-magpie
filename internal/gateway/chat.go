@@ -390,10 +390,7 @@ func dataURL(p Part) string {
 func buildHost(p provider.Provider) string {
 	if p.IsPlugin() {
 		switch id := p.PluginProvider(); id {
-		case "cursor", provider.CommandCodePlanID, "devin", "qoder", "qoder-cn":
-			// the plugin's own id, never the built-in's API host a moved
-			// account shows (api.commandcode.ai), which lost a moved Command
-			// Code Go conversation its reasoning
+		case "cursor", "devin":
 			return id
 		}
 	}
@@ -401,19 +398,14 @@ func buildHost(p provider.Provider) string {
 }
 
 // failedAsText are the plugins whose vendor has no failed mark on a tool
-// result: the built-in said it in the text, "Error: " first (devin.go,
-// qoder.go), and so the chat request to the plugin says it there too.
-var failedAsText = map[string]bool{"devin": true, "qoder": true, "qoder-cn": true}
+// result: the built-in said it in the text, "Error: " first.
+var failedAsText = map[string]bool{"devin": true}
 
 // chatReplaysReasoning is whether a Chat upstream wants a turn's reasoning
 // back in reasoning_content: DeepSeek's models wherever they are served
-// (#388), the model named as the provider names it (OpenCode Go's
-// deepseek-v4.1-flash, whose host doesn't say so), Command Code's
-// plugin, which replays it for a Go key as the built-in did to
-// /alpha/generate, and Qoder's, which sends it on as Qoder's own client
-// does (uk.jent on Discord; plugin 0.2.42).
+// (#388), the model named as the provider names it.
 func chatReplaysReasoning(host, model string) bool {
-	return strings.Contains(host, "deepseek") || strings.Contains(strings.ToLower(model), "deepseek") || host == provider.CommandCodePlanID || host == "qoder" || host == "qoder-cn"
+	return strings.Contains(host, "deepseek") || strings.Contains(strings.ToLower(model), "deepseek")
 }
 
 // joinTexts joins text parts once, at their joined size: a long turn
@@ -684,9 +676,6 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			if len(t.Schema) > 0 {
 				fn["parameters"] = t.Schema
 			}
-			if r.strictSaid {
-				fn["strict"] = t.Strict
-			}
 			tools = append(tools, map[string]any{"type": "function", "function": fn})
 		}
 		out["tools"] = tools
@@ -702,10 +691,6 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	}
 	if r.Format != nil {
 		out["response_format"] = r.Format.chat()
-	}
-	if r.WebSearch && host == "openrouter.ai" {
-		// OpenRouter's own search, for any of its models
-		out["plugins"] = []map[string]any{{"id": "web"}}
 	}
 	b, _ := marshalBody(out, "messages")
 	return b

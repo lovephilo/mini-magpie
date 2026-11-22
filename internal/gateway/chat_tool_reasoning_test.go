@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,6 +9,33 @@ import (
 
 	"github.com/yetone/magpie/internal/provider"
 )
+
+func sentMessages(t *testing.T, body []byte) []json.RawMessage {
+	t.Helper()
+	var q struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &q); err != nil {
+		t.Fatalf("sent %s: %v", body, err)
+	}
+	return q.Messages
+}
+
+func sameJSON(t *testing.T, got json.RawMessage, want string) {
+	t.Helper()
+	var g, w any
+	json.Unmarshal(got, &g)
+	if err := json.Unmarshal([]byte(want), &w); err != nil {
+		t.Fatal(err)
+	}
+	gb, _ := json.Marshal(g)
+	wb, _ := json.Marshal(w)
+	if !bytes.Equal(gb, wb) {
+		t.Errorf("sent %s\nwant %s", got, want)
+	}
+}
+
+const chatWholeOK = `{"id":"c1","object":"chat.completion","model":"m1","choices":[{"index":0,"message":{"role":"assistant","content":"No."},"finish_reason":"stop"}]}`
 
 // deepseekRefuseToolTurns answers as DeepSeek's Chat API does in thinking
 // mode (checked against api.deepseek.com, October 2026): a tool call made
@@ -98,22 +126,6 @@ func TestChatToolTurnWithoutReasoningRelayed(t *testing.T) {
 	if strings.Contains(string(f.got), `"reasoning_content":" "`) || strings.Count(string(f.got), "reasoning_content") != 1 {
 		t.Errorf("glm was given reasoning: %s", f.got)
 	}
-}
-
-// Mistral, which turns reasoning_content away (#494), is given none for a
-// tool call without thinking.
-func TestChatToolTurnWithoutReasoningNotForMistral(t *testing.T) {
-	f := &fake{t: t, reply: chatWholeOK, ctype: "application/json", refuse: mistralRefuseMessages}
-	up := setup(t, provider.Chat, f)
-	chatProvider(t, up.URL, provider.Provider{ID: "mistral", Preset: "mistral", Models: []string{"mistral-medium-3.5"}})
-	code, body := postTo(t, New(), "/v1/chat/completions", `{"model":"mistral/mistral-medium-3.5","stream":false,"messages":[
-		{"role":"user","content":"what time is it?"},
-		{"role":"assistant","content":null,"tool_calls":[`+timeCall+`]},
-		{"role":"tool","tool_call_id":"call_1","content":"12:00"}]}`)
-	if code != 200 || f.calls != 1 {
-		t.Fatalf("%d after %d calls: %s", code, f.calls, body)
-	}
-	sameJSON(t, sentMessages(t, f.got)[1], `{"role":"assistant","content":null,"tool_calls":[`+timeCall+`]}`)
 }
 
 // Translated to Chat (Codex on Responses, here a turn whose call came with

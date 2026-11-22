@@ -73,9 +73,7 @@ var askechoEnv = []string{"VOLCENGINE_ACCESS_KEY", "VOLCENGINE_SECRET_KEY", "ASK
 // three keys to fill in (an API key, or an access key and secret: none
 // of them required alone), and once installed reaches Claude Desktop.
 func TestMarketServerInRepoFolder(t *testing.T) {
-	h := sandbox(t)
-	p, _ := desktopFiles(t, h)
-	write(t, p, `{"mcpServers": {}}`)
+	sandbox(t)
 	searches := fakeSources(t)
 
 	q := "https://github.com/volcengine/mcp-server#subdirectory=" + askechoDir
@@ -106,15 +104,19 @@ func TestMarketServerInRepoFolder(t *testing.T) {
 		t.Errorf("a blank server offered beside it: %+v", c)
 	}
 
-	// installed with only the API key, it goes to Claude Desktop as uv
+	// installed with only the API key, it goes into the library as uv
 	// runs it, with that key alone in its environment
-	ok(t)(InstallServer(m.ID, map[string]string{"ASK_ECHO_SEARCH_INFINITY_API_KEY": "k-1"}, []string{"claude-desktop"}))
-	got := desktopServers(t, p)[m.Name]
-	if got["command"] != "uvx" || !slices.Equal(strList(got["args"]), wantArgs) {
-		t.Fatalf("Claude Desktop's entry: %v", got)
+	ok(t)(InstallServer(m.ID, map[string]string{"ASK_ECHO_SEARCH_INFINITY_API_KEY": "k-1"}, nil))
+	v, err := Read(nil)
+	if err != nil || len(v.Servers) != 1 {
+		t.Fatalf("library servers after install: %v, %v", v, err)
 	}
-	if env, _ := got["env"].(map[string]any); len(env) != 1 || env["ASK_ECHO_SEARCH_INFINITY_API_KEY"] != "k-1" {
-		t.Errorf("Claude Desktop's env: %v", got["env"])
+	got := v.Servers[0]
+	if got.Command != "uvx" || !slices.Equal(got.Args, wantArgs) {
+		t.Fatalf("installed server: %+v", got)
+	}
+	if len(got.Env) != 1 || got.Env["ASK_ECHO_SEARCH_INFINITY_API_KEY"] != "k-1" {
+		t.Errorf("installed server env: %v", got.Env)
 	}
 	// and the search says the library has it
 	if list, _ = MarketServers(q); len(list) == 0 || list[0].Have != m.Name {

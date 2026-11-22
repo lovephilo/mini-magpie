@@ -180,10 +180,6 @@ func TestCodexSignedInInKeychain(t *testing.T) {
 			if b, ok := CodexSignIn(dir); !ok || !strings.Contains(string(b), "access_token") {
 				t.Fatalf("CodexSignIn: %v %s", ok, b)
 			}
-			ids := currentSessionIdentities(dir)
-			if len(ids) == 0 || ids[0].Agent != "codex" || ids[0].User != "me@example.com" {
-				t.Fatalf("session identities %+v", ids)
-			}
 			if k.findAccounts[0] != account {
 				t.Fatalf("asked the keychain for %q, want %q", k.findAccounts[0], account)
 			}
@@ -258,8 +254,8 @@ func TestCodexKeychainSwitch(t *testing.T) {
 	codexSignIn(t, home, "work@example.com", "r-work")
 	rememberLogins(true)
 	k, account := codexInKeychain(t, home, "keyring")
-	if from, err := switchSavedLogin("codex", "me@example.com"); err != nil || from != "work@example.com" {
-		t.Fatalf("switch: %q %v", from, err)
+	if err := switchCodexLogin("me@example.com"); err != nil {
+		t.Fatal(err)
 	}
 	if got := k.item(account); !strings.Contains(string(got), `"refresh_token":"r"`) {
 		t.Fatalf("the item after the switch: %s", got)
@@ -286,7 +282,7 @@ func TestCodexKeychainSwitch(t *testing.T) {
 	was := string(rotated)
 	k.findErr = errKeychainRefused
 	forgetCodexKeychain()
-	if _, err := switchSavedLogin("codex", "work@example.com"); err == nil {
+	if err := switchCodexLogin("work@example.com"); err == nil {
 		t.Fatal("switched over a sign-in the keychain wouldn't give")
 	}
 	if k.puts != 1 || string(k.item(account)) != was {

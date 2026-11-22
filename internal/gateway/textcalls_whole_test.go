@@ -185,8 +185,7 @@ func TestTextWrittenCallWhole(t *testing.T) {
 
 // The issue's DSML through each translation of a Chat upstream, which
 // magpie always asks streamed: a Responses or Anthropic client, streamed
-// or whole, and a Chat client's request for one body that is asked
-// streamed (DashScope's thinking models), all get the call.
+// or whole, gets the call.
 func TestTextWrittenCallWholeTranslated(t *testing.T) {
 	up := []string{chunkOf("Running it.\n\n" + issueDSML[:40]), chunkOf(issueDSML[40:]), stopChunk}
 	for _, stream := range []string{"true", "false"} {
@@ -212,28 +211,4 @@ func TestTextWrittenCallWholeTranslated(t *testing.T) {
 		}
 	}
 
-	f := &fake{t: t, refuse: dashScopeRefuse, reply: sse(append(up, `data: [DONE]`)...)}
-	srv := setup(t, provider.Chat, f)
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Qwen Token Plan", Key: "k", Models: []string{"m1"},
-		Preset: "qwen-token-plan", Chat: srv.URL + "/compatible-mode/v1"}); err != nil {
-		t.Fatal(err)
-	}
-	code, body := postTo(t, New(), "/v1/chat/completions", `{"model":"m1","stream":false,"messages":[{"role":"user","content":"ls /tmp"}],`+issueTools+`}`)
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content   *string     `json:"content"`
-				ToolCalls []wholeCall `json:"tool_calls"`
-			} `json:"message"`
-			FinishReason string `json:"finish_reason"`
-		} `json:"choices"`
-	}
-	if code != 200 || json.Unmarshal([]byte(body), &out) != nil || len(out.Choices) != 1 || !strings.Contains(string(f.got), `"stream":true`) {
-		t.Fatalf("%d %s (asked %s)", code, body, f.got)
-	}
-	m := out.Choices[0]
-	if len(m.Message.ToolCalls) != 1 || m.Message.ToolCalls[0].Function.Arguments != `{"command":"ls /tmp"}` || m.FinishReason != "tool_calls" ||
-		strings.Contains(body, "DSML") || !strings.Contains(strOr(m.Message.Content), "Running it.") {
-		t.Fatalf("asked streamed, given whole: %s", body)
-	}
 }

@@ -30,7 +30,15 @@ func TestProviderSaveKeepsCountFree(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	do("POST", "/api/provider/save", `{"id":"modelscope","name":"ModelScope","preset":"modelscope","key":"ms-k","countFree":true,"new":true}`)
+	legacy, err := provider.FromPreset("modelscope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Key = "ms-k"
+	if err := provider.Save(legacy); err != nil {
+		t.Fatal(err)
+	}
+	do("POST", "/api/provider/save", `{"id":"modelscope","preset":"modelscope","countFree":true}`)
 	if p, err := provider.Find("modelscope"); err != nil || !p.CountFree || !p.FreeModel("any-model-of-it") {
 		t.Fatalf("the preset's mark wasn't kept: %+v %v", p, err)
 	}

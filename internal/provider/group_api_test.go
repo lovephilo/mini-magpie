@@ -26,7 +26,7 @@ func TestGroupAPI(t *testing.T) {
 	both := Provider{ID: "both", Chat: "http://127.0.0.1:1/v1", Responses: "http://127.0.0.1:1/v1"} // Chat first, Responses too
 	chat := Provider{ID: "chat", Chat: "http://127.0.0.1:1/v1"}
 	anth := Provider{ID: "anth", Anthropic: "http://127.0.0.1:1"}
-	claude := Provider{ID: "claude", Anthropic: "http://127.0.0.1:1", Account: &Account{Agent: "claude"}} // translated anyway
+	translated := PluginAtForTest("code-assist", "code-assist", "")
 	of := func(ps ...Provider) []Member {
 		var ms []Member
 		for _, p := range ps {
@@ -46,7 +46,7 @@ func TestGroupAPI(t *testing.T) {
 		{"all best on Responses", of(resp, resp), Responses, []string{"/v1/responses"}},
 		{"one best there, one serving it too", of(resp, both), Responses, []string{"/v1/responses"}},
 		{"the one best there second", of(both, resp), Responses, []string{"/v1/responses"}},
-		{"with a subscription translated anyway", of(resp, claude), Responses, nil},
+		{"with a plugin translated anyway", of(resp, translated), Responses, nil},
 		{"none best on Responses", of(both, both), "", []string{"/v1/chat/completions", "/v1/responses"}},
 		{"a Chat-only member", of(resp, chat), "", nil},
 		{"a Messages-only member", of(resp, anth), "", nil},

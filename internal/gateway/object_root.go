@@ -8,24 +8,9 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// A tool whose parameters are an anyOf, oneOf or allOf at the root, as
-// Codex desktop's codex_app automation_update is, is turned away by xAI's
-// models wherever they are served ("tool parameter root must be an object
-// type", #1271: Grok on a relay's key or xAI's own API, not only the Grok
-// subscription, whose requests grokBody folds) and by Anthropic's
-// ("input_schema does not support oneOf, allOf, or anyOf at the top
-// level", #646) behind a relay's Chat API, and by OpenAI's API and any
-// upstream that validates tools as it does ("schema must have type
-// 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at
-// the top level", #1493; for a root with no type, "schema must be a JSON
-// Schema of 'type: "object"', got 'type: "None"'"). xAI's own API gets
-// such a tool folded to an object root (provider.ObjectRoot) from the
-// start; any other upstream that refuses one is asked once more with them
-// folded, and so from then on for that model. An Anthropic Messages body is
-// folded from the start for every upstream, as one translated to Messages
-// is (objectSchema): a client that speaks Messages itself (ZCode, Claude
-// Code) had its tools sent as they came, and Claude behind Zed's
-// subscription refused every request whose tools had a oneOf at a root.
+// Anthropic Messages and some compatible APIs require an object at the
+// root of a tool schema. Messages requests are folded up front. Other
+// APIs are retried after a refusal and the requirement is remembered.
 
 // rootUnionRefusal is an upstream refusing a tool's parameters for a
 // union at their root.
@@ -37,7 +22,7 @@ func rootUnionRefused(model string) string { return "root union\x00" + model }
 // foldsRoots reports whether p's requests for model go with their tools'
 // parameters folded to an object root.
 func (s *Server) foldsRoots(p provider.Provider, model string, proto provider.Protocol) bool {
-	return proto == provider.Anthropic || p.VendorHost() == "api.x.ai" || !s.fits(p.ID, rootUnionRefused(model), proto)
+	return proto == provider.Anthropic || !s.fits(p.ID, rootUnionRefused(model), proto)
 }
 
 // objectRootsBody is a Chat, Responses or Messages body whose function

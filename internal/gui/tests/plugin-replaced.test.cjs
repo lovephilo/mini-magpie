@@ -1,8 +1,5 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// ARNO's (on Discord): a deprecated built-in subscription whose plugin is
-// installed is the plugin's row alone in the add sheet (Qoder CN was listed
-// twice), its signed-in accounts still listed as providers. English and
-// Chinese; the API is faked here.
+// The provider sheet lists ChatGPT and the providers declared by installed plugins.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -16,8 +13,8 @@ function server(lang, st) {
   // accounts of its own, so under its own id, and Qoder CN not at all
   const pkg = "@magpie-community/opencode-qoder-auth";
   const plugins = () => !st.installed ? [] : [
-    { id: st.moved ? "qoder" : "qoder-plugin", pid: "qoder", name: "Qoder", icon: "qoder", spec: pkg, signedIn: true, accounts: [{ user: "a@q" }, { user: "b@q" }], models: 3, methods: [{ type: "oauth", label: "Qoder" }] },
-    { id: "qoder-cn-plugin", pid: "qoder-cn", name: "Qoder CN", icon: "qoder", spec: pkg, signedIn: false, models: 3, methods: [{ type: "oauth", label: "Qoder CN" }] },
+    { id: "qoder-plugin", pid: "qoder", name: "Qoder", icon: "qoder", spec: pkg, signedIn: true, accounts: [{ user: "a@q" }, { user: "b@q" }], models: 3, methods: [{ type: "oauth", label: "Qoder" }] },
+    { id: "qoder-cn-plugin", pid: "qoder-cn-plugin", name: "Qoder CN", icon: "qoder", spec: pkg, signedIn: false, models: 3, methods: [{ type: "oauth", label: "Qoder CN" }] },
   ];
   return async (route) => {
     const url = new URL(route.request().url());
@@ -26,10 +23,9 @@ function server(lang, st) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/providers") return json({
-      providers: st.signedIn ? [{ id: "qoder-cn", name: "Qoder CN", icon: "qoder", chat: "https://x.test", models: [], agents: [], key: {},
-        account: { agent: "qoder-cn", agentName: "Qoder CN", agentIcon: "qoder", user: "a@q", logins: [{ user: "a@q", active: true, on: true }] } }] : [],
+      providers: st.signedIn ? [{ id: "qoder-cn-plugin", name: "Qoder CN", icon: "qoder", chat: "https://x.test", models: [], agents: [], key: {},
+        account: { agent: "qoder-cn-plugin", plugin: true, agentName: "Qoder CN", agentIcon: "qoder", user: "a@q", logins: [{ user: "a@q", active: true, on: true }] } }] : [],
       presets: [], excluded: [], gateway: { running: true, window: true }, plugins: plugins(),
-      movable: ["qoder", "qoder-cn"], movesTo: { qoder: pkg, "qoder-cn": pkg }, onPlugins: st.moved ? ["qoder"] : [],
     });
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/gateway/trace") return json({ routes: [] });
@@ -43,7 +39,7 @@ function server(lang, st) {
 
 const L = {
   en: { subs: "Subscriptions", plugins: "From plugins", intl: "Qoder", cn: "Qoder CN" },
-  zh: { subs: "订阅", plugins: "来自插件", intl: "Qoder 国际版", cn: "Qoder 中国版" },
+  zh: { subs: "订阅", plugins: "来自插件", intl: "Qoder", cn: "Qoder CN" },
 };
 
 async function open(browser, lang, st, view) {
@@ -57,8 +53,8 @@ async function open(browser, lang, st, view) {
   return { page, errors };
 }
 
-// each Qoder tile in the add sheet, as [section, name]
-async function qoderTiles(page) {
+// each subscription tile in the add sheet, as [section, name]
+async function subscriptionTiles(page) {
   const sheet = page.locator("#addSheet");
   // with no provider yet the sheet is open already
   await page.locator(".row.provider, #addSheet .tile").first().waitFor();
@@ -69,40 +65,27 @@ async function qoderTiles(page) {
     let at = "";
     for (const x of s.querySelectorAll(".kind b, .tile")) {
       if (x.matches(".kind b")) at = x.textContent;
-      else if ((x.dataset.pick || "").startsWith("Qoder")) out.push([at, x.dataset.pick]);
+      else if (x.dataset.pick && x.dataset.pick !== "plugins") out.push([at, x.dataset.pick]);
     }
     return out;
   });
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": a built-in its installed plugin serves is listed once", async (t) => {
+  test(engine + ": only ChatGPT and installed plugin subscriptions are offered", async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());
     for (const lang of ["en", "zh"]) {
       await t.test(lang + ": the add sheet", async () => {
         const w = L[lang];
-        // no plugin and no account: neither, as they are the Plugins page's
-        // to install (yetone: 对于新用户来说，这里应该只显示内置的 provider)
         let { page, errors } = await open(browser, lang, { installed: false }, "providers");
-        assert.deepEqual(await qoderTiles(page), []);
-        // signed in to the built-in Qoder CN: its tile, deprecated, under
-        // Subscriptions, to add another account
-        ({ page, errors } = await open(browser, lang, { installed: false, signedIn: true }, "providers"));
-        assert.deepEqual(await qoderTiles(page), [[w.subs, w.cn]]);
-        // the plugin installed: its tiles alone, not the built-ins' beside
-        // them (ARNO's sheet had all four)
-        ({ page, errors } = await open(browser, lang, { installed: true }, "providers"));
-        assert.deepEqual(await qoderTiles(page), [[w.plugins, "Qoder"], [w.plugins, "Qoder CN"]]);
-        // Qoder moved onto it: one tile, the built-in's, signing in through
-        // the plugin; Qoder CN the plugin's
-        ({ page, errors } = await open(browser, lang, { installed: true, moved: true }, "providers"));
-        assert.deepEqual(await qoderTiles(page), [[w.subs, w.intl], [w.plugins, "Qoder CN"]]);
-        // signed in to the built-in Qoder CN too: its provider is still
-        // listed and works, the sheet the plugin's tiles alone
+        const relevant = async () => (await subscriptionTiles(page)).filter(([section]) => [w.subs, w.plugins].includes(section));
+        assert.deepEqual(await relevant(), [[w.subs, "ChatGPT"]]);
+        assert.deepEqual(errors, []);
+        await page.context().close();
         ({ page, errors } = await open(browser, lang, { installed: true, signedIn: true }, "providers"));
-        assert.equal(await page.locator(".row.provider", { hasText: "Qoder CN" }).count(), 1);
-        assert.deepEqual(await qoderTiles(page), [[w.plugins, "Qoder"], [w.plugins, "Qoder CN"]]);
+        await page.locator(".row.provider", { hasText: "Qoder CN" }).waitFor();
+        assert.deepEqual(await relevant(), [[w.subs, "ChatGPT"], [w.plugins, w.intl], [w.plugins, w.cn]]);
         assert.deepEqual(errors, []);
       });
     }

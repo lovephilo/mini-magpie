@@ -8,7 +8,6 @@ import (
 
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/sessions"
 )
 
 // Which model answered: a vendor may serve a request with another model
@@ -63,9 +62,9 @@ func bareModel(m string) string {
 // model, as AntigravitySentID has it. A vendor's "auto" (Copilot's,
 // Cursor's) asked it to pick, so whichever answers wasn't swapped in, nor
 // is the member another magpie's routing group sent it to (GroupRouted),
-// nor a vendor's own name for the deployment serving the model
-// (ServingName), nor the model a relay sold under a name of its own
-// (RelayRenamed), nor the model at a region's deployment (RegionTail).
+// nor a vendor's name for the same deployment (ServingName), the model a
+// relay sold under a name of its own (RelayRenamed), or a regional
+// deployment (RegionTail).
 func Swapped(sent, served string) bool {
 	a, b := bareModel(sent), bareModel(served)
 	return a != "" && b != "" && squash(a) != squash(b) && a != "auto" && squash(bareModel(provider.EffortFamily(a))) != squash(b) && !GroupRouted(sent, served) && !ServingName(sent, served) && !RelayRenamed(sent, served) && !VendorAlias(sent, served) && !RegionTail(sent, served)
@@ -223,25 +222,13 @@ func RelayRenamed(sent, served string) bool {
 	return false
 }
 
-// ServingName reports whether served is the vendor's own name for the
-// deployment serving the model sent, which no request asks for by: Google's
-// for a Gemini model (GeminiServing), xAI's for a Grok one (GrokServing),
-// ClinePass's for one of its models (ClineServing).
+// ServingName identifies deployment names used for the same model by
+// providers and relays, including those reached through plugins.
 func ServingName(sent, served string) bool {
-	return GeminiServing(sent, served) || GrokServing(sent, served) || ClineServing(sent, served)
+	return geminiServing(sent, served) || grokServing(sent, served) || clineServing(sent, served)
 }
 
-// ClineServing reports whether served is ClinePass's name for the virtual
-// model config ("vmc/") serving the cline-pass/ model sent: the model's
-// own name, its version's dot written as "p". ClinePass answers
-// cline-pass/deepseek-v4.1-flash-1017 as vmc/deepseek-v4p1-flash-1017
-// whichever upstream served it, DeepSeek's own API included
-// (finalProvider "deepseek": hy125245 on X, 10-23), and the swap it was
-// marked read as the request going to another provider (zRain on
-// Discord, 10-24). It holds for ClinePass's models only, and for the same
-// model: vmc/deepseek-v4p1-flash for cline-pass/deepseek-v4-pro is still
-// a swap, as is a vmc/ name for a model not asked of ClinePass.
-func ClineServing(sent, served string) bool {
+func clineServing(sent, served string) bool {
 	s := strings.ToLower(strings.TrimSpace(served))
 	if !strings.HasPrefix(s, "vmc/") || !strings.Contains(strings.ToLower(sent), "cline-pass/") {
 		return false
@@ -250,20 +237,9 @@ func ClineServing(sent, served string) bool {
 	return a != "" && squash(bareModel(vmcPoint.ReplaceAllString(s, "$1.$2"))) == a
 }
 
-// vmcPoint is a version's dot as ClinePass's vmc/ names write it (v4p1
-// for v4.1), the part ClineServing reads past
 var vmcPoint = lazyre.New(`(\d)p(\d)`)
 
-// GrokServing reports whether served is xAI's name for the build serving
-// the Grok model sent: the model's own name with "-build" after its
-// version. xAI answers grok-4.7 as grok-4.7-build, and grok-4.6 as
-// grok-4.6-build (#1455, cybershape; two relays' logs say the same), and
-// its own list (SuperGrok's, 2026-10-02) offers grok-4.7 and its fast
-// variant grok-4.7-build-fast, never a grok-4.7-build to ask for. It holds
-// for Grok models only, and for the same variant: grok-4.7 answered as
-// grok-4.7-build-fast (the fast one), grok-4.6-build or grok-4.7-mini is
-// still a swap, as is gpt-5 answered as gpt-5-build.
-func GrokServing(sent, served string) bool {
+func grokServing(sent, served string) bool {
 	a := squash(bareModel(provider.EffortFamily(bareModel(sent))))
 	b := bareModel(served)
 	m := grokBuild.FindStringSubmatchIndex(b)
@@ -273,30 +249,19 @@ func GrokServing(sent, served string) bool {
 	return squash(b[:m[2]]+b[m[3]:]) == a
 }
 
-// grokBuild is the "-build" after a Grok model's version (grok-4.7-build,
-// grok-4.7-build-fast), the part GrokServing reads past.
 var grokBuild = lazyre.New(`^grok-[0-9][0-9.]*(-build)(?:-|$)`)
 
-// GeminiServing reports whether served is the name Google's backend gives
-// the deployment that serves the Gemini model sent: the model's own name
-// with one letter after it (sessions.GeminiDeployment). Antigravity
-// answers every level of gemini-3.8-flash (-low, -medium, -high) with
-// modelVersion gemini-3.8-flash-n, an id no request can ask for (404) and
-// fetchAvailableModels never lists, so it is that model, not another one
-// swapped in (dumplings on Discord); gemini-4-argon's is gemini-4-argon-d
-// (oioio on Discord). It holds for Gemini models only: gpt-5 answered as
-// gpt-5-n is still a swap, as is gemini-3.8-flash answered as
-// gemini-3.8-flash-lite or gemini-3.7-flash-n.
-func GeminiServing(sent, served string) bool {
+func geminiServing(sent, served string) bool {
 	a := squash(bareModel(provider.EffortFamily(bareModel(sent))))
-	b, ok := sessions.GeminiDeployment(bareModel(served))
-	return ok && strings.HasPrefix(a, "gemini") && squash(b) == a
+	b := bareModel(served)
+	i := strings.LastIndexByte(b, '-')
+	if i < 0 || len(b)-i != 2 || b[i+1] < 'a' || b[i+1] > 'z' {
+		return false
+	}
+	base := b[:i]
+	return strings.HasPrefix(a, "gemini") && strings.HasPrefix(base, "gemini-") && len(base) > len("gemini-") && squash(base) == a
 }
 
-// squash is a bare name without its separators, so a vendor that writes
-// the dots of a version as hyphens (Volcengine Ark: deepseek-v4.1-flash
-// answered as deepseek-v4-1-flash, vincentzhang on Discord) or underscores
-// names the same model.
 var squash = strings.NewReplacer(".", "", "-", "", "_", "", " ", "").Replace
 
 // SameSpelled reports whether served is sent spelled with other separators

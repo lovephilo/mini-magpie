@@ -34,7 +34,7 @@ const visibleUsage = `usage:
 
   e.g. magpie provider set opencode-go family=ocgo
        magpie group set gpt-plus-auto family=relay
-       magpie visible zcode relay,ocgo`
+       magpie visible pi relay,ocgo`
 
 // names is every name a visibility can hold: the families, and the
 // providers' and groups' ids.
@@ -88,7 +88,7 @@ func visibleCmd(args []string) error {
 		return err
 	}
 	// VisibleTo looks the id up lowered, so the key kept here — and taken
-	// back out — is lowered alike, a WSL id's case and all
+	// back out, uses the normalized id.
 	id := strings.ToLower(a.ID)
 	if len(args) == 1 {
 		return models([]string{id})

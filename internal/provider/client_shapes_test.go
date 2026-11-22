@@ -43,20 +43,19 @@ func TestClientShapeWrittenOnceForTwoWindows(t *testing.T) {
 	}
 }
 
-// /api/providers asks the shape of every relay it lists: the file is
-// parsed once until it changes, and what a caller does to its copy is
-// not what the next one gets.
+// The shape is parsed once until the file changes. Each caller gets a
+// copy it can modify independently.
 func TestClientShapeParsedOnceUntilWritten(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	clientShapes.Lock()
 	clientShapes.written = nil
 	clientShapes.Unlock()
-	SawClient(ClientClaudeCode, http.Header{"User-Agent": {"claude-cli/2.1.0 (external, cli)"}})
-	clientShape(ClientClaudeCode)
+	SawClient(ClientCodex, http.Header{"User-Agent": {"codex_exec/0.162.1"}})
+	clientShape(ClientCodex)
 	parses := shapeParses.Load()
 	for range 30 {
-		h := clientShape(ClientClaudeCode)
-		if h.Get("User-Agent") != "claude-cli/2.1.0 (external, cli)" {
+		h := clientShape(ClientCodex)
+		if h.Get("User-Agent") != "codex_exec/0.162.1" {
 			t.Fatalf("shape read back as %v", h)
 		}
 		h.Set("User-Agent", "changed")
@@ -64,8 +63,8 @@ func TestClientShapeParsedOnceUntilWritten(t *testing.T) {
 	if n := shapeParses.Load() - parses; n != 0 {
 		t.Fatalf("30 asks parsed the file %d times, want 0", n)
 	}
-	SawClient(ClientClaudeCode, http.Header{"User-Agent": {"claude-cli/2.2.0 (external, cli)"}})
-	if got := clientShape(ClientClaudeCode).Get("User-Agent"); got != "claude-cli/2.2.0 (external, cli)" {
+	SawClient(ClientCodex, http.Header{"User-Agent": {"codex_exec/0.163.0"}})
+	if got := clientShape(ClientCodex).Get("User-Agent"); got != "codex_exec/0.163.0" {
 		t.Fatalf("after a write: %q", got)
 	}
 }

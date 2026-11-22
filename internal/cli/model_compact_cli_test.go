@@ -44,10 +44,13 @@ func TestModelCompactAgentCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := settings.Load()
-	if s.ForAgent("codex").Compact() != 300000 || s.ForAgent("claude").Compact() == 300000 {
-		t.Fatalf("codex %d, claude %d", s.ForAgent("codex").Compact(), s.ForAgent("claude").Compact())
+	if s.ForAgent("codex").Compact() != 300000 || s.ForAgent("pi").Compact() == 300000 {
+		t.Fatalf("codex %d, pi %d", s.ForAgent("codex").Compact(), s.ForAgent("pi").Compact())
 	}
-	if err := modelCmd([]string{"compact", "grok", "off"}); err != nil || !settings.Load().ForAgent("grok").FullContext || settings.Load().FullContext {
+	if err := modelCmd([]string{"compact", "grok", "off"}); err == nil {
+		t.Fatal("took unsupported agent grok")
+	}
+	if err := modelCmd([]string{"compact", "codex", "off"}); err != nil || !settings.Load().ForAgent("codex").FullContext || settings.Load().FullContext {
 		t.Fatal(err, settings.Load().AgentCompacts)
 	}
 	if err := modelCmd([]string{"compact", "codex"}); err != nil {
@@ -62,34 +65,34 @@ func TestModelCompactAgentCmd(t *testing.T) {
 	if err := modelCmd([]string{"compact", "codex", "lots"}); err == nil {
 		t.Fatal("took lots")
 	}
-	if len(settings.Load().AgentCompacts) != 1 {
+	if len(settings.Load().AgentCompacts) != 0 {
 		t.Fatal(settings.Load().AgentCompacts)
 	}
 }
 
-// magpie model window dsh deepseek-v4-flash=500k gives dsh a window of its
+// magpie model window pi a/m=500k gives pi a window of its
 // own for that model (ul3140773077392 on X); a size alone is for every
 // model, off takes them away, and a size that is not one is refused.
 func TestModelAgentWindowCmd(t *testing.T) {
 	groupsHome(t)
 	catalog.Changed = nil
-	if err := modelCmd([]string{"window", "dsh", "a/m=500k", "*=256k"}); err != nil {
+	if err := modelCmd([]string{"window", "pi", "a/m=500k", "*=256k"}); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]int{"a/m": 500000, "*": 256000}
-	if got := settings.Load().AgentContexts["dsh"]; len(got) != 2 || got["a/m"] != want["a/m"] || got["*"] != want["*"] {
-		t.Fatalf("dsh: %v", got)
+	if got := settings.Load().AgentContexts["pi"]; len(got) != 2 || got["a/m"] != want["a/m"] || got["*"] != want["*"] {
+		t.Fatalf("pi: %v", got)
 	}
-	if err := modelCmd([]string{"window", "dsh"}); err != nil {
+	if err := modelCmd([]string{"window", "pi"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := modelCmd([]string{"window", "dsh", "lots"}); err == nil {
+	if err := modelCmd([]string{"window", "pi", "lots"}); err == nil {
 		t.Fatal("took lots")
 	}
-	if len(settings.Load().AgentContexts["dsh"]) != 2 {
+	if len(settings.Load().AgentContexts["pi"]) != 2 {
 		t.Fatal("a refused size changed them", settings.Load().AgentContexts)
 	}
-	if err := modelCmd([]string{"window", "dsh", "off"}); err != nil {
+	if err := modelCmd([]string{"window", "pi", "off"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := settings.Load().AgentContexts; len(got) != 0 {

@@ -51,7 +51,7 @@ func mtlsMagpie(t *testing.T, st mtls.Store) *httptest.Server {
 // them both fail on the certificate. The paths are kept whole, a ~ taken
 // as home.
 func TestRemoteMagpieClientCert(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	st := mtls.Store{Dir: t.TempDir()}
 	srv := mtlsMagpie(t, st)
@@ -107,7 +107,7 @@ func TestRemoteMagpieClientCert(t *testing.T) {
 // its key, a relative path, a pair that doesn't match, a CA file that
 // isn't one.
 func TestClientCertSaveChecks(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	st := mtls.Store{Dir: t.TempDir()}
 	a, _ := st.Issue("a")
 	b, _ := st.Issue("b")

@@ -45,11 +45,11 @@ function server(lang, calls) {
 }
 
 const L = {
-  en: { label: "5 s", off: "Off", min: "1 min", half: "30 min", options: ["Off", "5 s", "10 s", "30 s", "1 min", "5 min", "15 min", "30 min"], now: "Refresh now" },
-  zh: { label: "5 秒", off: "关闭", min: "1 分钟", half: "30 分钟", options: ["关闭", "5 秒", "10 秒", "30 秒", "1 分钟", "5 分钟", "15 分钟", "30 分钟"], now: "立即刷新" },
-  "zh-TW": { label: "5 秒", off: "關閉", min: "1 分鐘", half: "30 分鐘", options: ["關閉", "5 秒", "10 秒", "30 秒", "1 分鐘", "5 分鐘", "15 分鐘", "30 分鐘"], now: "立即重新整理" },
-  ja: { label: "5 秒", off: "オフ", min: "1 分", half: "30 分", options: ["オフ", "5 秒", "10 秒", "30 秒", "1 分", "5 分", "15 分", "30 分"], now: "今すぐ更新" },
-  de: { label: "5 s", off: "Aus", min: "1 Min.", half: "30 Min.", options: ["Aus", "5 s", "10 s", "30 s", "1 Min.", "5 Min.", "15 Min.", "30 Min."], now: "Jetzt aktualisieren" },
+  en: { label: "5 s", off: "Off", min: "1 min", half: "30 min", options: ["Off", "5 s", "10 s", "30 s", "1 min", "5 min", "15 min", "30 min"], now: "Refresh now", withAllowances: "Refresh now, including allowances" },
+  zh: { label: "5 秒", off: "关闭", min: "1 分钟", half: "30 分钟", options: ["关闭", "5 秒", "10 秒", "30 秒", "1 分钟", "5 分钟", "15 分钟", "30 分钟"], now: "立即刷新", withAllowances: "立即刷新，含额度" },
+  "zh-TW": { label: "5 秒", off: "關閉", min: "1 分鐘", half: "30 分鐘", options: ["關閉", "5 秒", "10 秒", "30 秒", "1 分鐘", "5 分鐘", "15 分鐘", "30 分鐘"], now: "立即重新整理", withAllowances: "立即重新整理，含額度" },
+  ja: { label: "5 秒", off: "オフ", min: "1 分", half: "30 分", options: ["オフ", "5 秒", "10 秒", "30 秒", "1 分", "5 分", "15 分", "30 分"], now: "今すぐ更新", withAllowances: "利用枠も今すぐ更新" },
+  de: { label: "5 s", off: "Aus", min: "1 Min.", half: "30 Min.", options: ["Aus", "5 s", "10 s", "30 s", "1 Min.", "5 Min.", "15 Min.", "30 Min."], now: "Jetzt aktualisieren", withAllowances: "Jetzt aktualisieren, einschließlich Kontingente" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -124,12 +124,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert(calls.quotas > q, "and the allowances");
       // it is the allowances' Refresh too (#486): asked, as that one was, and
       // there is no second Refresh beside them
-      assert(calls.asked > a, "the allowances asked for, a Claude account's by its /usage");
-      // every account's, a saved Claude account's too (#5380)
+      assert(calls.asked > a, "the allowances were requested afresh");
       assert(calls.all > every, "every account's allowance asked for");
       assert.equal(await p.locator("#quotaRefresh").count(), 0, "one refresh on the page");
       const tip = await p.locator("#usageReload").getAttribute("title");
-      assert(tip.startsWith(w.now) && tip.includes("/usage"), tip);
+      assert(tip.startsWith(w.withAllowances + " · "), tip);
 
       // half an hour: none for 29 minutes, once by 31
       await p.locator("#usageEvery").click();

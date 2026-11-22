@@ -159,45 +159,6 @@ func TestGeminiImageConfigReachesTheGeminiAPI(t *testing.T) {
 	}
 }
 
-// The same reaches a Google sign-in's image model inside Code Assist's
-// envelope: Antigravity is asked as a Gemini API is, its request a Gemini
-// request.
-func TestGeminiImageConfigReachesCodeAssist(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	rec := &asksKept{}
-	s, _ := antigravityGroupFor(t, []string{"u@example.com"}, agDrawer, func(w http.ResponseWriter, r *http.Request) {
-		rec.keep(r)
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, sse(drawnPNG))
-	})
-	asked := 0
-	for _, method := range []string{"generateContent", "streamGenerateContent?alt=sse"} {
-		for _, ask := range imageAsks {
-			w := httptest.NewRecorder()
-			s.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/v1beta/models/antigravity/"+agDrawer+":"+method, strings.NewReader(imageAsk(ask.gen))))
-			if w.Code != 200 || !strings.Contains(w.Body.String(), "iVBORw0KGgo=") {
-				t.Fatalf("%s asked %s: %d %s", method, ask.gen, w.Code, w.Body.String())
-			}
-			got, n := rec.last()
-			if n <= asked {
-				t.Fatalf("%s asked %s: nothing reached Code Assist", method, ask.gen)
-			}
-			asked = n
-			switch sent := gjson.GetBytes(got.body, "request.generationConfig.imageConfig").Raw; {
-			case ask.want == "" && sent != "":
-				t.Errorf("%s asked for none: sent %s", method, sent)
-			case ask.want != "" && !sameConfig(sent, ask.want):
-				t.Errorf("%s asked %s: sent %q: %s", method, ask.gen, sent, got.body)
-			}
-		}
-	}
-}
-
-// A request asked for one body that asks an image's size or shape goes to
-// the provider's Gemini API, not to the Chat API beside it, which has no
-// field for it (#3820: GuoJinguang's relay has both, and asked on its chat
-// completions imageSize 4K drew 1024x1024). One that asks for none goes to
-// Chat as before.
 func TestGeminiImageConfigGoesToTheGeminiAPIBesideChat(t *testing.T) {
 	const model = "gemini-3-pro-image-preview"
 	fresh(t)

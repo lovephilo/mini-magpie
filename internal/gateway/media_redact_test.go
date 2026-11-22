@@ -5,10 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"maps"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -23,8 +21,11 @@ const mediaPrompt = "Draw \"Nightjar\"\non a phone: 13812345678, key: " + mediaS
 
 func mediaRedactionOn(t *testing.T) {
 	t.Helper()
-	if err := settings.Save(settings.Settings{Redact: true, RedactPersonal: true, RedactWords: []string{"Nightjar"},
-		RedactRules: []redact.Rule{{Kind: "GW_KEY", Prefix: "acme-"}}}); err != nil {
+	s := settings.Load()
+	s.Redact, s.RedactPersonal = true, true
+	s.RedactWords = []string{"Nightjar"}
+	s.RedactRules = []redact.Rule{{Kind: "GW_KEY", Prefix: "acme-"}}
+	if err := settings.Save(s); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -66,7 +67,7 @@ func mediaEchoClient(t *testing.T, sent chan<- mediaSent, refuse bool) *http.Cli
 			} else if strings.HasSuffix(r.URL.Path, ":generateContent") {
 				got.prompt = gjson.GetBytes(b, "contents.0.parts.0.text").String()
 			}
-			for _, path := range []string{"messages.0.content.1.image_url.url", "image.url", "images.0.image_url", "input_reference"} {
+			for _, path := range []string{"messages.0.content.1.image_url.url", "images.0.image_url", "input_reference"} {
 				if src := gjson.GetBytes(b, path).String(); strings.HasPrefix(src, "data:") {
 					_, data, _ := strings.Cut(src, ",")
 					got.image, err = base64.StdEncoding.DecodeString(data)
@@ -90,7 +91,7 @@ func mediaEchoClient(t *testing.T, sent chan<- mediaSent, refuse bool) *http.Cli
 				"images": []any{map[string]any{"image_url": map[string]string{"url": "data:image/png;base64," + png}}}}}},
 			"candidates": []any{map[string]any{"content": map[string]any{"parts": []any{
 				map[string]string{"text": got.prompt}, map[string]any{"inlineData": map[string]string{"mimeType": "image/png", "data": png}}}}}},
-			"request_id": "req-1", "id": "video-1", "prompt": got.prompt,
+			"id": "video-1", "prompt": got.prompt,
 		}
 		code := 200
 		if refuse {
@@ -171,7 +172,8 @@ func TestImagesRedacted(t *testing.T) {
 			fresh(t)
 			p := provider.Provider{ID: "art", Name: "Art", Chat: "https://art.test/v1", Key: "key", Models: []string{tc.model}}
 			if tc.google {
-				p.Chat = "https://generativelanguage.googleapis.com/v1beta/openai"
+				p.Chat = ""
+				p.Gemini = "https://art.test/v1beta"
 			}
 			if tc.remote {
 				p.Preset = provider.RemoteMagpiePreset
@@ -207,10 +209,31 @@ func TestImagesRedacted(t *testing.T) {
 	}
 }
 
+// saveEchoVideo gives mediaEchoClient a configured video provider. The
+// custom endpoint advertises the model by kind, as a real lookup would.
+func saveEchoVideo(t *testing.T, remote bool) string {
+	t.Helper()
+	fresh(t)
+	p := provider.Provider{ID: "office", Name: "Office", Chat: "https://office.test/v1", Key: "key", Models: []string{"vid-1"}}
+	if remote {
+		p.Preset = provider.RemoteMagpiePreset
+	}
+	if err := provider.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	ref := p.ID + "/vid-1"
+	if !remote {
+		if err := provider.SetModelKind(ref, provider.KindVideo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ref
+}
+
 func TestVideosRedacted(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		for _, form := range []bool{false, true} {
-			name := "grok_json"
+			name := "custom_json"
 			if remote {
 				name = "remote_json"
 			}
@@ -218,30 +241,19 @@ func TestVideosRedacted(t *testing.T) {
 				name = strings.TrimSuffix(name, "json") + "multipart"
 			}
 			t.Run(name, func(t *testing.T) {
-				grokSignedIn(t)
-				model, upstream := "grok/grok-imagine-video", "/v1/videos/generations"
-				if remote {
-					model, upstream = "office/grok-imagine-video", "/v1/videos"
-					if err := provider.Save(provider.Provider{ID: "office", Name: "Office", Preset: provider.RemoteMagpiePreset,
-						Chat: "https://office.test/v1", Key: "key", Models: []string{"grok-imagine-video"}}); err != nil {
-						t.Fatal(err)
-					}
-				}
+				model := saveEchoVideo(t, remote)
 				mediaRedactionOn(t)
 				s := New()
 				sent := make(chan mediaSent, 1)
 				s.client = mediaEchoClient(t, sent, false)
-				if !remote {
-					grokEcho(t, s.client)
-				}
 				ct, body, image := mediaInput(t, model, "input_reference", form)
 				code, obj, raw, _ := request(t, s, "POST", "/v1/videos", ct, body)
 				if code != 200 || obj["prompt"] != mediaPrompt {
 					t.Fatalf("%d %s", code, raw)
 				}
 				got := <-sent
-				if got.path != upstream || !bytes.Equal(got.image, image) {
-					t.Fatalf("vendor path/image: want %s / %q, got %s / %q", upstream, image, got.path, got.image)
+				if got.path != "/v1/videos" || !bytes.Equal(got.image, image) {
+					t.Fatalf("vendor path/image: want /v1/videos / %q, got %s / %q", image, got.path, got.image)
 				}
 				assertMediaMasked(t, got.prompt)
 			})
@@ -287,12 +299,12 @@ func TestMediaRedactedErrors(t *testing.T) {
 	for _, video := range []bool{false, true} {
 		name, path, model := "images", "/v1/images/generations", "art/gpt-image-1"
 		if video {
-			name, path, model = "videos", "/v1/videos", "grok/grok-imagine-video"
+			name, path = "videos", "/v1/videos"
 		}
 		t.Run(name, func(t *testing.T) {
 			var s *Server
 			if video {
-				grokSignedIn(t)
+				model = saveEchoVideo(t, false)
 				s = New()
 			} else {
 				s, _ = easeled(t)
@@ -300,9 +312,6 @@ func TestMediaRedactedErrors(t *testing.T) {
 			mediaRedactionOn(t)
 			sent := make(chan mediaSent, 1)
 			s.client = mediaEchoClient(t, sent, true)
-			if video {
-				grokEcho(t, s.client)
-			}
 			ct, body, _ := mediaInput(t, model, "", false)
 			code, obj, raw, _ := request(t, s, "POST", path, ct, body)
 			if code != 400 || !strings.Contains(errorOf(obj), mediaPrompt) || strings.Contains(string(raw), "{{") {
@@ -310,63 +319,6 @@ func TestMediaRedactedErrors(t *testing.T) {
 			}
 			assertMediaMasked(t, (<-sent).prompt)
 		})
-	}
-}
-
-// grokEcho points provider.GrokBase at a server that hands each request to
-// c, as s.client took the retired built-in's: the Grok plugin (grokSignedIn)
-// sends its requests through Bun, not through the gateway's client.
-func grokEcho(t *testing.T, c *http.Client) {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res, err := c.Transport.RoundTrip(r)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		defer res.Body.Close()
-		maps.Copy(w.Header(), res.Header)
-		w.WriteHeader(res.StatusCode)
-		io.Copy(w, res.Body)
-	}))
-	t.Cleanup(srv.Close)
-	was := provider.GrokBase
-	provider.GrokBase = srv.URL + "/v1"
-	t.Cleanup(func() { provider.GrokBase = was })
-}
-
-func TestGrokVideoPollRedacted(t *testing.T) {
-	grokSignedIn(t)
-	up := newGrokMedia(t)
-	mediaRedactionOn(t)
-	s := New()
-	ct, body, _ := mediaInput(t, "grok/grok-imagine-video", "", false)
-	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", ct, body)
-	if code != 200 || obj["prompt"] != mediaPrompt {
-		t.Fatalf("creation: %d %s", code, raw)
-	}
-	assertMediaMasked(t, gjson.Get(up.body("/v1/videos/generations", 0), "prompt").String())
-	id, ok := obj["id"].(string)
-	if !ok || id == "" {
-		t.Fatalf("creation returned no id: %s", raw)
-	}
-	// Local Grok polls omit the creation prompt. Restoring responses must
-	// leave their entire JSON unchanged, including the absence of prompt.
-	for _, tc := range []struct {
-		status   string
-		progress int
-		seconds  string
-	}{{"queued", 0, ""}, {"in_progress", 40, ""}, {"completed", 100, "6"}} {
-		want := map[string]any{"id": id, "object": "video", "created_at": obj["created_at"],
-			"status": tc.status, "progress": tc.progress, "model": "grok/grok-imagine-video"}
-		if tc.seconds != "" {
-			want["seconds"] = tc.seconds
-		}
-		wantJSON := append(mustJSON(want), '\n')
-		code, _, raw, head := request(t, s, "GET", "/v1/videos/"+id, "", "")
-		if code != 200 || head.Get("Content-Type") != "application/json" || !bytes.Equal(raw, wantJSON) {
-			t.Fatalf("%s poll: %d %s, want 200 %s", tc.status, code, raw, wantJSON)
-		}
 	}
 }
 

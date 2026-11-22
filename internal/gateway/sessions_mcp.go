@@ -11,12 +11,11 @@ import (
 )
 
 // magpie's sessions (cryingLiu on X) are an MCP server an agent the user
-// picks in Library → MCP can mount, so it can find what was said in any
-// agent's session on this computer and read it: search_sessions and
-// read_session, Streamable HTTP at SessionsMCPPath, served as
-// SearchMCPPath is (serveMCP), to the agents on this computer alone, and
-// given as `magpie mcp sessions`. It reads only the agents Settings ›
-// Sessions lets magpie read (sessions.Reads), as the Sessions page does.
+// picks in Library → MCP can mount, so it can find what was said in a local
+// Pi session and read it: search_sessions and read_session, Streamable HTTP
+// at SessionsMCPPath, served as SearchMCPPath is (serveMCP), to agents on
+// this computer alone, and given as `magpie mcp sessions`. It reads only
+// sessions Settings › Sessions lets magpie read (sessions.Reads).
 
 // SessionsMCPPath is where the sessions MCP server is served.
 const SessionsMCPPath = "/mcp/magpie/sessions"
@@ -43,13 +42,13 @@ func sessionsMCPTools() []any {
 		map[string]any{
 			"name":  sessionsSearchTool,
 			"title": "Search sessions",
-			"description": "Searches what was said (the user's prompts and the agents' replies) in the sessions of every coding agent on this computer: Claude Code, Codex and the others magpie reads. " +
-				"Use it to find an earlier conversation, a decision or a fix from another session or another agent. Words match by their start; the newest sessions come first. Read one with " + sessionsReadTool + ".",
+			"description": "Searches what was said (the user's prompts and the agent's replies) in local Pi sessions magpie is allowed to read on this computer. " +
+				"Use it to find an earlier conversation, a decision or a fix from another session. Words match by their start; the newest sessions come first. Read one with " + sessionsReadTool + ".",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{"type": "string", "description": "The words to find, as they were said"},
-					"agent": map[string]any{"type": "string", "description": "Only this agent's sessions, by magpie's id for it (claude, codex, gemini, opencode, …)"},
+					"agent": map[string]any{"type": "string", "description": "Only this agent's local sessions, by magpie's id (pi)"},
 					"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
 				},
 				"required": []string{"query"},
@@ -93,7 +92,7 @@ func (s *Server) sessionsMCPCall(r *http.Request, m mcpMessage) (any, map[string
 			"protocolVersion": mcpVersion(m),
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": sessionsServerName, "title": "Magpie Sessions", "version": Version},
-			"instructions":    "What was said in every coding agent's sessions on this computer. Search it for an earlier conversation, decision or fix, in this agent or another, and read the session it is in.",
+			"instructions":    "Search and read local Pi sessions magpie is allowed to access on this computer.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil

@@ -228,3 +228,13 @@ func TestPluginLoginSaysItIsSwitchedOff(t *testing.T) {
 		t.Errorf("magpie providers, off: %q", row)
 	}
 }
+
+// lineWith is the first line of out that has s in it, "" when none has.
+func lineWith(out, s string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
+}

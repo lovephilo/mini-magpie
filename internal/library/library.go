@@ -116,9 +116,6 @@ type Library struct {
 	// blockedSkills are copies takeEdits couldn't scan, kept in place for
 	// this sync rather than replaced or removed. Keys are physical paths.
 	blockedSkills map[string]bool
-	// stored are the skills this sync made sure of in a WSL distro's
-	// store, by path (storeSkill), with what went wrong
-	stored map[string]error
 }
 
 // Instructions are one shared text, and for each agent whether it gets it
@@ -151,10 +148,8 @@ type Applied struct {
 	InstrHash    string   `json:"instrHash,omitempty"` // of the part last written
 	MCP          []string `json:"mcp,omitempty"`
 	Skills       []string `json:"skills,omitempty"`
-	// ToolsOff are, for each server, the tools magpie put in the list its
-	// entry has of those the agent leaves out; ToolRules the rules beside
-	// the servers magpie added to leave tools out (Claude Code's deny
-	// rules, OpenCode's tools keys). Neither holds one the user had.
+	// ToolsOff and ToolRules retain ownership records from older native
+	// MCP tool filters.
 	ToolsOff  map[string][]string `json:"toolsOff,omitempty"`
 	ToolRules []string            `json:"toolRules,omitempty"`
 	// Hooks are the entries magpie wrote into the agent's hooks, each
@@ -183,11 +178,10 @@ type Applied struct {
 	// Router: magpie put the skill router's entry, magpie-skills, in the
 	// agent's skills folder
 	Router bool `json:"router,omitempty"`
-	// RouterRules are the rules magpie put in Claude Code's
-	// permissions.allow so it reads a listed skill without asking.
+	// RouterRules retains older Claude Code permission records.
 	RouterRules []string `json:"routerRules,omitempty"`
-	// RouterCommands are the slash commands magpie wrote for the skills
-	// the router lists (routerCommands), kept as Commands are
+	// RouterCommands records files from the former skill router command
+	// writer so their hashes can be checked before withdrawal.
 	RouterCommands []SubagentFile `json:"routerCommands,omitempty"`
 }
 
@@ -235,7 +229,6 @@ func load() (*Library, error) {
 		l.Applied = map[string]*Applied{}
 	}
 	l.heal()           // magpie's own servers run this computer's magpie (self_here.go)
-	l.carryTwin()      // Claude Magpie keeps what it was given as Claude Desktop (desktop_twin.go)
 	l.healPluginRefs() // a plugin's parts that still name its variables (plugin_env.go)
 	return l, nil
 }
@@ -340,14 +333,9 @@ func checkName(kind, name string) error {
 	return nil
 }
 
-// An agent's id is a name, or one in a WSL distro's
-// (codex@wsl:Ubuntu-24.04): distroRe is the distro's name. Either can be
-// one of the agent's profiles, agent#profile (claude#magpie-desktop, a
-// Claude Code config folder; hermes#work, omp#work): the Library's pages
-// show those as agents of their own, so every route that takes an agent
-// takes them (@AXmake110 on X: a plugin couldn't be turned off for
-// claude#magpie-desktop). distroRe is the profile's name too: a plain
-// file name, as the id names files of the agent's (fileName).
+// Agent IDs may include a profile (agent#profile). Saved libraries and
+// backups can also name agents with a legacy @wsl:<distro> suffix. Both
+// components are safe to use in a file name (fileName).
 var distroRe = capre.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`, 64)
 
 func checkAgent(id string) error {

@@ -22,27 +22,33 @@ export function connect({ gateway }) {
 
 const goneAgentMine = "{\n  // mine\n  \"model\": \"anthropic/claude-sonnet-4-5\", // mine\n  \"provider\": {\n    \"anthropic\": {}\n  }\n}\n"
 
-// goneAgentHome has the kilo plugin, its kilo.jsonc as the user wrote it,
-// and kilo on magpie's a/m through `magpie kilo a/m`; it returns the file
-// and the plugin's folder.
-func goneAgentHome(t *testing.T) (string, string) {
+// installKiloAgent writes a local Agent plugin and the user's kilo.jsonc.
+func installKiloAgent(t *testing.T, source string) (string, string) {
 	t.Helper()
-	groupsHome(t)
 	home := os.Getenv("HOME")
 	dir := filepath.Join(home, "plugins", "kilo")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"agent-kilo","magpie":{"agent":"./agent.js"}}`), 0o644)
-	os.WriteFile(filepath.Join(dir, "agent.js"), []byte(goneAgentSrc), 0o644)
-	b, _ := json.Marshal(plugin.List{Plugins: []plugin.Entry{{Spec: dir}}})
-	os.MkdirAll(settings.Dir(), 0o755)
+	writeHomeFile(t, filepath.Join("plugins", "kilo", "package.json"), `{"name":"agent-kilo","magpie":{"agent":"./agent.js"}}`)
+	writeHomeFile(t, filepath.Join("plugins", "kilo", "agent.js"), source)
+	b, err := json.Marshal(plugin.List{Plugins: []plugin.Entry{{Spec: dir}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(settings.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(settings.Dir(), "plugins.json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	agentplug.Reload()
 	t.Cleanup(agentplug.Reload)
-	path := filepath.Join(home, ".config", "kilo", "kilo.jsonc")
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	os.WriteFile(path, []byte(goneAgentMine), 0o644)
+	path := writeHomeFile(t, filepath.Join(".config", "kilo", "kilo.jsonc"), goneAgentMine)
+	return path, dir
+}
+
+func goneAgentHome(t *testing.T) (string, string) {
+	t.Helper()
+	groupsHome(t)
+	path, dir := installKiloAgent(t, goneAgentSrc)
 	if err := run([]string{"kilo", "a/m"}); err != nil {
 		t.Fatal(err)
 	}

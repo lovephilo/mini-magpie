@@ -115,7 +115,7 @@ func buildVia(agent, prefix string) []Option {
 	own := map[string]bool{}
 	for _, e := range shown {
 		a := e.Provider.Account
-		if a == nil || a.StandIn() {
+		if a == nil {
 			continue
 		}
 		if _, ok := own[e.Provider.ID]; ok {
@@ -123,12 +123,10 @@ func buildVia(agent, prefix string) []Option {
 		}
 		if a.Agent == agent {
 			own[e.Provider.ID] = !e.Provider.OwnPaused()
-		} else if e.Provider.PluginProvider() == agent && a.User != "" {
-			own[e.Provider.ID] = a.User == provider.AgentUser(agent)
 		}
 	}
 	// firstUser: the account a request for a subscription's model goes to
-	// first, which the note names. A Codex or Claude Code subscription is
+	// first, which the note names. A ChatGPT subscription is
 	// the account the agent is signed in to (Account.User), but its
 	// requests go to the first in magpie's order: another one when that
 	// one is paused, or when the agent is kept signed in to an account
@@ -137,7 +135,7 @@ func buildVia(agent, prefix string) []Option {
 	firsts := map[string]string{}
 	firstUser := func(p provider.Provider) string {
 		a := p.Account
-		if a.Agent != p.ID || a.StandIn() {
+		if a.Agent != p.ID {
 			return a.User
 		}
 		u, ok := firsts[p.ID]
@@ -162,7 +160,7 @@ func buildVia(agent, prefix string) []Option {
 		}
 		o := Option{Value: prefix + e.ID, Label: e.Name, Note: note,
 			Icon: e.Provider.Icon, Group: e.Provider.Name, Ref: e.ID, Free: e.Free, Rate: e.Rate, RateWas: e.RateWas, Context: e.Context, own: own[e.Provider.ID],
-			sub: e.Provider.Account != nil && (e.Provider.Account.Agent != "claude" || agent == "claude")}
+			sub: e.Provider.Account != nil}
 		if !e.Free {
 			o.Zero = e.Provider.PricedFree(set, e.Model)
 		}

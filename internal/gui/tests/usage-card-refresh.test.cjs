@@ -138,14 +138,8 @@ function layoutFixtures(now) {
   quotas[0].asOf = quotas[0].readAt;
   quotas[0].windows[0].resetsAt = iso(now - H);
   quotas[1].readAt = iso(now);
-  // The provider's real missing-access-key reply, including its settings action.
-  quotas[2] = { provider: "volcengine", name: "Volcengine Ark", icon: "volcengine", plan: "Coding Plan", windows: [], needsAccessKey: true,
-    error: "this plan's usage is read with the account's access key: give its AccessKey ID and Secret in Volcengine Ark's settings" };
-  return { quotas, gets: 0, refreshes: [], providers: [
-    { id: "volcengine", name: "Volcengine Ark", icon: "volcengine", preset: "volcengine", chat: "https://ark.cn-beijing.volces.com/api/coding/v3",
-      responses: "", anthropic: "", catalog: "", models: [], agents: [], fallback: [], headers: {}, key: { set: true, masked: "test-key" }, keyList: [],
-      accessKey: { vendor: "volcengine", id: "", secretSet: false } },
-  ] };
+  quotas[2].seeAt = "https://example.test/console";
+  return { quotas, gets: 0, refreshes: [] };
 }
 
 // where the line's text starts, line by line
@@ -269,7 +263,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/?view=usage");
 
       // Fresh, stale and balance readings, plus a failed reading's first line.
-      for (const name of ["Codex", "Claude Code", "Relay", "Volcengine Ark"]) {
+      for (const name of ["Codex", "Claude Code", "Relay", "Kimi"]) {
         const card = page.locator(".subscription-card", { hasText: name });
         const row = card.locator(".quota-read, .subscription-error");
         await inView(page, row);
@@ -279,10 +273,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const error = page.locator(".subscription-error");
       await assertInlineSettings(error, width === 420);
       await inView(page, error);
+      const open = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/open");
       await error.locator(".quota-fix").click();
-      await page.waitForURL(/view=providers/);
-      assert.equal(new URL(page.url()).searchParams.get("edit"), "volcengine");
-      await page.locator(".editor .volc-ak").waitFor();
+      assert.equal((await open).postDataJSON().url, state.quotas[2].seeAt);
       assert.deepEqual(state.refreshes, [], "showing a card's refresh doesn't read it");
       assert.deepEqual(errors, []);
     });

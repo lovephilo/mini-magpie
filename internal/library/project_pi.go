@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/jsonc"
 
 	"github.com/yetone/magpie/internal/edit"
 )
@@ -84,9 +86,20 @@ func piEntryFor(source, state string, orig json.RawMessage) json.RawMessage {
 // projectPiList is the project's packages entries; the file not there is an
 // empty list, one that can't be read an error (unknown, never empty).
 func projectPiList(abs string) ([]json.RawMessage, error) {
-	doc, err := readHooksFile(abs)
+	raw, err := edit.Read(abs)
 	if err != nil {
 		return nil, err
+	}
+	raw = edit.TrimBOM(raw)
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	doc := jsonc.ToJSON(raw)
+	if !json.Valid(doc) {
+		return nil, fmt.Errorf("%s isn't JSON magpie can read: it is left as it is", abs)
+	}
+	if !gjson.ParseBytes(doc).IsObject() {
+		return nil, fmt.Errorf("%s isn't a JSON object: it is left as it is", abs)
 	}
 	r := gjson.GetBytes(doc, "packages")
 	if !r.Exists() || r.Type == gjson.Null {
@@ -97,6 +110,18 @@ func projectPiList(abs string) ([]json.RawMessage, error) {
 		return nil, fmt.Errorf("%s: packages isn't a list: it is left as it is", abs)
 	}
 	return list, nil
+}
+
+// canonical compares package records independently of spacing and key order.
+func canonical(raw []byte) string {
+	var v any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
+		return string(raw)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 func piIndex(list []json.RawMessage, source string) int {
@@ -214,32 +239,42 @@ func checkPiSource(source string) error {
 // loads nothing) or "removed". A package the project declares already is
 // refused until it is adopted.
 func ProjectPi(dir, source, state string) (*Result, error) {
-	if !slices.Contains([]string{"on", "off", "removed"}, state) {
-		return nil, fmt.Errorf("a package is on, off or removed, not %q", state)
-	}
-	if state != "removed" {
-		if err := checkPiSource(source); err != nil {
-			return nil, err
-		}
+	if err := checkProjectPi(source, state); err != nil {
+		return nil, err
 	}
 	return change(func(l *Library) error {
 		p := l.project(dir)
 		if p == nil {
 			return fmt.Errorf("no project %s", dir)
 		}
-		if state == "removed" {
-			delete(p.Pi, source)
-			if len(p.Pi) == 0 {
-				p.Pi = nil
-			}
-			return nil
-		}
-		if p.Pi == nil {
-			p.Pi = map[string]string{}
-		}
-		p.Pi[source] = state
+		p.setPi(source, state)
 		return nil
 	})
+}
+
+func checkProjectPi(source, state string) error {
+	switch state {
+	case "on", "off":
+		return checkPiSource(source)
+	case "removed":
+		return nil
+	default:
+		return fmt.Errorf("a package is on, off or removed, not %q", state)
+	}
+}
+
+func (p *Project) setPi(source, state string) {
+	if state == "removed" {
+		delete(p.Pi, source)
+		if len(p.Pi) == 0 {
+			p.Pi = nil
+		}
+		return
+	}
+	if p.Pi == nil {
+		p.Pi = map[string]string{}
+	}
+	p.Pi[source] = state
 }
 
 // ProjectPiAdopt takes the package the project declares in its

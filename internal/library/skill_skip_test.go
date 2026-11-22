@@ -104,7 +104,7 @@ func TestInstallSetSkipsOneInTheWay(t *testing.T) {
 // holding exactly the skill's files is listed where it is; nothing in it
 // is written.
 func TestInstallListsItsOwnLeftoverFolder(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude")
 	cavemanRepo(t)
 	p, err := ProbeSkills("owner/caveman")
 	if err != nil {
@@ -131,7 +131,7 @@ func TestInstallListsItsOwnLeftoverFolder(t *testing.T) {
 // skill: it stays as it is, and the repository's goes in beside it by a
 // name of its own (mora1n on Discord).
 func TestInstallSetPutsAnotherByTheSameNameBeside(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	cavemanRepo(t)
 	src := filepath.Join(h, "src")
 	skill(t, filepath.Join(src, "caveman"), "caveman", "Another caveman")

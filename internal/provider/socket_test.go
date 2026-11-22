@@ -18,7 +18,8 @@ func TestSocketTurn(t *testing.T) {
 		}
 		return SocketTurn(req)
 	}
-	relay := Provider{ID: "relay", Key: "k", Responses: "https://relay.example/v1/", Socket: SocketAuto}
+	// A saved custom endpoint can use the historical provider ID.
+	relay := Provider{ID: "copilot", Key: "k", Responses: "https://relay.example/v1/", Socket: SocketAuto}
 	ctx := relay.Via(context.Background())
 	if ok, shun := turn(ctx, "https://relay.example/v1/responses"); !ok || !shun {
 		t.Errorf("auto: %v %v, want a turn that shuns", ok, shun)
@@ -43,7 +44,7 @@ func TestSocketTurn(t *testing.T) {
 		t.Error("a provider without Socket took the one around it")
 	}
 	acct := relay
-	acct.Account = &Account{}
+	acct.Account = &Account{Agent: "copilot"}
 	if ok, _ := turn(acct.Via(context.Background()), "https://relay.example/v1/responses"); ok {
 		t.Error("an account went over the socket")
 	}

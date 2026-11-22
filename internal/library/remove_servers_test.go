@@ -16,13 +16,13 @@ import (
 // a library server's name that magpie never wrote there too, and a name
 // the library hasn't is said, the rest gone all the same.
 func TestRemoveServers(t *testing.T) {
-	h, proj := mcpProject(t) // fs and docs, and the project's own "team"
+	h, proj := mcpProject(t, "claude", "codex") // fs and docs, and the project's own "team"
 	f := mcpauthtest.New(t)
 	ok(t)(SaveServer("", Server{Name: "neon", Transport: "http", URL: f.URL, Agents: []string{"claude"}}))
 	f.SignIn(t, "neon")
 	ok(t)(ServerAgents("fs", []string{"claude", "codex"}))
 	ok(t)(ServerAgents("docs", []string{"claude"}))
-	ok(t)(ProjectServer(proj, "fs", []string{"claude"}))
+	ok(t)(ProjectServer(proj, "fs", []string{"pi"}))
 	// the user's own, beside magpie's: "mine" in Claude Code's file, and
 	// a "docs" of their own in Codex's, which the library never gave it
 	cj := filepath.Join(h, ".claude.json")
@@ -56,8 +56,8 @@ func TestRemoveServers(t *testing.T) {
 	if strings.Contains(c, "[mcp_servers.fs]") || !strings.Contains(c, "[mcp_servers.docs]") || !strings.Contains(c, `"my-docs"`) {
 		t.Errorf("codex after, its own docs kept:\n%s", c)
 	}
-	if s := servers(t, filepath.Join(proj, ".mcp.json"), "mcpServers"); len(s) != 1 || s["team"] == nil {
-		t.Errorf("the project's .mcp.json after: %v", s)
+	if s := servers(t, filepath.Join(proj, ".pi", "mcp.json"), "mcpServers"); len(s) != 1 || s["team"] == nil {
+		t.Errorf("the project's Pi MCP file after: %v", s)
 	}
 	if v, _ := Read(nil); len(v.Projects) != 1 || len(v.Projects[0].Wrote) != 0 {
 		t.Errorf("projects: %+v", v.Projects)
@@ -71,7 +71,7 @@ func TestRemoveServers(t *testing.T) {
 // alone; an agent isn't given one it can't reach, and the others keep
 // theirs.
 func TestSomeServersAgents(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "fs", Agents: []string{"claude"}}))
 	ok(t)(SaveServer("", Server{Name: "web", Transport: "sse", URL: "http://localhost:9/sse", Agents: []string{"claude"}}))
 	ok(t)(SaveServer("", Server{Name: "git", Transport: "stdio", Command: "git-mcp", Agents: []string{"claude"}}))

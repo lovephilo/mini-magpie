@@ -103,14 +103,14 @@ func TestPluginTrySaysWhoSentIt(t *testing.T) {
 	}
 }
 
-// Who sent a try: a plugin, Claude Code for a Claude subscription, and
-// magpie itself, whose try has its timing, for the rest.
+// A plugin sends its own request. Magpie sends requests for keyed
+// endpoints and ChatGPT.
 func TestSentBy(t *testing.T) {
 	for _, c := range []struct {
 		p    provider.Provider
 		want string
 	}{
-		{provider.Provider{ID: "claude", Account: &provider.Account{Agent: "claude", User: "u"}}, "claude"},
+		{provider.PluginForTest("p", "p"), "plugin"},
 		{provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex", User: "u"}}, ""},
 		{provider.Provider{ID: "a"}, ""},
 	} {

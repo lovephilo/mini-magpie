@@ -137,8 +137,8 @@ func TestRTKCargoInUseMovesAside(t *testing.T) {
 	run := func(fails int, out string) (int, []string) {
 		var envs []string
 		n := 0
-		p := runPlain
-		runPlain = func(c []string, _ time.Duration, env ...string) (string, error) {
+		p := runInstaller
+		runInstaller = func(c []string, _ time.Duration, env ...string) (string, error) {
 			n++
 			envs = append(envs, env...)
 			if n <= fails {
@@ -149,7 +149,7 @@ func TestRTKCargoInUseMovesAside(t *testing.T) {
 			}
 			return "", os.WriteFile(bin, []byte("new rtk"), 0o755)
 		}
-		t.Cleanup(func() { runPlain = p })
+		t.Cleanup(func() { runInstaller = p })
 		return n, envs
 	}
 
@@ -195,8 +195,8 @@ func TestRTKCargoInUseMovesAside(t *testing.T) {
 func TestRTKCargoTargetDir(t *testing.T) {
 	sandbox(t)
 	var dir string
-	p := runPlain
-	runPlain = func(c []string, _ time.Duration, env ...string) (string, error) {
+	p := runInstaller
+	runInstaller = func(c []string, _ time.Duration, env ...string) (string, error) {
 		for _, e := range env {
 			if v, ok := strings.CutPrefix(e, "CARGO_TARGET_DIR="); ok {
 				dir = v
@@ -204,7 +204,7 @@ func TestRTKCargoTargetDir(t *testing.T) {
 		}
 		return "", nil
 	}
-	t.Cleanup(func() { runPlain = p })
+	t.Cleanup(func() { runInstaller = p })
 	if err := runCargoRTK([]string{"cargo"}, filepath.Join(t.TempDir(), "rtk"), time.Minute); err != nil || dir == "" {
 		t.Fatalf("%v, CARGO_TARGET_DIR %q", err, dir)
 	}

@@ -4,10 +4,8 @@
 // while the fetch ran, which reads as a joke, not as work under way. An icon
 // button at work now shows the spinner every other button turns (saving, a
 // CLI's update: CLI_SPIN's arc) in place of its glyph, and gets its glyph
-// back when it is done. The same for an agent row's Restart, whose circular
-// arrow turned the same way. Held answers keep each button at work while it
-// is looked at: the arc is there, the glyph is not, it turns at 0.9s a turn
-// or faster, and with reduced motion it stands still. Chromium and WebKit,
+// back when it is done. A held answer keeps Update working so the test
+// can check its spinner speed and reduced-motion behavior. Chromium and WebKit,
 // en, zh, zh-TW, ja and de, wide and narrow. No backend: the API is faked.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -19,18 +17,12 @@ const { strings } = require("./strings.cjs");
 const assets = path.resolve(__dirname, process.env.MAGPIE_ASSETS || "../assets");
 const SPIN = "M13.5 8a5.5 5.5 0 1 1-5.5-5.5"; // app.js CLI_SPIN
 const UP = "M8 12.5v-9 M4.5 7 8 3.5 11.5 7"; // the library's GLYPH.up
-const REAPPLY = "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3.25h-3.25"; // app.js REAPPLY
 const HOME = "/Users/wiirhan";
 const lib = {
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   agents: [{ id: "claude", name: "Claude Code", icon: "", skills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json` }],
   instructions: { agents: [] }, servers: [], foundServers: [], foundSkills: [], projects: [], problems: [],
   skills: [{ name: "pdf", description: "Reads PDFs", kind: "github", agents: ["claude"], source: "https://github.com/owner/repo/tree/main/pdf" }],
-};
-const days = (n) => new Date(Date.now() - n * 86400e3).toISOString();
-const workbuddy = {
-  id: "workbuddy", name: "WorkBuddy", icon: "generic", path: "/fixture/models.json", wired: true, appRestart: { since: days(1) },
-  fields: [{ key: "model", label: "model", value: "deepseek-v4", options: [{ value: "deepseek-v4", label: "DeepSeek V4", ref: "deepseek/deepseek-v4", note: "DeepSeek · via magpie" }] }],
 };
 
 let I18N;
@@ -44,19 +36,14 @@ const tr = (lang, key, vars = {}) => {
 function serve(lang, held) {
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
-    const json = (data, status = 200) => route.fulfill({ status, json: data });
+    const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [workbuddy], profiles: [], settings: { lang, theme: "light" } });
+    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/library") return json(lib);
     if (url.pathname === "/api/library/skills/update") {
       await new Promise((go) => held.set("update", go));
       return json({ ...lib, result: { changed: ["claude"] } });
-    }
-    // the restart fails, so its button stays to show its glyph back
-    if (url.pathname.startsWith("/api/agents/restart/")) {
-      await new Promise((go) => held.set("restart", go));
-      return json({ error: "WorkBuddy is still open" }, 409);
     }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/agents/cli") return json({ agents: {}, pending: false });
@@ -132,21 +119,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const back = row.locator(".lib-rowacts .lib-icon").first();
         assert.deepEqual(await look(back), { paths: [UP], turns: [] }, "Update didn't get its arrow back");
 
-        // an agent row's Restart, the same
-        await page.goto("http://magpie.test/?view=agents");
-        const go = page.locator('.row.agent[data-id="workbuddy"] .ag-restart');
-        await go.waitFor();
-        assert.deepEqual((await look(go)).paths, [REAPPLY]);
-        await go.click();
-        await page.locator("dialog.action-confirm[open] button.primary").click();
-        await page.waitForFunction(() => document.querySelector(".ag-restart.busy"));
-        atWork(await look(go), reduce, "Restart");
-        assert.equal((await go.textContent()).trim(), tr(lang, "Restart"));
-        assert.ok(await sideways(page) <= 1, "the page scrolls sideways");
-        held.get("restart")();
-        await page.waitForFunction(() => document.querySelector("#status").classList.contains("err"));
-        await page.waitForFunction(() => !document.querySelector(".ag-restart").disabled);
-        assert.deepEqual(await look(go), { paths: [REAPPLY], turns: [] }, "Restart didn't get its glyph back");
         assert.deepEqual(errors, []);
         await ctx.close();
       });

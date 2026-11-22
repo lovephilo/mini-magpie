@@ -60,8 +60,7 @@ test("a plugin's words are its own", () => {
     }
   };
   walk(repo);
-  // said as words, not inside longer ones: a comment's "fetchClaudeRuns
-  // asks" doesn't say Library's "Runs as" (#3897)
+  // Match whole words so a source identifier cannot match a Library label (#3897).
   const letter = /[\p{L}\p{N}_]/u;
   const says = (s, w) => {
     for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) {

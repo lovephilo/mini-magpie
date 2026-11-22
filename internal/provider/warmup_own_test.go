@@ -77,7 +77,7 @@ func TestWarmLookAtAnAccountsOwnTime(t *testing.T) {
 // whichever way it came; "" follows the time for all again; one that isn't
 // a time is refused.
 func TestSetCodexWarmAt(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	if err := SetCodexWarmAt("A@Example.com ", "9:00"); err != nil {
 		t.Fatal(err)
 	}

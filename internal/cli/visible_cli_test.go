@@ -1,38 +1,33 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// The visibility is kept under the agent's id lowered, because VisibleTo
-// looks it up lowered: a WSL id's case must not split the key the write
-// makes from the key the read asks for, and the one all takes back out is
-// the same key again.
+// The same normalized ID is used to save, read and clear model visibility.
 func TestVisibleKeyLowered(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1"}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { provider.Delete("relay") })
-	if err := visibleCmd([]string{"CODEX", "relay"}); err != nil {
+	if err := visibleCmd([]string{"PI", "relay"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := settings.Load().Visible["codex"]; !ok {
+	if _, ok := settings.Load().Visible["pi"]; !ok {
 		t.Fatalf("kept under a key that is not the id lowered: %v", settings.Load().Visible)
 	}
-	if names, ok := provider.VisibleTo("CODEX"); !ok || len(names) != 1 || names[0] != "relay" {
+	if names, ok := provider.VisibleTo("PI"); !ok || len(names) != 1 || names[0] != "relay" {
 		t.Fatalf("VisibleTo: %v, %v", names, ok)
 	}
-	if err := visibleCmd([]string{"CODEX", "all"}); err != nil {
+	if err := visibleCmd([]string{"PI", "all"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := settings.Load().Visible["codex"]; ok {
+	if _, ok := settings.Load().Visible["pi"]; ok {
 		t.Fatal("all took the visibility out under another key than the id lowered")
 	}
 }
@@ -50,31 +45,31 @@ func TestVisibleAllShowsTakenOutModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { provider.Delete("relay") })
-	if err := provider.SetOnlyPicked("dsh", true); err != nil {
+	if err := provider.SetOnlyPicked("pi", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.SetPickedModels("dsh", nil); err != nil {
+	if err := provider.SetPickedModels("pi", nil); err != nil {
 		t.Fatal(err)
 	}
-	if shown, _ := provider.CatalogFor("dsh"); len(shown) != 0 {
+	if shown, _ := provider.CatalogFor("pi"); len(shown) != 0 {
 		t.Fatalf("want none picked, shown none; got %d", len(shown))
 	}
-	if err := visibleCmd([]string{"dsh", "--show-new"}); err != nil {
+	if err := visibleCmd([]string{"pi", "--show-new"}); err != nil {
 		t.Fatal(err)
 	}
-	if ids := settings.Load().HiddenModels["dsh"]; len(ids) != 3 {
+	if ids := settings.Load().HiddenModels["pi"]; len(ids) != 3 {
 		t.Fatalf("--show-new keeps what is shown by taking the rest out; hidden: %v", ids)
 	}
-	if shown, _ := provider.CatalogFor("dsh"); len(shown) != 0 {
+	if shown, _ := provider.CatalogFor("pi"); len(shown) != 0 {
 		t.Fatalf("want still none shown after --show-new; got %d", len(shown))
 	}
-	if err := visibleCmd([]string{"dsh", "all"}); err != nil {
+	if err := visibleCmd([]string{"pi", "all"}); err != nil {
 		t.Fatal(err)
 	}
-	if ids := settings.Load().HiddenModels["dsh"]; len(ids) != 0 {
+	if ids := settings.Load().HiddenModels["pi"]; len(ids) != 0 {
 		t.Fatalf("all left %d taken out: %v", len(ids), ids)
 	}
-	if shown, _ := provider.CatalogFor("dsh"); len(shown) != 3 {
+	if shown, _ := provider.CatalogFor("pi"); len(shown) != 3 {
 		t.Fatalf("all shows %d of 3: %v", len(shown), shown)
 	}
 }
@@ -89,43 +84,19 @@ func TestVisibleAllTakesOnlyPickedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { provider.Delete("relay") })
-	if err := provider.SetOnlyPicked("claude", true); err != nil {
+	if err := provider.SetOnlyPicked("pi", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.SetPickedModels("claude", []string{"m1"}); err != nil {
+	if err := provider.SetPickedModels("pi", []string{"m1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := visibleCmd([]string{"claude", "all"}); err != nil {
+	if err := visibleCmd([]string{"pi", "all"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, only := provider.PickedModels("claude"); only {
-		t.Fatal("all left claude shown only the models picked for it")
+	if _, only := provider.PickedModels("pi"); only {
+		t.Fatal("all left Pi shown only the models picked for it")
 	}
-	if shown, _ := provider.CatalogFor("claude"); len(shown) != 3 {
+	if shown, _ := provider.CatalogFor("pi"); len(shown) != 3 {
 		t.Fatalf("all shows %d of 3: %v", len(shown), shown)
-	}
-}
-
-// magpie models and magpie visible take a WSL agent by its id, in the
-// distro's own case or any other: before, both lowered what was typed and
-// then matched it exactly against ids that keep the distro's case (#271).
-func TestWSLAgentByIDInModelsAndVisible(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	root := t.TempDir()
-	h := filepath.Join(root, "home", "me", ".claude")
-	if err := os.MkdirAll(h, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h, "settings.json"), []byte("{}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(agent.FakeWSL(map[string]string{"Ubuntu": "home:/home/me\ndir:.claude\n"}, map[string]string{"Ubuntu": root}))
-	for _, q := range []string{"claude@wsl:Ubuntu", "claude@wsl:ubuntu", "CLAUDE@WSL:UBUNTU"} {
-		if err := models([]string{q}); err != nil {
-			t.Errorf("models %q: %v", q, err)
-		}
-		if err := visibleCmd([]string{q}); err != nil {
-			t.Errorf("visible %q: %v", q, err)
-		}
 	}
 }

@@ -1,11 +1,8 @@
 package agent
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/yetone/magpie/internal/settings"
 )
 
 // daoche_wuzui on X: turn telemetry off for every agent where it can be.
@@ -19,18 +16,8 @@ var moreTelemetry = []struct {
 	// own already turns it off
 	own string
 }{
-	{"crush", ".config/crush/crush.json", `{"options": {"context_paths": ["x"]}}`, `"disable_metrics": true`,
-		func(h string) *Agent { return crush(h, filepath.Join(h, ".config")) }, []string{"options.disable_metrics"},
-		`{"options": {"disable_metrics": false}}`, `{"options": {"disable_metrics": true}}`},
-	{"kimi", ".kimi-code/config.toml", "default_model = \"a\"\n\n[providers.x]\nbase_url = \"u\"\n", "telemetry = false",
-		kimi, []string{"telemetry"}, "telemetry = true\n", "telemetry = false\n"},
-	{"goose", ".config/goose/config.yaml", "GOOSE_MODE: auto\n", "GOOSE_TELEMETRY_ENABLED: false",
-		func(h string) *Agent { return goose(h, filepath.Join(h, ".config")) }, []string{"GOOSE_TELEMETRY_ENABLED"},
-		"GOOSE_TELEMETRY_ENABLED: true\n", "GOOSE_TELEMETRY_ENABLED: false\n"},
 	{"pi", ".pi/agent/settings.json", `{"theme": "dark"}`, `"enableInstallTelemetry": false`,
 		pi, []string{"enableInstallTelemetry"}, `{"enableInstallTelemetry": true}`, `{"enableInstallTelemetry": false}`},
-	{"cline", ".cline/data/settings/global-settings.json", `{"autoUpdateEnabled": true}`, `"telemetryOptOut": true`,
-		cline, []string{"telemetryOptOut"}, `{"telemetryOptOut": false}`, `{"telemetryOptOut": true}`},
 }
 
 // has: the file says off, however it spaces it
@@ -102,7 +89,7 @@ func TestMoreAgentsTelemetryLeavesTheUsers(t *testing.T) {
 
 // A config that doesn't parse is unknown: nothing is written.
 func TestMoreAgentsTelemetryUnreadable(t *testing.T) {
-	bad := map[string]string{"crush": `{"options": `, "kimi": "[providers\ntelemetry = ", "goose": "a: [\n  b: {", "pi": `{"x": [`, "cline": `{`}
+	bad := map[string]string{"pi": `{"x": [`}
 	for _, c := range moreTelemetry {
 		t.Run(c.name, func(t *testing.T) {
 			home, path := telemetryHome(t, c.file, bad[c.name])
@@ -120,45 +107,31 @@ func TestMoreAgentsTelemetryUnreadable(t *testing.T) {
 	}
 }
 
-// Only Pi itself has the switch, not a fork of it.
-func TestPiForksHaveNoTelemetry(t *testing.T) {
-	home, _ := telemetryHome(t, ".pi/agent/settings.json", `{}`)
-	if pi(home).Telemetry == nil {
-		t.Fatal("pi has none")
-	}
-	for _, a := range All() {
-		if a.ID != "pi" && strings.HasPrefix(a.ID, "pi") && a.Telemetry != nil {
-			t.Fatalf("%s has Pi's key", a.ID)
-		}
-	}
-}
-
-// Settings › Privacy reaches them too.
-func TestTelemetryAllReachesMoreAgents(t *testing.T) {
-	home, _ := telemetryHome(t, ".config/crush/crush.json", `{}`)
-	onPath(t, "crush", "kimi", "goose", "pi", "cline")
-	for _, c := range moreTelemetry {
-		if c.name != "crush" {
-			writeAt(t, filepath.Join(home, c.file), c.before)
-		}
+// Pi detected after the global control is enabled receives the same setting.
+func TestTelemetryAllReachesPiFoundLater(t *testing.T) {
+	_, path := telemetryHome(t, ".pi/agent/settings.json", "")
+	t.Setenv("PATH", t.TempDir())
+	a := mustFind(t, "pi")
+	if a.Detected() {
+		t.Fatal("Pi was detected before its config was created")
 	}
 	if err := SetTelemetryAll(true); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range moreTelemetry {
-		if got := readFile(filepath.Join(home, c.file)); !has(got, c.off) {
-			t.Errorf("%s not turned off:\n%s", c.name, got)
-		}
+	writeAt(t, path, `{"theme":"dark"}`)
+	if !a.Detected() {
+		t.Fatal("Pi was not detected after its config was created")
+	}
+	if err := KeepTelemetryOff(a); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := jsonAt(t, path, "enableInstallTelemetry"); !ok || v != false {
+		t.Fatalf("Pi detected later was not turned off:\n%s", readFile(path))
 	}
 	if err := SetTelemetryAll(false); err != nil {
 		t.Fatal(err)
 	}
-	if settings.Load().AgentTelemetryOff {
-		t.Fatal("still on")
-	}
-	for _, c := range moreTelemetry {
-		if got := readFile(filepath.Join(home, c.file)); has(got, c.off) {
-			t.Errorf("%s not back on:\n%s", c.name, got)
-		}
+	if _, ok := jsonAt(t, path, "enableInstallTelemetry"); ok {
+		t.Errorf("the global setting left its value:\n%s", readFile(path))
 	}
 }

@@ -1024,7 +1024,7 @@ func hashes(b backup.Bundle) map[string]string {
 func syncedProviders(ps []provider.Provider) []provider.Provider {
 	ps = slices.Clone(ps)
 	for i := range ps {
-		ps[i].KeepLogin, ps[i].KeepLoginAs, ps[i].SwitchOnly, ps[i].RestartApp = false, "", false, false
+		ps[i].KeepLogin, ps[i].KeepLoginAs, ps[i].SwitchOnly = false, "", false
 		ps[i].KeepSelf = false
 	}
 	return ps
@@ -1072,7 +1072,7 @@ func unset(b backup.Bundle, p string) bool {
 		}
 		return len(l.MCP) == 0 && len(l.Skills) == 0 &&
 			(l.Subagents == nil || len(*l.Subagents) == 0) && (l.Commands == nil || len(*l.Commands) == 0) && (l.Rules == nil || len(*l.Rules) == 0) && (l.Hooks == nil || len(*l.Hooks) == 0) &&
-			(l.Bili == nil || strings.TrimSpace(*l.Bili) == "") && l.ClaudePlugins == nil && (l.Plugins == nil || len(*l.Plugins) == 0)
+			(l.Plugins == nil || len(*l.Plugins) == 0)
 	}
 	return false
 }

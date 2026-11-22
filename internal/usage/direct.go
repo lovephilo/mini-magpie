@@ -8,13 +8,7 @@ import (
 	"github.com/yetone/magpie/internal/sessions"
 )
 
-// Direct is a period's calls the agents made on their own, which the gateway
-// never saw: those their session files record (Codex, Claude Code, Claude
-// Desktop…), summed up as Summarize sums the gateway's, by agent, model and
-// account. The Usage page's Requests tab and the tray panel count them
-// beside the gateway's; magpie usage and the TUI show them in a part of
-// their own (Kumo31 on Discord: Codex used outside magpie was on the
-// window's Usage tab but not in magpie usage).
+// Direct summarizes model calls that Pi recorded outside the gateway.
 func Direct(p Period) Summary {
 	now := localNow()
 	return direct(p, now, directRows(p, now))
@@ -44,16 +38,13 @@ func directRows(p Period, now time.Time) []Row {
 	if reader == nil {
 		reader = sessions.Calls
 	}
-	logs, others := ownCalls(reader(since)), sharedRecords(since)
+	logs, others := reader(since), sharedRecords(since)
 	matched := map[int]bool{}
-	actors := map[int]string{}
-	_, _, compactions := duplicateCodexCalls(logs)
 	if len(logs) > 0 {
 		local := &rowChunk{}
 		for i, c := range logs {
 			r := logRecord(c)
-			r.Agent = c.Agent
-			local.add(Row{Record: r, Source: "log", codexActor: codexActor(c)}, c.Msg, int64(i), c.Error != "")
+			local.add(Row{Record: r, Source: "log"}, c.Msg, int64(i), c.Error != "")
 		}
 		var gateways []*rowChunk
 		for _, b := range readLogSnapshot().blocks {
@@ -64,21 +55,16 @@ func directRows(p Period, now time.Time) []Row {
 				gateways = append(gateways, c)
 			}
 		}
-		duplicates := foldCodexRows([]*rowChunk{local})
-		pairs, _ := codexChunkResponsePairs(gateways, []*rowChunk{local}, duplicates)
-		for ref := range matchedBlocks(gateways, []*rowChunk{local}, duplicates, pairs, since, false).all() {
+		chunks := []*rowChunk{local}
+		skip := visibleLocal(chunks)
+		for ref := range skip.all() {
 			matched[ref.Index] = true
 		}
-		for ref := range duplicates.all() {
+		for ref := range matchedBlocks(gateways, chunks, skip, since, false).all() {
 			matched[ref.Index] = true
-		}
-		for i, call := range logs {
-			if i < local.codexActors.len() && local.codexActors.at(i) != call.ThreadID {
-				actors[i] = local.codexActors.at(i)
-			}
 		}
 	}
-	rows, _, _, _ := ledgerMatched(since, until, Filter{}, nil, logs, others, matched, nil, actors, compactions)
+	rows, _, _, _ := ledgerMatched(since, until, Filter{}, nil, logs, others, matched)
 	return rows
 }
 

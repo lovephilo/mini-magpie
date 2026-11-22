@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,35 +20,21 @@ import (
 	"github.com/tidwall/jsonc"
 
 	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/yetone/magpie/internal/agentplug"
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// sandbox is a home with every agent magpie can give the library to, and
-// nothing on PATH, so only these are found.
-func sandbox(t *testing.T) string {
+// sandbox has Pi and any Library agent plugins requested by the test.
+func sandbox(t *testing.T, plugins ...string) string {
 	t.Helper()
+	t.Cleanup(agentplug.Reload)
 	h := t.TempDir()
 	t.Setenv("HOME", h)
 	t.Setenv("USERPROFILE", h)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
 	t.Setenv("XDG_STATE_HOME", "")
-	// Gemini CLI is found by its binary alone
-	bin := filepath.Join(h, "bin")
-	testenv.Program(t, filepath.Join(bin, "gemini"), "#!/bin/sh\n")
-	write(t, filepath.Join(bin, "gemini.exe"), "")
-	// the other fixture agents' CLIs beside their folders, as on a machine
-	// where they are really installed: with the folder alone each would be
-	// gone (CLIMissing, #2177) and no target of the library's. Only these:
-	// a stand-in for an agent no folder here keeps would have it detected
-	// by its binary alone in every test.
-	for _, name := range []string{
-		"claude", "codex", "opencode", "mimo", "deveco", "pi", "goose",
-		"cursor-agent", "copilot", "crush", "dsh",
-	} {
-		testenv.Program(t, filepath.Join(bin, name), "#!/bin/sh\n")
-		write(t, filepath.Join(bin, name+".exe"), "")
-	}
-	t.Setenv("PATH", bin)
+	holdCLI(t, h, "pi")
+	t.Setenv("PATH", filepath.Join(h, "bin"))
 	// never the machine's global node_modules
 	roots := piGlobalRoots
 	piGlobalRoots = func() []string { return nil }
@@ -67,12 +52,10 @@ func sandbox(t *testing.T) string {
 	for _, k := range GitHubTokenEnv {
 		t.Setenv(k, "")
 	}
-	for _, f := range []string{
-		".claude/settings.json", ".codex/config.toml", ".gemini/settings.json",
-		".config/opencode/opencode.json", ".config/mimocode/mimocode.json", ".config/deveco/deveco.jsonc", ".pi/agent/settings.json", ".config/goose/config.yaml",
-		".cursor/cli-config.json", ".copilot/settings.json", ".config/crush/crush.json", ".dsh/profiles/web/cordis.patch.yml",
-	} {
-		write(t, filepath.Join(h, f), "")
+	write(t, filepath.Join(h, ".pi/agent/settings.json"), "")
+	agentplug.Reload()
+	if len(plugins) > 0 {
+		plugLibraryAgents(t, h, plugins...)
 	}
 	return h
 }
@@ -132,12 +115,15 @@ func ids(ts []*Target) []string {
 }
 
 func TestTargets(t *testing.T) {
-	sandbox(t)
-	got := ids(Targets())
-	for _, id := range []string{"claude", "codex", "gemini", "opencode", "mimocode", "deveco", "pi", "goose", "cursor", "copilot", "crush", "dsh"} {
-		if !slices.Contains(got, id) {
-			t.Errorf("%s not a target: %v", id, got)
-		}
+	h := sandbox(t)
+	write(t, filepath.Join(h, ".codex/config.toml"), "")
+	holdCLI(t, h, "codex")
+	if got := ids(Targets()); !slices.Equal(got, []string{"pi"}) {
+		t.Fatalf("targets before installing an agent plugin: %v", got)
+	}
+	plugLibraryAgents(t, h, "codex")
+	if got := ids(Targets()); !slices.Equal(got, []string{"pi", "codex"}) {
+		t.Fatalf("targets after installing an agent plugin: %v", got)
 	}
 }
 
@@ -145,7 +131,7 @@ func TestTargets(t *testing.T) {
 // is read from ~/.config/crush, as everywhere else; one beside crush.json is
 // never read.
 func TestCrushInstructionsWhereCrushReadsThem(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "crush")
 	app := filepath.Join(h, "AppData", "Local")
 	t.Setenv("LOCALAPPDATA", app)
 	write(t, filepath.Join(app, "crush", "crush.json"), "")
@@ -159,128 +145,10 @@ func TestCrushInstructionsWhereCrushReadsThem(t *testing.T) {
 	}
 }
 
-// Alma takes skills, in ~/.config/alma/skills (#824), MCP servers, in
-// ~/.config/alma/mcp.json (#1292), and instructions, in
-// ~/.config/alma/USER.md, which its main chat reads into its system
-// prompt (#2315).
-func TestTakesAlma(t *testing.T) {
-	sandbox(t)
-	for _, kind := range []string{"instructions", "skills", "mcp"} {
-		if id, err := Takes("alma", kind); err != nil || id != "alma" {
-			t.Errorf("%s: %q %v", kind, id, err)
-		}
-	}
-}
-
-// almaHere makes Alma's data folder, which is what has it detected, and
-// returns its USER.md.
-func almaHere(t *testing.T, h string) string {
-	t.Helper()
-	t.Setenv("APPDATA", filepath.Join(h, "AppData", "Roaming"))
-	cfg, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.MkdirAll(filepath.Join(cfg, "alma"), 0o755)
-	return filepath.Join(h, ".config", "alma", "USER.md")
-}
-
-// almaFront is how Alma reads its owner from USER.md (getOwnerInfo in
-// 0.4.164's out/main/index.js): the YAML front matter, from the file's
-// first line, unanchored otherwise.
-var almaFront = regexp.MustCompile(`^---\n([\s\S]*?)\n---`)
-
-// Jie211's USER.md, as Alma's own setup writes one, keeps its front matter
-// first and its profile whole when Alma is given the shared instructions:
-// magpie's part goes after it, and turning Alma off leaves the file as it
-// was (#2315).
-func TestAlmaInstructionsKeepTheProfile(t *testing.T) {
-	h := sandbox(t)
-	user := almaHere(t, h)
-	if tg := targetByID("alma"); tg == nil || tg.Instructions != user || !tg.Profile {
-		t.Fatalf("alma: %+v", tg)
-	}
-	mine := "---\nname: \"Jie\"\ntelegram_id: \"123456789\"\ndiscord_id: \"\"\n---\n# About My Human\n- Name: Jie\n- Language: 中文\n"
-	write(t, user, mine)
-	shared := "交流用中文，代码注释和文档默认用英文。"
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"alma"}}))
-	got := read(t, user)
-	if want := mine + "\n" + blockBegin + "\n" + shared + "\n" + blockEnd + "\n"; got != want {
-		t.Errorf("USER.md:\n%q\nwant\n%q", got, want)
-	}
-	if m := almaFront.FindStringSubmatch(got); m == nil || !strings.Contains(m[1], `telegram_id: "123456789"`) {
-		t.Errorf("Alma no longer reads its owner from USER.md:\n%s", got)
-	}
-	ok(t)(SaveInstructions(InstructionsChange{Agents: []string{}}))
-	if got := read(t, user); got != mine {
-		t.Errorf("USER.md after Alma is off:\n%q", got)
-	}
-}
-
-// Alma with no USER.md gets one with magpie's part alone, taken away again
-// when Alma is turned off.
-func TestAlmaInstructionsWithoutUserMD(t *testing.T) {
-	h := sandbox(t)
-	user := almaHere(t, h)
-	shared := "Reply in English."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"alma"}}))
-	if got := read(t, user); got != blockBegin+"\n"+shared+"\n"+blockEnd+"\n" {
-		t.Errorf("USER.md:\n%q", got)
-	}
-	ok(t)(SaveInstructions(InstructionsChange{Agents: []string{}}))
-	if _, err := os.Stat(user); !os.IsNotExist(err) {
-		t.Errorf("USER.md left behind: %v", err)
-	}
-}
-
-// Moving Alma's own lines into the shared text would take its owner's
-// profile out of USER.md, and the telegram_id Alma knows its owner by,
-// into every agent's file: it is refused and nothing changes (#2315).
-func TestAlmaProfileIsNotImported(t *testing.T) {
-	h := sandbox(t)
-	user := almaHere(t, h)
-	mine := "---\nname: \"Jie\"\ntelegram_id: \"123456789\"\n---\n# About My Human\n- Name: Jie\n"
-	write(t, user, mine)
-	if _, err := ImportInstructions("alma"); err == nil || !strings.Contains(err.Error(), "profile") {
-		t.Errorf("import: %v", err)
-	}
-	if got := read(t, user); got != mine {
-		t.Errorf("USER.md:\n%q", got)
-	}
-	v, err := ReadInstructions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Shared != "" {
-		t.Errorf("shared text: %q", v.Shared)
-	}
-	i := slices.IndexFunc(v.Agents, func(a AgentInstructions) bool { return a.Agent == "alma" })
-	if i < 0 || !v.Agents[i].Profile || v.Agents[i].On {
-		t.Errorf("alma on the page: %+v", v.Agents)
-	}
-}
-
-// Claude Desktop keeps its instructions in its own settings and OpenChamber
-// reads OpenCode's: the refusal says where they go instead, and lists the
-// agents here that take that kind (MOMO on Discord: "has no user-wide
-// place" said neither).
-func TestTakesSaysWhereInstead(t *testing.T) {
-	sandbox(t)
-	_, err := Takes("claude-desktop", "instructions")
-	if err == nil || !strings.Contains(err.Error(), "give them to claude") || !strings.Contains(err.Error(), "agents here that take instructions: ") || !strings.Contains(err.Error(), "gemini") {
-		t.Errorf("claude-desktop instructions: %v", err)
-	}
-	for _, kind := range []string{"instructions", "mcp", "skills"} {
-		if _, err := Takes("openchamber", kind); err == nil || !strings.Contains(err.Error(), "give them to opencode") {
-			t.Errorf("openchamber %s: %v", kind, err)
-		}
-	}
-}
-
 // Every format writes a server so that reading it back gives it again, and
 // taking it out leaves the file as the user had it.
 func TestServerEveryFormat(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "goose")
 	write(t, filepath.Join(h, ".claude.json"), `{"numStartups": 3, "mcpServers": {"mine": {"command": "x"}}}`)
 	write(t, filepath.Join(h, ".codex/config.toml"), "model = \"gpt-5\"\n\n[mcp_servers.mine]\ncommand = \"x\"\n\n[profiles.a]\nmodel = \"o3\"\n")
 	write(t, filepath.Join(h, ".config/goose/config.yaml"), "GOOSE_MODEL: x\nextensions:\n  developer:\n    enabled: true\n    type: builtin\n    name: developer\n")
@@ -343,7 +211,7 @@ func TestServerEveryFormat(t *testing.T) {
 }
 
 func TestServerKeepsUsersKeys(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex", "gemini", "copilot")
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"codex", "copilot", "gemini"}}))
 	cfg := filepath.Join(h, ".codex/config.toml")
 	write(t, cfg, strings.Replace(read(t, cfg), "command = ", "startup_timeout_sec = 30\ncommand = ", 1))
@@ -480,7 +348,7 @@ source = "local"
 // into the library and saved again for Codex and Claude Code: the value and
 // its TOML type, a float written as one among them.
 func TestCodexServerKeysSurviveTheLibrary(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	cfg := filepath.Join(h, ".codex/config.toml")
 	write(t, cfg, `model = "gpt-5"
 
@@ -593,7 +461,7 @@ func TestTOMLValueKeepsTypes(t *testing.T) {
 }
 
 func TestServerRenameAndAgents(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "cursor")
 	ok(t)(SaveServer("", Server{Name: "a", Transport: "stdio", Command: "x", Agents: []string{"claude", "cursor"}}))
 	ok(t)(SaveServer("a", Server{Name: "b", Transport: "stdio", Command: "x", Agents: []string{"claude", "cursor"}}))
 	c := read(t, filepath.Join(h, ".claude.json"))
@@ -615,7 +483,7 @@ func TestServerRenameAndAgents(t *testing.T) {
 // Codex and Goose can't reach a server over SSE: they're told so, the
 // others get it.
 func TestServerSSE(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex", "goose")
 	r, err := SaveServer("", Server{Name: "s", Transport: "sse", URL: "http://localhost:9/sse", Agents: []string{"claude", "codex", "goose"}})
 	if err != nil {
 		t.Fatal(err)
@@ -635,7 +503,7 @@ func TestServerSSE(t *testing.T) {
 }
 
 func TestImportServer(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "gemini", "cursor")
 	write(t, filepath.Join(h, ".claude.json"), `{"mcpServers": {"gh": {"type": "stdio", "command": "gh-mcp", "args": ["serve"]}}}`)
 	write(t, filepath.Join(h, ".cursor/mcp.json"), `{"mcpServers": {"gh": {"command": "gh-mcp", "args": ["serve"]}}}`)
 	write(t, filepath.Join(h, ".gemini/settings.json"), `{"mcpServers": {"gh": {"command": "other"}}}`)
@@ -665,7 +533,7 @@ func TestImportServer(t *testing.T) {
 }
 
 func TestInstructions(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	cl := filepath.Join(h, ".claude/CLAUDE.md")
 	write(t, cl, "# Mine\n\nBe brief.\n")
 	shared := "Use tabs."
@@ -718,7 +586,7 @@ func TestInstructions(t *testing.T) {
 // the file Claude Code reads. The set was read with magpie's part in it, so
 // each sync wrote the whole file into its own part again and it doubled.
 func TestInstructionsSetLinkedToAgentsFile(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	cl := filepath.Join(h, ".claude/CLAUDE.md")
 	write(t, cl, "# Mine\n\nBe brief.\n")
 	set := filepath.Join(Dir(), "instructions.md")
@@ -760,7 +628,7 @@ func TestInstructionsSetLinkedToAgentsFile(t *testing.T) {
 }
 
 func TestImportInstructions(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "gemini")
 	gm := filepath.Join(h, ".gemini/GEMINI.md")
 	write(t, gm, "Always answer in French.\n")
 	ok(t)(ImportInstructions("gemini"))
@@ -779,7 +647,7 @@ func skill(t *testing.T, dir, name, desc string) {
 }
 
 func TestSkillsFromFolder(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "opencode")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	skill(t, filepath.Join(src, "nested/xlsx"), "xlsx", "Sheets")
@@ -821,7 +689,7 @@ func TestSkillsFromFolder(t *testing.T) {
 }
 
 func TestSkillConflictAndImport(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini", "cursor")
 	skill(t, filepath.Join(h, ".claude/skills/notes"), "notes", "Mine")
 	ext := filepath.Join(h, "elsewhere/lint")
 	skill(t, ext, "lint", "Linked")
@@ -881,7 +749,7 @@ func tarball(t *testing.T, files map[string]string) []byte {
 }
 
 func TestSkillsFromGitHub(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version := "one"
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -940,7 +808,7 @@ func TestSkillsFromGitHub(t *testing.T) {
 }
 
 func TestUpdateEverySkill(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	version, gone := "one", false
 	asked := map[string]int{}
 	var amu sync.Mutex
@@ -1128,60 +996,10 @@ func TestPiMCPAdapter3(t *testing.T) {
 	}
 }
 
-// Claude Desktop is given only the servers it runs itself: a remote one is
-// its Connectors', and the page says so.
-func TestClaudeDesktopMCP(t *testing.T) {
-	h := sandbox(t)
-	if targetByID("claude-desktop") != nil {
-		t.Fatal("Claude Desktop found without its folder")
-	}
-	d, _ := os.UserConfigDir()
-	p := filepath.Join(d, "Claude", "claude_desktop_config.json")
-	if !strings.HasPrefix(p, h) {
-		t.Skip("config dir outside the sandbox: " + p)
-	}
-	write(t, p, `{"globalShortcut": "Alt+Space", "mcpServers": {"mine": {"command": "x"}}}`)
-	tg := targetByID("claude-desktop")
-	if tg == nil || tg.MCP == nil || tg.MCP.Path != p || tg.Instructions != "" || tg.Skills != "" {
-		t.Fatalf("claude-desktop target: %+v", tg)
-	}
-	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "fs"}, Agents: []string{"claude-desktop"}}))
-	if r, err := SaveServer("", Server{Name: "web", Transport: "http", URL: "https://example.com/mcp", Agents: []string{"claude-desktop"}}); err != nil || len(r.Problems) != 1 || r.Problems[0].Error != "no-remote" {
-		t.Fatalf("remote server on Claude Desktop: %+v %v", r, err)
-	}
-	var doc struct {
-		GlobalShortcut string
-		MCPServers     map[string]map[string]any
-	}
-	if err := json.Unmarshal([]byte(read(t, p)), &doc); err != nil {
-		t.Fatal(err)
-	}
-	if fs := doc.MCPServers["fs"]; fs["command"] != "npx" || fs["type"] != nil {
-		t.Errorf("fs written as %v", fs)
-	}
-	if doc.MCPServers["web"] != nil || doc.MCPServers["mine"] == nil || doc.GlobalShortcut != "Alt+Space" {
-		t.Errorf("file: %s", read(t, p))
-	}
-	v, err := Read(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, a := range v.Agents {
-		if a.ID == "claude-desktop" && !a.NoRemote {
-			t.Error("claude-desktop not said to take no remote server")
-		}
-	}
-	for _, s := range v.Servers {
-		if s.Name == "web" && s.Problems["claude-desktop"] != "no-remote" {
-			t.Errorf("web problems: %v", s.Problems)
-		}
-	}
-}
-
 // The servers Codex's app writes into its config itself are told apart:
 // its own, not ones to bring in.
 func TestFoundServersAppOwned(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	write(t, filepath.Join(h, ".codex/config.toml"), `[mcp_servers.node_repl]
 command = 'C:\Users\u\AppData\Local\OpenAI\Codex\runtimes\cua_node\1.0\node_repl.exe'
 
@@ -1214,7 +1032,7 @@ command = "gh-mcp"
 // they are (iomect's #2635, the TOML as the report gave it). Only the
 // agent's own app's servers are its own.
 func TestFoundServerFromAnotherApp(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	write(t, filepath.Join(h, ".codex/config.toml"), `[mcp_servers.netcatty-external]
 command = "/Applications/Netcatty.app/Contents/Resources/app.asar.unpacked/electron/cli/netcatty-external-mcp"
 args = []
@@ -1251,7 +1069,7 @@ command = "/Applications/Codex.app/Contents/Resources/SkyComputerUseClient"
 // TestInstructionSets: several sets are kept, one is on, and the agents
 // read that one; switching rewrites their files (#106).
 func TestInstructionSets(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	cx := filepath.Join(h, ".codex/AGENTS.md")
 	first := "Use tabs."
 	ok(t)(SaveInstructions(InstructionsChange{Shared: &first, Agents: []string{"codex"}}))
@@ -1295,153 +1113,10 @@ func TestInstructionSets(t *testing.T) {
 	}
 }
 
-// DeepSeek Harness takes instructions in $DSH_HOME/AGENTS.md, skills in
-// $DSH_HOME/skills, and a server as a dsh-mcp-client row an insert of
-// magpie's adds to every profile's patch list; the user's own entries,
-// rows and !!js values stay as they are.
-func TestDsh(t *testing.T) {
-	h := sandbox(t)
-	d := filepath.Join(h, "dsh-home")
-	t.Setenv("DSH_HOME", d)
-	web, desk := filepath.Join(d, "profiles/web/cordis.patch.yml"), filepath.Join(d, "profiles/desktop/cordis.patch.yml")
-	head := "# Your patch layer for this dsh profile\n"
-	user := head + "- id: llm-deepseek\n  config:\n    thinking: enabled\n" +
-		"- insert:\n    - id: mcp-engram\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: engram\n        transport: stdio\n        command: engram\n        args: [mcp]\n        cwd: !!js process.cwd()\n" +
-		"    - id: mcp-web\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: web\n        transport: streamable-http\n        url: http://localhost:3000/mcp\n        toolCallTimeoutMs: 5000\n"
-	write(t, web, user)
-	write(t, desk, head+"[]\n")
-	write(t, filepath.Join(d, "AGENTS.md"), "# Mine\n")
-
-	tg := targetByID("dsh")
-	if tg == nil || tg.Instructions != filepath.Join(d, "AGENTS.md") || tg.Skills != filepath.Join(d, "skills") ||
-		tg.MCP == nil || tg.MCP.Path != web || !slices.Equal(tg.MCP.Also, []string{desk}) {
-		t.Fatalf("dsh target: %+v %+v", tg, tg.MCP)
-	}
-	got, err := tg.MCP.read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := got["engram"]; s == nil || s.Command != "engram" || !slices.Equal(s.Args, []string{"mcp"}) {
-		t.Errorf("engram read as %+v", s)
-	}
-	if s := got["web"]; s == nil || s.Transport != "http" || s.URL != "http://localhost:3000/mcp" {
-		t.Errorf("web read as %+v", s)
-	}
-
-	shared := "Use tabs."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"dsh"}}))
-	if s := read(t, filepath.Join(d, "AGENTS.md")); !strings.HasPrefix(s, "# Mine\n\n"+blockBegin+"\nUse tabs.\n"+blockEnd) {
-		t.Errorf("AGENTS.md:\n%s", s)
-	}
-
-	src := filepath.Join(h, "src/skills")
-	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
-	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"dsh"}))
-	if _, err := os.Stat(filepath.Join(d, "skills/pdf/SKILL.md")); err != nil {
-		t.Error(err)
-	}
-
-	fs := Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "@mcp/fs"}, Env: map[string]string{"TOKEN": "t\"q"}, Agents: []string{"dsh"}}
-	ok(t)(SaveServer("", fs))
-	// the user's web, now magpie's: out of the user's insert, its timeout kept
-	ok(t)(SaveServer("", Server{Name: "web", Transport: "http", URL: "https://example.com/mcp", Headers: map[string]string{"Authorization": "Bearer x"}, Agents: []string{"dsh"}}))
-	// dsh-mcp-client has no SSE
-	if r, err := SaveServer("", Server{Name: "ev", Transport: "sse", URL: "https://example.com/sse", Agents: []string{"dsh"}}); err != nil ||
-		len(r.Problems) != 1 || r.Problems[0].Error != errNoSSE.Error() {
-		t.Errorf("ev: %+v %v", r, err)
-	}
-	ok(t)(RemoveServer("ev"))
-	for _, p := range []string{web, desk} {
-		f := &mcpFile{Path: p, Format: fmtDsh}
-		got, err := f.read()
-		if err != nil {
-			t.Fatalf("%s: %v", p, err)
-		}
-		if s := got["fs"]; s == nil || !s.same(&fs) {
-			t.Errorf("%s: fs read back as %+v\n%s", p, s, read(t, p))
-		}
-		if s := got["web"]; s == nil || s.URL != "https://example.com/mcp" || s.Headers["Authorization"] != "Bearer x" {
-			t.Errorf("%s: web read back as %+v\n%s", p, s, read(t, p))
-		}
-		if got["ev"] != nil {
-			t.Errorf("%s has ev over SSE", p)
-		}
-		if s := read(t, p); !strings.HasPrefix(s, head) {
-			t.Errorf("%s lost its head:\n%s", p, s)
-		}
-	}
-	s := read(t, web)
-	for _, want := range []string{"- id: llm-deepseek\n  config:\n    thinking: enabled\n", "serverName: engram", "cwd: !!js process.cwd()",
-		"toolCallTimeoutMs: 5000", "- insert: # magpie\n    - id: magpie-mcp-fs\n      name: \"@deepseek-ai/dsh-mcp-client\""} {
-		if !strings.Contains(s, want) {
-			t.Errorf("web profile lacks %q:\n%s", want, s)
-		}
-	}
-	if strings.Count(s, "serverName") != 3 {
-		t.Errorf("web profile:\n%s", s)
-	}
-	if es, _ := os.ReadDir(BackupDir()); len(es) == 0 {
-		t.Error("nothing was backed up")
-	}
-
-	// off again: magpie's inserts go, the user's stay
-	ok(t)(RemoveServer("fs"))
-	ok(t)(RemoveServer("web"))
-	ok(t)(SaveInstructions(InstructionsChange{Agents: []string{}}))
-	ok(t)(RemoveSkill("pdf"))
-	if s := read(t, desk); s != head+"[]\n" {
-		t.Errorf("desktop:\n%q", s)
-	}
-	s = read(t, web)
-	if strings.Contains(s, "# magpie") || !strings.Contains(s, "serverName: engram") || !strings.Contains(s, "cwd: !!js process.cwd()") {
-		t.Errorf("web:\n%s", s)
-	}
-	if s := read(t, filepath.Join(d, "AGENTS.md")); s != "# Mine\n" {
-		t.Errorf("AGENTS.md after: %q", s)
-	}
-	if _, err := os.Lstat(filepath.Join(d, "skills/pdf")); !os.IsNotExist(err) {
-		t.Error("dsh still has the skill")
-	}
-}
-
-// A server by a name dsh-mcp-client can't take isn't written.
-func TestDshServerName(t *testing.T) {
-	sandbox(t)
-	r, err := SaveServer("", Server{Name: "a-name-that-is-longer-than-32-characters", Transport: "stdio", Command: "x", Agents: []string{"dsh"}})
-	if err != nil || len(r.Problems) != 1 || r.Problems[0].Agent != "dsh" {
-		t.Fatalf("%+v %v", r, err)
-	}
-}
-
-// A server of the user's the library takes in keeps what dsh works out
-// itself (!!js) when magpie writes it again.
-func TestDshImportKeepsJS(t *testing.T) {
-	h := sandbox(t)
-	p := filepath.Join(h, ".dsh/profiles/web/cordis.patch.yml")
-	write(t, p, "- insert:\n    - id: mcp-engram\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: engram\n        transport: stdio\n        command: engram\n        cwd: !!js process.cwd()\n        env:\n          HOME: !!js require('os').homedir()\n")
-	v, _ := Read(nil)
-	if len(v.FoundServers) != 0 {
-		t.Errorf("an env dsh works out read as a server: %+v", v.FoundServers)
-	}
-	// a variable read whole is the library's reference (#1435)
-	write(t, p, "- insert:\n    - id: mcp-engram\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: engram\n        transport: stdio\n        command: engram\n        cwd: !!js process.cwd()\n        env:\n          HOME: !!js process.env.HOME\n")
-	v, _ = Read(nil)
-	if len(v.FoundServers) != 1 || v.FoundServers[0].Server.Env["HOME"] != "${HOME}" {
-		t.Errorf("found: %+v", v.FoundServers)
-	}
-	write(t, p, "- insert:\n    - id: mcp-engram\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: engram\n        transport: stdio\n        command: engram\n        cwd: !!js process.cwd()\n")
-	ok(t)(ImportServer("engram"))
-	ok(t)(SaveServer("engram", Server{Name: "engram", Transport: "stdio", Command: "engram", Args: []string{"mcp"}, Agents: []string{"dsh"}}))
-	s := read(t, p)
-	if !strings.Contains(s, "- insert: # magpie") || !strings.Contains(s, `cwd: !!js "process.cwd()"`) || strings.Count(s, "serverName") != 1 {
-		t.Errorf("patch list:\n%s", s)
-	}
-}
-
 // Every skill on for the agents named at once, and off again; an agent not
 // named keeps what it has (#443).
 func TestEverySkillAgents(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	skill(t, filepath.Join(src, "xlsx"), "xlsx", "Sheets")
@@ -1477,7 +1152,7 @@ func TestEverySkillAgents(t *testing.T) {
 // A repository's skills on for an agent at once, and off again, from its
 // group's chips; a skill not named, and an agent not named, keep theirs (#787).
 func TestSomeSkillsAgents(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "gemini")
 	src := filepath.Join(h, "src/skills")
 	for _, n := range []string{"pdf", "xlsx", "docx"} {
 		skill(t, filepath.Join(src, n), n, n)
@@ -1518,7 +1193,7 @@ func TestSomeSkillsAgents(t *testing.T) {
 // Every server on for one agent at once, and off again; the others keep
 // theirs, and an agent isn't given a server it can't reach (#475).
 func TestEveryServerAgents(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "fs", Agents: []string{"claude"}}))
 	ok(t)(SaveServer("", Server{Name: "web", Transport: "sse", URL: "http://localhost:9/sse", Agents: []string{"claude"}}))
 	ok(t)(EveryServerAgents([]string{"codex"}, true))
@@ -1556,7 +1231,7 @@ func TestEveryServerAgents(t *testing.T) {
 // the empty Default. A set added, or one given text, while the set in use
 // is empty is the one the agents read; one in use with text stays so.
 func TestInstructionSetTakesAnEmptyOnesPlace(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	md := filepath.Join(h, ".claude/CLAUDE.md")
 	write(t, md, "# Mine\n")
 	ok(t)(SaveInstructions(InstructionsChange{Create: &InstrSet{ID: "work", Name: "Work"}}))

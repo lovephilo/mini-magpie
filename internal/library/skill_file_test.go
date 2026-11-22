@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // refeccd on Discord: skills kept in ~/.agents/skills, handed over to
@@ -14,19 +13,21 @@ import (
 // from the page goes into the library's folder, reaches the agent linked
 // to it and the one given a copy, and stays through the syncs after.
 func TestSavedSkillFileReachesEveryAgent(t *testing.T) {
-	h := sandbox(t)
-	noGoose(t, h)
+	h := toySandbox(t)
+	setPiVersion(t, "1.4.0")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "writer"), "writer", "Write well")
 	write(t, filepath.Join(shared, "writer/refs/style.md"), "# Style\n")
 	write(t, filepath.Join(shared, "writer/logo.png"), "\x89PNG\r\n\x1a\n\x00\x00")
 	ok(t)(ImportSkill("writer"))
 	ok(t)(HandOverSkills([]string{"writer"}))
-	ok(t)(SetSkillHow("codex", HowCopy))
-	ok(t)(SetSkillHow("gemini", HowLink))
-	cx, gm := filepath.Join(h, ".codex/skills/writer"), filepath.Join(h, ".gemini/skills/writer")
-	if !ours(cx, "writer") || isLink(t, cx) || !isLink(t, gm) {
-		t.Fatal("codex hasn't a copy, or gemini a link")
+	ok(t)(SetSkillHow("toy", HowCopy))
+	ok(t)(SetSkillHow("pi", HowLink))
+	ok(t)(SkillAgents("writer", []string{"pi", "toy"}))
+	copyPath := filepath.Join(h, ".toy/skills/writer")
+	linkPath := filepath.Join(h, ".pi/agent/skills/writer")
+	if !ours(copyPath, "writer") || isLink(t, copyPath) || !isLink(t, linkPath) {
+		t.Fatal("expected a copy for the plugin and a link for Pi")
 	}
 
 	f, err := ReadSkillFile("writer", "")
@@ -40,17 +41,16 @@ func TestSavedSkillFileReachesEveryAgent(t *testing.T) {
 		t.Fatalf("files %v, want %v (the picture left out)", f.Files, want)
 	}
 
-	time.Sleep(20 * time.Millisecond)
 	edited := strings.Replace(f.Text, "Write well", "Write well, briefly", 1)
 	ok(t)(SaveSkillFile("writer", "SKILL.md", edited, f.Text))
 	for range 2 { // the save's sync, and the one of the next start
-		for _, p := range []string{skillDir("writer"), cx, gm} {
+		for _, p := range []string{skillDir("writer"), copyPath, linkPath} {
 			if s := read(t, filepath.Join(p, "SKILL.md")); s != edited {
 				t.Fatalf("%s:\n%s", p, s)
 			}
 		}
-		if !ours(cx, "writer") {
-			t.Fatal("codex's copy isn't magpie's any more")
+		if !ours(copyPath, "writer") {
+			t.Fatal("the plugin's copy isn't magpie's any more")
 		}
 		ok(t)(Sync())
 	}
@@ -61,8 +61,10 @@ func TestSavedSkillFileReachesEveryAgent(t *testing.T) {
 		t.Fatalf("refs/style.md: %+v %v", g, err)
 	}
 	ok(t)(SaveSkillFile("writer", "refs/style.md", "# Style\n\nShort.\n", g.Text))
-	if s := read(t, filepath.Join(cx, "refs/style.md")); s != "# Style\n\nShort.\n" {
-		t.Fatalf("codex's refs/style.md: %q", s)
+	for _, p := range []string{copyPath, linkPath} {
+		if s := read(t, filepath.Join(p, "refs/style.md")); s != "# Style\n\nShort.\n" {
+			t.Errorf("%s/refs/style.md: %q", p, s)
+		}
 	}
 }
 

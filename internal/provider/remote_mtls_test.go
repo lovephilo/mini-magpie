@@ -65,7 +65,7 @@ func mtlsPeer(t *testing.T, st mtls.Store) *httptest.Server {
 // quota history, a key's limit, the root (its MCP router, an update) and
 // the model list's wait.
 func TestRemoteMagpieOwnRequestsShowClientCert(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	st := mtls.Store{Dir: t.TempDir()}
 	srv := mtlsPeer(t, st)
@@ -126,7 +126,7 @@ func TestRemoteForbiddenSaysWhatRefused(t *testing.T) {
 		"empty":               {"text/plain", "", false, "403"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			azureHome(t)
+			providerTestHome(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", c.ctype)
 				w.WriteHeader(http.StatusForbidden)

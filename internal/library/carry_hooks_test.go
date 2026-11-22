@@ -2,17 +2,13 @@ package library
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// A hook goes with the library to another computer, which writes it into
-// its agents beside the user's own hooks there; what magpie wrote into the
-// first computer's agents stays out of the bundle; taking it out on one
-// takes magpie's entry out on the other and leaves the user's.
+// A backup carries hook definitions and their saved selections.
 func TestCarryHooks(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex")
 	ok(t)(SaveHook("", Hook{Name: "bark", Description: "Ping my phone", Event: "turn-end", Command: "curl -s https://api.day.app/KEY/done",
 		Timeout: 10, Agents: []string{"codex", "claude"}}))
 	b, err := Collect()
@@ -35,38 +31,25 @@ func TestCarryHooks(t *testing.T) {
 		t.Errorf("what magpie wrote here is carried:\n%s", carried)
 	}
 
-	h2 := sandbox(t)
-	settings := filepath.Join(h2, ".claude/settings.json")
-	write(t, settings, `{"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say my own"}]}]}}`)
-	r := putJSON(t, carried)
-	for _, p := range r.Problems {
-		if strings.HasPrefix(p.What, "hook") {
-			t.Errorf("a problem: %+v", p)
-		}
-	}
-	if got := hooksOf(t, settings, "Stop"); len(got) != 2 || !strings.Contains(got[0], "say my own") || !strings.Contains(got[1], "api.day.app") {
-		t.Errorf("claude's Stop on the second computer: %v", got)
-	}
-	if got := hooksOf(t, filepath.Join(h2, ".codex/hooks.json"), "Stop"); len(got) != 1 || !strings.Contains(got[0], "api.day.app") {
-		t.Errorf("codex's Stop on the second computer: %v", got)
+	sandbox(t)
+	putJSON(t, carried)
+	if back, err := Collect(); err != nil || mustJSON(t, back) != carried {
+		t.Fatalf("hook backup round trip: %+v, %v", back, err)
 	}
 
 	// the first computer takes it out
 	none := []*Hook{}
 	b.Hooks = &none
 	putJSON(t, mustJSON(t, b))
-	if got := hooksOf(t, settings, "Stop"); len(got) != 1 || !strings.Contains(got[0], "say my own") {
-		t.Errorf("after the hook was taken out, claude's Stop: %v", got)
-	}
-	if !strings.Contains(read(t, settings), `"model": "opus"`) {
-		t.Errorf("the user's settings changed:\n%s", read(t, settings))
+	if l := mustLoad(t); len(l.Hooks) != 0 {
+		t.Errorf("hooks left: %+v", l.Hooks)
 	}
 }
 
 // A bundle from a magpie before hooks were carried has none, and knew
 // nothing of this computer's: they stay.
 func TestCarryOldBundleKeepsHooks(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude")
 	ok(t)(SaveServer("", Server{Name: "github", Transport: "stdio", Command: "npx", Agents: []string{"claude"}}))
 	b, err := Collect()
 	if err != nil || b == nil {
@@ -77,7 +60,7 @@ func TestCarryOldBundleKeepsHooks(t *testing.T) {
 	if strings.Contains(old, `"hooks"`) {
 		t.Fatalf("not as an older magpie wrote it: %s", old)
 	}
-	h := sandbox(t)
+	sandbox(t, "claude")
 	ok(t)(SaveHook("", Hook{Name: "mine", Event: "turn-end", Command: "say mine", Agents: []string{"claude"}}))
 	putJSON(t, old)
 	l, err := Collect()
@@ -87,9 +70,7 @@ func TestCarryOldBundleKeepsHooks(t *testing.T) {
 	if l.Hooks == nil || len(*l.Hooks) != 1 || (*l.Hooks)[0].Name != "mine" {
 		t.Fatalf("an older bundle changed the hooks: %s", mustJSON(t, l.Hooks))
 	}
-	if got := hooksOf(t, filepath.Join(h, ".claude/settings.json"), "Stop"); len(got) != 1 {
-		t.Errorf("claude's Stop: %v", got)
-	}
+
 }
 
 // A hook on an event a newer magpie knows and this one doesn't is carried
@@ -97,7 +78,7 @@ func TestCarryOldBundleKeepsHooks(t *testing.T) {
 // library comes in. A hook with no name or command, or one named twice,
 // refuses the bundle.
 func TestCarryNewerHooks(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude")
 	ok(t)(SaveServer("", Server{Name: "github", Transport: "stdio", Command: "npx", Agents: []string{"claude"}}))
 	b, err := Collect()
 	if err != nil || b == nil {
@@ -108,21 +89,10 @@ func TestCarryNewerHooks(t *testing.T) {
 		{Name: "done", Event: "turn-end", Command: "say done", Agents: []string{"claude"}},
 	}
 	b.Hooks = &hooks
-	h := sandbox(t)
-	r := putJSON(t, mustJSON(t, b))
-	if got := hooksOf(t, filepath.Join(h, ".claude/settings.json"), "Stop"); len(got) != 1 || !strings.Contains(got[0], "say done") {
-		t.Errorf("claude's Stop: %v", got)
-	}
-	found := false
-	for _, p := range r.Problems {
-		found = found || p.What == "hook:later"
-	}
-	if !found {
-		t.Errorf("no problem for the event this magpie doesn't know: %+v", r.Problems)
-	}
-	l, _ := Collect()
-	if len(*l.Hooks) != 2 || (*l.Hooks)[1].Name != "later" || mustJSON(t, (*l.Hooks)[1].Agents) != `["claude","newagent"]` {
-		t.Errorf("not kept as it came: %s", mustJSON(t, l.Hooks))
+	sandbox(t, "claude")
+	putJSON(t, mustJSON(t, b))
+	if got := mustLoad(t).hook("later"); got == nil || got.Event != "turn-later" {
+		t.Errorf("the carried event was lost: %+v", got)
 	}
 
 	for _, bad := range [][]*Hook{

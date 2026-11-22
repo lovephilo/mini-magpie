@@ -1,6 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // The Library while it loads: the real tabs where they'll stay, the tab
-// last open picked, and the rows of that tab in outline, which come in only
+// last open picked when available, and the rows of that tab in outline, which come in only
 // after a moment; a tab picked while waiting shows its own outline and is
 // the one open once the library comes; the Library folder waits for it. When
 // it comes the outline goes, the tabs get their counts and don't move. No
@@ -46,7 +46,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     t.after(() => browser.close());
     // under the sidebar's width: the tabs here are the page's own strip
     const ctx = await browser.newContext({ viewport: { width: 860, height: 800 } });
-    await ctx.addInitScript(() => { try { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("magpie.libTab", "skills"); sessionStorage.setItem("seeded", "1"); } } catch {} });
+    await ctx.addInitScript(() => { try { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("magpie.libTab", "bili"); sessionStorage.setItem("seeded", "1"); } } catch {} });
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     page.setDefaultNavigationTimeout(60000);
@@ -73,29 +73,28 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(await skel.getAttribute("aria-busy"), "true");
 
     const tabs = v.locator(".lib-head .lib-tabs .opt");
-    assert.deepEqual(await tabs.allTextContents(), ["Instructions", "Memory", "MCP servers", "Skills", "Hooks", "Environment variables", "Subagents", "Slash commands", "Rules", "Claude plugins", "RTK", "billion-context"]);
-    assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Skills");
+    assert.deepEqual(await tabs.allTextContents(), ["Instructions", "Memory", "MCP servers", "Skills", "Hooks", "Environment variables", "Subagents", "Slash commands", "Rules", "Library plugins", "RTK"]);
+    assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Instructions", "a removed saved tab falls back to Instructions");
     assert.ok(await v.locator(".lib-head .lib-more").isDisabled(), "the folder waits for the library");
-    // Skills in outline: rows with a switch, no section heading
+    assert.equal(await skel.locator(".row-head").count(), 1, "Instructions' outline has the Agents heading");
+
+    // the tab picked while waiting gets its own outline and stays picked
+    await tabs.filter({ hasText: "Skills" }).click();
+    assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Skills");
     assert.equal(await skel.locator(".row-head").count(), 0);
     assert.ok(await skel.locator(".lib-sk-switch").count() >= 3);
-
-    // another tab picked while waiting: its own outline, and it stays picked
-    await tabs.filter({ hasText: "Instructions" }).click();
-    assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Instructions");
-    assert.equal(await v.locator(".lib-skel .row-head").count(), 1, "Instructions' outline has the Agents heading");
-    assert.equal(await page.evaluate(() => localStorage.getItem("magpie.libTab")), "instructions");
+    assert.equal(await page.evaluate(() => localStorage.getItem("magpie.libTab")), "skills");
 
     const before = await v.locator(".lib-tabs").boundingBox();
     open();
     await v.locator(".lib-head .lib-more:not([disabled])").waitFor();
     assert.equal(await v.locator(".lib-skel").count(), 0, "the outline goes");
-    assert.deepEqual(await v.locator(".lib-tabs .opt").allTextContents(), ["Instructions", "Memory", "MCP servers · 1", "Skills · 1", "Hooks", "Environment variables", "Subagents", "Slash commands", "Rules", "Claude plugins", "RTK", "billion-context", "Pi packages"]);
-    assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Instructions");
+    assert.deepEqual(await v.locator(".lib-tabs .opt").allTextContents(), ["Instructions", "Memory", "MCP servers · 1", "Skills · 1", "Hooks", "Environment variables", "Subagents", "Slash commands", "Rules", "Library plugins", "RTK", "Pi packages"]);
+    assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Skills · 1");
     assert.equal(await v.locator(".lib-head .lib-more").getAttribute("title"), "~/.magpie/library");
     const after = await v.locator(".lib-tabs").boundingBox();
     assert.deepEqual([after.x, after.y], [before.x, before.y], "the tabs don't move");
-    await v.getByText("Write it once", { exact: false }).waitFor();
+    await v.getByText("grilling", { exact: true }).first().waitFor();
     assert.deepEqual(errors, []);
   });
 }

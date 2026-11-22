@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -9,10 +8,9 @@ import (
 )
 
 // An agent whose only models through magpie are routing groups is
-// connected on the first of them (#939: the switch said magpie had no
-// models Codex could use while `magpie codex group/folia-1` connected it).
+// connected on the first of them.
 func TestConnectOnARoutingGroupAlone(t *testing.T) {
-	home, _ := codexHome(t, "", "")
+	home := syncHome(t)
 	if err := provider.Save(provider.Provider{ID: "aaa", Name: "AAA", Chat: "https://a.example/v1", Key: "k", Models: []string{"m1"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -20,17 +18,16 @@ func TestConnectOnARoutingGroupAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := settings.Load()
-	s.HiddenModels = map[string][]string{"claude": {"aaa/m1", "fake/m1"}}
+	s.HiddenModels = map[string][]string{"pi": {"aaa/m1", "relay/glm-4.6"}}
 	if err := settings.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "settings.json")
-	writeFile(t, path, `{}`)
-	c := claude(home)
-	if err := c.Connect(); err != nil {
+	a := pi(home)
+	writeFile(t, a.Path, `{}`)
+	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	if m := writtenModel(path); m != "group/folia-1" {
-		t.Fatalf("connected on %q:\n%s", m, readFile(path))
+	if m := a.Values()["model"]; m != "magpie/group/folia-1" {
+		t.Fatalf("connected on %q:\n%s", m, readFile(a.Path))
 	}
 }

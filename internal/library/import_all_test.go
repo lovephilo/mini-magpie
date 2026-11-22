@@ -11,7 +11,7 @@ import (
 // together, the shared folder's linked to and an agent's own moved in, and
 // one that isn't there any more is said while the others go in all the same.
 func TestImportSkills(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	shared := filepath.Join(h, ".agents/skills")
 	skill(t, filepath.Join(shared, "grilling"), "grilling", "Grill a plan")
 	skill(t, filepath.Join(shared, "orca-cli"), "orca-cli", "Orca")

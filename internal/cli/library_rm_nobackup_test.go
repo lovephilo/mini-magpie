@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -13,17 +12,12 @@ import (
 // copy is kept as ever; --all --no-backup --yes the same for every skill.
 func TestLibrarySkillRmNoBackup(t *testing.T) {
 	h := t.TempDir()
-	for k, v := range map[string]string{"HOME": h, "USERPROFILE": h, "XDG_CONFIG_HOME": filepath.Join(h, ".config"), "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "APPDATA": "", "LOCALAPPDATA": ""} {
+	for k, v := range map[string]string{"HOME": h, "USERPROFILE": h, "XDG_CONFIG_HOME": filepath.Join(h, ".config"), "APPDATA": "", "LOCALAPPDATA": ""} {
 		t.Setenv(k, v)
 	}
-	if err := os.MkdirAll(filepath.Join(h, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h, ".claude/settings.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writePiLibraryFixture(t)
 	for _, n := range []string{"a", "b", "c", "d"} {
-		if _, err := library.CreateSkill(n, "A skill", []string{"claude"}); err != nil {
+		if _, err := library.CreateSkill(n, "A skill", []string{"pi"}); err != nil {
 			t.Fatal(err)
 		}
 	}

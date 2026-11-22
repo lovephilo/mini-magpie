@@ -5,7 +5,7 @@
 // the same (willz on Discord). So unset it says the lead picks, else the
 // model; its title points at the subagent model, which holds every
 // subagent to one; its picker opens on "Lead's pick" with the model in the
-// note. Codex in WSL says the same. Claude Code's and omp's subagents still
+// note. Claude Code's and omp's subagents still
 // say "same as model". A click scrolls nothing and the row fits a narrow
 // window, in every language. No backend: the API is faked here.
 const assert = require("node:assert/strict");
@@ -28,7 +28,7 @@ const fresh = () => ({
   // another agent with a subagents field, which keeps "same as model". It
   // isn't id "claude": that row's opened view moves the subagents square into
   // a tiers line of its own.
-  agents: [codexRow("codex"), codexRow("codex@wsl:Ubuntu"), {
+  agents: [codexRow("codex"), {
     id: "cc-magpie", name: "Claude Code", path: "/test/settings.json", icon: "claudecode-color", wired: true,
     fields: [{ key: "model", label: "model", value: "magpie/deepseek/pro", options: [{ value: "magpie/deepseek/pro" }] },
       { key: "subagent", label: "subagents", value: "", options: [{ value: "magpie/deepseek/flash", label: "DeepSeek Flash", ref: "deepseek/flash" }] }],
@@ -121,8 +121,6 @@ for (const engine of engines) {
           await page.waitForFunction(() => !document.getAnimations().length);
           await reach(page, page.locator(square(id)));
         };
-        await open("codex@wsl:Ubuntu");
-        assert.equal(await page.locator(square("codex@wsl:Ubuntu")).getAttribute("aria-label"), w.lead + "\n" + w.hint);
         // Claude Code's subagents follow the model as before
         await open("cc-magpie");
         assert.equal(await page.locator(square("cc-magpie")).getAttribute("aria-label"), w.same);

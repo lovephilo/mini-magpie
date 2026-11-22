@@ -294,40 +294,6 @@ func TestCustomProviderVideoKeys(t *testing.T) {
 	}
 }
 
-// A Grok subscription's video is held by a gateway key's models on its
-// poll and content as on its start; one the key may use is answered as
-// before.
-func TestGrokVideoPollHeldByKeyModels(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
-	keys, secrets := newCaller(t, "OtherModels", "Grok")
-	if _, err := access.Update("models-key", access.Change{Key: keys[0].ID, Models: []string{"elsewhere/*"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := access.Update("models-key", access.Change{Key: keys[1].ID, Models: []string{"grok/*"}}); err != nil {
-		t.Fatal(err)
-	}
-	h := New().Handler()
-	code, obj, raw := asKey(t, h, secrets[1], "POST", "/v1/videos", `{"model":"grok/grok-imagine-video","prompt":"a kite"}`)
-	id, _ := obj["id"].(string)
-	if code != 200 || id == "" {
-		t.Fatalf("start: %d %s", code, raw)
-	}
-	for _, path := range []string{"/v1/videos/" + id, "/v1/videos/" + id + "/content"} {
-		if code, obj, raw = asKey(t, h, secrets[0], "GET", path, ""); code != 403 || !strings.Contains(errorOf(obj), "may not use grok/") {
-			t.Fatalf("held, %s: %d %s", path, code, raw)
-		}
-	}
-	// the two held asks read the vendor's state, as a poll does: the
-	// third ask finds it made
-	if code, obj, raw = asKey(t, h, secrets[1], "GET", "/v1/videos/"+id, ""); code != 200 || obj["status"] != "completed" || obj["model"] != "grok/grok-imagine-video" {
-		t.Fatalf("poll: %d %s", code, raw)
-	}
-	if code, _, raw = asKey(t, h, secrets[1], "GET", "/v1/videos/"+id+"/content", ""); code != 200 || string(raw) != "fake-mp4-bytes" {
-		t.Fatalf("content: %d %s", code, raw)
-	}
-}
-
 // A model the provider's list doesn't mark, the user says makes videos
 // (shen-joe, #1399: a relay's agnes-video-2.5-flash turned away "can't make
 // videos" with no way to say it does): it is started, polled and fetched at

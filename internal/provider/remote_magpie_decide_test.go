@@ -17,7 +17,7 @@ import (
 )
 
 func TestRemoteMagpieUnlistedDecisions(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	p := normalize(Provider{ID: "office", Preset: RemoteMagpiePreset, Chat: "http://127.0.0.1:1/typesafe"})
 	if err := Save(p); err != nil {
 		t.Fatal(err)
@@ -44,9 +44,9 @@ func TestRemoteMagpieUnlistedDecisions(t *testing.T) {
 // Entry formatting for other decision providers keeps its earlier behavior;
 // only a remote's entries inherit conversation model names and limits.
 func TestRemoteMagpieDecidersKeepOtherEntries(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	for _, p := range []Provider{
-		{ID: "openrouter", Key: "k", Decide: "https://openrouter.ai/api/v1", Models: []string{OpenRouterJev}},
+		{ID: "judge", Key: "k", Decide: "https://judge.example/v1", Models: []string{"custom-decision"}},
 		{ID: "cloudflare", Key: "k", Decide: "https://api.cloudflare.com/client/v4/accounts/test/ai", Models: []string{CloudflareJev}},
 		{ID: "vercel", Key: "k", Decide: "https://ai-gateway.vercel.sh/typesafe", Models: []string{"typesafe-ai/jev"}},
 	} {
@@ -74,7 +74,7 @@ func TestRemoteMagpieDecidersKeepOtherEntries(t *testing.T) {
 }
 
 func TestRemoteMagpieDecisionRefresh(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	var mu sync.Mutex
 	list := `{"data":[{"id":"relay/typesafe/jev-router"},{"id":"judge/custom-image-decision","kind":"decision","context_length":65536,"modalities":{"input":["text","image"]}}]}`
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +153,7 @@ func TestRemoteMagpieDecisionRefresh(t *testing.T) {
 func TestRemoteMagpieEndpointTests(t *testing.T) {
 	for _, decisions := range []bool{false, true} {
 		t.Run(fmt.Sprint(decisions), func(t *testing.T) {
-			azureHome(t)
+			providerTestHome(t)
 			var lists atomic.Int32
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")

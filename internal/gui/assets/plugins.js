@@ -26,7 +26,6 @@
   let searchTimer = 0;
   const busy = new Map(); // package → "add" | "remove" | "upgrade" | "off"
   let editing = null;    // { pkg, text, error }: a middleware's options being edited in its row
-  let asking = null;     // { pkg, op }: a remove or switch-off waiting on the user's yes
   let checking = false;  // Check for updates: npm being asked now
   let checked = null;    // ...and what it said: { at, by: spec → check }
   let shown = "";
@@ -83,7 +82,7 @@
   // the providers a plugin signs in to, as the add sheet knows them
   const subsOf = (pkg) => (providers?.plugins || []).filter((x) => name(x.spec) === pkg);
   // as the Add sheet names it
-  const subName = (x) => SUBS.find((y) => y.agent === x.id)?.name || x.name;
+  const subName = (x) => x.name;
   // with several, the reader picks one by name
   const signInTo = (b, outs, ev) => {
     if (outs.length === 1) return pluginSignIn(outs[0].id, ev);
@@ -374,48 +373,6 @@
   }
   const checkedAt = () => checked ? new Date(checked.at).toLocaleTimeString(intlLang(), { hour: "2-digit", minute: "2-digit" }) : "";
 
-  // the built-ins with accounts this plugin could run in their place
-  const movableOf = (pkg) => (mine?.movable || []).filter((c) => c.package === pkg);
-  // move: a built-in's accounts onto its plugin, installing it if need be,
-  // as its editor's Runs on does
-  async function move(c) {
-    if (busy.size) return;
-    busy.set(c.package, "move");
-    asking = null;
-    draw();
-    try {
-      providers = await api("provider/move", { id: c.id });
-      busy.delete(c.package);
-      await refresh();
-      const now = providers.providers.find((x) => x.id === c.id);
-      const accts = now?.account?.logins?.length || c.accounts, models = (now?.models || []).filter((x) => x.on).length;
-      status(t("{name} now runs on its plugin — {accounts}, {models}. Its editor in Providers moves it back.", {
-        name: c.name,
-        accounts: t(accts === 1 ? "{n} account" : "{n} accounts", { n: accts }),
-        models: t(models === 1 ? "{n} model" : "{n} models", { n: models }),
-      }), "ok", 9000);
-    } catch (e) {
-      busy.delete(c.package);
-      draw();
-      // no editor here to sign in above: say where
-      const why = e.why?.code === "lapsed"
-        ? t("every {name} account needs signing in again. Sign one in under Providers, then move.", { name: c.name })
-        : moveWhy({ why: e.why, error: e.message }, { name: c.name });
-      status(t("It stays built-in: {error}", { error: why }), "err", 12000);
-    }
-  }
-  const moveButton = (b, c, here) => {
-    // one word beside the name, as Install is: the card already says whose
-    // accounts, the title says how many and what it does (a whole sentence
-    // was a solid bar under the card that broke onto two lines)
-    b.classList.add("get", "move");
-    b.textContent = t("Move");
-    b.title = (here ? t("Move {name} here", { name: c.name }) : t(c.accounts === 1 ? "Move my {n} {name} account" : "Move my {n} {name} accounts", { name: c.name, n: c.accounts }))
-      + " — " + t("Runs {name} on this plugin in place of the built-in, with the same accounts; nothing changes if one doesn't work through it", { name: c.name });
-    b.disabled = busy.size > 0;
-    b.onclick = (ev) => { ev.stopPropagation(); move(c); };
-    return b;
-  };
   // the installed plugin spec's Install would replace (plugins/ holds one
   // package of a name, plugin.Add), both named by source (#3685). typed:
   // the field's, where a bare name may be a community plugin's and an
@@ -489,10 +446,9 @@
     const b = el("button", "pm-act");
     const e = entryOf(pkg);
     const op = busy.get(pkg);
-    if (op === "add" || op === "upgrade" || op === "move") {
+    if (op === "add" || op === "upgrade") {
       b.classList.add("busy");
-      if (op === "move") b.classList.add("move");
-      b.append(el("span", "spin"), el("span", "", op === "move" ? t("Moving…") : op === "upgrade" ? t("Updating…") : mine?.bun ? t("Installing…") : t("Getting Bun…")));
+      b.append(el("span", "spin"), el("span", "", op === "upgrade" ? t("Updating…") : mine?.bun ? t("Installing…") : t("Getting Bun…")));
       b.disabled = true;
       if (!mine?.bun) b.title = t("Plugins run on Bun {v}, downloaded once", { v: mine?.bunVersion || "" });
       return b;
@@ -512,8 +468,6 @@
         b.title = t("Not on npm yet");
         return b;
       }
-      const c = movableOf(pkg)[0];
-      if (c) return moveButton(b, c);
       b.classList.add("get");
       b.append(dlGlyph(), t("Install"));
       b.disabled = busy.size > 0;
@@ -527,9 +481,6 @@
     }
     const subs = subsOf(pkg);
     const out = subs.find((x) => !x.signedIn);
-    // signed in to nothing yet, with a built-in's accounts to bring
-    const c = !subs.some((x) => x.signedIn) && movableOf(pkg)[0];
-    if (c) return moveButton(b, c, true);
     // one of its subscriptions signed in (Qoder, beside Qoder CN; #556): the
     // card says it is, rather than a Sign in that reads as signed out; the
     // Installed row offers the others by name
@@ -599,11 +550,6 @@
     }
     if (e?.error && !e.off) meta.append(el("span", "pm-chip bad", t("Didn't load")));
     else if (e?.off) meta.append(el("span", "pm-chip", t("Off")));
-    if (l.replaces) {
-      const b = el("span", "pm-chip soft", t("Replaces built-in"));
-      b.title = t("magpie's own sign-in to this subscription is deprecated: this plugin takes its place, and accounts signed in there move to it");
-      meta.append(b);
-    }
     c.append(top, sum, meta);
     c.onclick = () => detail(l);
     c.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); detail(l); } };
@@ -1299,14 +1245,9 @@
       c.title = (isGit(e.spec) ? t("{head} is the newest commit of {repo}", { head: e.head || ck.head || "", repo: e.spec }) : t("v{v} is the newest on npm", { v: e.version })) + "\n" + t("Last checked {time}", { time: checkedAt() });
       nm.append(c);
     }
-    // built-ins moved onto it, then its other providers if 2+ (#3902)
-    const moved = (e.moved || []).map((id) => SUBS.find((x) => x.agent === id)?.name || id);
-    const names = moved.join(t(", "));
-    const all = [...moved, ...e.serves || []];
-    if (all[0] && !e.off) {
-      const c = el("span", "pm-chip moved");
-      c.append(el("span", "dot"), el("span", "", t("Serves {names}", { names: all.join(t(", ")) })));
-      if (names) c.title = t("{names} runs on this plugin in place of the built-in", { names });
+    if (e.serves?.length && !e.off) {
+      const c = el("span", "pm-chip serves");
+      c.append(el("span", "dot"), el("span", "", t("Serves {names}", { names: e.serves.join(t(", ")) })));
       nm.append(c);
     }
     // gateway middleware runs in magpie's gateway, not as a subscription:
@@ -1328,32 +1269,21 @@
     who.append(nm);
     const subs = subsOf(pkg);
     const sub = el("div", "sub");
-    const cands = e.off ? [] : movableOf(pkg);
     // a provider another installed plugin signs in to as well (neiko on
     // Discord: a third-party plugin and their own one both name it). One
     // of them serves it; the row says which, and the other gets a way to
     // take it over, rather than the provider just going missing
     const clashes = e.off || e.error ? [] : e.clashes || [];
     const nameOfSpec = (spec) => { const o = (mine?.plugins || []).find((x) => x.spec === spec); return o ? shownName(o) : label(spec); };
-    const ask = asking?.pkg === pkg && !busy.size && (asking.op === "move" ? cands.length : moved.length) ? asking.op : "";
-    if (ask === "move") {
-      sub.textContent = t("{names} can run on it again, with the same accounts.", { names: cands.map((c) => c.name).join(t(", ")) });
-      sub.classList.add("ask");
-    } else if (ask) {
-      sub.textContent = t(ask === "remove" ? "{names} stops working until the plugin is installed again. Its accounts are kept." : "{names} stops working while the plugin is off. Its accounts are kept.", { names });
-      sub.classList.add("ask");
-    } else if (e.off) sub.textContent = t("Off");
+    if (e.off) sub.textContent = t("Off");
     else if (e.error) { sub.textContent = t("Didn't load: {error}", { error: e.error }); sub.classList.add("bad"); sub.title = e.error; }
     else if (subs.length) {
       for (const [i, x] of subs.entries()) {
         if (i) sub.append(el("span", "sep", " · "));
         const s = el("span", "pm-sub" + (x.signedIn ? " in" : ""));
-        // its built-in runs it, with its accounts: nothing to fix here
-        const builtin = !x.signedIn && cands.some((c) => c.id === x.pid);
         const nx = subName(x);
-        s.append(el("span", "dot"), el("span", "", x.signedIn ? t("{name}: signed in", { name: nx }) : builtin ? t("{name}: on magpie's built-in", { name: nx }) : t("{name}: not signed in", { name: nx })));
-        if (builtin) s.title = t("{name} runs on magpie's built-in, with your accounts; Move {name} here runs it on this plugin", { name: nx });
-        else if (!x.signedIn && subs.some((y) => y.signedIn)) s.title = t("{name} is a subscription of its own; {other} works without it", { name: nx, other: subName(subs.find((y) => y.signedIn)) });
+        s.append(el("span", "dot"), el("span", "", t(x.signedIn ? "{name}: signed in" : "{name}: not signed in", { name: nx })));
+        if (!x.signedIn && subs.some((y) => y.signedIn)) s.title = t("{name} is a subscription of its own; {other} works without it", { name: nx, other: subName(subs.find((y) => y.signedIn)) });
         sub.append(s);
       }
     } else if ((mw || ag || gw || e.isGateway || toolsOnly || (e.page || e.panels?.length) && e.inMagpieOnly) && !e.providers.length) {
@@ -1367,16 +1297,16 @@
     // can use, which isn't known until the answer comes (#1112)
     else if (e.named) sub.textContent = t("Signs in to nothing magpie can use");
     if (sub.textContent) who.append(sub);
-    if (!ask) for (const g of clashGroups(e, clashes)) who.append(clashLine(e, g, nameOfSpec));
-    if (mw && !e.off && !ask) who.append(mwLine(mw));
-    if (gw && !e.off && !ask) who.append(gatewayLine(gw));
-    if (ag && !e.off && !ask) who.append(agentLine(ag));
-    if (e.tools?.length && !e.off && !ask) who.append(toolsLine(e.tools, e));
+    for (const g of clashGroups(e, clashes)) who.append(clashLine(e, g, nameOfSpec));
+    if (mw && !e.off) who.append(mwLine(mw));
+    if (gw && !e.off) who.append(gatewayLine(gw));
+    if (ag && !e.off) who.append(agentLine(ag));
+    if (e.tools?.length && !e.off) who.append(toolsLine(e.tools, e));
     // off too: what its page may read is said before it is turned on
-    if (e.page && !ask) who.append(pageLine(e.page));
-    if (e.panels?.length && !ask) who.append(panelsLine(e.panels, e.panelReads));
-    if (e.actions?.length && !ask) who.append(actionsLine(e.actions));
-    if ((mw || e.isGateway || ownOpts) && !e.off && !ask && editing?.pkg === pkg) who.append(optionsEditor(e));
+    if (e.page) who.append(pageLine(e.page));
+    if (e.panels?.length) who.append(panelsLine(e.panels, e.panelReads));
+    if (e.actions?.length) who.append(actionsLine(e.actions));
+    if ((mw || e.isGateway || ownOpts) && !e.off && editing?.pkg === pkg) who.append(optionsEditor(e));
     // the plugin's own picture (package.json's magpie.icon) before its
     // first provider's, which a plugin of several gives each its own (#1775)
     r.append(logo(l?.icon || l?.npm?.icon || e.icon || subs[0]?.icon || ag?.icon, false, e.middlewareOnly ? "mw" : e.isAgent && !e.isMiddleware && !e.providers.length ? "ag" : e.inMagpieOnly && (e.page || e.panels?.length) && !e.isAgent && !e.isMiddleware ? "pg" : toolsOnly && !e.page && !mw && !ag ? "tl" : ""), who);
@@ -1387,15 +1317,7 @@
     // there right after an update): the same Update as a card's (#1587)
     const up = el("button");
     if (updateButton(up, e)) val.append(up);
-    const here = !e.off && !e.error && !subs.some((x) => x.signedIn) && cands[0];
-    if (here && !ask) {
-      const mv = el("button", "text primary", b === "move" ? t("Moving…") : t("Move {name} here", { name: here.name }));
-      mv.title = t("Runs {name} on this plugin in place of the built-in, with the same accounts; nothing changes if one doesn't work through it", { name: here.name });
-      mv.disabled = busy.size > 0;
-      mv.onclick = () => move(here);
-      val.append(mv);
-    }
-    for (const c of ask ? [] : clashes.filter((c) => c.by !== e.spec)) {
+    for (const c of clashes.filter((c) => c.by !== e.spec)) {
       const u = el("button", "text", b === "prefer" ? t("Switching…") : t("Use for {name}", { name: c.name }));
       u.title = t("{name} runs on this plugin instead of {other}; both stay installed", { name: c.name, other: nameOfSpec(c.by) });
       u.disabled = busy.size > 0;
@@ -1407,26 +1329,13 @@
       // CN; #556): a blue Sign in read as the plugin signed out, so the
       // button names the one it signs in to and stays quiet
       const outs = subs.filter((x) => !x.signedIn), some = subs.some((x) => x.signedIn);
-      const s = el("button", "text" + (here || some ? "" : " primary"), !some ? t("Sign in") : outs.length > 1 ? t("Sign in to another…") : t("Sign in to {name}", { name: subName(outs[0]) }));
+      const s = el("button", "text" + (some ? "" : " primary"), !some ? t("Sign in") : outs.length > 1 ? t("Sign in to another…") : t("Sign in to {name}", { name: subName(outs[0]) }));
       if (outs.length > 1) s.setAttribute("aria-haspopup", "menu");
       s.onclick = (ev) => { ev.stopPropagation(); signInTo(s, outs, ev); };
       val.append(s);
     }
-    // switched on again: a built-in it can carry is offered its way, in
-    // the row
-    const again = () => { if (movableOf(pkg).length) { asking = { pkg, op: "move" }; draw(); } };
-    const off = () => act(pkg, "off", { spec: e.spec, off: !e.off }, e.off ? again : null);
+    const off = () => act(pkg, "off", { spec: e.spec, off: !e.off });
     const remove = () => act(pkg, "remove", { spec: e.spec }, () => status(t("{name} removed", { name: l?.name || pkg }), "ok"));
-    if (ask) {
-      // asked in the row, not a dialog: the user sees which go back
-      const yes = el("button", "text primary", t(ask === "move" ? "Move" : ask === "remove" ? "Remove" : "Switch off"));
-      yes.onclick = () => { asking = null; ask === "move" ? move(cands[0]) : ask === "remove" ? remove() : off(); };
-      const no = el("button", "text", t(ask === "move" ? "Not now" : "Cancel"));
-      no.onclick = () => { asking = null; draw(); };
-      val.append(no, yes);
-      r.append(val);
-      return r;
-    }
     const flip = e.tools?.length && !e.off && toolsFlip(e);
     if (flip) val.append(flip);
     if ((e.isGateway || (mw && !mw.error) || ownOpts) && !e.off && editing?.pkg !== pkg) {
@@ -1443,16 +1352,11 @@
     }
     const onoff = el("button", "text", t(e.off ? "Switch on" : "Switch off"));
     onoff.disabled = !!b;
-    onoff.onclick = () => { if (!e.off && moved.length) { asking = { pkg, op: "off" }; draw(); } else off(); };
+    onoff.onclick = off;
     const rm = el("button", "text quiet", b === "remove" ? t("Removing…") : t("Remove"));
-    rm.title = moved.length ? t("{names} runs on this plugin: removed, it stops working until the plugin is installed again", { names }) : t("Removes the plugin and what it installed; its sign-ins are kept until you sign out");
+    rm.title = t("Removes the plugin and what it installed; its sign-ins are kept until you sign out");
     rm.disabled = busy.size > 0;
     rm.onclick = async () => {
-      if (moved.length) {
-        asking = { pkg, op: "remove" };
-        draw();
-        return;
-      }
       if (await confirmRemoval(l?.name || pkg, rm.title)) remove();
     };
     val.append(onoff, rm);
@@ -1873,7 +1777,6 @@
       w.append(glyph(SHIELD, 12, 1.5), el("span", "", t(from, { owner: l.github.owner, topic })));
       main.append(w);
     }
-    if (l.replaces) main.append(el("p", "pm-note", t("magpie's own sign-in to this subscription is deprecated: this plugin takes its place, and accounts signed in there move to it.")));
     const readme = el("div", "pm-readme");
     const pageKey = l.package + "\n" + (document.documentElement.lang || "en");
     const had = pages.get(pageKey);

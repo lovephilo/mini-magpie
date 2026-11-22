@@ -32,7 +32,7 @@ func TestGeminiRelayEndedShort(t *testing.T) {
 			`{"contents":[{"role":"user","parts":[{"text":"Is 391 prime?"}]}]}`)
 	}
 
-	code, body := relay(vertexCut)
+	code, body := relay(geminiCutStream)
 	if code != 200 || !strings.Contains(body, "because it is") {
 		t.Fatalf("status %d: %s", code, body)
 	}
@@ -47,7 +47,7 @@ func TestGeminiRelayEndedShort(t *testing.T) {
 	// the whole reply, and one that said nothing but its usage (#667's to
 	// answer), go as they came
 	for what, reply := range map[string]string{
-		"whole":      vertexThought,
+		"whole":      geminiThinkingStream,
 		"usage only": "data: {\"usageMetadata\":{\"promptTokenCount\":5}}\r\n\r\n",
 	} {
 		code, body := relay(reply)

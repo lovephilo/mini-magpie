@@ -20,8 +20,7 @@ import (
 // sign-in reads as done, so the window, seeing it done, finds the account
 // listed rather than saying it can't list it (TestClaudeTeamSeatBesidePersonal
 // found it missing on macOS in #1046's CI). Each way a sign-in finishes is
-// checked: magpie's own callback (Codex), an agent's login command run by
-// magpie (Claude) and a plugin's.
+// checked for ChatGPT's browser callback and an installed plugin.
 func TestSignInDoneOnceTheAccountIsBack(t *testing.T) {
 	for _, c := range []struct {
 		agent string
@@ -42,23 +41,6 @@ func TestSignInDoneOnceTheAccountIsBack(t *testing.T) {
 			return st
 		},
 		finish: func(t *testing.T, st SignInState) { finishInBrowser(t, st, "code") },
-	}, {
-		agent: "claude",
-		setUp: func(t *testing.T) {
-			home := claudeHome(t)
-			noAnthropic(t)
-			fakeClaudeLogin(t, fakeClaudeAccount{email: "new@example.com", name: "New", plan: "max", refresh: "sk-ant-ort01-new"}, "", true)
-			claudeSignIn(t, home, time.Now().Add(time.Hour))
-			writeFile(t, filepath.Join(home, ".claude.json"), map[string]any{"oauthAccount": map[string]any{"emailAddress": "old@example.com"}})
-		},
-		signIn: func(t *testing.T) SignInState {
-			st, err := StartSignIn("claude")
-			if err != nil {
-				t.Fatal(err)
-			}
-			return st
-		},
-		finish: func(t *testing.T, st SignInState) { finishInBrowser(t, st, "the-code") },
 	}, {
 		agent: "fakeco",
 		setUp: func(t *testing.T) {

@@ -85,7 +85,7 @@ func stashWrite(m map[string]string) error {
 	return edit.WriteAtomic(p, b)
 }
 
-func stash(kv map[string]string) {
+func stash(kv map[string]string) error {
 	stashMu.Lock()
 	defer stashMu.Unlock()
 	m := stashLoad()
@@ -96,7 +96,7 @@ func stash(kv map[string]string) {
 			m[k] = v
 		}
 	}
-	stashWrite(m)
+	return stashWrite(m)
 }
 
 // forget drops stashed values without restoring them.
@@ -141,9 +141,9 @@ func peek(keys ...string) map[string]string {
 // forgetValues takes peeked values out of the stash once the write that
 // replaces them has gone through, each only while it is still the one
 // peeked: a value written since, here or by another magpie, stays stashed.
-func forgetValues(peeked map[string]string) {
+func forgetValues(peeked map[string]string) error {
 	if len(peeked) == 0 {
-		return
+		return nil
 	}
 	stashMu.Lock()
 	defer stashMu.Unlock()
@@ -156,6 +156,7 @@ func forgetValues(peeked map[string]string) {
 		}
 	}
 	if dropped {
-		stashWrite(m)
+		return stashWrite(m)
 	}
+	return nil
 }

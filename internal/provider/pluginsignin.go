@@ -74,20 +74,7 @@ func StartPluginSignInWith(id string, method int, inputs map[string]string, o Si
 // runs `grok login`. One installed beside the built-in, not moved onto,
 // said "install Grok Build first: curl … | bash", which a magpie in Docker
 // has no shell to run; its CLI is installed first, as a moved one's is.
-var pluginRunsCLI = map[string]bool{"grok": true}
-
-// pluginCLI is the vendor CLI a plugin's sign-in (OpenCode's id) runs
-// through and this machine lacks: a moved built-in's, one in
-// pluginRunsCLI, or one the plugin says it installs itself (auth.cli,
-// plugin.CLI). The last is how agy-cli has agy installed in a container,
-// as Claude's sign-in downloads Claude Code there (niuniu_8964 on X).
 func pluginCLI(id string) (agentCLI, bool) {
-	if PluginServes(PluginID(id)) {
-		return missingCLI(PluginID(id))
-	}
-	if pluginRunsCLI[id] {
-		return missingCLI(id)
-	}
 	if pp, ok := PluginOf(PluginID(id)); ok && pp.CLI != nil {
 		c := ownCLI(id, *pp.CLI)
 		if c.find() == "" {
@@ -171,10 +158,7 @@ func (s *signInFlow) pluginBegin(id string, method int, inputs map[string]string
 		// a browser that can't reach the plugin's port here ends on a page
 		// that won't load: its address finishes it
 		s.st.PasteCallback, s.pluginPorts = true, loopbackPorts(a.URL)
-	} else if m, keys, ok := pluginKeyMethod(id); ok && m != method {
-		// its page posts where nothing can be pasted: a key made on the
-		// keys page finishes it
-		s.st.PasteKey, s.st.KeysURL, s.pluginKey = true, keys, &pluginKeyWay{id: id, method: m}
+
 	}
 	s.mu.Unlock()
 	if a.Method == "code" {
@@ -287,8 +271,8 @@ func ImportPluginFiles(ctx context.Context, id string, texts []string) ([]Import
 	if !ok || !pp.Importable {
 		return nil, errors.New("this subscription takes no accounts from a file")
 	}
-	if len(texts) > maxGoogleImport {
-		return nil, fmt.Errorf("%d files; at most %d at a time", len(texts), maxGoogleImport)
+	if len(texts) > maxAccountImport {
+		return nil, fmt.Errorf("%d files; at most %d at a time", len(texts), maxAccountImport)
 	}
 	got, err := plugin.ImportFiles(Via(ctx, id), pp.ID, texts)
 	if err != nil {

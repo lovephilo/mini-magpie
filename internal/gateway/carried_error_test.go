@@ -53,7 +53,7 @@ func TestCarriedMinuteLimitRestsAMinute(t *testing.T) {
 	old := allowances
 	defer func() { allowances = old }()
 	allowances = func(string) map[string]provider.Allowance { return nil }
-	clineRestsCleared(t)
+	clearTestRests(t)
 	s := &Server{}
 	p := provider.Provider{ID: "custom", Chat: "https://relay.example/v1", Key: "k"}
 	c := candidate{p: p, model: "gpt-6.1-sol", rest: p.ID}
@@ -119,7 +119,7 @@ func firstTry(t *testing.T, s *Server) Try {
 // a rate limit, and the agent gets the answer, not the error as one.
 func TestCarriedErrorBodyRetriedAsRate(t *testing.T) {
 	fresh(t)
-	clineRestsCleared(t)
+	clearTestRests(t)
 	a := &scripted{replies: []reply{{200, "", carriedTPMBody}, {200, "", chatOK}}}
 	scriptedOn(t, "a", provider.Chat, a)
 	s := New()
@@ -135,7 +135,7 @@ func TestCarriedErrorBodyRetriedAsRate(t *testing.T) {
 // The same on the Responses route.
 func TestCarriedErrorBodyRetriedAsRateOnResponses(t *testing.T) {
 	fresh(t)
-	clineRestsCleared(t)
+	clearTestRests(t)
 	failed := `{"id":"r0","object":"response","status":"failed","output":[],"error":{"code":"rate_limit_exceeded","message":"` + carriedTPM + `"}}`
 	done := `{"id":"r1","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}`
 	a := &scripted{replies: []reply{{200, "", failed}, {200, "", done}}}
@@ -155,7 +155,7 @@ func TestCarriedErrorBodyRetriedAsRateOnResponses(t *testing.T) {
 // "200 quota used up".
 func TestCarriedStreamErrorRestsAsRate(t *testing.T) {
 	fresh(t)
-	clineRestsCleared(t)
+	clearTestRests(t)
 	stream := sse(`data: {"id":"c1","object":"chat.completion.chunk","model":"gpt-6.1-sol","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"}}]}`,
 		`data: {"error":{"message":"`+carriedTPM+`","type":"tokens","param":null,"code":"rate_limit_exceeded"}}`)
 	a := &scripted{replies: []reply{{200, "text/event-stream", stream}}}
@@ -176,7 +176,7 @@ func TestCarriedStreamErrorRestsAsRate(t *testing.T) {
 // vendor's 502.
 func TestCarriedStreamErrorTranslatedAsRate(t *testing.T) {
 	fresh(t)
-	clineRestsCleared(t)
+	clearTestRests(t)
 	failed := sse(`data: {"error":{"message":"` + carriedTPM + `","type":"tokens","param":null,"code":"rate_limit_exceeded"}}`)
 	done := sse(`data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"}}]}`,
 		`data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`,

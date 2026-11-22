@@ -38,7 +38,6 @@ import (
 	"github.com/yetone/magpie/internal/rosetta"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/source"
-	"github.com/yetone/magpie/internal/winarm"
 )
 
 // Site is magpie's home; its /api/latest is the update feed.
@@ -305,30 +304,17 @@ func parse(v string) *semver {
 // one.
 var GUI bool
 
-// goos and goarch are the system this magpie was built for, translated
-// says it runs under Rosetta, and emulated under Windows on Arm's x64
-// emulation; tests set them.
+// goos and goarch are the system this magpie was built for, and translated
+// says it runs under Rosetta; tests set them.
 var (
 	goos, goarch = runtime.GOOS, runtime.GOARCH
 	translated   = rosetta.Translated
-	emulated     = winarm.Emulated
 )
 
 // arch is the architecture an update installs: this build's, but Apple
-// silicon's for an Intel magpie under Rosetta. Kept on the Intel build,
-// such a Mac ran the local masking model in Go under translation, with no
-// CoreML, at 150% of a core (cdredfox on Discord), and every update
-// fetched the Intel build again. Installing Apple silicon's is the same
-// swap: the zip's magpie.app is renamed over the bundle, signed by the
-// same team (sameSigner), and the bare binary is renamed over itself.
-//
-// The same on Windows: an x64 magpie on an Arm64 computer, emulated,
-// updates to the arm64 exe (@EV_John_Liu on X, "magpie是转译的"). The swap
-// is the x64 one: canStart starts the download, which runs natively there,
-// the running exe is moved aside and the arm64 one renamed in under its
-// name, and magpie.com is written again from the new app's own launcher.
+// silicon's for an Intel magpie under Rosetta.
 func arch() string {
-	if goarch == "amd64" && (goos == "darwin" && translated() || goos == "windows" && emulated()) {
+	if goarch == "amd64" && goos == "darwin" && translated() {
 		return "arm64"
 	}
 	return goarch
@@ -340,9 +326,6 @@ func BinaryAsset() string {
 	name := "magpie-cli-" + goos + "-" + arch()
 	if GUI && goos != "darwin" {
 		name = "magpie-" + goos + "-" + arch()
-	}
-	if goos == "windows" {
-		name += ".exe"
 	}
 	return name
 }
@@ -762,7 +745,6 @@ func binaryStage(exe string) (string, error) {
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return "", err
 	}
-	hide(d)
 	return freshStage(d, name)
 }
 
@@ -1097,17 +1079,17 @@ func Replaced(exe string, started os.FileInfo) bool {
 }
 
 // RemoveStaleNew removes a download of exe's next build (stagedFiles)
-// that is no newer than exe: exe over again (the update a magpie left
-// running from before it downloaded once more), or an older version a
-// swap never put in. A newer one, which a magpie still running may yet
-// put in, stays.
+// that matches exe's bytes.
 func RemoveStaleNew(exe string) {
-	mine := fileVersion(exe)
+	mine := fileHash(exe)
+	if mine == "" {
+		return
+	}
 	for _, staged := range stagedFiles(exe) {
-		if !exists(staged) {
+		if _, err := os.Stat(staged); err != nil {
 			continue
 		}
-		if v := fileVersion(staged); sameBytes(exe, staged) || (mine != 0 && v != 0 && v <= mine) {
+		if fileHash(staged) == mine {
 			os.Remove(staged)
 		}
 		dropStage(staged)

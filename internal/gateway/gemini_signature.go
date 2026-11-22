@@ -461,6 +461,13 @@ func ownSignatures(req *Request, by string) *Request {
 	return dropSignatures(req, func(sig string) bool { return foreignSignature(sig, by) })
 }
 
+// withoutSignatures removes the Gemini signatures and reports whether it
+// changed the request. Calls with no signature use skipSignature.
+func withoutSignatures(req *Request) (*Request, bool) {
+	r := dropSignatures(req, func(string) bool { return true })
+	return r, r != req
+}
+
 // dropSignatures is req with the Gemini signatures drop says on its calls
 // and texts taken off. Claude's signed thinking is no Gemini signature,
 // and stays.
@@ -501,10 +508,10 @@ func dropSignatures(req *Request, drop func(sig string) bool) *Request {
 var signatureRefused = lazyre.New(`(?i)\b(invalid|corrupted) thought signature`)
 
 // signaturesReach says a request built for provider p on API to carries
-// Gemini's signatures there: Gemini's own API (Vertex AI, AI Studio, Code
-// Assist) or its OpenAI-compatible one.
+// Gemini's signatures there: the Gemini API, Code Assist or Gemini's
+// OpenAI-compatible API.
 func signaturesReach(p provider.Provider, to provider.Protocol, model string) bool {
-	return to == provider.Gemini || to == provider.CodeAssist || p.IsVertex() || to == provider.Chat && geminiCompat(p.VendorHost(), model)
+	return to == provider.Gemini || to == provider.CodeAssist || to == provider.Chat && geminiCompat(p.VendorHost(), model)
 }
 
 // signsOwn says req, built for chat completions to provider by, carries

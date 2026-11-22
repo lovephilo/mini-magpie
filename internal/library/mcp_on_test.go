@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -16,21 +15,17 @@ import (
 // (swang20201 on X: a server in Library could only be removed).
 func TestServerOnKeepsAndRestores(t *testing.T) {
 	h := hubSandbox(t)
+	setPiVersion(t, "1.4.0")
 	fake := fakeStdio(t, "ok", map[string]string{"TOKEN": "secret"})
-	fake.Agents = []string{"claude"}
+	fake.Agents = []string{"pi"}
 	fake.DisabledTools = []string{"b"}
 	ok(t)(SaveServer("", *fake))
 	proj := filepath.Join(t.TempDir(), "app")
-	write(t, filepath.Join(proj, ".mcp.json"), `{"mcpServers": {"team": {"command": "team-mcp"}}}`)
+	projectFile := filepath.Join(proj, ".pi/mcp.json")
+	write(t, projectFile, `{"mcpServers": {"team": {"command": "team-mcp"}}}`)
 	ok(t)(AddProject(proj))
-	ok(t)(ProjectServer(proj, fake.Name, []string{"claude"}))
-	sub := reviewer
-	sub.MCP, sub.Skills, sub.Agents = []string{fake.Name}, nil, []string{"claude"}
-	ok(t)(SaveSubagent("", sub))
-	ok(t)(Sync())
-
-	claude := filepath.Join(h, ".claude.json")
-	mcp := filepath.Join(proj, ".mcp.json")
+	ok(t)(ProjectServer(proj, fake.Name, []string{"pi"}))
+	userFile := filepath.Join(h, ".pi/agent/mcp.json")
 	kept := func(when string) {
 		t.Helper()
 		l, err := load()
@@ -38,22 +33,17 @@ func TestServerOnKeepsAndRestores(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := l.server(fake.Name)
-		if s == nil || !s.Hidden || len(s.Agents) != 0 || !slices.Equal(s.Paused, []string{"claude"}) ||
+		if s == nil || !s.Hidden || len(s.Agents) != 0 || !slices.Equal(s.Paused, []string{"pi"}) ||
 			s.Env["TOKEN"] != "secret" || !slices.Equal(s.DisabledTools, []string{"b"}) {
 			t.Fatalf("%s: kept as %+v", when, s)
 		}
 	}
-	subFile := filepath.Join(h, ".claude", "agents", "reviewer.md")
 	inFiles := func() (user, project bool) {
 		t.Helper()
-		user = servers(t, claude, "mcpServers")[fake.Name] != nil
-		if named := strings.Contains(read(t, subFile), `mcpServers: ["fake"]`); named != user {
-			t.Fatalf("claude's file has it %v, the subagent names it %v:\n%s", user, named, read(t, subFile))
-		}
-		return user, servers(t, mcp, "mcpServers")[fake.Name] != nil
+		return piServers(t, userFile)[fake.Name] != nil, piServers(t, projectFile)[fake.Name] != nil
 	}
 	if u, p := inFiles(); !u || !p {
-		t.Fatalf("to begin with: in claude's file %v, the project's %v", u, p)
+		t.Fatalf("to begin with: in Pi's user file %v, the project's %v", u, p)
 	}
 
 	ok(t)(ServerOn(fake.Name, false))
@@ -65,9 +55,9 @@ func TestServerOnKeepsAndRestores(t *testing.T) {
 			ok(t)(Sync())
 		}
 		if u, p := inFiles(); u || p {
-			t.Fatalf("%s: in claude's file %v, the project's %v", when, u, p)
+			t.Fatalf("%s: in Pi's user file %v, the project's %v", when, u, p)
 		}
-		if servers(t, mcp, "mcpServers")["team"] == nil {
+		if piServers(t, projectFile)["team"]["command"] != "team-mcp" {
 			t.Fatalf("%s: the project's own server went", when)
 		}
 		kept(when)
@@ -75,11 +65,11 @@ func TestServerOnKeepsAndRestores(t *testing.T) {
 
 	ok(t)(ServerOn(fake.Name, true))
 	if u, p := inFiles(); !u || !p {
-		t.Fatalf("on again: in claude's file %v, the project's %v", u, p)
+		t.Fatalf("on again: in Pi's user file %v, the project's %v", u, p)
 	}
-	env, _ := servers(t, claude, "mcpServers")[fake.Name].(map[string]any)["env"].(map[string]any)
+	env, _ := piServers(t, userFile)[fake.Name]["env"].(map[string]any)
 	if l, _ := load(); env["TOKEN"] != "secret" || l.server(fake.Name).Hidden || l.server(fake.Name).Paused != nil ||
-		!slices.Equal(l.server(fake.Name).Agents, []string{"claude"}) {
+		!slices.Equal(l.server(fake.Name).Agents, []string{"pi"}) {
 		t.Fatalf("on again: env %v, %+v", env, l.server(fake.Name))
 	}
 
@@ -90,7 +80,7 @@ func TestServerOnKeepsAndRestores(t *testing.T) {
 	listed := func(agentID string) bool {
 		return slices.Contains(hubNames(hub.Tools(ctx, agentID)), "fake/a")
 	}
-	if !listed("claude") || !listed("") {
+	if !listed("pi") || !listed("") {
 		t.Fatal("the router doesn't give it to begin with")
 	}
 	if _, err := hub.Call(ctx, "", fake.Name, "a", json.RawMessage(`{}`)); err != nil {
@@ -107,7 +97,7 @@ func TestServerOnKeepsAndRestores(t *testing.T) {
 	b.mu.Unlock()
 
 	ok(t)(ServerOn(fake.Name, false))
-	if listed("claude") || listed("") {
+	if listed("pi") || listed("") {
 		t.Fatal("off, the router still lists it")
 	}
 	if _, err := hub.Call(ctx, "", fake.Name, "a", json.RawMessage(`{}`)); err == nil {
@@ -126,7 +116,7 @@ func TestServerOnKeepsAndRestores(t *testing.T) {
 		t.Fatal("the router's process for a server turned off still runs")
 	}
 	ok(t)(ServerOn(fake.Name, true))
-	if !listed("claude") || !listed("") {
+	if !listed("pi") || !listed("") {
 		t.Fatal("on again, the router doesn't give it")
 	}
 

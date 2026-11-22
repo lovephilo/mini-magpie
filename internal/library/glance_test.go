@@ -8,7 +8,7 @@ import (
 // A glance at the page leaves out what takes reading the agents' skill
 // folders through, and says so; the whole read has it.
 func TestGlanceLeavesOutTheAgentsSkills(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	for _, d := range []string{".claude/skills/deck", ".codex/skills/deck"} {
 		skill(t, filepath.Join(h, d), "deck", "Slides")
 	}

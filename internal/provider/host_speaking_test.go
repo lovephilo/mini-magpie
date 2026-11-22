@@ -5,7 +5,7 @@ import "testing"
 // Host is the host of the first protocol the provider speaks, as it was
 // when it read Speaks' list; it builds no list now: one for each look was
 // 8 MB of what twenty polls of the Providers page allocated with real
-// accounts (IsBedrock, IsKilo, IsCline and IsOpenCode each look).
+// accounts.
 func TestHostBuildsNoList(t *testing.T) {
 	for _, p := range []Provider{
 		{ID: "a", Chat: "https://api.example.com/v1"},

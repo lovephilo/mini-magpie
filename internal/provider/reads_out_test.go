@@ -7,11 +7,7 @@ import (
 	"time"
 )
 
-// An allowance read Allowances leaves running past firstWait ends with the
-// test that started it: left to run on, it read Claude Code's sign-in in the
-// next test's home before that test wrote it, cached that there was none,
-// and TestClaudeAccountServesModelsListedSinceItsFetch found no Claude
-// account (#3174).
+// An allowance read left running past firstWait ends with its test.
 func TestReadLeftOutEndsWithItsTest(t *testing.T) {
 	var ended atomic.Bool
 	// put back by the outer test: LoginUsageVia waits for the stand-in it
@@ -31,13 +27,12 @@ func TestReadLeftOutEndsWithItsTest(t *testing.T) {
 			// what the read does once let go takes time a test that
 			// doesn't wait for it is long gone in
 			time.Sleep(200 * time.Millisecond)
-			claudeCredential()
 			ended.Store(true)
 			return nil
 		})
 		// run before isolate's: the read is let go as the test ends
 		t.Cleanup(func() { close(release) })
-		Allowances("claude")
+		Allowances("codex")
 		if ended.Load() {
 			t.Fatal("the read ended before the test did: nothing was left out")
 		}

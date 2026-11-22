@@ -83,14 +83,8 @@ func TestRoundTrip(t *testing.T) {
 	if Save(Settings{CodexWarmup: "daily"}) == nil {
 		t.Fatal("bad codex warm-up accepted")
 	}
-	if Save(Settings{ClaudeWarmup: "all"}) != nil || Load().ClaudeWarmup != "all" {
-		t.Fatal("claude warm-up not kept")
-	}
-	if Save(Settings{ClaudeWarmup: "hourly"}) == nil {
-		t.Fatal("bad claude warm-up accepted")
-	}
 	// a time of day to start the 5-hour windows at, as 06:00 however given
-	if Save(Settings{CodexWarmAt: "6:00", ClaudeWarmAt: "21:30:00"}) != nil || Load().CodexWarmAt != "06:00" || Load().ClaudeWarmAt != "21:30" {
+	if Save(Settings{CodexWarmAt: "6:00"}) != nil || Load().CodexWarmAt != "06:00" {
 		t.Fatalf("warm-up times not kept: %+v", Load())
 	}
 	for _, bad := range []string{"25:00", "6am", "06:60"} {

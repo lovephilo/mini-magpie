@@ -24,7 +24,7 @@ func codexEntry(t *testing.T, path, name string) map[string]any {
 // the library when it changes, and goes when it is taken off; no other
 // agent is given it (#3168).
 func TestCodexStartupTimeout(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	cfg := filepath.Join(h, ".codex/config.toml")
 	srv := Server{Name: "slow", Transport: "stdio", Command: "npx", Args: []string{"-y", "slow-mcp"}, Agents: []string{"claude", "codex"}}
 
@@ -65,7 +65,7 @@ func TestCodexStartupTimeout(t *testing.T) {
 // magpie wrote its own, and Codex's older startup_timeout_ms. Once the
 // user's is taken out, magpie's goes in.
 func TestCodexStartupTimeoutKeepsUsers(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	cfg := filepath.Join(h, ".codex/config.toml")
 	srv := Server{Name: "slow", Transport: "stdio", Command: "npx", Agents: []string{"codex"}}
 	ok(t)(SaveServer("", srv))
@@ -119,32 +119,5 @@ func TestCodexStartupTimeoutKeepsUsers(t *testing.T) {
 	e := codexEntry(t, cfg, "slow")
 	if e["startup_timeout_sec"] != nil || !isNumber(e["startup_timeout_ms"], 40000) {
 		t.Errorf("the user's startup_timeout_ms isn't what Codex reads:\n%s", read(t, cfg))
-	}
-}
-
-// A project's .codex/config.toml is given the startup timeout too, and
-// follows it when it changes.
-func TestCodexProjectStartupTimeout(t *testing.T) {
-	sandbox(t)
-	proj := filepath.Join(t.TempDir(), "app")
-	write(t, filepath.Join(proj, "README"), "app\n")
-	ok(t)(AddProject(proj))
-	srv := Server{Name: "slow", Transport: "stdio", Command: "npx", StartupTimeout: 60}
-	ok(t)(SaveServer("", srv))
-	ok(t)(ProjectServer(proj, "slow", []string{"codex"}))
-	cfg := filepath.Join(proj, ".codex/config.toml")
-	if e := codexEntry(t, cfg, "slow"); !isNumber(e["startup_timeout_sec"], 60) {
-		t.Fatalf("project:\n%s", read(t, cfg))
-	}
-	srv.StartupTimeout = 15
-	ok(t)(SaveServer("slow", srv))
-	if e := codexEntry(t, cfg, "slow"); !isNumber(e["startup_timeout_sec"], 15) {
-		t.Fatalf("project didn't follow the library:\n%s", read(t, cfg))
-	}
-	write(t, cfg, strings.Replace(read(t, cfg), "startup_timeout_sec = 15", "startup_timeout_sec = 300", 1))
-	srv.StartupTimeout = 10
-	ok(t)(SaveServer("slow", srv))
-	if e := codexEntry(t, cfg, "slow"); !isNumber(e["startup_timeout_sec"], 300) {
-		t.Fatalf("project's hand-written timeout was written over:\n%s", read(t, cfg))
 	}
 }

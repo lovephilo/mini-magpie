@@ -11,7 +11,7 @@ import (
 // speaks every API there: Chat and Responses at /v1, Messages at the root.
 // Its whole list is offered, being already what its user exposed.
 func TestRemoteMagpie(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	for _, in := range []string{
 		"192.168.1.20:3425",
 		"http://192.168.1.20:3425/",

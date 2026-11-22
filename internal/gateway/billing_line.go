@@ -15,23 +15,11 @@ import (
 // model reads it as the prompt's first words, so its prefix cache
 // (DeepSeek's, behind Command Code's plan) missed from the first byte on
 // every turn: 4% of a day's input read from the cache, against 96–99%
-// without the line (#1600, justrun1983). It goes on only to a Claude model
-// asked on Anthropic's Messages API (Anthropic's own, a relay's, Bedrock's),
-// as Claude Code sent it. The Claude subscription's run sends its own
-// (withoutBillingHeader), and another magpie decides for the provider it
-// picks.
-//
-// A Gemini CLI sign-in goes without it too: Code Assist was sent it as
-// Gemini's first system words, so Gemini's implicit cache, which needs the
-// same prefix, read nothing on any turn in Claude Code (niyezaimenglima on
-// X: "缓存命中是0"). Every other Code Assist route is handed it as before.
-// The built-in Antigravity account's cloak leaves it out on the way
-// (antigravityCloak), and its refusal is told against the system as
-// written, line and all (antigravityTurnsAway, #666). A plugin's request is
-// the plugin's: Antigravity's, agy-cli's and Zed's cloaks match the line to
-// the end of its line, which takes Claude Code's identity sentence after
-// it, so with the line cut here that sentence reached Antigravity, and it
-// answered the 429 it gives Claude Code's prompt.
+// without the line (#1600, justrun1983). A Claude model on the Messages
+// API receives the line as sent. A remote Magpie makes that decision for
+// its chosen upstream. Code Assist plugins receive the original prompt
+// because their request hooks can match the billing and identity lines
+// together.
 
 // billingLine is a system block that is the billing line and nothing else.
 var billingLine = lazyre.New(`^x-anthropic-billing-header:(\s*[A-Za-z_]+=[^;\s]*;)*\s*$`)
@@ -47,7 +35,7 @@ func keepsBillingLine(to provider.Protocol, model, wire string) bool {
 // without the billing line.
 func dropsBillingLine(p provider.Provider, to provider.Protocol, model, wire string) bool {
 	if to == provider.CodeAssist {
-		return accountAgent(p) == "gemini"
+		return false
 	}
 	return !p.IsRemoteMagpie() && !keepsBillingLine(to, model, wire)
 }

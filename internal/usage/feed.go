@@ -193,7 +193,7 @@ func feedVersion(r *Row) uint64 {
 	w(n(r.Input), n(r.Output), n(r.CacheRead), n(r.CacheWrite), n(r.CacheWrite1h), n(r.Reasoning), n(r.Status),
 		r.Error, r.ErrType, r.Model, r.Served, r.Requested, r.Provider, r.Account(), r.Agent, r.Source, r.CallerKeyID,
 		strconv.FormatInt(r.Millis, 10), strconv.FormatInt(r.TTFT, 10), n(r.Tries), strconv.FormatBool(r.HandedOn),
-		strconv.FormatBool(r.Rejected), r.Effort, r.Kind, r.SessionRole, r.NativeSession)
+		strconv.FormatBool(r.Rejected), r.Effort, r.Kind, r.NativeSession)
 	if r.OwnCost != nil {
 		w(strconv.FormatFloat(*r.OwnCost, 'g', -1, 64))
 	}

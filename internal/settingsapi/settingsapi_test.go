@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/testenv"
@@ -235,6 +236,7 @@ func TestRefusedValueWritesNothing(t *testing.T) {
 	for key, value := range map[string]string{
 		"theme":          `"neon"`,
 		"lang":           `"xx"`,
+		"currency":       `"provider"`,
 		"trayUsageEvery": `4`,
 		"vision":         `"nobody/nothing"`,
 		"searcher":       `"nobody/nothing"`,
@@ -361,29 +363,21 @@ func TestRestoreOnQuitKeptUnlessSent(t *testing.T) {
 	}
 }
 
-// netube99 on X: Settings → Images refused minimax-cn/MiniMax-H3-Image with
-// "no model … to generate images" when the key serves no chat model.
-func TestImageGenAcceptsMiniMaxImageModel(t *testing.T) {
+// A custom provider can serve images without any chat model.
+func TestImageGenAcceptsCustomImageModelWithoutChat(t *testing.T) {
 	home(t)
-	for _, preset := range []string{"minimax-cn", "minimax"} {
-		p, err := provider.FromPreset(preset)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.ID, p.Key, p.NoModels = preset, "key", true
-		if err := provider.Save(p); err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range []string{"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed", "image-01"} {
-			body, _ := json.Marshal(map[string]any{"imageGen": preset + "/" + m})
-			if _, err := Merge(body, settings.Settings{}, true); err != nil {
-				t.Errorf("%s/%s: %v", preset, m, err)
-			}
-		}
+	p := provider.Provider{ID: "studio", Name: "Studio", Chat: "https://studio.example/v1", Key: "key", NoModels: true}
+	if err := provider.Save(p); err != nil {
+		t.Fatal(err)
 	}
-	body, _ := json.Marshal(map[string]any{"imageGen": "minimax-cn/nothing"})
-	if _, err := Merge(body, settings.Settings{}, true); err == nil {
-		t.Error("a model it doesn't draw was taken")
+	if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{{ID: "image-model", Draws: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge([]byte(`{"imageGen":"studio/image-model"}`), settings.Settings{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge([]byte(`{"imageGen":"studio/nothing"}`), settings.Settings{}, true); err == nil {
+		t.Error("a model that cannot draw was accepted")
 	}
 }
 

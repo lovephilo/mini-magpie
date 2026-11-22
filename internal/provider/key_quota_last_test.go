@@ -11,11 +11,7 @@ import (
 	"github.com/yetone/magpie/internal/agentenv"
 )
 
-// A Command Code key's plan and balance, read once, still show when
-// billing/credits answers 503 for a while ("Couldn't verify your credit
-// balance just now") — chalice on Discord: the key's card said only
-// 暂时无法获取用量 — as a subscription's card does; a key that never
-// answered has no plan card and its balance says why.
+// A key's balance retains its last reading during a temporary failure.
 func TestKeyQuotasKeepLast(t *testing.T) {
 	isolate(t)
 	h := t.TempDir()
@@ -32,28 +28,23 @@ func TestKeyQuotasKeepLast(t *testing.T) {
 		lastQuotas.m, lastQuotas.loaded = nil, false
 		lastQuotas.Unlock()
 		ForgetBalances()
-		forgetPlanQuotas()
 	}
 	restart()
 	t.Cleanup(restart)
 	var down atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Host")+r.URL.Path == "api.commandcode.ai/alpha/billing/subscriptions" {
-			w.WriteHeader(http.StatusServiceUnavailable) // the plan not known: its windows alone
-			return
-		}
-		if r.Header.Get("X-Host")+r.URL.Path != "api.commandcode.ai/alpha/billing/credits" {
-			t.Errorf("asked %s%s", r.Header.Get("X-Host"), r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if down.Load() || r.Header.Get("Authorization") != "Bearer cmd-a" {
+		if down.Load() || r.Header.Get("Authorization") != "Bearer sk-plan-a" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			w.Write([]byte(`{"error":{"message":"Couldn't verify your credit balance just now"}}`))
 			return
 		}
-		w.Write([]byte(`{"credits":{"monthlyCredits":41.2,"purchasedCredits":5,"freeCredits":0},
-			"windowLimits":{"limited":true,"fiveHour":{"used":3,"cap":10,"resetAt":4102444800000},"weekly":{"used":12,"cap":40,"resetAt":4102444800000}}}`))
+		switch r.URL.Path {
+		case "/v1/balance":
+			w.Write([]byte(`{"balance":46.2}`))
+		default:
+			t.Errorf("asked %s%s", r.Header.Get("X-Host"), r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
 	old := http.DefaultClient.Transport
@@ -61,32 +52,26 @@ func TestKeyQuotasKeepLast(t *testing.T) {
 	t.Cleanup(func() { http.DefaultClient.Transport = old })
 
 	for _, p := range []Provider{
-		{ID: "commandcode", Name: "commandCode", Preset: "commandcode", Key: "cmd-a",
-			Chat: "https://api.commandcode.ai/provider/v1", Responses: "https://api.commandcode.ai/provider/v1", Anthropic: "https://api.commandcode.ai/provider"},
-		{ID: "cmd-new", Name: "Never read", Preset: "commandcode", Key: "cmd-b", Chat: "https://api.commandcode.ai/provider/v1"},
+		{ID: "plan", Name: "Plan", Key: "sk-plan-a", Chat: "https://api.minimaxi.com/v1",
+			BalanceURL: "https://api.minimaxi.com/v1/balance", BalancePath: "$balance"},
+		{ID: "plan-new", Name: "Never read", Key: "sk-plan-b", Chat: "https://api.minimaxi.com/v1",
+			BalanceURL: "https://api.minimaxi.com/v1/balance", BalancePath: "$balance"},
 	} {
 		if err := Save(p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	read := func() (plans, bals map[string]SubscriptionQuota) {
+	read := func() map[string]SubscriptionQuota {
 		ForgetBalances()
-		forgetPlanQuotas()
-		plans, bals = map[string]SubscriptionQuota{}, map[string]SubscriptionQuota{}
-		for _, q := range PlanQuotas(context.Background()) {
-			plans[q.Provider] = q
-		}
+		bals := map[string]SubscriptionQuota{}
 		for _, q := range KeyBalances(context.Background()) {
 			bals[q.Provider] = q
 		}
-		return
+		return bals
 	}
 
-	plans, bals := read()
-	if q := plans["commandcode"]; len(q.Windows) != 2 || q.Windows[0].Used != 30 || q.AsOf != nil {
-		t.Fatalf("plan read: %+v", q)
-	}
-	if q := bals["commandcode"]; q.Balance != "$46.20" || q.AsOf != nil {
+	bals := read()
+	if q := bals["plan"]; q.Balance != "$46.20" || q.AsOf != nil {
 		t.Fatalf("balance read: %+v", q)
 	}
 
@@ -94,18 +79,11 @@ func TestKeyQuotasKeepLast(t *testing.T) {
 	lastQuotas.Lock()
 	lastQuotas.m, lastQuotas.loaded = nil, false // read again from disk, as after a restart
 	lastQuotas.Unlock()
-	plans, bals = read()
-	if q := plans["commandcode"]; q.Error != "" || q.AsOf == nil || len(q.Windows) != 2 || q.Windows[1].Used != 30 || q.Name != "commandCode" {
-		t.Fatalf("plan while down: %+v", q)
-	}
-	if q := bals["commandcode"]; q.Error != "" || q.AsOf == nil || q.Balance != "$46.20" || q.Name != "commandCode" {
+	bals = read()
+	if q := bals["plan"]; q.Error != "" || q.AsOf == nil || q.Balance != "$46.20" || q.Name != "Plan" {
 		t.Fatalf("balance while down: %+v", q)
 	}
-	// a key never read: no plan card, and its balance says why
-	if q, ok := plans["cmd-new"]; ok {
-		t.Fatalf("plan of a key never read: %+v", q)
-	}
-	if q := bals["cmd-new"]; q.Error == "" || q.AsOf != nil {
+	if q := bals["plan-new"]; q.Error == "" || q.AsOf != nil {
 		t.Fatalf("balance of a key never read: %+v", q)
 	}
 }

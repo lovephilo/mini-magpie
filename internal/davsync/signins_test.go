@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
@@ -41,9 +42,13 @@ func TestSyncSignIns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	gemini := func(user, token string, exp int) string {
-		b, _ := json.Marshal(map[string]any{"agent": "gemini", "user": user,
-			"auth": map[string]any{"access_token": token, "refresh_token": "r-" + token, "expiry_date": exp}})
+	codex := func(user, token string, renewed int64) string {
+		b, err := json.Marshal(map[string]any{"agent": "codex", "user": user,
+			"auth": map[string]any{"auth_mode": "chatgpt", "last_refresh": time.Unix(renewed, 0).UTC().Format(time.RFC3339),
+				"tokens": map[string]any{"access_token": token, "refresh_token": "r-" + token}}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		return string(b)
 	}
 	pluginAuth := func(t *testing.T, key, raw string) {
@@ -76,34 +81,40 @@ func TestSyncSignIns(t *testing.T) {
 
 	a, b := newComputer(t), newComputer(t)
 	a.use(t)
-	logins(t, gemini("a@x.com", "gem-a-1", 2000), gemini("both@x.com", "gem-both-old", 1000))
+	logins(t, codex("a@x.com", "codex-a-1", 2000), codex("both@x.com", "codex-both-old", 1000))
 	pluginAuth(t, "kiro", `{"type":"oauth","access":"kiro-1","refresh":"kr","expires":2000,"accountId":"k@x.com"}`)
 	pluginAuth(t, "zed", `{"type":"api","key":"zed-key"}`)
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
 	now(t)
-	for _, s := range []string{"gem-a-1", "kiro-1", "zed-key"} {
+	for _, s := range []string{"codex-a-1", "codex-both-old", "kiro-1", "zed-key"} {
 		if strings.Contains(onServer(), s) {
 			t.Fatalf("%q on the server in the clear", s)
 		}
 	}
 
-	// b joins with a later sign-in of one account: it keeps its own
+	// b joins with a later sign-in of one account: it keeps its own.
+	// Its retired account must stay here with its original metadata.
 	b.use(t)
-	logins(t, gemini("both@x.com", "gem-both-new", 5000))
+	logins(t, codex("both@x.com", "codex-both-new", 5000), `{"agent":"claude","user":"retired@x.com","seen":"2026-09-01T12:00:00Z","auth":{"claudeAiOauth":{"refreshToken":"retired-b-refresh"}},"profile":{"organizationUuid":"retired-b-org"},"held":true,"heldAs":"retired-b-owner"}`)
 	if err := Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
 	now(t)
 	h := here(t)
-	for _, s := range []string{"gem-a-1", "kiro-1", "zed-key", "gem-both-new"} {
+	for _, s := range []string{"codex-a-1", "kiro-1", "zed-key", "codex-both-new"} {
 		if !strings.Contains(h, s) {
 			t.Fatalf("b isn't signed in to %q after joining:\n%s", s, h)
 		}
 	}
-	if strings.Contains(h, "gem-both-old") {
+	if strings.Contains(h, "codex-both-old") {
 		t.Fatal("a's older sign-in was written over b's newer one")
+	}
+	for _, s := range []string{"retired-b-refresh", "retired-b-org", "retired-b-owner"} {
+		if !strings.Contains(h, s) {
+			t.Errorf("b's existing retired account lost %q during sync:\n%s", s, h)
+		}
 	}
 	if v := Status(); !v.SignIns {
 		t.Fatalf("status: %+v", v)
@@ -112,7 +123,7 @@ func TestSyncSignIns(t *testing.T) {
 	// a gets b's later one; then a renews kiro and is signed out of zed
 	a.use(t)
 	now(t)
-	if h := here(t); !strings.Contains(h, "gem-both-new") || strings.Contains(h, "gem-both-old") {
+	if h := here(t); !strings.Contains(h, "codex-both-new") || strings.Contains(h, "codex-both-old") || strings.Contains(h, "retired-b-refresh") {
 		t.Fatalf("a's sign-ins: %s", h)
 	}
 	pluginAuth(t, "kiro", `{"type":"oauth","access":"kiro-2","refresh":"kr","expires":3000,"accountId":"k@x.com"}`)
@@ -139,7 +150,7 @@ func TestSyncSignIns(t *testing.T) {
 	now(t)
 	a.use(t)
 	now(t)
-	if h := here(t); strings.Contains(h, "cursor-b") || !strings.Contains(h, "kiro-2") || !strings.Contains(h, "gem-a-1") {
+	if h := here(t); strings.Contains(h, "cursor-b") || !strings.Contains(h, "kiro-2") || !strings.Contains(h, "codex-a-1") {
 		t.Fatalf("a's sign-ins after b turned them off:\n%s", h)
 	}
 }

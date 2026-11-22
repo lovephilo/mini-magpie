@@ -517,7 +517,7 @@ func (t *chatTurn) round() chatRound {
 		}
 		return true
 	}}
-	keepsSignIn(t.s.handle(provider.Anthropic))(tap, in)
+	t.s.handle(provider.Anthropic)(tap, in)
 	if tap.status != 0 && tap.status != http.StatusOK || !tap.sse {
 		msg := tap.body.String()
 		var e struct {

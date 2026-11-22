@@ -125,8 +125,8 @@ func TestMatchScratchGoesPricedBlocksStay(t *testing.T) {
 	now := time.Date(2026, 10, 1, 13, 0, 0, 0, time.UTC)
 	g, l := pairFixture(12, 9)
 	ReleaseScratch()
-	pairRows(All, now, g, l, nil, nil)
-	if keptMatch.Load() == nil || keptPicks.Load() == nil {
+	pairRows(All, now, g, l, nil)
+	if keptMatch.Load() == nil {
 		t.Fatal("nothing kept for the next call")
 	}
 	keepRows(new(rowBuffer))
@@ -141,7 +141,7 @@ func TestMatchScratchGoesPricedBlocksStay(t *testing.T) {
 	c := b.block(packed)
 	b.release()
 	ReleaseMatchScratch()
-	if keptMatch.Load() != nil || keptPicks.Load() != nil || keptSeen.Load() != nil {
+	if keptMatch.Load() != nil || keptSeen.Load() != nil {
 		t.Fatal("the matcher's scratch was kept")
 	}
 	for i := range keptRows {

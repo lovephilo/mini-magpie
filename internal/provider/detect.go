@@ -210,12 +210,8 @@ func (p Provider) DetectDecide(ctx context.Context, model string) Detection {
 		model = p.Jev()
 	}
 	d := Detection{Result: Result{Protocol: "decide", Model: model}, Base: p.Decide}
-	switch {
-	case p.Decide == "":
+	if p.Decide == "" {
 		d.Error = "no URL to ask"
-		return d
-	case strings.Contains(p.Decide, WorkspaceID):
-		d.Error = "give the workspace ID first"
 		return d
 	}
 	t0 := time.Now()

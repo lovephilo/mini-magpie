@@ -11,11 +11,11 @@ import (
 // the other computer's command still come and go with a sync, and what
 // this computer carries is the other computer's command, never its own.
 func TestServerHereThroughSync(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex")
 	ok(t)(SaveServer("", Server{Name: "order-tools", Transport: "stdio", Command: "/Users/me/order-mcp", Args: []string{"--config", "mac.yaml"}, Agents: []string{"claude"}, Note: "orders"}))
 	mac := carry(t)
 
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	ok(t)(Put(&mac))
 	ok(t)(ServerHere("order-tools", []string{"/opt/order-mcp", "--config", "/etc/ops.yaml"}))
 	s := serverIn(t, "order-tools")

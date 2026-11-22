@@ -179,21 +179,3 @@ func TestEditWithAMarkupItCantSendIsRefused(t *testing.T) {
 		})
 	}
 }
-
-// an images API that takes a mask nowhere takes no markup either: the
-// caller hears so rather than an edit that left the layer out.
-func TestMarkupRefusedWhereNoLayerIsTaken(t *testing.T) {
-	mk := picture{Mime: "image/png", Data: markupPNG}
-	d := drawing{Prompt: "apply the annotation", N: 1, Images: []picture{{Mime: "image/png", Data: pngBytes}}, Markup: &mk}
-	if _, err := arkBody("doubao-seedream-4-0", d); err == nil || !strings.Contains(err.Error(), "markup") {
-		t.Errorf("Ark: %v, want a refusal naming the markup", err)
-	}
-	if _, err := dashScopeBody("qwen-image-edit", d); err == nil || !strings.Contains(err.Error(), "markup") {
-		t.Errorf("DashScope: %v, want a refusal naming the markup", err)
-	}
-	s := New()
-	p := provider.Provider{ID: "or", Name: "OpenRouter", Chat: "http://127.0.0.1:1/api/v1", Key: "key"}
-	if _, code, err := s.drawOpenRouterImages(context.Background(), p, "openai/gpt-image-1", d); code != 400 || err == nil || !strings.Contains(err.Error(), "markup") {
-		t.Errorf("OpenRouter: %d %v, want 400 naming the markup", code, err)
-	}
-}

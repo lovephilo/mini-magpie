@@ -12,8 +12,7 @@ import (
 )
 
 // The editor's System One: a custom provider's decision API is probed at
-// POST …/systemone and saved with any model name, and Bailian's preset
-// takes the workspace's host (#647).
+// POST …/systemone and saved with the model name the user entered.
 func TestProviderSystemOne(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
@@ -46,14 +45,5 @@ func TestProviderSystemOne(t *testing.T) {
 	}
 	if p, err := provider.Find("decider"); err != nil || !p.DecideOnly() || p.Jev() != "my-decider" {
 		t.Fatalf("saved: %+v %v", p, err)
-	}
-	if w := post("save", `{"preset":"bailian-decision","key":"sk-2","new":true}`); w.Code == 200 {
-		t.Fatalf("Bailian saved with no workspace: %s", w.Body)
-	}
-	if w := post("save", `{"preset":"bailian-decision","key":"sk-2","decide":"https://ws-9.cn-beijing.maas.aliyuncs.com/compatible-mode/v1","new":true}`); w.Code != 200 {
-		t.Fatalf("Bailian: %d %s", w.Code, w.Body)
-	}
-	if p, err := provider.Find("bailian-decision"); err != nil || p.Decide != "https://ws-9.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" || p.Jev() != provider.BailianDecision {
-		t.Fatalf("Bailian saved: %+v %v", p, err)
 	}
 }

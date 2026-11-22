@@ -8,15 +8,10 @@ import (
 	"sort"
 )
 
-// A project's claudePlugins and pi read in the shapes another build of
-// magpie wrote them in too (#7282, jinpwng): claudePlugins as a map of
-// plugin id to on (true) or off, pi as a map of source to the agents it is
-// for. One of them used to fail the whole library's read, so nothing could
-// be changed. They're read as magpie's own shapes: a plugin on is in the
-// list, one off is left out, as magpie turns on only and writes nothing for
-// it; a Pi source for some agent is "on", for none "off". The file is
-// untouched until magpie next writes it, and then the bytes it had are
-// kept beside it first, as library.json.before-reshape (reshapedCopy).
+// Project accepts selections saved by earlier builds (#7282). A Claude
+// plugin map becomes a list of enabled IDs. A Pi source assigned to any
+// agent is on, and a source assigned to nobody is off. The first write
+// after reading another shape saves the original bytes with reshapedCopy.
 func (p *Project) UnmarshalJSON(b []byte) error {
 	type plain Project
 	x := struct {

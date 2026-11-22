@@ -18,110 +18,24 @@ import (
 // of the file is the user's and is never touched; turned off, the part
 // comes out, and a file magpie made goes once nothing is left in it.
 //
-// The names each agent reads, in a project's folder, the first one there
-// being the one it reads (and the first name the one made when none is):
-//
-//	Claude Code   CLAUDE.md, .claude/CLAUDE.md          code.claude.com/docs/en/memory
-//	Codex         AGENTS.override.md over AGENTS.md     Codex docs, AGENTS.md discovery
-//	Pi            AGENTS.override.md, AGENTS.md, AGENTS.MD, CLAUDE.md, CLAUDE.MD
-//	              (loadContextFileFromDir, @earendil-works/pi-coding-agent)
-//	OpenCode      AGENTS.md, else CLAUDE.md             session/instruction.ts
-//	Gemini CLI    GEMINI.md, or its settings' context.fileName
-//	Qwen Code     QWEN.md, or its settings' context.fileName
-//	Qoder         AGENTS.md, or its settings' context.fileName
-//	CodeBuddy     CODEBUDDY.md
-//	Cursor, Copilot CLI, Kimi Code, Droid, Crush, Grok Build, Cline,
-//	Command Code and Goose read AGENTS.md at the project's root.
-//
-// A file several picked agents read is written once.
-var projectInstrNames = map[string][]string{
-	"claude":      {"CLAUDE.md", ".claude/CLAUDE.md"},
-	"codex":       {"AGENTS.md", "AGENTS.override.md"},
-	"pi":          {"AGENTS.md", "AGENTS.override.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"},
-	"opencode":    {"AGENTS.md", "CLAUDE.md"},
-	"gemini":      {"GEMINI.md"},
-	"qwen":        {"QWEN.md"},
-	"qoder":       {"AGENTS.md"},
-	"qoder-cn":    {"AGENTS.md"},
-	"codebuddy":   {"CODEBUDDY.md"},
-	"cursor":      {"AGENTS.md"},
-	"copilot":     {"AGENTS.md"},
-	"kimi":        {"AGENTS.md"},
-	"droid":       {"AGENTS.md"},
-	"crush":       {"AGENTS.md"},
-	"grok":        {"AGENTS.md"},
-	"cline":       {"AGENTS.md"},
-	"commandcode": {"AGENTS.md"},
-	"goose":       {"AGENTS.md"},
-}
+// Pi reads the first of these files that exists. A new file uses AGENTS.md.
+var piProjectInstructions = []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"}
 
-// the order an agent looks for its names in, where that isn't the order
-// above (whose first is the one made): an override is read in place of
-// AGENTS.md when it is there
-var projectInstrOrder = map[string][]string{
-	"codex": {"AGENTS.override.md", "AGENTS.md"},
-	"pi":    {"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"},
-}
-
-// ProjectInstrFile is the file, in a project, an agent reads the
-// project's instructions from when there is none yet: "" for one magpie
-// can't give a project's instructions to.
+// ProjectInstrFile is the default project instructions file for the agent.
 func ProjectInstrFile(agentID string) string {
-	if n := projectInstrNames[agentID]; len(n) > 0 {
-		return n[0]
+	if agentID == "pi" {
+		return "AGENTS.md"
 	}
 	return ""
 }
 
-// projectInstrRel is the file, relative to dir, agent id reads the
-// project's instructions from there: the first of its names there is,
-// else the first. renamed is the name its settings' context.fileName
-// gives (Gemini CLI, Qwen Code, Qoder), "" for none.
-func projectInstrRel(dir, id, renamed string) string {
-	names := projectInstrNames[id]
-	if renamed != "" {
-		return filepath.ToSlash(renamed)
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	order := projectInstrOrder[id]
-	if order == nil {
-		order = names
-	}
-	for _, n := range order {
-		if fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(n))); err == nil && !fi.IsDir() {
-			return n
+func projectInstrRel(dir string) string {
+	for _, name := range piProjectInstructions {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && !fi.IsDir() {
+			return name
 		}
 	}
-	return names[0]
-}
-
-// projectInstrRenames are, for the picked agents whose settings can name
-// their instructions file, the name there; found only when one is picked,
-// as finding the agents looks through every agent's folders.
-func projectInstrRenames(agents []string) map[string]string {
-	out := map[string]string{}
-	if !slices.ContainsFunc(agents, func(id string) bool {
-		return id == "gemini" || id == "qwen" || id == "qoder" || id == "qoder-cn"
-	}) {
-		return out
-	}
-	for _, t := range everyTarget() {
-		id := t.Agent.ID
-		if !slices.Contains(agents, id) || t.Instructions == "" {
-			continue
-		}
-		settings := t.Agent.Path
-		if id == "gemini" && t.MCP != nil {
-			settings = t.MCP.Path
-		}
-		def := ProjectInstrFile(id)
-		if n := contextFile(settings, def); n != def {
-			out[id] = n
-		}
-	}
-	return out
+	return ProjectInstrFile("pi")
 }
 
 // InstrFile is a project file magpie wrote the project's instructions
@@ -137,15 +51,10 @@ type InstrFile struct {
 // wanted. A part the user edited in the file is left alone until the
 // project's text changes; one taken out of the file is written again.
 func (l *Library) syncProjectInstr(p *Project, fail func(what string, err error)) {
-	text := markersOut(strings.TrimSpace(strings.ReplaceAll(p.Instr, "\r\n", "\n")))
+	text := markersOut(projectInstrText(p.Instr))
 	wanted := map[string]bool{}
-	if text != "" {
-		renames := projectInstrRenames(p.InstrAgents)
-		for _, id := range p.InstrAgents {
-			if rel := projectInstrRel(p.Dir, id, renames[id]); rel != "" {
-				wanted[rel] = true
-			}
-		}
+	if text != "" && slices.Contains(p.InstrAgents, "pi") {
+		wanted[projectInstrRel(p.Dir)] = true
 	}
 	rec := map[string]InstrFile{}
 	for _, f := range p.InstrFiles {
@@ -156,6 +65,10 @@ func (l *Library) syncProjectInstr(p *Project, fail func(what string, err error)
 	// what's no longer wanted: magpie's part out, and a file it made away
 	// once nothing of the user's is in it
 	for _, f := range p.InstrFiles {
+		if !slices.Contains(piProjectInstructions, f.Path) {
+			kept = append(kept, f)
+			continue // only Pi's project instructions are still managed
+		}
 		if wanted[f.Path] {
 			continue
 		}
@@ -309,8 +222,12 @@ func ProjectInstructions(dir string, c ProjectInstr) (*Result, error) {
 			p.InstrAgents = ids
 		}
 		if c.Text != nil {
-			p.Instr = strings.TrimSpace(strings.ReplaceAll(*c.Text, "\r\n", "\n"))
+			p.Instr = projectInstrText(*c.Text)
 		}
 		return nil
 	})
+}
+
+func projectInstrText(text string) string {
+	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 }

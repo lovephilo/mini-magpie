@@ -32,7 +32,7 @@ func TestLibrarySkillRmGone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(h, ".claude/settings.json"), "")
+	write(filepath.Join(h, ".pi/agent/settings.json"), "")
 	bare, work := filepath.Join(h, "skills.git"), filepath.Join(h, "work")
 	run := func(dir string, args ...string) {
 		t.Helper()
@@ -57,7 +57,7 @@ func TestLibrarySkillRmGone(t *testing.T) {
 	if !strings.HasPrefix(addr, "/") {
 		addr = "/" + addr
 	}
-	if _, err := library.InstallSkills("file://"+addr, []string{"skills/pdf", "skills/docx"}, []string{"claude"}); err != nil {
+	if _, err := library.InstallSkills("file://"+addr, []string{"skills/pdf", "skills/docx"}, []string{"pi"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(work, "skills", "docx")); err != nil {
@@ -102,10 +102,10 @@ func TestLibrarySkillRmGone(t *testing.T) {
 	if len(v.Skills) != 1 || v.Skills[0].Name != "pdf" {
 		t.Errorf("left: %+v", v.Skills)
 	}
-	if _, err := os.Lstat(filepath.Join(h, ".claude/skills/docx")); !os.IsNotExist(err) {
-		t.Error("claude still has docx")
+	if _, err := os.Lstat(filepath.Join(h, ".pi/agent/skills/docx")); !os.IsNotExist(err) {
+		t.Error("Pi still has docx")
 	}
-	if _, err := os.Lstat(filepath.Join(h, ".claude/skills/pdf")); err != nil {
+	if _, err := os.Lstat(filepath.Join(h, ".pi/agent/skills/pdf")); err != nil {
 		t.Errorf("pdf, still in its source, went: %v", err)
 	}
 	if err := libraryCmd([]string{"library", "skill", "rm", "--gone", "--yes"}); err != nil {

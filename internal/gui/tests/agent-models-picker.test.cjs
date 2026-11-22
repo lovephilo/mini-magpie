@@ -19,7 +19,7 @@ function fixture(lang) {
   const count = () => ({ shown: list.filter((m) => !m.hidden).length, listed: list.length, by: [{ name: "Relay", icon: "generic", n: list.filter((m) => !m.hidden).length }] });
   const state = () => ({
     agents: [{
-      id: "claude@wsl:Ubuntu", name: "Claude Code · WSL Ubuntu", path: "/test/settings.json", icon: "claude-color", wired: true,
+      id: "pi", name: "Pi", path: "/home/me/.pi/agent/settings.json", icon: "pi", wired: true,
       fields: [{ key: "model", label: "model", value: "relay/m1", options: list.map((m) => ({ value: m.id, label: m.name, ref: m.id, group: "Relay", note: "Relay · via magpie" })) }],
       models: count(),
     }],
@@ -37,7 +37,7 @@ function fixture(lang) {
       if (states++ > 0) await new Promise((r) => setTimeout(r, 3000));
       return json(state()).catch(() => {});
     }
-    if (url.pathname === "/api/agent-models/" + encodeURIComponent("claude@wsl:Ubuntu")) {
+    if (url.pathname === "/api/agent-models/" + encodeURIComponent("pi")) {
       if (req.method() === "POST") {
         const { hidden } = req.postDataJSON();
         posts.push(hidden);
@@ -69,7 +69,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.route("**/*", fx.serve);
       t.after(() => browser.close());
       await page.goto("http://magpie.test/");
-      const row = page.locator('.row.agent[data-id="claude@wsl:Ubuntu"]');
+      const row = page.locator('.row.agent[data-id="pi"]');
       const picker = row.locator('.field[data-key="model"]').first();
       const shown = async () => {
         await page.locator("#pop:not([hidden]) #list li").first().waitFor();

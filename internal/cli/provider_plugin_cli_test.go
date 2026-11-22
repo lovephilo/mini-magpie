@@ -13,10 +13,9 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// magpie provider zed, once Zed is moved onto its plugin, reads as the
-// built-in did: the account from Zed's own sign-in, and no plugin:// URL
-// the user can't reach.
-func TestShowMovedProvider(t *testing.T) {
+// magpie provider shows a plugin provider's own sign-in and hides its
+// internal plugin:// URL.
+func TestShowPluginProvider(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -25,9 +24,8 @@ func TestShowMovedProvider(t *testing.T) {
 	t.Setenv("MAGPIE_BUN", "")
 	dir := filepath.Join(home, ".config", "magpie")
 	for name, body := range map[string]string{
-		"plugins.json":     `{"plugins":[{"spec":"opencode-zed-auth"}]}`,
-		"plugin-auth.json": `{"zed":{"type":"oauth","access":"a","refresh":"r","expires":0,"accountId":"me@zed"}}`,
-		"migrations.json":  `{"zed":{"state":"plugin","package":"opencode-zed-auth","at":"2026-10-01T00:00:00Z"}}`,
+		"plugins.json":     `{"plugins":[{"spec":"opencode-demo-auth"}]}`,
+		"plugin-auth.json": `{"demo":{"type":"oauth","access":"a","refresh":"r","expires":0,"accountId":"me@demo"}}`,
 	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -36,10 +34,10 @@ func TestShowMovedProvider(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plugin.UseCached([]plugin.Provider{{ID: "zed", Spec: "opencode-zed-auth", Name: "Zed",
+	plugin.UseCached([]plugin.Provider{{ID: "demo", Spec: "opencode-demo-auth", Name: "Demo",
 		Models: []plugin.Model{{ID: "claude-sonnet-4-5", NPM: "@ai-sdk/anthropic"}, {ID: "gpt-5", NPM: "@ai-sdk/openai"}}}})
 	t.Cleanup(func() { plugin.UseCached(nil) })
-	p, err := provider.Find("zed")
+	p, err := provider.Find("demo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +45,8 @@ func TestShowMovedProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "plugin://") || strings.Contains(out, "plugin's") || !strings.Contains(out, "from zed's own sign-in") {
-		t.Fatalf("magpie provider zed:\n%s", out)
+	if strings.Contains(out, "plugin://") || strings.Contains(out, "plugin's") || !strings.Contains(out, "from Demo's sign-in") {
+		t.Fatalf("magpie provider demo:\n%s", out)
 	}
 }
 

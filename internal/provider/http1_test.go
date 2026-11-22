@@ -15,7 +15,7 @@ import (
 // protocol it was asked over. A preset's provider is refused it, and one
 // set by hand is spoken HTTP/2 as before.
 func TestHTTP1OwnProviderOnly(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

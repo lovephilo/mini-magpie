@@ -24,19 +24,16 @@ import (
 // a client certificate magpie's own CA issued (`magpie mtls issue`) and
 // hasn't revoked:
 //
-//   - the TLS listener (tlsListener) asks every peer that isn't this
-//     computer, and isn't a WSL distro's, for one, and ends the handshake
-//     of a peer without a good one before any HTTP is read;
+//   - the TLS listener (tlsListener) asks peers from other computers for
+//     a client certificate and ends the handshake before reading HTTP
+//     if the certificate is missing or invalid.
 //   - the guards (lanGuard, ClientCertGuard) refuse 403 every request from
-//     another machine that came without a verified one: a proxy's or
-//     tunnel's on loopback (proxied), magpie web's page port, the WSL
-//     listener's plain HTTP from a peer that isn't WSL's, a connection
-//     made before the switch was turned on, or a certificate revoked
-//     since its connection's handshake.
+//     another machine without a verified certificate. This includes proxies
+//     and tunnels on loopback (proxied), magpie web's page port, connections
+//     made before mTLS was enabled, and certificates revoked after the handshake.
 //
-// This computer — loopback, and this computer calling its own address —
-// and a WSL distro's agent with the WSL key (fromWSL) are answered as
-// before, over plain HTTP too. Without --tls-cert the server certificate
+// Direct requests from this computer can use plain HTTP over loopback or
+// its own address. Without --tls-cert the server certificate
 // is the CA's own, made in memory for the names the client dials
 // (ownServerCert); with --tls-cert it is that one, and the CA is used for
 // the client certificates alone.
@@ -70,8 +67,8 @@ func ownAddress(r *http.Request) bool {
 	return ip != nil && ok && tcp.IP.Equal(ip) && !proxied(r) && !viaPagePort(r)
 }
 
-// mtlsRefuses says why r, with mTLS on, is refused: "" when it is let
-// through (mTLS off, a good certificate, or from this computer or WSL).
+// mtlsRefuses gives the refusal reason if mTLS is on and the request
+// needs a valid client certificate.
 // Whether r would be let through is asked first, so this computer's own
 // requests never wait on settings.json for the switch.
 func mtlsRefuses(r *http.Request) string {
@@ -86,7 +83,7 @@ func mtlsRefuses(r *http.Request) string {
 // would be let through: the page turning it on is asked, so it never
 // shuts out the computer it is open on.
 func NeedsClientCert(r *http.Request) string {
-	if clientCertAdmitted(r) || local(r) || ownAddress(r) || fromWSL(takeWSLPathKey(r)) {
+	if clientCertAdmitted(r) || local(r) || ownAddress(r) {
 		return ""
 	}
 	why := "magpie asks other computers for a client certificate it issued (Settings → Network and sharing → Require a client certificate), and this request came without a good one"
@@ -134,10 +131,8 @@ type tlsServer struct {
 	files *certFiles // nil without --tls-cert
 }
 
-// config is the TLS config for a connection, nil to serve it plain HTTP
-// (no --tls-cert, mTLS off and HTTPS off). strict asks for a client certificate and
-// ends a handshake without one, for a peer that isn't this computer or a
-// WSL distro.
+// config is the TLS config for a connection, nil when serving plain HTTP.
+// With mTLS on, strict requires a client certificate from a remote peer.
 func (t *tlsServer) config(strict bool) *tls.Config {
 	on := MTLSOn()
 	if t == nil || (t.files == nil && !on && !HTTPSOn()) {
@@ -253,15 +248,4 @@ func ownServerCert(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	}
 	ownCerts.key, ownCerts.stamp, ownCerts.made, ownCerts.cert = key.String(), stampOf(st.CAFile()), time.Now(), &c
 	return &c, nil
-}
-
-// fromWSLNet: c's peer is on one of WSL's networks, at the address
-// Windows has there (a distro's agent, judged by its key in fromWSL).
-func fromWSLNet(c net.Conn) bool {
-	r, ok := c.RemoteAddr().(*net.TCPAddr)
-	l, ok2 := c.LocalAddr().(*net.TCPAddr)
-	if !ok || !ok2 {
-		return false
-	}
-	return slices.ContainsFunc(WSLNets(), func(n *net.IPNet) bool { return n.IP.Equal(l.IP) && n.Contains(r.IP) })
 }

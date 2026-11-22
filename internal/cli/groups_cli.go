@@ -123,9 +123,7 @@ const groupUsage = `usage:
            strict  for the whole session and never moved: resting, used up or past its cap, the
                    account that answered is still asked and its error goes to the agent
   effort   agent   (default) each request reasons as much as the agent asked, but at a member's own :<effort>
-           auto    as a turn begins, the group's classifier — Jev, from a TypeSafe provider
-                   (magpie provider add typesafe key=…), or any model, as Jev Router on OpenRouter,
-                   asked in words — rates how hard it is, and the turn's requests
+           auto    as a turn begins, the group's classifier model rates how hard it is, and the turn's requests
                    reason at low, medium, high or xhigh in place of the agent's level; only those
                    the agent asked to reason, never one it turned off (none). A route's effort
                    is what the agent asked, each try's what its model was sent. A group in the
@@ -147,7 +145,7 @@ const groupUsage = `usage:
        magpie group set checkins routing=expiring        # free quota first, the soonest to expire first; paid only when none is left
        magpie group set mixed routing=fit                # the smallest context window that holds the request first; the big ones kept for long requests
        magpie group pick opus-anywhere copilot/claude-opus-5.5
-       magpie claude group/opus-anywhere`
+       magpie pi group/opus-anywhere`
 
 // routingNames: each routing's value in the file, what the CLI calls it,
 // and the other spellings it takes.

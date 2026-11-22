@@ -25,10 +25,10 @@ package provider
 //   - never a family the user named a member of (SetModelID's ids), nor one
 //     whose model id is an id the user gave another model: their own word
 //     on the list stands;
-//   - only a provider the user added by its address (AddedByAddress), not an
-//     Azure, Bedrock or Vertex one, never a preset's, an account's or a
-//     plugin's: their catalogs say their own levels (Antigravity's, Devin's,
-//     Cursor's families are folded by rules of their own).
+//   - only a provider the user added by its address (AddedByAddress).
+//     Presets, accounts and plugins get levels from their own catalogs
+//     (Antigravity's, Devin's, Cursor's families are folded by rules of
+//     their own).
 //
 // An id of a member stays a model of the provider's: a pick of it, an
 // agent's config, a routing rule or a key's allow-list naming it reaches the
@@ -163,7 +163,7 @@ func familyName(name, id, family string, byLevel map[string]string) string {
 	if name == "" || name == id {
 		return family
 	}
-	if n, l := antigravityNameEffort(name); l != "" && byLevel[l] != "" {
+	if n, l := bracketEffortName(name); l != "" && byLevel[l] != "" {
 		return n
 	}
 	if i := strings.LastIndexByte(name, ' '); i > 0 {
@@ -246,11 +246,11 @@ type familiesFrom struct {
 	x     *relayFamilies
 }
 
-// foldsEfforts is whether p's list is read for effort families: a
-// provider the user added by its address, OpenAI-compatible or Anthropic's,
-// and not an Azure, Bedrock or Vertex one (whose names are their own).
+// foldsEfforts reports whether p's list is read for effort families. A
+// provider added by address can fold its own list. A Remote magpie uses
+// the list sent by the other instance.
 func (p Provider) foldsEfforts() bool {
-	return p.AddedByAddress() && !p.IsAzure() && !p.IsBedrock() && !p.IsVertex() && !p.IsRemoteMagpie()
+	return p.AddedByAddress() && !p.IsRemoteMagpie()
 }
 
 // relayFamilies are the effort families of p's fetched list, nil for a
@@ -392,6 +392,44 @@ func SentIDOf(pid, model, effort string) string {
 		return all[i].SentIDAt(model, effort)
 	}
 	return model
+}
+
+// effortSuffixWords are effort words that can suffix a model id, longest first.
+var effortSuffixWords = []string{"extra-high", "extra-low", "xhigh", "minimal", "low", "medium", "high"}
+
+// EffortFamily is the model an id with an effort word after it is a level
+// of ("gemini-3.8-flash-medium" is gemini-3.8-flash), and the id itself
+// when it has none.
+func EffortFamily(id string) string {
+	for _, w := range effortSuffixWords {
+		if b, ok := strings.CutSuffix(id, "-"+w); ok && b != "" {
+			return b
+		}
+	}
+	return id
+}
+
+func bracketEffortName(name string) (string, string) {
+	open := strings.LastIndex(name, " (")
+	if open < 0 || !strings.HasSuffix(name, ")") {
+		return name, ""
+	}
+	var level string
+	switch strings.ToLower(name[open+2 : len(name)-1]) {
+	case "minimal", "extra low":
+		level = "minimal"
+	case "low":
+		level = "low"
+	case "medium":
+		level = "medium"
+	case "high":
+		level = "high"
+	case "extra high", "xhigh":
+		level = "xhigh"
+	default:
+		return name, ""
+	}
+	return strings.TrimSpace(name[:open]), level
 }
 
 // liveFamily are the entries of the default id of the family model is, with

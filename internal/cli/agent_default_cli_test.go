@@ -7,87 +7,59 @@ import (
 	"testing"
 )
 
-// `magpie claude default` takes magpie out and puts back the model Claude
-// Code was on before it, as the Agents page's Disconnect does, the user's
-// own lines kept (__jingling on X: it took their model away with
-// magpie's); a field's own default still leaves the agent as installed.
+const piOwnModels = `{
+  "providers": {
+    "desk": {
+      "baseUrl": "https://relay.example.com/v1",
+      "api": "openai-completions",
+      "apiKey": "sk-fixture",
+      "models": [{"id": "model-one", "name": "Model One"}]
+    }
+  }
+}
+`
+
+// The agent default restores both of Pi's files as they were before wiring.
 func TestAgentDefaultPutsBackTheModelBefore(t *testing.T) {
-	groupsHome(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	path := filepath.Join(os.Getenv("HOME"), ".claude", "settings.json")
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	if err := os.WriteFile(path, []byte("{\n  // mine\n  \"model\": \"opus\",\n  \"theme\": \"dark\"\n}\n"), 0o644); err != nil {
+	settings, models := connectPiWithOwnModels(t)
+	if err := run([]string{"pi", "default"}); err != nil {
 		t.Fatal(err)
 	}
-	read := func() string {
-		b, _ := os.ReadFile(path)
-		return string(b)
-	}
-	if err := run([]string{"claude", "a/m"}); err != nil {
-		t.Fatal(err)
-	}
-	if s := read(); !strings.Contains(s, `"model": "a/m"`) || !strings.Contains(s, "ANTHROPIC_BASE_URL") {
-		t.Fatalf("not wired:\n%s", s)
-	}
-	if err := run([]string{"claude", "default"}); err != nil {
-		t.Fatal(err)
-	}
-	s := read()
-	if !strings.Contains(s, `"model": "opus"`) || strings.Contains(s, "ANTHROPIC_BASE_URL") || !strings.Contains(s, "// mine") || !strings.Contains(s, `"theme": "dark"`) {
-		t.Fatalf("default didn't put back what was there:\n%s", s)
-	}
-	if err := run([]string{"claude", "model", "default"}); err != nil {
-		t.Fatal(err)
-	}
-	if s := read(); strings.Contains(s, `"model"`) {
-		t.Fatalf("the model field's default leaves Claude Code as installed:\n%s", s)
+	fileIs(t, settings, piOwnSettings)
+	fileIs(t, models, piOwnModels)
+}
+
+// The model field's default clears the model while retaining Pi's custom endpoint.
+func TestAgentModelDefaultKeepsTheEndpointBefore(t *testing.T) {
+	settings, models := connectPiWithOwnModels(t)
+	for _, args := range [][]string{{"pi", "model", "default"}, {"pi", "default"}, {"pi", "model", "default"}} {
+		if err := run(args); err != nil {
+			t.Fatalf("magpie %v: %v", args, err)
+		}
+		b, err := os.ReadFile(settings)
+		if err != nil || strings.Contains(string(b), "defaultModel") || !strings.Contains(string(b), `"theme": "dark"`) {
+			t.Fatalf("settings after %v: %s (%v)", args, b, err)
+		}
+		b, err = os.ReadFile(models)
+		if err != nil || !strings.Contains(string(b), "https://relay.example.com/v1") || strings.Contains(string(b), `"magpie"`) {
+			t.Fatalf("models after %v: %s (%v)", args, b, err)
+		}
 	}
 }
 
-// `magpie claude model default` on a Claude Code wired into magpie puts
-// back the endpoint and token the user had before magpie and leaves them:
-// it took them away, and Disconnect after it had nothing to put back
-// (__jingling on X, twice).
-func TestAgentModelDefaultKeepsTheEndpointBefore(t *testing.T) {
-	groupsHome(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	path := filepath.Join(os.Getenv("HOME"), ".claude", "settings.json")
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	own := "{\n  \"model\": \"opus\",\n  \"env\": {\n    \"ANTHROPIC_BASE_URL\": \"https://relay.example.com\",\n    \"ANTHROPIC_AUTH_TOKEN\": \"sk-mine\"\n  }\n}\n"
-	if err := os.WriteFile(path, []byte(own), 0o644); err != nil {
+func connectPiWithOwnModels(t *testing.T) (string, string) {
+	t.Helper()
+	cliHome(t)
+	settings := writeHomeFile(t, filepath.Join(".pi", "agent", "settings.json"), piOwnSettings)
+	models := writeHomeFile(t, filepath.Join(".pi", "agent", "models.json"), piOwnModels)
+	if err := run([]string{"pi", "a/m"}); err != nil {
 		t.Fatal(err)
 	}
-	read := func() string {
-		b, _ := os.ReadFile(path)
-		return string(b)
-	}
-	mine := func(when string) {
-		t.Helper()
-		s := read()
-		if !strings.Contains(s, `"ANTHROPIC_BASE_URL": "https://relay.example.com"`) || !strings.Contains(s, `"ANTHROPIC_AUTH_TOKEN": "sk-mine"`) {
-			t.Fatalf("%s: the user's own endpoint and token are gone:\n%s", when, s)
+	for path, want := range map[string]string{settings: `"defaultModel": "a/m"`, models: `"magpie"`} {
+		b, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Fatalf("Pi was not wired in %s: %s (%v)", path, b, err)
 		}
 	}
-	if err := run([]string{"claude", "a/m"}); err != nil {
-		t.Fatal(err)
-	}
-	if s := read(); strings.Contains(s, "relay.example.com") {
-		t.Fatalf("not wired:\n%s", s)
-	}
-	if err := run([]string{"claude", "model", "default"}); err != nil {
-		t.Fatal(err)
-	}
-	mine("model default")
-	if s := read(); strings.Contains(s, `"model"`) {
-		t.Fatalf("model default kept a model:\n%s", s)
-	}
-	if err := run([]string{"claude", "default"}); err != nil {
-		t.Fatal(err)
-	}
-	mine("default after it")
-	// unwired, a field's default leaves the user's own endpoint too
-	if err := run([]string{"claude", "model", "default"}); err != nil {
-		t.Fatal(err)
-	}
-	mine("model default unwired")
+	return settings, models
 }

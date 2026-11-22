@@ -55,8 +55,6 @@ func helpFor(args []string) string {
 		return pluginUsage
 	case "quota", "quotas":
 		return quotaUsage
-	case "statusline":
-		return statuslineUsage
 	case "status":
 		return statusUsage
 	case "mtls":
@@ -91,8 +89,6 @@ func helpFor(args []string) string {
 		return s3Usage
 	case "github":
 		return githubUsage
-	case "claude-code":
-		return claudeCodeUsage
 	case "settings":
 		return settingsUsage
 	case "list":
@@ -150,13 +146,6 @@ func agentHelp(a *agent.Agent) string {
 		bin := a.Start().Bin
 		fmt.Fprintf(&b, "  magpie %s run [args…]      start %s, on magpie while its model is magpie's (what your shell's %s runs)\n", id, bin, bin)
 		fmt.Fprintf(&b, "  magpie %s env              the variables and model it is started with\n", id)
-	}
-	if a.ID == "claude" {
-		fmt.Fprintf(&b, "  magpie %s run [args…]      start Claude Code through magpie, a plain claude left as it is (what claude-magpie runs)\n", id)
-		fmt.Fprintf(&b, "  magpie %s launcher [add|remove]   the claude-magpie command\n", id)
-	}
-	if a.ID == "claude-desktop" {
-		fmt.Fprintf(&b, "  magpie %s launcher [add|remove]   Claude Magpie.app (macOS): Desktop on magpie in a folder of its own, your own Claude Desktop left signed in\n", id)
 	}
 	// the tiers (Claude Code, Claude Desktop) and roles (omp) that take a
 	// model of their own, beside the main one (KoiLx0 on X)

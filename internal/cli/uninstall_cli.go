@@ -27,11 +27,9 @@ var (
 
 // magpie uninstall [--yes]: every agent disconnected and put back as it
 // was, magpie's service, login item and shortcuts removed, then its own
-// files (uninstall.Run). Deleting magpie's folders by hand left Codex
-// pointed at a gateway that was gone (Jevik_AI on X). It asks first on a
-// terminal; with no terminal to ask on, only --yes does it. --keep-data
-// does all but deleting its files, for install.sh --uninstall, which keeps
-// them for a magpie installed again.
+// files (uninstall.Run). It asks first on a terminal. With no terminal to
+// ask on, only --yes does it. --keep-data does all but deleting its files,
+// for install.sh --uninstall, which keeps them for a magpie installed again.
 func uninstallCmd(args []string) error {
 	yes, keepData := false, false
 	for _, a := range args {
@@ -115,9 +113,6 @@ func uninstallCmd(args []string) error {
 		default:
 			fmt.Println(muted.Render(l))
 		}
-	}
-	if r.CodexApp {
-		fmt.Println(amber.Render("!"), "the Codex app is still on what it read before: quit it and open it again")
 	}
 	// install.sh --uninstall deletes magpie itself after this (a
 	// downloaded copy too) and says so, so the lines about it are its own.

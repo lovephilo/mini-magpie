@@ -65,6 +65,14 @@ func (st Stats) AllSessions() []Summary {
 	return out
 }
 
+// SameGatewayTitles compares the titles used by the overview without copying
+// the full native and gateway session lists.
+func (st Stats) SameGatewayTitles(other Stats) bool {
+	return slices.EqualFunc(st.gateway, other.gateway, func(a, b Summary) bool {
+		return a.Key == b.Key && a.Title == b.Title
+	})
+}
+
 // shifted is s with its days in the range's.
 func (st Stats) shifted(s Summary) Summary {
 	if st.shift == 0 {
@@ -83,17 +91,15 @@ func (st Stats) shifted(s Summary) Summary {
 
 // Summary is one session's share of a range.
 type Summary struct {
-	Key           string        `json:"key"` // agent:id as its files are grouped, for Get
-	Agent         string        `json:"agent"`
-	ID            string        `json:"id"`
-	Cwd           string        `json:"cwd"`
-	Title         string        `json:"title"`
-	Nickname      string        `json:"nickname,omitempty"`
-	Last          time.Time     `json:"last"`
-	Role          string        `json:"role,omitempty"`
-	ParentSession string        `json:"parent_session,omitempty"`
-	RootSession   string        `json:"root_session,omitempty"`
-	ModelEffort   []ModelEffort `json:"model_effort,omitempty"`
+	Key           string    `json:"key"` // agent:id as its files are grouped, for Get
+	Agent         string    `json:"agent"`
+	ID            string    `json:"id"`
+	Cwd           string    `json:"cwd"`
+	Title         string    `json:"title"`
+	Last          time.Time `json:"last"`
+	Role          string    `json:"role,omitempty"`
+	ParentSession string    `json:"parent_session,omitempty"`
+	RootSession   string    `json:"root_session,omitempty"`
 	// Gateway: magpie knows the session only from the gateway's records
 	// (MergeExternalStats). The agent left no file magpie reads, so it has
 	// no folder, and no prompt unless gateway conversations were recorded
@@ -250,16 +256,15 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 	mu.Lock()
 	defer mu.Unlock()
 	loadCache()
-	defer useDBs()()
 	files := allFiles()
 	// every changed file, whatever the range, so a wider range picked later
 	// finds them read rather than starting another run
 	refresh(files, files)
-	price, titles := pricer(), codexTitleOf()
+	price := pricer()
 	if alias == nil {
 		names = "\x00none"
 	}
-	keptFor(files, today, names, price, titles)
+	keptFor(files, today, names, price)
 	out := make([]Stats, len(ranges))
 	var todo []int
 	for i, days := range ranges {
@@ -272,9 +277,7 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 	if len(todo) == 0 && (!wantNative || keptStats.native != nil) {
 		return out, keptStats.native
 	}
-	price, titles = keptPrice(price), keptTitle(titles)
-	identities := codexIdentitySnapshot(files)
-	taskTitles := codexSubagentTaskTitles(files)
+	price = keptPrice(price)
 	// each session as listed, by key: what native is made of, and what a
 	// range's sessions are summed up from
 	var listed map[string]Session
@@ -284,7 +287,7 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 		native := make(map[string]bool, len(groups))
 		for key, fs := range groups {
 			// as List: a session nothing was said in is not listed
-			if s, ok := assembleListed(fs, price, titles); ok {
+			if s, ok := assembleListed(fs, price); ok {
 				for _, k := range GatewayKeys(s) {
 					native[k] = true
 				}
@@ -293,14 +296,6 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 		}
 		keptStats.native = native
 	}
-	// a copy of a conversation is counted in the session it is kept in
-	// (ccCopies): its subagents' files, and what its own file holds that
-	// the keeper's doesn't (ccCopyStates), not the messages both hold. A
-	// branch (ccFamily) is its own session, and counts only what the
-	// session it was forked from doesn't hold, so the shared part is
-	// counted once.
-	copies, branches := ccFamily(files)
-	copied := ccCopyStates(files, ccJoin(copies, branches))
 	// a subagent's file counts in the folder of its session's own file
 	folder := map[string]string{}
 	for _, f := range files {
@@ -309,38 +304,22 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 		}
 	}
 	for _, i := range todo {
-		st := statsOfRange(ranges[i], today, files, copies, copied, folder, listed, identities, taskTitles, price, titles)
-		keepDesktop(st)
+		st := statsOfRange(ranges[i], today, files, folder, listed, price)
 		if alias != nil {
 			aliasOwned(&st, alias)
 		}
 		keepRange(ranges[i], st, ranges)
 		out[i] = st
 	}
-	keptStats.titles.settle()
 	return out, keptStats.native
-}
-
-// appsOf is the agent each session ran in, by key, where it isn't the one
-// whose files hold it (Session.App): a Claude Code session Claude Desktop's
-// Code tab ran is Desktop's, as its calls are (claudeCallLine), though its
-// transcript is in Claude Code's own folder.
-func appsOf(files []file) map[string]string {
-	out := map[string]string{}
-	for _, f := range files {
-		if st := cache[f.path]; f.main && f.agent == "claude" && st != nil && desktopEntrypoint(st.Entry) {
-			out[f.key] = "claude-desktop"
-		}
-	}
-	return out
 }
 
 // statsOfRange is one range's Stats from what statsReadAll read, with the
 // locks it holds. listed is every session as listed, by key, or nil to
 // assemble the range's own.
-func statsOfRange(days int, today time.Time, files []file, copies map[string]string, copied map[string]*state,
-	folder map[string]string, listed map[string]Session, identities map[string]CodexIdentity, taskTitles map[codexTaskTitle]string,
-	price func(string) *catalog.Price, titles func(string) string) Stats {
+func statsOfRange(days int, today time.Time, files []file,
+	folder map[string]string, listed map[string]Session,
+	price func(string) *catalog.Price) Stats {
 	var since time.Time
 	from := ""
 	if days > 0 {
@@ -380,18 +359,11 @@ func statsOfRange(days int, today time.Time, files []file, copies map[string]str
 		perDate          []dayShare
 	}
 	shares := map[string]*share{}
-	apps := appsOf(files)
 	for _, f := range files {
-		if f.mod.Before(modOf(since)) || (copies[f.key] != "" && copied[f.path] == nil) {
+		if f.mod.Before(modOf(since)) {
 			continue
 		}
 		st := cache[f.path]
-		if keeper := copies[f.key]; keeper != "" {
-			st, f.key = copied[f.path], keeper
-		} else if own := copied[f.path]; own != nil {
-			// a branch's file: what it said on its own
-			st = own
-		}
 		if st == nil {
 			continue
 		}
@@ -399,7 +371,7 @@ func statsOfRange(days int, today time.Time, files []file, copies map[string]str
 		if cwd == "" {
 			cwd = st.Cwd
 		}
-		agent := cmp.Or(apps[f.key], f.agent)
+		agent := f.agent
 		for date, d := range st.Days.all() {
 			if date == "" || date < from || date > out.To {
 				continue
@@ -566,16 +538,13 @@ func statsOfRange(days int, today time.Time, files []file, copies map[string]str
 		if listed != nil {
 			s, ok = listed[key]
 		} else {
-			s, ok = assembleListed(groups[key], price, titles)
+			s, ok = assembleListed(groups[key], price)
 		}
 		if !ok {
 			continue
 		}
-		setSessionCodexIdentity(&s, identities)
-		setSessionCodexTaskTitle(&s, taskTitles)
-		sum := Summary{Key: key, Agent: cmp.Or(s.App, s.Agent), ID: s.ID, Cwd: cmp.Or(folder[key], s.Cwd), Title: clip(s.Title, titleKept),
-			Nickname: s.Nickname,
-			Last:     s.Last, Role: s.Role, ParentSession: s.ParentSession, RootSession: s.RootSession, Priced: true, Active: sh.active / 1000, Models: []string{}, Days: []int{},
+		sum := Summary{Key: key, Agent: s.Agent, ID: s.ID, Cwd: cmp.Or(folder[key], s.Cwd), Title: clip(s.Title, titleKept),
+			Last: s.Last, Role: s.Role, ParentSession: s.ParentSession, RootSession: s.RootSession, Priced: true, Active: sh.active / 1000, Models: []string{}, Days: []int{},
 			Prompts: sh.prompts, Replies: sh.replies, tools: countsOf(sh.tools, nil), skills: countsOf(sh.skills, sh.skillLast)}
 		for _, n := range sh.tools {
 			sum.ToolCalls += n

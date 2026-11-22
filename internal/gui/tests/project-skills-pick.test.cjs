@@ -17,18 +17,17 @@ const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/emo";
 const APP = HOME + "/code/app", WEB = HOME + "/code/web";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, ...more });
-const sk = (name) => ({ name, description: name + " things", agents: ["claude", "codex"] });
+const sk = (name) => ({ name, description: name + " things", agents: ["pi"] });
 
 function server(lang, posts) {
   const projects = {
-    [APP]: { pdf: ["codex"] },
+    [APP]: { pdf: ["pi"] },
     [WEB]: {},
   };
   const lib = () => ({
     dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
     agents: [
-      agent("claude", "Claude Code", { projectSkills: ".claude/skills" }),
-      agent("codex", "Codex", { projectSkills: ".agents/skills" }),
+      agent("pi", "Pi", { projectSkills: ".agents/skills" }),
       agent("goose", "Goose"),
     ],
     instructions: { agents: [] }, servers: [], skills: [sk("pdf"), sk("docx"), sk("xlsx")], foundServers: [], foundSkills: [],
@@ -61,8 +60,8 @@ function server(lang, posts) {
 }
 
 const words = {
-  en: { menu: "Skills", head: "Pick the skills it gets", none: "No skills yet", in: "docx is in app for Codex", out: "docx is out of app", both: "docx, xlsx are in web for Claude Code, Codex" },
-  zh: { menu: "技能", head: "选择它要用的技能", none: "还没有技能", in: "docx 已放入 app，供 Codex 使用", out: "docx 已从 app 移除", both: "docx, xlsx 已放入 web，供 Claude Code, Codex 使用" },
+  en: { menu: "Skills", head: "Pick the skills it gets", none: "No skills yet", in: "docx is in app for Pi", out: "docx is out of app", both: "docx, xlsx are in web for Pi" },
+  zh: { menu: "技能", head: "选择它要用的技能", none: "还没有技能", in: "docx 已放入 app，供 Pi 使用", out: "docx 已从 app 移除", both: "docx, xlsx 已放入 web，供 Pi 使用" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -106,7 +105,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(posts.length, 0, "nothing is written while the menu is open");
         await page.keyboard.press("Escape");
         await status(w.in);
-        assert.deepEqual(posts, [{ dir: APP, names: ["docx"], agents: ["codex"] }], "a skill ticked goes to the agents the project's skills are for");
+        assert.deepEqual(posts, [{ dir: APP, names: ["docx"], agents: ["pi"] }], "a skill ticked goes to the agents the project's skills are for");
         await page.waitForFunction(() => document.querySelectorAll("#view-library .lib-project.list .lib-projskill").length === 2);
         assert.deepEqual(await names(rows), ["pdf", "docx"]);
 
@@ -134,7 +133,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await menu.locator(".pm-item", { hasText: "xlsx" }).click();
         await page.mouse.click(5, 5);
         await status(w.both);
-        assert.deepEqual(posts.at(-1), { dir: WEB, names: ["docx", "xlsx"], agents: ["claude", "codex"] });
+        assert.deepEqual(posts.at(-1), { dir: WEB, names: ["docx", "xlsx"], agents: ["pi"] });
         await page.waitForFunction(() => [...document.querySelectorAll("#view-library .lib-project")].some((c) => c.querySelectorAll(".lib-projskill").length === 2 && c.textContent.includes("~/code/web")));
         assert.deepEqual(errors, []);
         await ctx.close();

@@ -33,8 +33,8 @@ func TestEveryAgentNamedForTheLibrary(t *testing.T) {
 	}
 	h := t.TempDir()
 	n := 0
-	for _, a := range onMachine(h, filepath.Join(h, ".config")) {
-		if a.WSL != "" || a.Plugin != "" || strings.Contains(a.ID, "#") {
+	for _, a := range builtins(h) {
+		if a.Plugin != "" || strings.Contains(a.ID, "#") {
 			continue // a distro's twin, a plugin's agent and another profile have their own
 		}
 		n++
@@ -45,7 +45,7 @@ func TestEveryAgentNamedForTheLibrary(t *testing.T) {
 			t.Errorf("%s (%s) isn't named in internal/library: give it a case in targetOf (targets.go), or a reason in noLibrary (every_agent_test.go)", a.ID, a.Name)
 		}
 	}
-	if n < 50 {
-		t.Fatalf("read %d agents", n)
+	if n == 0 {
+		t.Fatal("no built-in agents to check")
 	}
 }

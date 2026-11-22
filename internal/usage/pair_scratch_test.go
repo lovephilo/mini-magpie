@@ -21,7 +21,7 @@ func TestPairScratchKeepsNothingBetweenCalls(t *testing.T) {
 	// for each call
 	matched := func(g, l []*rowChunk) map[[2]uint64]bool {
 		out := map[[2]uint64]bool{}
-		for r := range pairRows(All, now, g, l, nil, nil).matched.all() {
+		for r := range pairRows(All, now, g, l, nil).matched.all() {
 			out[[2]uint64{r.Chunk.serial, uint64(r.Index)}] = true
 		}
 		return out
@@ -37,11 +37,11 @@ func TestPairScratchKeepsNothingBetweenCalls(t *testing.T) {
 			t.Fatalf("round %d after another call matched %d, a first call %d", round, len(got), len(fresh))
 		}
 	}
-	if keptMatch.Load() == nil || keptPicks.Load() == nil {
+	if keptMatch.Load() == nil {
 		t.Fatal("nothing kept for the next call")
 	}
 	ReleaseScratch()
-	if keptMatch.Load() != nil || keptPicks.Load() != nil {
+	if keptMatch.Load() != nil {
 		t.Fatal("ReleaseScratch kept the scratch")
 	}
 }
@@ -70,25 +70,20 @@ func TestMatchScratchForgetsTheLastCall(t *testing.T) {
 	named, unnamed := chunk(true, call("req-a", 0)), chunk(true, call("", 0))
 	// another gateway, where req-a is the sixth id
 	other := chunk(false, call("req-0", 9), call("req-1", 8), call("req-2", 7), call("req-3", 6), call("req-4", 5), call("req-a", 4))
-	match := func(gateway, local *rowChunk, pairs map[rowRef]rowRef) bool {
-		return matchedBlocks([]*rowChunk{gateway}, []*rowChunk{local}, nil, pairs, time.Time{}, false).has(rowRef{local, 0})
+	match := func(gateway, local *rowChunk) bool {
+		return matchedBlocks([]*rowChunk{gateway}, []*rowChunk{local}, nil, time.Time{}, false).has(rowRef{local, 0})
 	}
 	ReleaseScratch()
-	if !match(gateway, unnamed, nil) || !match(gateway, named, nil) {
+	if !match(gateway, unnamed) || !match(gateway, named) {
 		t.Fatal("a first call left a local call unmatched")
 	}
 	// named's id used the gateway's call: unnamed still matches it after
-	if !match(gateway, unnamed, nil) {
+	if !match(gateway, unnamed) {
 		t.Fatal("the last call's id match held the gateway's call")
 	}
-	// a response pair reserved the gateway's call
-	match(gateway, unnamed, map[rowRef]rowRef{{gateway, 0}: {named, 0}})
-	if !match(gateway, unnamed, nil) {
-		t.Fatal("the last call's response pair held the gateway's call")
-	}
 	// req-a was the other gateway's sixth id
-	match(other, chunk(true, call("req-a", 4)), nil)
-	if !match(gateway, named, nil) {
+	match(other, chunk(true, call("req-a", 4)))
+	if !match(gateway, named) {
 		t.Fatal("the last call's ids were looked up")
 	}
 }
@@ -105,16 +100,16 @@ func TestPairScratchGoesWhenUnused(t *testing.T) {
 	now := time.Date(2026, 10, 1, 13, 0, 0, 0, time.UTC)
 	g, l := pairFixture(12, 9)
 	ReleaseScratch()
-	pairRows(All, now, g, l, nil, nil)
+	pairRows(All, now, g, l, nil)
 	kept := keptMatch.Load()
-	if kept == nil || keptPicks.Load() == nil {
+	if kept == nil {
 		t.Fatal("nothing kept for the next call")
 	}
-	pairRows(All, now, g, l, nil, nil)
+	pairRows(All, now, g, l, nil)
 	if keptMatch.Load() != kept {
 		t.Fatal("a pairing right after made scratch of its own")
 	}
-	for deadline := time.Now().Add(30 * time.Second); keptMatch.Load() != nil || keptPicks.Load() != nil; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); keptMatch.Load() != nil; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the scratch was kept with no pairing using it")
 		}
@@ -136,21 +131,18 @@ func TestSmallPairingLetsLargeScratchGo(t *testing.T) {
 	bg, bl := pairFixture(40, 20)
 	sg, sl := pairFixture(2, 3)
 	ReleaseScratch()
-	pairRows(All, now, bg, bl, nil, nil)
-	match, picks, seen := keptMatch.Load(), keptPicks.Load(), keptSeen.Load()
-	if match == nil || picks == nil || seen == nil {
+	pairRows(All, now, bg, bl, nil)
+	match, seen := keptMatch.Load(), keptSeen.Load()
+	if match == nil || seen == nil {
 		t.Fatal("nothing kept for the next call")
 	}
-	pairRows(All, now, bg, bl, nil, nil)
-	if keptMatch.Load() != match || keptPicks.Load() != picks || keptSeen.Load() != seen {
+	pairRows(All, now, bg, bl, nil)
+	if keptMatch.Load() != match || keptSeen.Load() != seen {
 		t.Fatal("a pairing alike in size made scratch of its own")
 	}
-	pairRows(All, now, sg, sl, nil, nil)
+	pairRows(All, now, sg, sl, nil)
 	if keptMatch.Load() == match {
 		t.Fatal("a small pairing kept the match scratch of a large one")
-	}
-	if keptPicks.Load() == picks {
-		t.Fatal("a small pairing kept the picks of a large one")
 	}
 	if keptSeen.Load() == seen {
 		t.Fatal("a small pairing kept the ids seen of a large one")

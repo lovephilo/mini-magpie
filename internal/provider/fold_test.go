@@ -154,34 +154,3 @@ func TestFoldCopiesUnreadable(t *testing.T) {
 		t.Fatal("written over")
 	}
 }
-
-// An app that keeps an entry a key (CC Switch) brings in one provider
-// with those keys, whatever the entries are called.
-func TestImportFoldsAKeyAnEntry(t *testing.T) {
-	home := foldHome(t)
-	sqliteFixture(t, filepath.Join(home, ".cc-switch", "cc-switch.db"),
-		`CREATE TABLE providers (id TEXT, app_type TEXT, name TEXT, settings_config TEXT, website_url TEXT, category TEXT, created_at INTEGER, sort_index INTEGER, PRIMARY KEY (id, app_type))`,
-		`INSERT INTO providers VALUES ('a','claude','Relay #1','{"env":{"ANTHROPIC_BASE_URL":"https://relay.example.com","ANTHROPIC_AUTH_TOKEN":"sk-a","ANTHROPIC_MODEL":"claude-sonnet-5"}}','','custom',1,0)`,
-		`INSERT INTO providers VALUES ('b','claude','Relay #2','{"env":{"ANTHROPIC_BASE_URL":"https://relay.example.com","ANTHROPIC_AUTH_TOKEN":"sk-b","ANTHROPIC_MODEL":"claude-sonnet-5"}}','','custom',2,1)`,
-		`INSERT INTO providers VALUES ('c','claude','spare','{"env":{"ANTHROPIC_BASE_URL":"https://relay.example.com","ANTHROPIC_AUTH_TOKEN":"sk-c","ANTHROPIC_MODEL":"claude-sonnet-5"}}','','custom',3,2)`,
-		`INSERT INTO providers VALUES ('d','claude','Other','{"env":{"ANTHROPIC_BASE_URL":"https://other.example.com","ANTHROPIC_AUTH_TOKEN":"sk-d","ANTHROPIC_MODEL":"claude-sonnet-5"}}','','custom',4,3)`,
-	)
-	var picks []AppPick
-	for _, r := range []string{"claude/a", "claude/b", "claude/c", "claude/d"} {
-		picks = append(picks, AppPick{Source: "cc-switch", Ref: r})
-	}
-	if added, err := ImportFromApps(picks); err != nil || len(added) != 4 {
-		t.Fatalf("%v %v", added, err)
-	}
-	ps := load().Providers
-	if len(ps) != 2 {
-		t.Fatalf("%d providers: %+v", len(ps), ps)
-	}
-	p := ps[0]
-	if p.Key != "sk-a" || len(p.Keys) != 2 || p.Keys[0].Key != "sk-b" || p.Keys[0].Name != "Relay #2" || p.Keys[1].Key != "sk-c" || p.Keys[1].Name != "spare" {
-		t.Fatalf("%+v", p)
-	}
-	if ps[1].Key != "sk-d" || len(ps[1].Keys) != 0 {
-		t.Fatalf("other %+v", ps[1])
-	}
-}

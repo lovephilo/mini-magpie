@@ -14,21 +14,22 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// deepseekWindow is a fake of DeepSeek's chat API that counts the reply
-// asked for (max_tokens) in its window with the prompt, as DeepSeek does,
-// and refuses in its words a request whose two together pass it.
-type deepseekWindow struct {
+// chatWindowStub refuses a reply limit that would exceed its context window.
+type chatWindowStub struct {
 	mu     sync.Mutex
 	window int
 	prompt int
 	asked  []int64 // each request's max_tokens, -1 when it named none
 }
 
-func (d *deepseekWindow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (d *chatWindowStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
 	n := int64(-1)
-	if v := gjson.GetBytes(b, "max_tokens"); v.Exists() {
-		n = v.Int()
+	for _, field := range []string{"max_completion_tokens", "max_tokens"} {
+		if v := gjson.GetBytes(b, field); v.Exists() {
+			n = v.Int()
+			break
+		}
 	}
 	d.mu.Lock()
 	d.asked = append(d.asked, n)
@@ -48,7 +49,7 @@ func (d *deepseekWindow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	))
 }
 
-func (d *deepseekWindow) took() []int64 {
+func (d *chatWindowStub) took() []int64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := append([]int64(nil), d.asked...)
@@ -56,16 +57,10 @@ func (d *deepseekWindow) took() []int64 {
 	return out
 }
 
-// A client asking DeepSeek for its whole 384K reply on a conversation of
-// 706,784 tokens is refused by DeepSeek as too long, since its 1M window
-// counts the reply asked for: since #2355 passed max_completion_tokens on
-// as max_tokens, every such turn at the official DeepSeek member of a
-// group failed as "too long for its model" (molvqingtai on Discord). It
-// is asked again for the reply the window has left, and answers. Room
-// too small to be worth a reply still reaches the agent as the overflow.
-func TestDeepSeekReplyFitsTheWindowLeft(t *testing.T) {
+// An overflow reply can be retried using the room left in the context window.
+func TestChatReplyFitsTheWindowLeft(t *testing.T) {
 	fresh(t)
-	d := &deepseekWindow{window: 1000000, prompt: 706784}
+	d := &chatWindowStub{window: 1000000, prompt: 706784}
 	up := httptest.NewServer(d)
 	defer up.Close()
 	p, err := provider.FromPreset("deepseek")
@@ -85,7 +80,6 @@ func TestDeepSeekReplyFitsTheWindowLeft(t *testing.T) {
 		path, body string
 		want       []int64
 	}{
-		// DSH's pi-ai, OpenAI's field (#2355)
 		{"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","stream":true,"max_completion_tokens":393216,` + msgs + `}`, []int64{393216, 293216}},
 		{"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","stream":true,"max_tokens":393216,` + msgs + `}`, []int64{393216, 293216}},
 		// a Responses client, translated to DeepSeek's chat API

@@ -15,7 +15,7 @@ import (
 // are written to it, and removing the set lets go of the file without
 // touching it (新v学员 on Discord).
 func TestLinkedSet(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	cx := filepath.Join(h, ".codex/AGENTS.md")
 	shared := filepath.Join(h, ".agents/AGENTS.md")
 	write(t, shared, "Shared rules.\n")
@@ -90,7 +90,7 @@ func TestLinkedSet(t *testing.T) {
 // A set can't be kept in a file magpie writes into, or in the library's
 // own, or in a file another set has.
 func TestLinkRefused(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	write(t, filepath.Join(h, ".agents/AGENTS.md"), "Mine.\n")
 	ok(t)(SaveInstructions(InstructionsChange{Create: &InstrSet{ID: "a", Name: "A", File: filepath.Join(h, ".agents/AGENTS.md")}}))
 	marked := filepath.Join(h, "marked.md")
@@ -172,7 +172,7 @@ func TestLinkedSetCarried(t *testing.T) {
 // new version, for hours. KeepLinked keeps the agents up with the linked
 // file while its context lasts, and returns once it ends.
 func TestKeepLinkedEndsWithItsContext(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	cx := filepath.Join(h, ".codex/AGENTS.md")
 	shared := filepath.Join(h, ".agents/AGENTS.md")
 	write(t, shared, "Shared rules.\n")

@@ -135,18 +135,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.ok(Math.abs(await at(go) - y) <= 1, `a click moved the page: the button went from ${y} to ${await at(go)}`);
         assert.deepEqual(await sideways(page), []);
 
-        // Claude Code's editor: one account, sent at a press
-        await openProvPrefs(page, "claude");
-        const crow = page.locator(".editor .prov-prefs #claudeWarmNowRow");
-        await crow.locator("button").waitFor();
-        await inEditor(page, crow.locator("button"));
-        assert.equal((await crow.locator("button").innerText()).trim(), w.go);
-        assert.equal(await crow.locator("button").getAttribute("aria-haspopup"), null);
-        await crow.locator("button").click();
-        await page.waitForFunction((s) => document.querySelector("#claudeWarmNowSub")?.textContent.startsWith(s), w.own);
-        assert.deepEqual(asked.at(-1), ["claude", "own@example.com"]);
-        assert.equal(asked.length, 3);
-        assert.deepEqual(await sideways(page), []);
         assert.equal(await page.locator("select").count(), 0);
         assert.deepEqual(errors, []);
       });
@@ -157,7 +145,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     const w = W[lang];
     for (const width of [900, 440]) {
       // Warm up all (CoderMaurice on X): the menu's first item warms every
-      // Claude account in one press (POST /api/warm-all {agent}), and the
+      // ChatGPT account in one press (POST /api/warm-all {agent}), and the
       // row's line says what each came to: the ones warmed, the ones in a
       // window already, each refusal with its reason, in red; one turned
       // off goes unsaid
@@ -169,9 +157,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         page.setDefaultNavigationTimeout(60000);
         const errors = [], asked = [];
         page.on("pageerror", (e) => { if (engine === "webkit" && /due to access control checks/.test(e.message)) return; errors.push(e.message); }); // a goto in WebKit can cut off a fetch (#1350)
-        await page.route("**/*", serve(lang, asked, undefined, ALL.map((r) => r.user)));
-        await openProvPrefs(page, "claude");
-        const row = page.locator(".editor .prov-prefs #claudeWarmNowRow"), go = row.locator("button");
+        await page.route("**/*", serve(lang, asked, ALL.map((r) => r.user)));
+        await openProvPrefs(page, "codex");
+        const row = page.locator(".editor .prov-prefs #warmNowRow"), go = row.locator("button");
         await go.waitFor();
         await inEditor(page, go);
         assert.equal((await go.innerText()).trim(), w.pick);
@@ -180,9 +168,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await menu.waitFor();
         assert.deepEqual((await menu.locator(".pm-name").allInnerTexts()).map((s) => s.trim()), [w.all, ...ALL.map((r) => r.user)]);
         await menu.locator(".pm-item").first().click();
-        await page.waitForFunction(() => document.querySelector("#claudeWarmNowSub.err"));
-        assert.deepEqual(asked, [["claude", "all"]], "one request for them all, none one by one");
-        const said = (await page.locator("#claudeWarmNowSub").innerText()).trim();
+        await page.waitForFunction(() => document.querySelector("#warmNowSub.err"));
+        assert.deepEqual(asked, [["codex", "all"]], "one request for them all, none one by one");
+        const said = (await page.locator("#warmNowSub").innerText()).trim();
         const parts = said.split(" · ");
         assert.equal(parts.length, 3, said);
         assert.ok(parts[0].startsWith(w.done.replace("B@Example.com", "one@example.com, two@example.com")), said);
@@ -210,9 +198,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await openProvPrefs(page, "codex");
     await page.locator(".editor .prov-prefs #warmAtSegs .opt").first().waitFor();
     assert.equal(await page.locator("#warmNowRow").isHidden(), true);
-    await openProvPrefs(page, "claude");
-    await page.locator(".editor .prov-prefs #claudeWarmAtSegs .opt").first().waitFor();
-    assert.equal(await page.locator("#claudeWarmNowRow").isHidden(), true);
     assert.deepEqual(errors, []);
   });
 }

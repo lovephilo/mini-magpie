@@ -53,11 +53,8 @@ var apiLabels = map[provider.Protocol]string{
 // apiChoices are the APIs one of p's models can be asked on alone, as the
 // editor offers them (modelAPIs in app.js): those p has a URL for, when it
 // has more than one, and System One when it has a URL there beside a
-// conversation one. Vertex AI's model id says its one API.
+// conversation one.
 func apiChoices(p *provider.Provider) []provider.Protocol {
-	if p.IsVertex() {
-		return nil
-	}
 	var out []provider.Protocol
 	for _, a := range apiNames {
 		if a != provider.DecideAPI && strings.TrimSpace(p.Base(a)) != "" {

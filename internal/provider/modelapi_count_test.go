@@ -2,6 +2,7 @@ package provider
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -37,4 +38,17 @@ func TestModelAPIListsNoProtocols(t *testing.T) {
 	if listed == 0 || asked*4 > listed {
 		t.Fatalf("ModelAPI allocated %d bytes, listing the protocols %d", asked, listed)
 	}
+}
+
+// allocatedBy is how many bytes a call of f allocates, on average of ten.
+func allocatedBy(f func()) uint64 {
+	f()
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	for range 10 {
+		f()
+	}
+	runtime.ReadMemStats(&b)
+	return (b.TotalAlloc - a.TotalAlloc) / 10
 }

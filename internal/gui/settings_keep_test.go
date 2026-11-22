@@ -180,9 +180,6 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		CodexServiceTier:     "priority",
 		CodexClient:          "desktop",
 		CodexOpen:            "terminal",
-		DesktopSubagentModel: "fake/m2",
-		DesktopGateway:       "https://192.168.1.20:3425",
-		DshCompactModel:      "fake/m1",
 		CodexCompactModel:    "fake/m1",
 		ChinaMirror:          true,
 		NPMRegistry:          "https://npm.corp.example",
@@ -200,8 +197,6 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		WindowMaximised:      true,
 		WindowAt:             []int{-1440, 120},
 		FullContext:          true,
-		DesktopLongest:       true,
-		DesktopIsolated:      true,
 		GuideHidden:          true,
 		GatewayMode:          "off",
 		QuotaReads:           "asked",
@@ -215,11 +210,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		RedactRouteTo:        "fake/m1",
 	}
 	was.RedactModelOff, was.RedactModelAuto = true, true
-	was.DesktopSubagentEffort = "high"
-	was.DesktopIsolatedClaude, was.DesktopIsolatedClaudeChosen = true, true
 	was.ReplyModel = settings.ReplyMember // memberModel, its mirror, is kept with it
 	was.CodexAsyncCompact, was.CodexAsyncCompactPercent = true, 70
-	was.ClaudeRunsMost = 3
 	was.RequestArchiveLocal, was.RequestArchiveLocalMB = true, 256
 	was.ProxyCustom = "http://me:secret@proxy.example:8080"
 	was.PluginProxyCustom = "http://me:secret@plugins.example:8080"
@@ -271,7 +263,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	wv, nv, typ := reflect.ValueOf(was), reflect.ValueOf(now), reflect.TypeOf(was)
 	for i := range typ.NumField() {
 		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
-		if sent[name] {
+		if name == "totalCurrency" || sent[name] { // totalCurrency is migrated on read
 			continue
 		}
 		if wv.Field(i).IsZero() {

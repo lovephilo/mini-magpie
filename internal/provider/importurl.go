@@ -10,15 +10,13 @@ import (
 
 // Import links let a vendor or a relay hand its users a ready-made provider:
 //
-//	magpie://import?preset=deepseek&key=sk-…
+//	magpie://import?preset=remote-magpie&chat=https://gateway.example/v1&key=sk-…
 //	magpie://import?name=My%20Relay&chat=https://relay.example/v1&key=sk-…
 //
 // Parameters (every value URL-encoded):
 //
-//	preset     a preset id (magpie presets); the preset's endpoints are used.
-//	           Not google-vertex, asked at the user's own Google Cloud project
-//	region     with a preset that has regions, which one
-//	name       the provider's name; required without a preset
+//	preset     remote-magpie to use the Remote magpie preset
+//	name       the provider's name, required for an explicit custom endpoint
 //	id         its id; derived from the name when absent
 //	key        the API key; the user can paste one when absent
 //	chat       OpenAI Chat Completions base URL (…/v1)
@@ -73,48 +71,30 @@ func importFromQuery(q url.Values) (Provider, error) {
 	get := func(k string) string { return strings.TrimSpace(q.Get(k)) }
 
 	var p Provider
-	if id := get("preset"); id != "" {
-		if p, err = FromPreset(strings.ToLower(id)); err != nil {
+	bases := []struct {
+		key string
+		dst *string
+	}{{"chat", &p.Chat}, {"responses", &p.Responses}, {"anthropic", &p.Anthropic}, {"gemini", &p.Gemini}}
+	explicit := get("chat") != "" || get("responses") != "" || get("anthropic") != "" || get("gemini") != ""
+	if id := strings.ToLower(get("preset")); id != "" && (!explicit || id == RemoteMagpiePreset) {
+		if p, err = FromAddablePreset(id); err != nil {
 			return Provider{}, err
 		}
-		if p.IsVertex() {
-			// asked at the user's own Google Cloud project, with their
-			// own credentials: nothing a link could hand over
-			return Provider{}, errorf("%s is added with your own Google Cloud project, not from a link: magpie provider add %s project=<id>, or Add in the app", p.Name, VertexPreset)
+		if region := get("region"); region != "" {
+			return Provider{}, errorf("%s has no region %q", p.Name, region)
 		}
-		if r := get("region"); r != "" {
-			found := false
-			pr := Preset(p.Preset)
-			r = RegionID(p.Preset, r) // a link made before its region was merged still adds
-			for _, reg := range pr.Regions {
-				if reg.ID == r {
-					// atRegionOf is where a region's endpoints land: chat,
-					// responses, anthropic and a decision host of its own,
-					// plus that region's key page, docs and catalog
-					p.atRegionOf(pr, reg)
-					found = true
-				}
-			}
-			if !found {
-				return Provider{}, errorf("%s has no region %q", p.Name, r)
-			}
-		}
-		if n := get("name"); n != "" {
-			p.Name = n
-		}
-	} else {
-		p = Provider{Name: get("name"), Catalog: strings.ToLower(get("catalog"))}
-		if p.Name == "" {
-			return Provider{}, errors.New("the link names no provider: it needs preset= or name=")
-		}
-		for k, dst := range map[string]*string{"chat": &p.Chat, "responses": &p.Responses, "anthropic": &p.Anthropic, "gemini": &p.Gemini} {
-			if *dst, err = endpoint(k, get(k)); err != nil {
-				return Provider{}, err
-			}
-		}
-		if p.Chat == "" && p.Responses == "" && p.Anthropic == "" && p.Gemini == "" {
+	}
+	if n := get("name"); n != "" {
+		p.Name = n
+	}
+	if p.Name == "" {
+		return Provider{}, errors.New("the link needs a provider name (name=) or the remote-magpie preset")
+	}
+	if p.Preset == "" {
+		if !explicit {
 			return Provider{}, errors.New("the link gives no base URL: it needs chat=, responses=, anthropic= or gemini=")
 		}
+		p.Catalog = strings.ToLower(get("catalog"))
 		if p.Catalog != "" && p.Catalog != Slug(p.Catalog) {
 			p.Catalog = ""
 		}
@@ -123,6 +103,13 @@ func importFromQuery(q url.Values) (Provider, error) {
 		}
 		p.Website = page(get("website"))
 		p.KeysURL = page(get("keys"))
+	}
+	for _, base := range bases {
+		if raw := get(base.key); raw != "" {
+			if *base.dst, err = endpoint(base.key, raw); err != nil {
+				return Provider{}, err
+			}
+		}
 	}
 	if raw := get("icon"); raw != "" {
 		u, err := iconURL(raw)
@@ -134,7 +121,7 @@ func importFromQuery(q url.Values) (Provider, error) {
 
 	if id := get("id"); id != "" {
 		p.ID = Slug(id)
-	} else if get("preset") == "" {
+	} else if p.Preset == "" {
 		p.ID = Slug(p.Name)
 	}
 	if p.ID == "" {

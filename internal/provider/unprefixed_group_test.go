@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,8 +9,8 @@ import (
 	"github.com/yetone/magpie/internal/catalog"
 )
 
-// unprefixedHome is a sandbox HOME with models.dev's Kimi entries
-// (testdata/kimi_code_catalog.json) as the catalog, and ps saved in order.
+// unprefixedHome is a sandbox HOME with the model names and canonical IDs
+// in testdata/unprefixed_models.json, and ps saved in order.
 func unprefixedHome(t *testing.T, ps ...Provider) {
 	t.Helper()
 	isolate(t)
@@ -20,19 +19,10 @@ func unprefixedHome(t *testing.T, ps ...Provider) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	b, err := os.ReadFile(filepath.Join("testdata", "kimi_code_catalog.json"))
+	b, err := os.ReadFile(filepath.Join("testdata", "unprefixed_models.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	// a relay's catalog listing a k3.1-pro of its own, which models.dev
-	// says nothing more of
-	m["relay"] = map[string]any{"id": "relay", "models": map[string]any{
-		"k3.1-pro": map[string]any{"id": "k3.1-pro", "name": "K3.1 Pro"}}}
-	b, _ = json.Marshal(m)
 	if err := os.MkdirAll(filepath.Dir(catalog.CachePath()), 0o755); err != nil {
 		t.Fatal(err)
 	}

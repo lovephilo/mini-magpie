@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/yetone/magpie/internal/agent"
 )
 
 // routerView is the page's view, failing the test on an error.
@@ -41,7 +39,7 @@ func agentView(t *testing.T, v *View, id string) AgentView {
 // direct, or one only for the user to type, keeps its link; off, every
 // link is back and the router's entry and folder are gone.
 func TestSkillRouter(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	src := filepath.Join(h, "src")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs. Use for any .pdf file")
 	skill(t, filepath.Join(src, "xlsx"), "xlsx", "Edit spreadsheets")
@@ -62,9 +60,7 @@ func TestSkillRouter(t *testing.T) {
 	mineRule := "Read(//etc/hosts)"
 	write(t, settingsAt, `{"model":"opus","permissions":{"allow":["`+mineRule+`"]}}`)
 	ok(t)(SetSkillRouter(true))
-	// Claude Code reads a listed skill without asking: a rule for the
-	// entry, and one for the folder each link leads to (here the folders
-	// the skills were installed from)
+	// This plugin declares a skills directory. Its own settings are preserved.
 	allow := func() []string {
 		var doc struct {
 			Model       string
@@ -81,12 +77,7 @@ func TestSkillRouter(t *testing.T) {
 		}
 		return doc.Permissions.Allow
 	}
-	wantRules := []string{
-		mineRule,
-		"Read(/" + claudePath(filepath.Join(realDir(dir), RouterSkill)) + "/**)",
-		"Read(/" + claudePath(realDir(filepath.Join(src, "pdf"))) + "/**)",
-		"Read(/" + claudePath(realDir(filepath.Join(src, "xlsx"))) + "/**)",
-	}
+	wantRules := []string{mineRule}
 	if got := allow(); !slices.Equal(got, wantRules) {
 		t.Fatalf("permissions.allow: %q, want %q", got, wantRules)
 	}
@@ -154,8 +145,31 @@ func TestSkillRouter(t *testing.T) {
 		}
 	}
 
+	// Withdraw the former router's recorded commands while preserving edits.
+	const originalStub = "Open the skill from the router.\n"
+	const userEdit = "My instructions.\n"
+	commands := filepath.Join(h, ".claude", "commands")
+	unchanged, edited := filepath.Join(commands, "pdf.md"), filepath.Join(commands, "xlsx.md")
+	write(t, unchanged, originalStub)
+	write(t, edited, userEdit)
+	l := loaded(t)
+	stubHash := subagentHash([]byte(originalStub))
+	l.applied("claude").RouterCommands = []SubagentFile{
+		{Name: "pdf", Path: unchanged, Hash: stubHash},
+		{Name: "xlsx", Path: edited, Hash: stubHash},
+	}
+	if err := l.save(); err != nil {
+		t.Fatal(err)
+	}
+
 	// off: every link back, the entry and its folder gone
 	ok(t)(SetSkillRouter(false))
+	if _, err := os.Lstat(unchanged); !os.IsNotExist(err) {
+		t.Errorf("recorded command still on disk: %v", err)
+	}
+	if got := read(t, edited); got != userEdit {
+		t.Errorf("edited command changed: %q", got)
+	}
 	for _, n := range []string{"pdf", "xlsx", "deploy"} {
 		if !ours(filepath.Join(dir, n), n) {
 			t.Fatalf("router off again: claude has no link of %s", n)
@@ -175,29 +189,24 @@ func TestSkillRouter(t *testing.T) {
 	}
 }
 
-// A skill the router lists is still in Codex's $ picker (yuushabu_buyinn
-// on X: "skill routing means I can't use / to pick a skill"; Claude
-// Code's are commands, TestSkillRouterKeepsSlashCommands): its folder
-// gets a stub by the skill's name, which Codex offers to type and keeps
-// out of the model's prompt (allow_implicit_invocation off; Pi and Droid
-// read disable-model-invocation), and which sends it to the skill's own
-// SKILL.md. Gemini CLI, which has neither, gets no stub, nor does Claude
-// Code's skills folder, which Crush and others read; a skill kept direct,
-// or the router off, has its link where the stub was.
+// Pi offers a routed skill in its /skill picker through a stub that
+// points to SKILL.md and stays out of the model's prompt. Declared
+// plugin agents receive the router without stubs. The skill's own link
+// returns when it is kept direct or the router is turned off.
 func TestSkillRouterSlash(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "gemini")
 	src := filepath.Join(h, "src")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs. Use for any .pdf file")
 	write(t, filepath.Join(src, "xlsx/SKILL.md"), "---\nname: xlsx\ndescription: Edit spreadsheets\nargument-hint: <file>\n---\n")
 	write(t, filepath.Join(src, "lint/SKILL.md"), "---\nname: lint\ndescription: Model only\nuser-invocable: false\n---\n")
-	ok(t)(InstallSkills(src, []string{"pdf", "xlsx", "lint"}, []string{"claude", "codex", "gemini"}))
+	ok(t)(InstallSkills(src, []string{"pdf", "xlsx", "lint"}, []string{"claude", "pi", "gemini"}))
 	ok(t)(SetSkillRouter(true))
 	folders := map[string]string{
 		"claude": filepath.Join(h, ".claude", "skills"),
-		"codex":  filepath.Join(h, ".codex", "skills"),
+		"pi":     filepath.Join(h, ".pi", "agent", "skills"),
 		"gemini": filepath.Join(h, ".gemini", "skills"),
 	}
-	for _, id := range []string{"codex"} {
+	for _, id := range []string{"pi"} {
 		dir := folders[id]
 		for _, n := range []string{"pdf", "xlsx"} {
 			p := filepath.Join(dir, n)
@@ -216,9 +225,7 @@ func TestSkillRouterSlash(t *testing.T) {
 			if got := read(t, at); !strings.Contains(got, "name: "+n) {
 				t.Fatalf("%s: the stub's path doesn't lead to %s: %q", id, n, got)
 			}
-			if y := read(t, filepath.Join(p, "agents", "openai.yaml")); !strings.Contains(y, "allow_implicit_invocation: false") {
-				t.Fatalf("%s: %s's stub is in Codex's prompt: %q", id, n, y)
-			}
+
 		}
 		if m := parseMeta([]byte(read(t, filepath.Join(dir, "pdf", "SKILL.md")))); m.Description != "Read PDFs. Use for any .pdf file" {
 			t.Fatalf("%s: pdf's stub description: %q", id, m.Description)
@@ -256,18 +263,18 @@ func TestSkillRouterSlash(t *testing.T) {
 
 	// kept direct: its link where the stub was
 	ok(t)(SkillRouterHow("xlsx", true))
-	for _, id := range []string{"claude", "codex", "gemini"} {
+	for _, id := range []string{"claude", "pi", "gemini"} {
 		if p := filepath.Join(folders[id], "xlsx"); !ours(p, "xlsx") {
 			t.Fatalf("%s: direct, xlsx has no link", id)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(stubsDir(folders["claude"]), "xlsx")); err == nil {
+	if _, err := os.Stat(filepath.Join(stubsDir(folders["pi"]), "xlsx")); err == nil {
 		t.Fatal("direct, xlsx's stub stays")
 	}
 
 	// off: the links back, no stub left
 	ok(t)(SetSkillRouter(false))
-	for _, id := range []string{"claude", "codex", "gemini"} {
+	for _, id := range []string{"claude", "pi", "gemini"} {
 		for _, n := range []string{"pdf", "xlsx", "lint"} {
 			if p := filepath.Join(folders[id], n); !ours(p, n) {
 				t.Fatalf("%s: router off, no link of %s", id, n)
@@ -279,100 +286,9 @@ func TestSkillRouterSlash(t *testing.T) {
 	}
 }
 
-// Alma reads Codex's folder too and neither flag, so with Alma here
-// Codex's folder gets no stub: it would put each skill's description in
-// Alma's prompt, which the router is there to keep out.
-func TestSkillRouterSlashNotWhereAlmaReads(t *testing.T) {
-	h := sandbox(t)
-	// Alma is there once it has its data folder (%APPDATA% on Windows,
-	// which sandbox clears)
-	t.Setenv("APPDATA", filepath.Join(h, "AppData", "Roaming"))
-	cfg, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	almaDir := filepath.Join(cfg, "alma")
-	os.MkdirAll(almaDir, 0o755)
-	if tg := targetByID("alma"); tg == nil || !slices.Contains(tg.SkillsAlso, "codex") {
-		t.Fatalf("alma: %+v", tg)
-	}
-	src := filepath.Join(h, "src")
-	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
-	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"codex"}))
-	ok(t)(SetSkillRouter(true))
-	dir := filepath.Join(h, ".codex", "skills")
-	if !routerOurs(filepath.Join(dir, RouterSkill)) {
-		t.Fatal("codex isn't given the router")
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "pdf")); err == nil {
-		t.Fatal("with Alma reading Codex's folder, codex has a stub of pdf")
-	}
-	// Alma gone: the stub
-	os.RemoveAll(almaDir)
-	ok(t)(Sync())
-	if !stubOf(filepath.Join(dir, "pdf")) {
-		t.Fatal("no Alma: codex has no stub of pdf")
-	}
-}
-
-// DeepSeek Harness (yuushabu_buyinn on X): a skill the router lists stays
-// a /name of dsh's. Its folder, $DSH_HOME/skills, gets a stub dsh's
-// skill-filesystem reads as user-only (disable-model-invocation), which
-// its / picker offers and its catalog for the model leaves out; router
-// off, the skill's link is back where the stub was.
-func TestSkillRouterSlashDsh(t *testing.T) {
-	h := sandbox(t)
-	holdCLI(t, h, "dsh")
-	dir := filepath.Join(h, ".dsh", "skills")
-	if tg := targetByID("dsh"); tg == nil || tg.Skills != dir {
-		t.Fatalf("dsh: %+v", tg)
-	}
-	src := filepath.Join(h, "src")
-	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
-	write(t, filepath.Join(src, "lint/SKILL.md"), "---\nname: lint\ndescription: Model only\nuser-invocable: false\n---\n")
-	ok(t)(InstallSkills(src, []string{"pdf", "lint"}, []string{"dsh"}))
-	ok(t)(SetSkillRouter(true))
-	if !routerOurs(filepath.Join(dir, RouterSkill)) {
-		t.Fatal("dsh isn't given the router")
-	}
-	p := filepath.Join(dir, "pdf")
-	if !stubOf(p) {
-		t.Fatal("dsh: no stub of pdf to type it by")
-	}
-	md := read(t, filepath.Join(p, "SKILL.md"))
-	if m := parseMeta([]byte(md)); m.Name != "pdf" || !m.Manual || m.Description != "Read PDFs" {
-		t.Fatalf("dsh: pdf's stub front matter: %+v\n%s", m, md)
-	}
-	// dsh's parseInvocationPolicy refuses a skill with the camelCase keys
-	for _, k := range []string{"disableModelInvocation", "modelInvocable", "userInvocable"} {
-		if strings.Contains(md, k+":") {
-			t.Fatalf("dsh: the stub has %s, which dsh refuses:\n%s", k, md)
-		}
-	}
-	at := filepath.Join(realDir(dir), RouterSkill, ".skills", "pdf", "SKILL.md")
-	if !strings.Contains(md, "`"+at+"`") {
-		t.Fatalf("dsh: the stub doesn't send the agent to %s:\n%s", at, md)
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "lint")); err == nil {
-		t.Fatal("dsh: a skill only the model calls has a stub")
-	}
-	if p := ok(t)(Sync()); len(p.Changed) != 0 || len(p.Problems) != 0 {
-		t.Fatalf("a second sync: changed %v, problems %+v", p.Changed, p.Problems)
-	}
-	ok(t)(SetSkillRouter(false))
-	for _, n := range []string{"pdf", "lint"} {
-		if !ours(filepath.Join(dir, n), n) {
-			t.Fatalf("dsh: router off, no link of %s", n)
-		}
-	}
-	if _, err := os.Stat(stubsDir(dir)); err == nil {
-		t.Fatal("dsh: router off, the stubs' folder stays")
-	}
-}
-
 // Unticked from every skill the router listed, the agent's entry goes.
 func TestSkillRouterLastSkillUnticked(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	skill(t, filepath.Join(h, "src/pdf"), "pdf", "Read PDFs")
 	ok(t)(InstallSkills(filepath.Join(h, "src"), []string{"pdf"}, []string{"claude"}))
 	ok(t)(SetSkillRouter(true))
@@ -401,7 +317,7 @@ func TestSkillRouterLastSkillUnticked(t *testing.T) {
 // A magpie-skills of the user's own in the agent's folder is left as it
 // is, and the agent keeps each skill's link, which the page says.
 func TestSkillRouterLeavesTheUsersOwn(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	skill(t, filepath.Join(h, "src/pdf"), "pdf", "Read PDFs")
 	ok(t)(InstallSkills(filepath.Join(h, "src"), []string{"pdf"}, []string{"claude"}))
 	own := filepath.Join(h, ".claude", "skills", RouterSkill)
@@ -437,129 +353,5 @@ func TestRouterDescFits(t *testing.T) {
 	few := routerDesc([]string{"pdf"}, func(int) string { return "Read PDFs. Use for any .pdf file" })
 	if !strings.Contains(few, "pdf (Read PDFs)") {
 		t.Fatalf("one skill: %q", few)
-	}
-}
-
-// A skill in the library's own folder needs no rule of its own: one for
-// that folder covers every such skill.
-func TestRouterRulesLibraryFolder(t *testing.T) {
-	h := sandbox(t)
-	for _, n := range []string{"a", "b"} {
-		skill(t, skillDir(n), n, "Does "+n)
-	}
-	tg := &Target{Agent: &agent.Agent{ID: "claude"}, Skills: filepath.Join(h, ".claude", "skills"), Settings: filepath.Join(h, ".claude", "settings.json")}
-	got := routerRules(tg, map[string]bool{"a": true, "b": true})
-	want := []string{
-		"Read(/" + claudePath(filepath.Join(realDir(tg.Skills), RouterSkill)) + "/**)",
-		"Read(/" + claudePath(realDir(skillsDir())) + "/**)",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("%q, want %q", got, want)
-	}
-	tg.Agent.ID = "codex"
-	if got := routerRules(tg, map[string]bool{"a": true}); got != nil {
-		t.Fatalf("codex: %q", got)
-	}
-	if got := claudePath(`C:\Users\a\.claude`); got != "/c/Users/a/.claude" && filepath.Separator == '\\' {
-		t.Fatalf("windows path: %q", got)
-	}
-}
-
-// With the router on, a skill it lists is still a /name of Claude Code's
-// (RoyShen on X): a slash command in its commands folder that reads the
-// skill's SKILL.md, said disable-model-invocation so it stays out of the
-// model's prompt. A skill kept direct, or one of the user's own commands
-// by that name, gets none; a library command by that name takes its
-// place; router off, they go.
-func TestSkillRouterKeepsSlashCommands(t *testing.T) {
-	h := sandbox(t)
-	src := filepath.Join(h, "src")
-	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs. Use for any .pdf file")
-	skill(t, filepath.Join(src, "xlsx"), "xlsx", "Edit spreadsheets")
-	skill(t, filepath.Join(src, "docx"), "docx", "Write documents")
-	write(t, filepath.Join(src, "deploy/SKILL.md"), "---\nname: deploy\ndescription: Ship it\ndisable-model-invocation: true\n---\n")
-	ok(t)(InstallSkills(src, []string{"pdf", "xlsx", "docx", "deploy"}, []string{"claude", "codex"}))
-	cmds := filepath.Join(h, ".claude", "commands")
-	mine := filepath.Join(cmds, "docx.md")
-	write(t, mine, "my own docx command\n")
-	r := ok(t)(SetSkillRouter(true))
-	for _, p := range r.Problems {
-		if strings.Contains(p.What, "command") {
-			t.Fatalf("a problem for a stub: %+v", p)
-		}
-	}
-	stub := filepath.Join(cmds, "pdf.md")
-	got := read(t, stub)
-	at := filepath.Join(realDir(filepath.Join(h, ".claude", "skills")), RouterSkill, ".skills", "pdf", "SKILL.md")
-	for _, w := range []string{"disable-model-invocation: true\n", `description: "Read PDFs. Use for any .pdf file"`, "`" + at + "`", "$ARGUMENTS"} {
-		if !strings.Contains(got, w) {
-			t.Fatalf("pdf's stub has no %q:\n%s", w, got)
-		}
-	}
-	if !strings.Contains(read(t, at), "Read PDFs") {
-		t.Fatal("the stub's path doesn't lead to pdf's SKILL.md")
-	}
-	if _, err := os.Stat(filepath.Join(cmds, "xlsx.md")); err != nil {
-		t.Fatal("xlsx has no stub")
-	}
-	if _, err := os.Stat(filepath.Join(cmds, "deploy.md")); err == nil {
-		t.Fatal("deploy keeps its own link, yet has a stub")
-	}
-	if read(t, mine) != "my own docx command\n" {
-		t.Fatal("the user's own docx command was written over")
-	}
-	// Codex has no such folder of magpie's: nothing written for it
-	if es, _ := os.ReadDir(filepath.Join(h, ".codex", "prompts")); len(es) != 0 {
-		t.Fatalf("codex was given stubs: %v", es)
-	}
-	if r := ok(t)(Sync()); slices.Contains(r.Changed, "claude") {
-		t.Fatalf("a second sync changed claude: %+v", r.Changed)
-	}
-	// the stubs aren't offered as the user's commands to bring in
-	p, err := ProbeCommands()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range p.Candidates {
-		if c.Name == "pdf" || c.Name == "xlsx" {
-			t.Fatalf("a stub is offered to import: %+v", c)
-		}
-	}
-
-	// kept direct: its link is the /name, and the stub goes
-	ok(t)(SkillRouterHow("xlsx", true))
-	if _, err := os.Stat(filepath.Join(cmds, "xlsx.md")); err == nil {
-		t.Fatal("direct, xlsx's stub stays")
-	}
-
-	// a library command called pdf takes the stub's place
-	r = ok(t)(SaveCommand("", Command{Name: "pdf", Description: "mine", Prompt: "Do the pdf thing", Agents: []string{"claude"}}))
-	for _, p := range r.Problems {
-		if strings.Contains(p.What, "pdf") {
-			t.Fatalf("a problem: %+v", p)
-		}
-	}
-	if got := read(t, stub); !strings.Contains(got, "Do the pdf thing") {
-		t.Fatalf("pdf.md isn't the library's command:\n%s", got)
-	}
-	a := loaded(t).Applied["claude"]
-	if slices.ContainsFunc(a.RouterCommands, func(f SubagentFile) bool { return f.Path == stub }) {
-		t.Fatalf("the command is still on record as a stub: %+v", a.RouterCommands)
-	}
-	ok(t)(RemoveCommands([]string{"pdf"}))
-	if got := read(t, stub); !strings.Contains(got, "disable-model-invocation") {
-		t.Fatalf("the command gone, pdf has no stub again:\n%s", got)
-	}
-
-	// off: every stub goes, the user's own stays
-	ok(t)(SetSkillRouter(false))
-	if _, err := os.Stat(stub); err == nil {
-		t.Fatal("router off, pdf's stub stays")
-	}
-	if read(t, mine) != "my own docx command\n" {
-		t.Fatal("router off took the user's own command")
-	}
-	if a := loaded(t).Applied["claude"]; a != nil && len(a.RouterCommands) != 0 {
-		t.Fatalf("applied after off: %+v", a.RouterCommands)
 	}
 }

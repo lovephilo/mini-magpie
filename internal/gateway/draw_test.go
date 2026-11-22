@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -137,13 +134,46 @@ func TestChatModelDrawsWithModalities(t *testing.T) {
 }
 
 func TestChatModelsGeminiPartsAreImages(t *testing.T) {
-	s, _ := easeled(t)
-	code, a, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"art/gemini-2.5-flash-image","prompt":"a magpie"}`)
-	if code != 200 || len(a.Data) != 1 || a.Text != "Here you go!" {
-		t.Fatalf("%d %s", code, raw)
-	}
-	if b, _ := base64.StdEncoding.DecodeString(a.Data[0].B64); string(b) != string(pngBytes) {
-		t.Fatalf("image %q", b)
+	const model = "gemini-2.5-flash-image"
+	for _, tc := range []struct {
+		name  string
+		mixed bool
+	}{
+		{"chat only", false},
+		{"chat picked beside Gemini", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, e := easeled(t)
+			if tc.mixed {
+				p, err := provider.Find("art")
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Gemini = strings.TrimSuffix(p.Chat, "/v1") + "/v1beta"
+				if err := provider.Save(*p); err != nil {
+					t.Fatal(err)
+				}
+				if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{
+					{ID: "text"},
+					{ID: model, APIs: []string{"chat", "gemini"}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := provider.SetModelAPI("art/"+model, string(provider.Chat)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, a, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"art/`+model+`","prompt":"a magpie"}`)
+			if chat, gemini := e.got("/v1/chat/completions"), e.got("/v1beta"+provider.GeminiPath(model, false)); len(chat) != 1 || len(gemini) != 0 {
+				t.Fatalf("upstream calls: %d Chat, %d Gemini (gateway replied %d: %s)", len(chat), len(gemini), code, raw)
+			}
+			if code != 200 || len(a.Data) != 1 || a.Text != "Here you go!" {
+				t.Fatalf("%d %s", code, raw)
+			}
+			if b, _ := base64.StdEncoding.DecodeString(a.Data[0].B64); string(b) != string(pngBytes) {
+				t.Fatalf("image %q", b)
+			}
+		})
 	}
 }
 
@@ -233,16 +263,44 @@ func TestVendorFailureIsSaid(t *testing.T) {
 }
 
 func TestViaFor(t *testing.T) {
-	google := provider.Provider{Chat: "https://generativelanguage.googleapis.com/v1beta/openai"}
-	router := provider.Provider{Chat: "https://openrouter.ai/api/v1"}
-	openai := provider.Provider{Chat: "https://api.openai.com/v1"}
+	fresh(t)
+	gemini := provider.Provider{ID: "gem", Gemini: "https://relay.example/v1beta"}
+	router := provider.Provider{ID: "chat", Chat: "https://relay.example/v1"}
+	openai := provider.Provider{ID: "oa", Chat: "https://api.openai.com/v1"}
+	mixed := provider.Provider{ID: "mixed", Name: "Mixed", Key: "k", Chat: router.Chat, Gemini: gemini.Gemini, Models: []string{"picked-image"}}
+	if err := provider.Save(mixed); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SetModelAPI("mixed/picked-image", string(provider.Gemini)); err != nil {
+		t.Fatal(err)
+	}
+	chatImage := catalog.Model{ID: "gemini-chat-image", APIs: []string{"chat"}}
+	nativeImage := catalog.Model{ID: "native-image"}
+	listed := []catalog.Model{
+		{ID: "listed-image", Draws: true, APIs: []string{"gemini"}},
+		{ID: "picked-image", APIs: []string{"chat"}},
+		chatImage,
+		nativeImage,
+	}
+	if err := catalog.SaveLiveSides(mixed.ID, mixed.Chat, listed, map[string][]catalog.Model{
+		mixed.Chat:   {chatImage},
+		mixed.Gemini: {nativeImage},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		p     provider.Provider
 		model string
 		want  drawVia
 	}{
-		{google, "gemini-2.5-flash-image", viaGemini},
-		{google, "imagen-4.0-generate-001", viaImages},
+		{gemini, "gemini-2.5-flash-image", viaGemini},
+		{gemini, "alias-image", viaGemini},
+		{mixed, "gemini-2.5-flash-image", viaChat},
+		{mixed, "gemini-chat-image", viaChat},
+		{mixed, "picked-image", viaGemini},
+		{mixed, "listed-image", viaGemini},
+		{mixed, "models/native-image", viaGemini},
+		{mixed, "imagen-4.0-generate-001", viaImages},
 		{router, "openai/gpt-image-2", viaImages},
 		{router, "openai/gpt-5-image", viaChat},
 		{router, "google/gemini-2.5-flash-image", viaChat},
@@ -251,7 +309,7 @@ func TestViaFor(t *testing.T) {
 		{openai, "gpt-5-image", viaChat},
 	} {
 		if got := viaFor(tc.p, tc.model); got != tc.want {
-			t.Errorf("%s at %s: %s, want %s", tc.model, tc.p.Chat, got, tc.want)
+			t.Errorf("%s/%s: %s, want %s", tc.p.ID, tc.model, got, tc.want)
 		}
 	}
 }
@@ -315,155 +373,11 @@ func TestMarkedImageModelDrawsAtTheImagesAPI(t *testing.T) {
 	}
 }
 
-func TestOpenRouterImagesAPIDrawsImageModels(t *testing.T) {
-	fresh(t)
-	p := provider.Provider{ID: "openrouter", Name: "OpenRouter", Chat: "https://openrouter.ai/api/v1", Key: "key", Models: []string{"openai/gpt-image-2"}}
-	if err := provider.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	var path, requestBody string
-	s := New()
-	s.client = &http.Client{Transport: countTransport(func(r *http.Request) (*http.Response, error) {
-		path = r.URL.Path
-		b, _ := io.ReadAll(r.Body)
-		requestBody = string(b)
-		response := `{"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString(pngBytes) + `","media_type":"image/png"}],"usage":{"prompt_tokens":3,"completion_tokens":7}}`
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
-	})}
-	ref := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
-	code, answer, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"openrouter/openai/gpt-image-2","prompt":"a magpie","images":["`+ref+`"]}`)
-	if code != http.StatusOK || len(answer.Data) != 1 || answer.Usage.Input != 3 || answer.Usage.Output != 7 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	if path != "/api/v1/images" {
-		t.Fatalf("OpenRouter was asked at %q, want /api/v1/images", path)
-	}
-	var got struct {
-		Model           string `json:"model"`
-		Prompt          string `json:"prompt"`
-		InputReferences []struct {
-			Type     string `json:"type"`
-			ImageURL struct {
-				URL string `json:"url"`
-			} `json:"image_url"`
-		} `json:"input_references"`
-	}
-	if err := json.Unmarshal([]byte(requestBody), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Model != "openai/gpt-image-2" || got.Prompt != "a magpie" || len(got.InputReferences) != 1 || got.InputReferences[0].Type != "image_url" || got.InputReferences[0].ImageURL.URL != ref {
-		t.Fatalf("OpenRouter request: %s", requestBody)
-	}
-}
-
-// An OpenRouter image model whose id names no images API (Riverflow,
-// Recraft) draws at its /images when its list says it answers with an
-// image alone, as /images/models lists it (iwinux on Discord); a chat image
-// model stays on chat completions. A size in pixels goes as aspect_ratio
-// and resolution: Riverflow V2 answered "1024x1024" with 400 "does not
-// support explicit pixel sizes" on 2026-11-06.
-func TestOpenRouterImageOnlyModelsDrawAtItsImageAPI(t *testing.T) {
-	fresh(t)
-	if err := provider.Save(provider.Provider{ID: "openrouter", Name: "OpenRouter", Chat: "https://openrouter.ai/api/v1", Key: "key"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.SaveLive("openrouter", "https://openrouter.ai/api/v1", []catalog.Model{
-		{ID: "sourceful/riverflow-v2-fast", Draws: true, OutputModalities: []string{"image"}},
-		{ID: "recraft/recraft-v4-vector", Draws: true, OutputModalities: []string{"image"}},
-		{ID: "recraft/recraft-v4.1-flash-v2:free", Draws: true, OutputModalities: []string{"image"}},
-		{ID: "google/gemini-2.5-flash-image", Draws: true, OutputModalities: []string{"image", "text"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	p, _ := provider.Find("openrouter")
-	for model, want := range map[string]drawVia{
-		"sourceful/riverflow-v2-fast":        viaImages,
-		"recraft/recraft-v4-vector":          viaImages,
-		"recraft/recraft-v4.1-flash-v2:free": viaImages,
-		"google/gemini-2.5-flash-image":      viaChat,
-		"openai/gpt-5-image":                 viaChat,
-	} {
-		if got := viaFor(*p, model); got != want {
-			t.Errorf("%s: %s, want %s", model, got, want)
-		}
-	}
-	var path string
-	var got map[string]any
-	s := New()
-	s.client = &http.Client{Transport: countTransport(func(r *http.Request) (*http.Response, error) {
-		path = r.URL.Path
-		json.NewDecoder(r.Body).Decode(&got)
-		response := `{"created":1,"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString(pngBytes) + `","media_type":"image/png"}],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"cost":0.02}}`
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
-	})}
-	for size, want := range map[string]map[string]any{
-		"1024x1024": {"aspect_ratio": "1:1"},
-		"1536x1024": {"aspect_ratio": "3:2", "resolution": "2K"},
-		"16:9":      {"aspect_ratio": "16:9"},
-		"auto":      {"size": "auto"},
-	} {
-		got, path = nil, ""
-		code, _, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"openrouter/sourceful/riverflow-v2-fast","prompt":"a magpie","size":"`+size+`"}`)
-		if code != http.StatusOK || path != "/api/v1/images" {
-			t.Fatalf("%s: %d at %q: %s", size, code, path, raw)
-		}
-		for _, k := range []string{"size", "aspect_ratio", "resolution"} {
-			if got[k] != want[k] {
-				t.Errorf("%s: %s = %v, want %v (%v)", size, k, got[k], want[k], got)
-			}
-		}
-	}
-	// a variant (AllenH__ on X) is asked by its own id, ":free" and all
-	got, path = nil, ""
-	code, _, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"openrouter/recraft/recraft-v4.1-flash-v2:free","prompt":"a magpie"}`)
-	if code != http.StatusOK || path != "/api/v1/images" || got["model"] != "recraft/recraft-v4.1-flash-v2:free" {
-		t.Fatalf("the free Recraft: %d at %q as %v: %s", code, path, got["model"], raw)
-	}
-}
-
-func TestOpenRouterImagesAPIFailureIsReturnedWithoutChatRetry(t *testing.T) {
-	fresh(t)
-	if err := provider.Save(provider.Provider{ID: "openrouter", Name: "OpenRouter", Chat: "https://openrouter.ai/api/v1", Key: "key", Models: []string{"openai/gpt-image-2"}}); err != nil {
-		t.Fatal(err)
-	}
-	var paths []string
-	s := New()
-	s.client = &http.Client{Transport: countTransport(func(r *http.Request) (*http.Response, error) {
-		paths = append(paths, r.URL.Path)
-		message := `{"error":{"message":"image model is unavailable on the images endpoint"}}`
-		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(message))}, nil
-	})}
-	code, _, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"openrouter/openai/gpt-image-2","prompt":"a magpie"}`)
-	if code != http.StatusNotFound || !strings.Contains(raw, "images endpoint") {
-		t.Fatalf("%d %s", code, raw)
-	}
-	if len(paths) != 1 || paths[0] != "/api/v1/images" {
-		t.Fatalf("OpenRouter image request paths: %v", paths)
-	}
-}
-
 func TestAspectOf(t *testing.T) {
 	for size, want := range map[string]string{"1024x1024": "1:1", "1536x1024": "3:2", "1024x1536": "2:3", "1792x1024": "16:9", "auto": "", "": "", "4:3": "4:3"} {
 		if got := aspectOf(size); got != want {
 			t.Errorf("aspectOf(%q) = %q, want %q", size, got, want)
 		}
-	}
-}
-
-func TestVolcengineAgentPlanDrawers(t *testing.T) {
-	p, err := provider.FromPreset("volcengine")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pr := provider.Preset("volcengine")
-	p.Chat, p.Responses, p.Anthropic = pr.Regions[1].Chat, pr.Regions[1].Responses, pr.Regions[1].Anthropic
-	ds, want := Drawers(p), p.PlanDrawers()
-	if len(ds) == 0 || !slices.EqualFunc(ds, want, func(a, b catalog.Model) bool { return a.ID == b.ID }) {
-		t.Fatalf("Agent Plan drawers: %+v, want preset plan's %+v", ds, want)
-	}
-	p.Chat, p.Responses, p.Anthropic = pr.Regions[0].Chat, pr.Regions[0].Responses, pr.Regions[0].Anthropic
-	if ds := Drawers(p); len(ds) != 0 {
-		t.Fatalf("Coding Plan drawers: %+v", ds)
 	}
 }
 
@@ -636,170 +550,6 @@ func TestCodexDrawMovesToNextAccount(t *testing.T) {
 	}
 }
 
-// grokSignedIn gives the test Grok served the way it is now that its built-in
-// is retired: the fake plugin moved onto "grok", its requests sent on to
-// provider.GrokBase as it is when each arrives, so a test points GrokBase at
-// its upstream as it did for the built-in.
-func grokSignedIn(t *testing.T) {
-	t.Helper()
-	t.Setenv("FAKE_RESPONSES", "1")
-	movedFake(t, "grok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		to, err := url.Parse(provider.GrokBase + strings.TrimPrefix(r.URL.Path, "/v1"))
-		if err == nil && to.Hostname() != "127.0.0.1" {
-			err = fmt.Errorf("GrokBase %s isn't the test's: a test never reaches the network", provider.GrokBase)
-		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		to.RawQuery = r.URL.RawQuery
-		(&httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL, pr.Out.Host = to, to.Host
-		}}).ServeHTTP(w, r)
-	}))
-	// the vendor's own host was the built-in's, whose video it fetched from
-	// there; the plugin's host is the fake's, so the test's upstream on
-	// loopback is named as a user names a private host
-	allowPrivate(t, "127.0.0.1")
-}
-
-// A Grok subscription draws at the Imagine API of the backend Grok Build talks
-// to: the aspect ratio replaces the size, the image comes back as base64, an
-// edit is JSON with the images as data URLs.
-func TestGrokAccountDraws(t *testing.T) {
-	grokSignedIn(t)
-	var mu sync.Mutex
-	var paths, bodies []string
-	var head http.Header
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		paths, bodies, head = append(paths, r.URL.Path), append(bodies, string(b)), r.Header.Clone()
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(pngBytes)+`"}]}`)
-	}))
-	defer up.Close()
-	was := provider.GrokBase
-	provider.GrokBase = up.URL + "/v1"
-	defer func() { provider.GrokBase = was }()
-	p, err := provider.Find("grok")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ds := Drawers(*p); len(ds) != 2 || ds[0].ID != "grok-imagine-image" || ds[1].ID != "grok-imagine-image-quality" || ds[0].Provider != "grok" {
-		t.Fatalf("drawers %v", ds)
-	}
-	if m, ok := drawer(); !ok || m != "grok/grok-imagine-image" {
-		t.Fatalf("drawer = %q %v", m, ok)
-	}
-	s := New()
-	code, a, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"grok/grok-imagine-image","prompt":"a magpie","size":"1792x1024"}`)
-	if code != 200 || len(a.Data) != 1 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if paths[0] != "/v1/images/generations" || !strings.Contains(bodies[0], `"model":"grok-imagine-image"`) ||
-		!strings.Contains(bodies[0], `"response_format":"b64_json"`) || !strings.Contains(bodies[0], `"aspect_ratio":"16:9"`) || strings.Contains(bodies[0], `"size"`) {
-		t.Fatalf("asked %v %v", paths, bodies)
-	}
-	// the plugin signs the request (the fake with its own key); the real
-	// one's headers are the plugin's to test
-	if head.Get("Authorization") != "Bearer k1" {
-		t.Fatalf("headers %v", head)
-	}
-	mu.Unlock()
-	img := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
-	code, _, raw = postImages(t, s, "/v1/images/edits", "application/json", `{"model":"grok/grok-imagine-image","prompt":"bluer","images":[{"image_url":"`+img+`"}]}`)
-	mu.Lock()
-	if code != 200 || paths[1] != "/v1/images/edits" || head.Get("Content-Type") != "application/json" || !strings.Contains(bodies[1], `"images":[{"type":"image_url","url":"data:image/png;base64,`) {
-		t.Fatalf("%d %s; asked %v %s", code, raw, paths, bodies[1])
-	}
-}
-
-func TestAspectAmong(t *testing.T) {
-	for size, want := range map[string]string{
-		"1792x1024": "16:9", "1024x1792": "9:16", "1024x1024": "1:1", "2048x1024": "2:1", "1536x1024": "3:2",
-		"16:9": "16:9", "garbage": "", "": "", "0x10": "",
-	} {
-		if got := aspectAmong(size, grokAspects); got != want {
-			t.Errorf("aspectAmong(%q, grok) = %q, want %q", size, got, want)
-		}
-	}
-	// the ratios the other vendors take are unchanged
-	if got := aspectOf("1024x1280"); got != "4:5" {
-		t.Errorf("aspectOf(1024x1280) = %q, want 4:5", got)
-	}
-}
-
-// What a Grok account's image requests meet beyond the first drawing: several
-// images at once, fields its Imagine API has no use for, and the ways the
-// vendor says no.
-func TestGrokDrawsSeveralAndIgnoresWhatItHasNoFieldFor(t *testing.T) {
-	grokSignedIn(t)
-	up := newGrokMedia(t)
-	s := New()
-	code, a, raw := postImages(t, s, "/v1/images/generations", "application/json",
-		`{"model":"grok/grok-imagine-image","prompt":"two magpies","n":2,"quality":"high","background":"transparent","output_format":"png","size":"1024x1024"}`)
-	if code != 200 || len(a.Data) != 2 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	sent := up.body("/v1/images/generations", 0)
-	for _, no := range []string{`"quality"`, `"background"`, `"output_format"`, `"size"`} {
-		if strings.Contains(sent, no) {
-			t.Fatalf("Grok was sent %s: %s", no, sent)
-		}
-	}
-	if !strings.Contains(sent, `"n":2`) || !strings.Contains(sent, `"aspect_ratio":"1:1"`) {
-		t.Fatalf("asked %s", sent)
-	}
-}
-
-func TestGrokVendorFailuresAreSaid(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
-	s := New()
-	for _, c := range []struct {
-		prompt string
-		code   int
-		want   string
-	}{
-		{"RATELIMITED", 429, "image generation limit"},
-		{"REFUSED", 400, "content moderation"},
-		{"BROKEN", 500, "upstream exploded"},
-	} {
-		code, _, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"grok/grok-imagine-image","prompt":"`+c.prompt+`"}`)
-		if code != c.code || !strings.Contains(raw, c.want) {
-			t.Errorf("%s: %d %s", c.prompt, code, raw)
-		}
-	}
-}
-
-// #1857: grok-imagine-image-2.0 named bare, as the vendor names it, drew
-// nothing ("magpie knows no model ... to draw with") while
-// grok/grok-imagine-image-2.0 drew: the bare name was looked up in
-// grokDrawers alone. Any grok-imagine-image* goes to the Grok subscription
-// now, as any grok-imagine-video* does for videos; a name of no image
-// family is still turned away.
-func TestGrokDrawsANewerModelByItsBareName(t *testing.T) {
-	grokSignedIn(t)
-	up := newGrokMedia(t)
-	s := New()
-	code, a, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"grok-imagine-image-2.0","prompt":"a red apple on a table","n":1,"size":"1024x1024"}`)
-	if code != 200 || len(a.Data) != 1 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	if sent := up.body("/v1/images/generations", 0); !strings.Contains(sent, `"model":"grok-imagine-image-2.0"`) {
-		t.Fatalf("asked %s", sent)
-	}
-	code, _, raw = postImages(t, s, "/v1/images/generations", "application/json", `{"model":"grok-imagine-nothing","prompt":"a red apple"}`)
-	if code != 404 || !strings.Contains(raw, "knows no model") {
-		t.Fatalf("a name of no image family: %d %s", code, raw)
-	}
-}
-
-// The ChatGPT account's sibling of #1857: a gpt-image-* magpie doesn't list
 // yet, named bare, is asked of the account, not turned away by magpie.
 func TestCodexDrawsANewerModelByItsBareName(t *testing.T) {
 	codexSignedIn(t)

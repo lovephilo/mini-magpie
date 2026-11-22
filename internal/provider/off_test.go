@@ -8,10 +8,7 @@ import (
 // Switched off, a provider is kept as it was, and saving it again keeps it
 // off: an account's too, which keeps only the user's settings.
 func TestProviderOffKept(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	signIn(t)
 	if err := Save(Provider{ID: "relay", Name: "Relay", Key: "sk-1", Chat: "https://relay.example.com/v1", Models: []string{"m"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +45,13 @@ func TestProviderOffKept(t *testing.T) {
 		t.Fatal("relay/m not listed once on again")
 	}
 
-	// Kiro with a key is an account whose settings are all magpie keeps
-	if err := Save(Provider{ID: "kiro", Key: "ksk_1", Off: true}); err != nil {
+	if err := SetOff("codex", true); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(load().Providers, func(p Provider) bool { return p.ID == "kiro" && p.Off }) {
-		t.Fatalf("kiro saved on: %+v", load().Providers)
+	if !slices.ContainsFunc(load().Providers, func(p Provider) bool { return p.ID == "codex" && p.Off }) {
+		t.Fatalf("ChatGPT saved on: %+v", load().Providers)
 	}
-	if k, err := Find("kiro"); err == nil && !k.Off {
-		t.Fatal("kiro found on")
+	if codex, err := Find("codex"); err != nil || !codex.Off {
+		t.Fatalf("ChatGPT must remain off: %+v, %v", codex, err)
 	}
 }

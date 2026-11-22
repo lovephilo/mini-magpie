@@ -11,7 +11,7 @@ import (
 // keep the server's own headers, and the account stays through a save
 // from the editor, which doesn't send it.
 func TestServerAccountsSwitchEveryAgent(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	codex := filepath.Join(h, ".codex/config.toml")
 	srv := Server{Name: "web", Transport: "http", URL: "https://x.example/mcp",
 		Headers: map[string]string{"Authorization": "Bearer base-key", "X-Team": "a"}, Agents: []string{"codex", "claude"}}

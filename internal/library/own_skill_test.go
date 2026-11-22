@@ -16,7 +16,7 @@ import (
 // by what installed it — gives way to the library's, kept aside; one that
 // differs is said, and settled either way from the warning.
 func TestOwnSkillInTheWay(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini")
 	claude := filepath.Join(h, ".claude/skills/impeccable")
 	codex := filepath.Join(h, ".codex/skills/impeccable")
 	gemini := filepath.Join(h, ".gemini/skills/impeccable")

@@ -2,9 +2,7 @@ package agent
 
 import (
 	"bytes"
-	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/yetone/magpie/internal/access"
@@ -146,9 +144,6 @@ func (k kept) away(path string, data []byte) []byte {
 	}
 	elsewhere, local := false, false
 	for _, o := range originRE.FindAll(was, -1) {
-		if wslHost(string(o)) {
-			return data
-		}
 		elsewhere = elsewhere || onAnotherMachine(string(o))
 	}
 	for _, u := range urlRE.FindAll(was, -1) {
@@ -310,22 +305,4 @@ func replaceOrigin(b []byte, from, to string) []byte {
 		}
 		b = b[j:]
 	}
-}
-
-// wslHost says base's host is one a WSL distro reached Windows at, now or
-// before.
-func wslHost(base string) bool {
-	u, err := url.Parse(base)
-	if err != nil {
-		return false
-	}
-	h := u.Hostname()
-	wsl.Lock()
-	defer wsl.Unlock()
-	for _, d := range wsl.seen {
-		if d != nil && (d.Gateway == h || d.host() == h || slices.Contains(d.Was, h)) {
-			return true
-		}
-	}
-	return false
 }

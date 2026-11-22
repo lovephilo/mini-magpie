@@ -4,8 +4,8 @@
 // servers. Off, it says what it would do; a click posts servers/hub on,
 // says the agents are given magpie's one server, and the page then says so.
 // Each agent that keeps each server's own entry is named under it with why
-// (Claude Desktop reaches no server over HTTP; Codex has a "magpie" of its
-// own). On, it counts what it serves (servers, tools, the agents given it)
+// (Codex and Pi have their own "magpie" servers). On, it counts what it
+// serves (servers, tools, the agents given it)
 // and shows the one address any other app connects at, with Connect…: a
 // sheet of two tabs. Agents: every agent magpie found that takes MCP
 // servers, in groups (not connected, connected, keeping each server's own
@@ -44,14 +44,14 @@ const fixture = (on, st = {}) => ({
   agents: [
     { id: "claude", name: "Claude Code", icon: "claudecode-color", skills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json`, ...(on ? { hub: "on" } : {}) },
     { id: "codex", name: "Codex", icon: "codex-color", mcp: `${HOME}/.codex/config.toml`, ...(on ? { hub: "own" } : {}) },
-    { id: "claude-desktop", name: "Claude Desktop", icon: "claude-color", mcp: `${HOME}/Library/Application Support/Claude/claude_desktop_config.json`, noRemote: true, ...(on ? { hub: "no-remote" } : {}) },
+    { id: "pi", name: "Pi", icon: "pi", mcp: `${HOME}/.pi/agent/mcp.json`, ...(on ? { hub: "own" } : {}) },
     // given none of the library's servers yet: Connect gives it them
     ...(st.cursor ? [{ id: "cursor", name: "Cursor", icon: "cursor", mcp: `${HOME}/.cursor/mcp.json`, ...(on && st.cursorOn ? { hub: "on" } : {}) }] : []),
     ...(st.many ? MANY.map((a, i) => ({ ...a, ...(on && (i < 17 || st.manyOn) ? { hub: "on" } : {}) })) : []),
   ],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], problems: [],
   servers: [
-    { name: "my-tools", transport: "stdio", command: "node", args: [`${HOME}/code/my-tools/index.js`], agents: ["claude", "codex", "claude-desktop", ...(st.cursorOn ? ["cursor"] : [])] },
+    { name: "my-tools", transport: "stdio", command: "node", args: [`${HOME}/code/my-tools/index.js`], agents: ["claude", "codex", "pi", ...(st.cursorOn ? ["cursor"] : [])] },
     { name: "notes", transport: "stdio", command: "uvx", args: ["notes-mcp"], agents: ["claude", "codex", ...(st.cursorOn ? ["cursor"] : [])] },
     // magpie's own: in the hub too, saving into the calling agent's project
     { name: "magpie-image", transport: "stdio", command: "/Applications/magpie.app/Contents/MacOS/magpie", args: ["mcp", "image"], agents: ["claude"] },
@@ -198,9 +198,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await at.locator(".lib-hubURL").textContent()).trim(), url);
         assert.equal((await at.locator(".lib-hubconnect").textContent()).trim(), w("Connect…"));
         const why = v.locator(".lib-hub-why");
-        assert.deepEqual(await why.evaluateAll((ps) => ps.map((p) => p.dataset.why)), ["no-remote", "own"]);
-        assert.equal((await v.locator('.lib-hub-why[data-why="no-remote"]').textContent()).trim(), w("{agents} reaches no MCP server over HTTP, so it keeps each server's own entry.", { agents: "Claude Desktop" }));
-        assert.equal((await v.locator('.lib-hub-why[data-why="own"]').textContent()).trim(), w("{agents} has an MCP server called magpie of its own, which magpie leaves as it is, so it keeps each server's own entry.", { agents: "Codex" }));
+        assert.deepEqual(await why.evaluateAll((ps) => ps.map((p) => p.dataset.why)), ["own"]);
+        assert.equal((await why.textContent()).trim(), w("{agents} has an MCP server called magpie of its own, which magpie leaves as it is, so it keeps each server's own entry.", { agents: "Codex, Pi" }));
         // the switch sits beside its text, inside the row
         const fits = await page.evaluate(() => {
           const row = document.querySelector("#view-library .lib-hub").getBoundingClientRect();
@@ -228,23 +227,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // a few agents: no search, nothing folded
         assert.equal(await sheet.locator(".lib-hubsearch, .lib-hubfolded, .lib-hubfold").count(), 0);
         const groups = () => sheet.locator(".lib-hubgrp").evaluateAll((gs) => gs.map((g) => [g.dataset.group, [...g.querySelectorAll(".lib-hubagent")].map((r) => r.dataset.agent)]));
-        assert.deepEqual(await groups(), [...(web ? [] : [["off", ["cursor"]]]), ["on", ["claude"]], ["kept", ["codex", "claude-desktop"]]]);
+        assert.deepEqual(await groups(), [...(web ? [] : [["off", ["cursor"]]]), ["on", ["claude"]], ["kept", ["codex", "pi"]]]);
         assert.deepEqual((await sheet.locator(".lib-hubsec > span:first-child").allTextContents()).map((x) => x.trim()),
           [...(web ? [] : [w("Not using the library")]), w("Using the library"), w("Keep each server's own entry")]);
         const rows = sheet.locator(".lib-hubagent");
         const states = () => rows.evaluateAll((rs) => rs.map((r) => [r.dataset.agent, r.dataset.state]));
-        assert.deepEqual(await states(), [...(web ? [] : [["cursor", "none"]]), ["claude", "on"], ["codex", "own"], ["claude-desktop", "no-remote"]]);
+        assert.deepEqual(await states(), [...(web ? [] : [["cursor", "none"]]), ["claude", "on"], ["codex", "own"], ["pi", "own"]]);
         const agent = (id) => sheet.locator(`.lib-hubagent[data-agent="${id}"]`);
         assert.equal(await agent("claude").locator(".lib-switch").getAttribute("aria-checked"), "true");
         // the kept: a word for why, the reason in full behind (i)
         assert.equal(await agent("codex").locator(".lib-switch").count(), 0);
         assert.equal((await agent("codex").locator(".lib-hubtag").textContent()).trim(), w("Has its own magpie"));
-        assert.equal((await agent("claude-desktop").locator(".lib-hubtag").textContent()).trim(), w("No HTTP"));
         assert.equal(await sheet.locator(".lib-hubwhy").count(), 0);
-        await agent("claude-desktop").locator(".lib-hubinfo").click();
-        assert.equal((await sheet.locator('.lib-hubwhy[data-why="no-remote"]').textContent()).trim(), w("It reaches no MCP server over HTTP, so it keeps each server's own entry"));
-        assert.equal(await agent("claude-desktop").locator(".lib-hubinfo").getAttribute("aria-expanded"), "true");
         await agent("codex").locator(".lib-hubinfo").click();
+        assert.equal(await agent("codex").locator(".lib-hubinfo").getAttribute("aria-expanded"), "true");
         assert.equal((await sheet.locator('.lib-hubwhy[data-why="own"]').textContent()).trim(), w("It has a server called magpie of its own, which magpie leaves as it is"));
         assert.doesNotMatch(await sheet.textContent(), /mcp add/);
         await shot(page, `${engine}-${lang}-${width}-agents`);
@@ -259,7 +255,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await agent("cursor").locator(".lib-switch").click();
           await page.waitForFunction((x) => document.querySelector("#status")?.textContent === x, w("{agent} is connected — restart it to use magpie's tools", { agent: "Cursor" }));
           await page.waitForFunction(() => document.querySelector('.lib-hubagent[data-agent="cursor"]')?.dataset.state === "on");
-          assert.deepEqual(await groups(), [["on", ["claude", "cursor"]], ["kept", ["codex", "claude-desktop"]]]);
+          assert.deepEqual(await groups(), [["on", ["claude", "cursor"]], ["kept", ["codex", "pi"]]]);
           assert.equal(await lead(), w("{on} of {all} agents use the library's servers through magpie", { on: 2, all: 2 }));
           assert.equal(await bar.locator(".lib-huball").count(), 0);
           assert.equal((await bar.locator(".lib-hubnote").textContent()).trim(), w("Restart an agent for it to read the change"));

@@ -55,7 +55,7 @@ function server(lang, posts, over) {
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     // two subscriptions signed in, one switched off, and an API-key provider
     if (url.pathname === "/api/providers") return json({ gateway: {}, presets: [], providers: [
-      { id: "claude", name: "Claude Pro", account: { user: "a@example.com" }, models: [], agents: [] },
+      { id: "demo-plan", name: "Demo Plugin", plugin: "demo", account: { user: "a@example.com" }, models: [], agents: [] },
       { id: "codex", name: "ChatGPT Plus", account: { user: "b@example.com" }, models: [], agents: [] },
       { id: "kimi", name: "Kimi Off", account: { user: "c@example.com" }, off: true, models: [], agents: [] },
       { id: "deepseek", name: "DeepSeek Key", host: "api.deepseek.com", models: [], agents: [] },
@@ -108,8 +108,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.equal((await box.evaluate((b) => b.previousElementSibling.querySelector(".label").textContent)).trim(), head);
           assert.equal((await box.locator(".name").textContent()).trim(), name);
           const sub = (await box.locator(".sub").textContent()).trim();
-          assert(sub.includes("Claude Code") && sub.includes("Codex"), "the sub names what is read: " + sub);
-          if (lang !== "en") assert(!sub.startsWith("Read the accounts"), lang + " sub not translated");
+          const subs = {
+            en: "Use signed-in ChatGPT and plugin accounts.",
+            zh: "使用已登录的 ChatGPT 和插件账号。",
+            "zh-TW": "使用已登入的 ChatGPT 和外掛帳號。",
+            ja: "サインイン済みの ChatGPT とプラグインのアカウントを使います。",
+            de: "Angemeldete ChatGPT- und Plugin-Konten verwenden.",
+          };
+          assert.equal(sub, subs[lang]);
           // the same Off and On as Mask secrets above it (the list opens
           // with "What was masked", an Open onto Insights › Masking, which
           // has no Off and On of its own)
@@ -143,7 +149,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await dialog.waitFor();
           assert.equal((await dialog.locator("h2").textContent()).trim(), ask);
           const said = (await dialog.locator("p").textContent()).trim();
-          assert(said.includes("Claude Pro, ChatGPT Plus"), "the subscriptions it stops are named: " + said);
+          assert(said.includes("Demo Plugin, ChatGPT Plus"), "the subscriptions it stops are named: " + said);
           assert(!said.includes("Kimi Off") && !said.includes("DeepSeek Key"), "only subscriptions in use are named: " + said);
           if (lang !== "en") assert(!said.includes("stop working"), lang + " warning not translated: " + said);
           const box1 = await dialog.boundingBox();

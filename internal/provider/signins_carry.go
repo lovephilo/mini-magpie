@@ -1,31 +1,6 @@
 package provider
 
-// Sign-ins a backup or a sync carries, when the user turned that on
-// ("Include sign-ins", off by default): the subscription accounts magpie
-// keeps in logins.json (Codex, Claude Code, Gemini CLI, Copilot, …) and
-// the plugins' sign-ins in plugin-auth.json. They go only inside a sealed
-// backup, and are put back without writing over what is newer here:
-//
-//   - an account is told by who it is (email and organization or
-//     workspace, or its name) and matched against every account here
-//     that could be the same one (sameLogin, and for Codex the refresh
-//     token too). One that matches more than one is left as it is here;
-//   - of two copies of one account, the one renewed later stays (the
-//     vendor rotates refresh tokens, so the older one may be spent); when
-//     either can't say when it was renewed, the copy here stays;
-//   - the agent's own sign-in here (Claude Code's keychain item, Codex's
-//     auth.json and the accounts those are signed in to) is never written
-//     over. Codex's auth.json is written, temp-and-rename, only when Codex
-//     is signed out here and the user hasn't removed its account; Claude
-//     Code's keychain is never touched: a saved Claude account is served
-//     by the gateway as it is;
-//   - a plugin whose auth hook says rotating (the vendor spends a refresh
-//     token once: renewed, the old one answers invalid_grant) is never
-//     carried at all — a copy on a second computer would race this one to
-//     renew it, and the vendor would turn the loser away for good, with
-//     no newer generation anywhere to come back from (#5583). It stays
-//     signed in on the computer that signed in, and one carried by a
-//     backup or a sync made before the plugin said so is left out here.
+// Backups and sync carry ChatGPT and eligible plugin sign-ins in sealed data.
 
 import (
 	"bytes"
@@ -83,19 +58,12 @@ type signInRec struct {
 // agent's own sign-in read in place, one kept in a folder of its own
 // (Home), one removed in magpie, a plugin's or a retired built-in's.
 func carried(l savedLogin) bool {
-	return !l.own() && l.Home == "" && l.Hidden == "" &&
-		!strings.HasPrefix(l.Agent, "plugin:") && !BuiltinRetired(l.Agent)
+	return BuiltinSubscription(l.Agent) && !l.own() && l.Home == "" && l.Hidden == ""
 }
 
 // loginRecID is who an account is, the same on every computer.
 func loginRecID(l savedLogin) string {
-	var who, org string
-	switch l.Agent {
-	case "claude":
-		who, org = claudeWho(l.Profile)
-	case "codex":
-		who, org = codexWho(l.Auth)
-	}
+	who, org := codexWho(l.Auth)
 	if who != "" && org != "" {
 		return l.Agent + "|" + strings.ToLower(who) + "|" + org
 	}
@@ -119,36 +87,17 @@ func credHash(b []byte) string {
 	return hex.EncodeToString(s[:12])
 }
 
-// credTime is when a credential was renewed, as it says itself: Codex's
-// last_refresh, an access token's expiry (Claude's expiresAt, Google's
-// expiry_date, a plugin's expires), else when magpie renewed it. Zero:
-// it doesn't say.
-func credTime(auth json.RawMessage, renewed time.Time) time.Time {
+// loginRenewedAt uses Codex's own last_refresh when present.
+func loginRenewedAt(l savedLogin) time.Time {
 	var a struct {
 		LastRefresh string `json:"last_refresh"`
-		Claude      *struct {
-			ExpiresAt int64 `json:"expiresAt"`
-		} `json:"claudeAiOauth"`
-		ExpiresAt  int64 `json:"expiresAt"`
-		ExpiryDate int64 `json:"expiry_date"`
-		Expires    int64 `json:"expires"`
 	}
-	if json.Unmarshal(auth, &a) == nil {
-		if t, err := time.Parse(time.RFC3339Nano, a.LastRefresh); err == nil {
-			return t
-		}
-		for _, ms := range []int64{func() int64 {
-			if a.Claude != nil {
-				return a.Claude.ExpiresAt
-			}
-			return 0
-		}(), a.ExpiresAt, a.ExpiryDate, a.Expires} {
-			if ms > 0 {
-				return time.UnixMilli(ms)
-			}
+	if json.Unmarshal(l.Auth, &a) == nil {
+		if at, err := time.Parse(time.RFC3339Nano, a.LastRefresh); err == nil {
+			return at
 		}
 	}
-	return renewed
+	return l.Renewed
 }
 
 // records are s's sign-ins by id. Two of one id (accounts told apart here
@@ -175,7 +124,7 @@ func (s *SignIns) records() map[string]signInRec {
 		if !carried(l) {
 			continue
 		}
-		add(signInRec{id: loginRecID(l), hash: credHash(l.Auth), at: credTime(l.Auth, l.Renewed), login: &l})
+		add(signInRec{id: loginRecID(l), hash: credHash(l.Auth), at: loginRenewedAt(l), login: &l})
 	}
 	if len(s.Plugins) > 0 {
 		rotating := rotatingPlugins()
@@ -289,7 +238,6 @@ func CollectSignIns() (*SignIns, error) {
 		if !carried(l) {
 			continue
 		}
-		l.Held, l.was = false, ""
 		if l.Agent == "codex" && lerr == nil && liveCodex(l, live) {
 			l.Auth = append(json.RawMessage(nil), bytes.TrimSpace(live)...)
 			s.Codex = loginRecID(l)
@@ -498,7 +446,7 @@ func applyLogins(put []signInRec, gone map[string]bool, seen map[string]string, 
 	// the agent's own sign-in, and the accounts it is signed in to: never
 	// written over nor taken away from here
 	protected := func(l savedLogin) bool {
-		return l.Held || (lerr == nil && liveCodex(l, live))
+		return lerr == nil && liveCodex(l, live)
 	}
 	now := map[string]string{} // as it is here now
 	for _, l := range ls {
@@ -521,11 +469,11 @@ func applyLogins(put []signInRec, gone map[string]bool, seen map[string]string, 
 		}
 		switch {
 		case len(at) == 0:
-			in.Held, in.First, in.Order, in.was = false, false, 0, ""
+			in.First, in.Order = false, 0
 			if slices.ContainsFunc(ls, func(l savedLogin) bool { return l.ID != "" && l.ID == in.ID }) {
 				in.ID = ""
 			}
-			if in.Agent == "codex" && accountRemoved("codex") || in.Agent == "claude" && accountRemoved("claude") {
+			if accountRemoved("codex") {
 				res.Kept++
 				continue
 			}
@@ -543,7 +491,7 @@ func applyLogins(put []signInRec, gone map[string]bool, seen map[string]string, 
 			if credHash(l.Auth) == r.hash {
 				continue
 			}
-			l.Auth, l.Profile, l.Plan, l.AccessSKU = in.Auth, in.Profile, in.Plan, in.AccessSKU
+			l.Auth, l.Plan = in.Auth, in.Plan
 			l.Renewed, l.Lapsed, l.Refused, l.Seen = in.Renewed, in.Lapsed, in.Refused, in.Seen
 			res.Updated++
 			changed = true

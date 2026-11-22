@@ -45,7 +45,7 @@ func offerListener(t *testing.T, dir, exe string, ln *net.TCPListener) (*Offer, 
 			acked <- err
 			return
 		}
-		err = c.Give(f, Meta{Addr: ln.Addr().String(), Callbacks: "/cb", PID: os.Getpid()})
+		err = c.Give(f, Meta{Addr: ln.Addr().String(), PID: os.Getpid()})
 		f.Close()
 		if err != nil {
 			acked <- err
@@ -74,7 +74,7 @@ func TestHandOverListener(t *testing.T) {
 		t.Fatalf("Take = %v, %v", got, err)
 	}
 	defer got.Listener.Close()
-	if got.Meta.Addr != addr || got.Meta.Callbacks != "/cb" || got.Meta.PID != os.Getpid() {
+	if got.Meta.Addr != addr || got.Meta.PID != os.Getpid() {
 		t.Fatalf("meta = %+v", got.Meta)
 	}
 	if err := got.Ack(); err != nil {

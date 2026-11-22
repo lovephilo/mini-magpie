@@ -305,7 +305,6 @@ func refreshDueLists(ctx context.Context, now time.Time) []string {
 		listsTried.Unlock()
 		_, fetched := p.Fetched()
 		once := !triedOnce && fetched && !catalog.LiveKinded(p.ID)
-		// one that lists nothing (Preset.NoList) has no list to keep fresh
 		if every == 0 && !once || p.Off || !p.lists() {
 			continue
 		}

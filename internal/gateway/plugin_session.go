@@ -40,6 +40,27 @@ func tellPluginSession(ctx context.Context, h, in http.Header, body []byte) {
 	}
 }
 
+// subagentTurnOf names a subagent turn that offers tools and has no other
+// reported purpose.
+func subagentTurnOf(r *http.Request, kind string, body []byte) string {
+	sub := subOf(r.Header)
+	if sub == "" || kind != "" || !hasTools(body) {
+		return ""
+	}
+	return sub
+}
+
+// hasTools reports whether the request offers tools to the model.
+func hasTools(body []byte) bool {
+	if !bodyHas(body, `"tools"`) {
+		return false
+	}
+	var v struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	return json.Unmarshal(body, &v) == nil && len(v.Tools) > 0
+}
+
 func pluginSessionOf(ctx context.Context, in http.Header, body []byte) (session, sub string) {
 	session = sessionOf(in)
 	if sub = subOf(in); sub != "" {

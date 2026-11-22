@@ -10,6 +10,11 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
+// dshCompactAsk is the first line of compaction-basic's
+// COMPACTION_INSTRUCTION (@deepseek-ai/dsh-compaction-basic 0.0.1-rc.3),
+// the user message DSH puts after the conversation it compacts.
+const dshCompactAsk = "You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.\n\nOutput EXACTLY the Markdown structure below: keep every section, in order."
+
 // Each agent's compaction request is told from its prompt; an ordinary
 // request, or one only quoting a prompt earlier on, isn't.
 func TestCompacting(t *testing.T) {

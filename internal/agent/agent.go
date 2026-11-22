@@ -281,14 +281,6 @@ type Agent struct {
 	// newest one since a time: when, the address it went to, and whether
 	// nothing answered there. Zero if there is none.
 	Reached func(since time.Time) (at time.Time, to string, refused bool)
-	// WSL is the distro an agent inside WSL lives in, "" for this
-	// machine's own (see wsl.go).
-	WSL string
-	// Home is a WSL agent's $HOME in its distro as magpie opens it
-	// (\\wsl.localhost\<distro>\home\me), where its other files are; ""
-	// for this machine's, and while the distro is stopped: opening it
-	// would start it.
-	Home string
 	// Gateway is the gateway's address as the agent reaches it, a WSL
 	// distro's own way to it; nil is gateway.URL.
 	Gateway func() string
@@ -347,17 +339,6 @@ type Agent struct {
 	// it where that is kept apart from Gateway (this machine's Codex at an
 	// address of the user's, #816): Drift tries it (see reach.go).
 	reach func() string
-	// reachFrom, when set, tries base from where the agent runs (inside
-	// its WSL distro), as reachable does from here: the last answer, and
-	// whether there is one. A WSL network's address answers from Windows
-	// whatever its firewall lets in from WSL, so only this tells.
-	reachFrom func(base string) (ok, known bool)
-	// wslVersion is an agent in a WSL distro's CLI's version, as the
-	// distro's probe asked it (wslKind.version); "" when not asked
-	wslVersion string
-	// unreached, for an agent in a WSL distro, is why its folder there
-	// can't be opened: a link the distro couldn't resolve (distro.open)
-	unreached error
 	// move, when set, points the agent's config at to where it names the
 	// gateway at from: an address of WSL's that changed (#1013).
 	move func(from, to string) error
@@ -451,7 +432,7 @@ func (a *Agent) SharedName() string {
 // but what the other app reads there too, the Library's MCP servers and
 // skills, is still given.
 func (a *Agent) SharedHere() bool {
-	return a.shared != "" && a.WSL == "" && a.Dir != "" && !Taken(a.Dir) && (agentDir(a.Dir) || a.SharedRead())
+	return a.shared != "" && a.Dir != "" && !Taken(a.Dir) && (agentDir(a.Dir) || a.SharedRead())
 }
 
 // SharedRead reports whether an app of the agent's vendor that reads its
@@ -459,7 +440,7 @@ func (a *Agent) SharedHere() bool {
 // plugin, for Copilot CLI's ~/.copilot. A folder left by the CLI's
 // uninstall is then no leftover: that app still reads it.
 func (a *Agent) SharedRead() bool {
-	return a.shared != "" && a.WSL == "" && a.Dir != "" && a.sharedApp != nil && !Taken(a.Dir) && a.sharedApp()
+	return a.shared != "" && a.Dir != "" && a.sharedApp != nil && !Taken(a.Dir) && a.sharedApp()
 }
 
 // Detected reports whether the agent seems to be installed or configured.
@@ -482,11 +463,6 @@ func (a *Agent) Detected() bool {
 		return true
 	}
 	if a.Bin != "" && a.binsOwn(binAt(a.Bin)) {
-		return true
-	}
-	// one with no Bin, as its command's name is other tools' too, that
-	// Homebrew installed (Grok Build's grok-build cask) and hasn't run yet
-	if a.Bin == "" && a.WSL == "" && brewBin(cliSpecs[a.ID]) != "" {
 		return true
 	}
 	return false

@@ -42,14 +42,6 @@ const (
 	// key+URL providers the agent's, as this one would have (nb5p on
 	// Discord). Taken, like AgentHeader, only from a magpie's request.
 	ClientUAHeader = "X-Magpie-User-Agent"
-	// ClaudeCacheTTLHeader is how long the prompt cache of a Claude Code
-	// request is to be kept, as the user of the computer Claude Code runs
-	// on picked it: "5m", "1h", or "default" for no pick. Claude Code
-	// marks a five-minute cache with no ttl, picked or not, so the other
-	// magpie's Claude relay can't tell a pick from its marks
-	// (claudeTTLOf, runTTLFor; linkaww). Taken only from a magpie's
-	// request.
-	ClaudeCacheTTLHeader = "X-Magpie-Claude-Cache-TTL"
 	// MaskedAsHeader says the magpie that passed a request on masked it
 	// already, by the settings masking.Fingerprint names: this one masks
 	// it again only when its own differ (maskedBefore). Taken only from a
@@ -72,9 +64,6 @@ type caller struct {
 	agent, via string
 	session    string
 	native     [2]string // header, value
-	// compact is DSH's compaction mark as it came, passed on with the
-	// session so the other magpie records the call as one (#2505)
-	compact string
 	// ua is the User-Agent the request came with, as it came: the one a
 	// provider that passes the agent's on is sent (userAgentFor). From
 	// another magpie, the agent's it named (ClientUAHeader), relayed true.
@@ -86,12 +75,6 @@ type caller struct {
 	// hops: the magpies the request was passed on through before this
 	// one (HopsHeader)
 	hops int
-	// cacheTTL is the Claude Code cache lifetime another magpie named
-	// (ClaudeCacheTTLHeader); claudeHere, that the request is Claude
-	// Code's on this computer, whose user's pick is read here
-	// (claudeTTLOf)
-	cacheTTL   string
-	claudeHere bool
 	// maskedAs: the magpie that passed it on masked it by the settings
 	// this fingerprint names (MaskedAsHeader)
 	maskedAs string
@@ -122,7 +105,6 @@ func withCaller(next http.Handler) http.Handler {
 		r.Header.Del(KeepTurnHeader)
 		r.Header.Del(HopsHeader)
 		r.Header.Del(ClientUAHeader)
-		r.Header.Del(ClaudeCacheTTLHeader)
 		r.Header.Del(MaskedAsHeader)
 		r.Header.Del(ViaChainHeader)
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -137,9 +119,6 @@ func withCaller(next http.Handler) http.Handler {
 // masking log named magpie where usage named Pi).
 func callerFrom(r *http.Request) caller {
 	c := caller{agent: agentOf(r), session: boundedSession(r.Header.Get(SessionHeader)), ua: r.Header.Get("User-Agent")}
-	if dshCompacts(r.Header) {
-		c.compact = boundedSession(r.Header.Get(dshCompactHeader))
-	}
 	for _, h := range sessionHeaders {
 		if v := boundedSession(r.Header.Get(h)); v != "" {
 			c.native = [2]string{h, v}
@@ -154,10 +133,6 @@ func callerFrom(r *http.Request) caller {
 		if v := r.Header.Get(ClientUAHeader); v != "" && len(v) <= 1024 && !magpiesOwn(v) {
 			c.ua, c.relayed = v, true
 		}
-		switch v := r.Header.Get(ClaudeCacheTTLHeader); v {
-		case "5m", "1h", "default":
-			c.cacheTTL = v
-		}
 		if v := strings.TrimSpace(r.Header.Get(MaskedAsHeader)); len(v) <= 128 {
 			c.maskedAs = v
 		}
@@ -169,10 +144,6 @@ func callerFrom(r *http.Request) caller {
 			}
 			c.chain = chainOf(r.Header.Get(ViaChainHeader), c.via)
 		}
-	} else {
-		// Claude Code, known by its token or its User-Agent; Claude
-		// Desktop's keeps a settings.json of its own
-		c.claudeHere = (c.agent == "claude" || fromClaudeCode(r.Header)) && c.agent != "claude-desktop" && local(r)
 	}
 	return c
 }
@@ -196,34 +167,6 @@ func chainOf(v, via string) []string {
 		return []string{via}
 	}
 	return chain
-}
-
-// claudeTTLOf is how long the prompt cache of c's request is to be kept,
-// as the user of the computer its Claude Code runs on picked it: "5m",
-// "1h", "default" for no pick, "" when unknown (not Claude Code's, from
-// a magpie that didn't say, or Claude Code's settings.json unreadable).
-// Claude Code on this computer: this computer's pick, as claudeRunTTL
-// reads it.
-func claudeTTLOf(c caller) string {
-	if c.cacheTTL == "" && c.agent == "claude-desktop" {
-		// Claude Desktop reaches magpie with a gateway key, which Claude
-		// Code takes for an API key and marks five minutes with no ttl
-		// (its docs: automatic is 1 hour on a subscription, 5 minutes on an
-		// API key), though magpie's run is on a subscription. Its marks
-		// can't say a pick, so none is read from them: the run keeps
-		// Claude Code's own default (DIYgod on X)
-		return "default"
-	}
-	if c.cacheTTL != "" || !c.claudeHere {
-		return c.cacheTTL
-	}
-	if !claudeSettingsKnown() {
-		return ""
-	}
-	if ttl := claudePickedTTL(os.Environ()); ttl != "" {
-		return ttl
-	}
-	return "default"
 }
 
 // callerOf is who the request is recorded as.
@@ -284,12 +227,6 @@ func passOnCaller(ctx context.Context, req *http.Request) {
 	}
 	if c.native[0] != "" {
 		req.Header.Set(c.native[0], c.native[1])
-	}
-	if c.compact != "" {
-		req.Header.Set(dshCompactHeader, c.compact)
-	}
-	if v := claudeTTLOf(c); v != "" {
-		req.Header.Set(ClaudeCacheTTLHeader, v)
 	}
 
 	if c.agent == "" {

@@ -24,9 +24,24 @@ func forgetLastState() {
 // now; none kept is null, and the settings' secrets never reach the file.
 func TestLastKnownState(t *testing.T) {
 	h := sandboxHome(t)
-	t.Setenv("CODEX_HOME", filepath.Join(h, ".codex"))
-	os.MkdirAll(filepath.Join(h, ".codex"), 0o755)
-	os.WriteFile(filepath.Join(h, ".codex", "config.toml"), []byte("model = \"gpt-5.4\"\n"), 0o600)
+	piDir := filepath.Join(h, "pi")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+	if err := os.MkdirAll(piDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(lastStatePath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := json.Marshal(stateFile{Version: Version, State: stateJSON{Agents: []agentJSON{{ID: "codex"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(lastStatePath()), "agents-state.json"), legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s := settings.Load()
 	s.GitHubToken = "ghp_secret1519"
 	s.Theme = "light"
@@ -45,22 +60,15 @@ func TestLastKnownState(t *testing.T) {
 		}
 		return strings.TrimSpace(rec.Body.String())
 	}
-	hasCodex := func(st stateJSON) bool {
-		for _, a := range st.Agents {
-			if a.ID == "codex" {
-				return true
-			}
-		}
-		return false
-	}
+	onlyPi := func(st stateJSON) bool { return len(st.Agents) == 1 && st.Agents[0].ID == "pi" }
 
 	if b := get("/api/state?last=1"); b != "null" {
 		t.Fatalf("nothing kept yet: want null, got %.200s", b)
 	}
 	var fresh stateJSON
 	json.Unmarshal([]byte(get("/api/state")), &fresh)
-	if fresh.Last || !hasCodex(fresh) {
-		t.Fatalf("fresh state: last=%v codex=%v", fresh.Last, hasCodex(fresh))
+	if fresh.Last || !onlyPi(fresh) {
+		t.Fatalf("fresh state: last=%v, expected Pi alone", fresh.Last)
 	}
 	file, err := os.ReadFile(lastStatePath())
 	if err != nil {
@@ -69,8 +77,21 @@ func TestLastKnownState(t *testing.T) {
 	if strings.Contains(string(file), "ghp_secret1519") {
 		t.Error("the kept state holds the GitHub token")
 	}
+	var cached stateFile
+	if err := json.Unmarshal(file, &cached); err != nil {
+		t.Fatal(err)
+	}
+	cached.State.Agents = append(cached.State.Agents, agentJSON{ID: "pi@wsl:Ubuntu"})
+	file, err = json.Marshal(cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lastStatePath(), file, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	// the user changes a setting, and magpie starts again
+	// The user changes a setting and restarts with a cache from before the
+	// WSL agent rows were retired.
 	s = settings.Load()
 	s.Theme = "dark"
 	if err := settings.Save(s); err != nil {
@@ -79,8 +100,8 @@ func TestLastKnownState(t *testing.T) {
 	forgetLastState()
 	var last stateJSON
 	json.Unmarshal([]byte(get("/api/state?last=1")), &last)
-	if !last.Last || !hasCodex(last) {
-		t.Fatalf("last-known state: last=%v codex=%v", last.Last, hasCodex(last))
+	if !last.Last || !onlyPi(last) {
+		t.Fatalf("last-known state: last=%v, expected Pi alone", last.Last)
 	}
 	if last.Settings.Theme != "dark" {
 		t.Errorf("last-known state's settings are not today's: theme %q", last.Settings.Theme)

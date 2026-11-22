@@ -59,7 +59,6 @@ func aliasSession(s *Session, alias func(string) string) {
 			}
 		}
 	}
-	s.ModelEffort = aliasEffort(s.ModelEffort, alias)
 }
 
 // aliasManaged names the management page's sessions after their own pricing.
@@ -84,7 +83,6 @@ func aliasOwned(st *Stats, alias func(string) string) {
 	for i := range st.Sessions {
 		s := &st.Sessions[i]
 		s.Models = aliasNames(s.Models, alias)
-		s.ModelEffort = aliasEffort(s.ModelEffort, alias)
 	}
 }
 
@@ -128,33 +126,6 @@ func aliasNames(names []string, alias func(string) string) []string {
 			seen[n] = true
 			out = append(out, n)
 		}
-	}
-	return out
-}
-
-// aliasEffort is a session's model and effort rows with those of one
-// aliased model and effort made one, in the order they first came.
-func aliasEffort(es []ModelEffort, alias func(string) string) []ModelEffort {
-	if !slices.ContainsFunc(es, func(e ModelEffort) bool { return alias(e.Model) != e.Model }) {
-		return es
-	}
-	type key struct{ model, effort string }
-	out := make([]ModelEffort, 0, len(es))
-	at := make(map[key]int, len(es))
-	for _, e := range es {
-		e.Model = alias(e.Model)
-		k := key{e.Model, e.Effort}
-		i, ok := at[k]
-		if !ok {
-			at[k] = len(out)
-			out = append(out, e)
-			continue
-		}
-		o := &out[i]
-		o.Tokens.add(e.Tokens)
-		o.Reasoning += e.Reasoning
-		o.Cost += e.Cost
-		o.Priced = o.Priced && e.Priced
 	}
 	return out
 }

@@ -103,18 +103,16 @@ func TestCodexHeldInOtherFolderSignedOutThenSignedInAgain(t *testing.T) {
 	}
 }
 
-// A ChatGPT API account OpenAI no longer refreshes says so on its row,
-// which then offers Sign in again: the lapse was kept and listed nowhere.
-func TestSIWCLapsedListedOnItsRow(t *testing.T) {
+// The historical ChatGPT API account keeps its lapsed message on disk.
+func TestSIWCLapseStaysInSavedLogin(t *testing.T) {
 	signIn(t)
-	c := siwcCreds{ClientID: "c", HostID: "h", Email: "api@example.com", Access: "a", Refresh: "r", Expires: time.Now().Add(time.Hour)}
-	auth, _ := json.Marshal(c)
+	auth := json.RawMessage(`{"clientId":"c","hostId":"h","email":"api@example.com","access":"a","refresh":"r","expires":"2026-11-11T00:00:00Z"}`)
 	msg := "api@example.com's ChatGPT sign-in has expired — sign in again"
-	if err := writeLogins([]savedLogin{{Agent: ChatGPTAPIID, User: "api@example.com", Auth: auth, Lapsed: msg}}); err != nil {
+	if err := writeLogins([]savedLogin{{Agent: oldChatGPTAPIID, User: "api@example.com", Auth: auth, Lapsed: msg}}); err != nil {
 		t.Fatal(err)
 	}
-	ls := Logins(ChatGPTAPIID)
-	if len(ls) != 1 || ls[0].Lapsed != msg {
-		t.Fatalf("ChatGPT API rows: %+v", ls)
+	ls := readLogins()
+	if len(ls) != 1 || ls[0].Lapsed != msg || len(Logins(oldChatGPTAPIID)) != 0 {
+		t.Fatalf("saved ChatGPT API row: %+v", ls)
 	}
 }

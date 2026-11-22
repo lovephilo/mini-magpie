@@ -15,7 +15,7 @@ import (
 // still served, as one naming a model left unpicked is; a pick or Select
 // none clears it, and a providers.json without it reads as before.
 func TestBestInFamilyExposed(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	ids := func(ms []catalog.Model) []string {
 		var out []string
 		for _, m := range ms {

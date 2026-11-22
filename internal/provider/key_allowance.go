@@ -2,10 +2,9 @@ package provider
 
 // A key's own usage windows, for routing, as Allowances is a subscription
 // account's: a sub2api key its owner gave a 5-hour, day or 7-day limit
-// tells what it has spent of each, as a plan bought with a key (Kimi
-// Code, the GLM Coding Plan, MiniMax's, OpenCode Go, Command Code's:
-// planquota.go) tells its plan's windows, and routing weighs and rests it
-// by them (#1016). They are read behind the request, never waited for, and read
+// tells what it has spent of each, as a plan bought with a key tells its
+// plan's windows (planquota.go). Routing weighs and rests keys by their
+// windows (#1016). They are read behind the request, never waited for, and read
 // again once a minute has passed; until the first reading is back, the
 // one last shown on the key's card stands in for it. A reading that finds
 // a window the key was out of no longer full — its limit raised in the
@@ -14,7 +13,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -53,100 +51,9 @@ const (
 	keyNoWindowsAge = 30 * time.Minute
 )
 
-// readsKeyWindows says p is a key whose own usage windows magpie reads:
-// one whose Balance URL is a sub2api panel's query for a key, or one at a
-// vendor whose keys tell their plan's windows (planQuotaSourceOf). Said
-// without asking anything, so any other key costs nothing here.
+// readsKeyWindows reports whether the configured balance query reads key limits.
 func readsKeyWindows(p Provider) bool {
-	if p.Account != nil || p.Key == "" {
-		return false
-	}
-	if sub2APIKeyLimits(p) {
-		return true
-	}
-	if _, ok := planQuotaSourceOf(p); ok {
-		return true
-	}
-	return accountPlanOf(p) != ""
-}
-
-// accountPlanOf is which plan p's key is on whose windows the key's
-// account tells, not the key: Volcengine Ark's Coding and Agent Plans and
-// Tencent Cloud's Token Plan Enterprise and Alibaba Cloud's Token Plan, read
-// with the account's access key (volcengine_usage.go, tencent_usage.go,
-// alibaba_usage.go), and StepFun's Step Plan and the Qwen AI platform's
-// Token Plan and Baidu Qianfan's Token Plan Personal, read with magpie's
-// sign-in to the platform (stepfun_plan.go, qianwen_plan.go,
-// qianfan_plan.go). The
-// Usage page had their windows while routing had none, and the Routing
-// page said "one key" of a plan with them (chen on Discord). "" for any
-// other key, or one whose access key magpie isn't given; said without
-// asking anything or reading a file, as a request routes by it.
-func accountPlanOf(p Provider) string {
-	if p.Account != nil || p.Key == "" {
-		return ""
-	}
-	keyed := p.AccessKeyID != "" && p.SecretAccessKey != ""
-	if _, _, _, ok := volcPlanOf(p); ok && keyed {
-		return "volc"
-	}
-	if _, ok := tencentPlanRegion(p); ok && keyed {
-		return "tencent"
-	}
-	if _, ok := aliPlanSite(p); ok && keyed {
-		return "alibaba"
-	}
-	if StepFunSite(p) != "" {
-		return "stepfun"
-	}
-	if QianwenPlan(p) {
-		return "qianwen"
-	}
-	if QianfanPlan(p) {
-		return "qianfan"
-	}
-	return ""
-}
-
-// accountPlanWindows reads q's account's plan windows, as its card on the
-// Usage page reads them. A Tencent account with several team plans has
-// no windows here: which one a key is of isn't told.
-func accountPlanWindows(ctx context.Context, q Provider) (keyReading, error) {
-	var c SubscriptionQuota
-	switch accountPlanOf(q) {
-	case "volc":
-		action, plan, region, _ := volcPlanOf(q)
-		c = volcPlanQuota(q.Via(ctx), q, action, plan, region)
-	case "tencent":
-		region, _ := tencentPlanRegion(q)
-		cs := tencentPlanCards(ctx, q, region, time.Now)
-		if len(cs) != 1 {
-			return keyReading{}, nil
-		}
-		c = cs[0]
-	case "alibaba":
-		site, _ := aliPlanSite(q)
-		c = aliPlanQuota(q.Via(ctx), q, site)
-	case "stepfun":
-		if !StepFunSignedIn(q.ID) {
-			return keyReading{}, nil
-		}
-		c = stepPlanQuota(q.Via(ctx), q)
-	case "qianwen":
-		if !QianwenSignedIn(q.ID) {
-			return keyReading{}, nil
-		}
-		c = qianwenPlanQuota(q.Via(ctx), q)
-	case "qianfan":
-		if !QianfanSignedIn(q.ID) {
-			return keyReading{}, nil
-		}
-		c = qianfanPlanQuota(q.Via(ctx), q)
-	}
-	if c.Error != "" {
-		return keyReading{}, errors.New(c.Error)
-	}
-	return keyReading{ws: c.Windows, plan: c.Plan}, nil
+	return p.Account == nil && p.Key != "" && sub2APIKeyLimits(p)
 }
 
 func keyAllowanceID(p Provider) string { return p.ID + "#" + keyID(p.Key) }
@@ -264,8 +171,7 @@ func (e *keyAllowance) keep(a Allowance, share float64, now time.Time) (renewed,
 	return renewed, started
 }
 
-// keyWindows asks the vendor for p's key's windows, as the key's card
-// is asked (KeyBalances, PlanQuotas): the provider as saved, with the key,
+// keyWindows uses the same query as KeyBalances. It uses the saved provider,
 // rather than as a request has it, which leaves out the base URLs of the
 // protocols a key isn't made for.
 func keyWindows(ctx context.Context, p Provider) (keyReading, error) {
@@ -276,49 +182,10 @@ func keyWindows(ctx context.Context, p Provider) (keyReading, error) {
 	}
 	var r keyReading
 	var err error
-	if accountPlanOf(q) != "" && !sub2APIKeyLimits(q) {
-		if _, ok := planQuotaSourceOf(q); !ok {
-			return accountPlanWindows(ctx, q)
-		}
-	}
-	if src, ok := planQuotaSourceOf(q); ok && !sub2APIKeyLimits(q) {
-		r.plan, r.ws, _, err = planKeyWindows(q.Via(ctx), q, src, q.Key)
-		return r, err
-	}
 	var parts []BalancePart
-	r.balance, parts, r.split, r.ws, _, _, err = balanceRead(ctx, q)
+	r.balance, parts, r.ws, _, _, err = balanceRead(ctx, q)
 	r.parts = cardParts(parts)
 	return r, err
-}
-
-// keyCardTag is what p's key's card is kept on disk by (keepLast): its
-// plan's card, or its balance's.
-func keyCardTag(p Provider) string {
-	if _, ok := planQuotaSourceOf(p); !ok && !sub2APIKeyLimits(p) {
-		// an account's plan is its own card, never a key's
-		// (withKeyReadings): Volcengine's the access key's plan's
-		// (volcPlanQuotas), named for the first provider on it
-		switch accountPlanOf(p) {
-		case "volc":
-			action, _, _, _ := volcPlanOf(p)
-			return keyTag("volc "+action, p.AccessKeyID)
-		case "tencent":
-			return keyTag("tencent", p.AccessKeyID)
-		case "alibaba":
-			site, _ := aliPlanSite(p)
-			return keyTag("alibaba "+site.region, p.AccessKeyID)
-		case "stepfun":
-			return keyTag("stepfun", p.ID)
-		case "qianwen":
-			return keyTag("qianwen", p.ID)
-		case "qianfan":
-			return keyTag("qianfan", p.ID)
-		}
-	}
-	if _, ok := planQuotaSourceOf(p); ok && !sub2APIKeyLimits(p) {
-		return keyTag("plan", p.Key)
-	}
-	return keyTag("balance", p.Key)
 }
 
 // lastKeyAllowance is p's key's windows as its card last read them, kept
@@ -328,7 +195,7 @@ func lastKeyAllowance(p Provider) Allowance {
 	c.Lock()
 	defer c.Unlock()
 	c.load()
-	q, ok := c.reading(p.ID + "/" + strings.ToLower(keyCardTag(p)))
+	q, ok := c.reading(p.ID + "/" + strings.ToLower(keyTag("balance", p.Key)))
 	if !ok || len(q.Windows) == 0 {
 		return nil
 	}

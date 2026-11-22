@@ -34,7 +34,10 @@ func TestProjectReadsOtherShapes(t *testing.T) {
 	}
 	q, _ := json.Marshal(dir)
 
-	was := put(`{"dir":` + string(q) + `,"pi":{"npm:example":["pi"],"npm:none":[],"git:github.com/x/y":"off"},"claudePlugins":{"demo@local":true,"off@local":false}}`)
+	settingsFile := filepath.Join(dir, ".claude", "settings.local.json")
+	const settings = `{"enabledPlugins":{"demo@local":true}}`
+	write(t, settingsFile, settings)
+	was := put(`{"dir":` + string(q) + `,"pi":{"npm:example":["pi"],"npm:none":[],"git:github.com/x/y":"off"},"claudePlugins":{"demo@local":true,"off@local":false},"claudeWrote":["demo@local"]}`)
 	l, err := loadLocked()
 	if err != nil {
 		t.Fatalf("the library isn't read: %v", err)
@@ -66,6 +69,12 @@ func TestProjectReadsOtherShapes(t *testing.T) {
 	}
 	if strings.Contains(string(b), "off@local") {
 		t.Errorf("a plugin that was off is turned on:\n%s", b)
+	}
+	if got := loaded(t).project(dir).ClaudeWrote; !reflect.DeepEqual(got, []string{"demo@local"}) {
+		t.Errorf("saved ownership after the write = %v", got)
+	}
+	if got := read(t, settingsFile); got != settings {
+		t.Errorf("project settings changed:\n%s", got)
 	}
 	// written once in magpie's shape, a later write keeps no new copy
 	if err := os.Remove(path() + ".before-reshape"); err != nil {

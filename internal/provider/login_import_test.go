@@ -111,38 +111,6 @@ func TestImportCodexLogins(t *testing.T) {
 	}
 }
 
-// With no Claude sign-in, the first imported account becomes Claude Code's,
-// kept as the file has it: nothing is asked of Anthropic to try it.
-func TestImportClaudeLogins(t *testing.T) {
-	claudeHome(t)
-	asked := false
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = true
-		w.WriteHeader(500)
-	}))
-	defer fake.Close()
-	oldBase := claudeBase
-	t.Cleanup(func() { claudeBase = oldBase })
-	claudeBase = fake.URL
-
-	cpa := `{"type":"claude","access_token":"sk-ant-oat01-old","refresh_token":"sk-ant-ort01-cpa","email":"max@example.com","expired":"2026-01-01T00:00:00Z"}`
-	creds := `{"claudeAiOauth":{"accessToken":"a","refreshToken":"sk-ant-ort01-gone","expiresAt":1}}`
-	rs, err := ImportLogins(context.Background(), "claude", []string{cpa + "\n", creds, `{"type":"codex","refresh_token":"r-x"}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := importStatuses(rs); got != "max@example.com:added,#2:failed,#3:failed" || asked {
-		t.Fatalf("got %s %+v asked Anthropic: %v", got, rs, asked)
-	}
-	c, _, ok := claudeCredential()
-	if !ok || c.OAuth.RefreshToken != "sk-ant-ort01-cpa" || c.OAuth.AccessToken != "sk-ant-oat01-old" || len(c.OAuth.Scopes) == 0 {
-		t.Fatalf("Claude Code's credentials %+v", c.OAuth)
-	}
-	if _, active := loginUsers(Logins("claude")); active != "max@example.com" {
-		t.Fatalf("active %q", active)
-	}
-}
-
 // #1453 (wlj521): Cockpit Tools' exports come in. Its Sub2API export holds
 // its accounts under credentials; an API key, another vendor's account and
 // an access token with nothing to renew it are each refused, said why; two
@@ -228,56 +196,18 @@ func TestImportCockpitExports(t *testing.T) {
 	}
 }
 
-// liukaybee on X: the token `claude setup-token` prints, pasted into the
-// Claude import, is added as a setup-token account (AddClaudeSetupToken),
-// never taken for a refresh token; beside it in one paste a refresh token
-// a line is read as before. Nothing is asked of Anthropic, the token is
-// never said back, and a ChatGPT import says it is Claude's without
-// sending it to ChatGPT.
-func TestImportClaudeSetupToken(t *testing.T) {
+func TestCodexImportRefusesClaudeCredentials(t *testing.T) {
 	claudeHome(t)
-	asked := 0
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked++
-		w.WriteHeader(500)
-	}))
-	defer fake.Close()
-	oldBase, oldToken := claudeBase, codexTokenURL
-	t.Cleanup(func() { claudeBase, codexTokenURL = oldBase, oldToken })
-	claudeBase, codexTokenURL = fake.URL, fake.URL
-
-	paste := "# from claude setup-token\nexport CLAUDE_CODE_OAUTH_TOKEN=\"" + testSetupToken + "\"\nsk-ant-ort01-bare\n" + testSetupToken + "\nsk-ant-api03-key\n"
-	cpa := `{"type":"claude","access_token":"sk-ant-oat01-old","refresh_token":"sk-ant-ort01-cpa","email":"max@example.com"}`
-	rs, err := ImportLogins(context.Background(), "claude", []string{cpa, paste})
-	if err != nil {
-		t.Fatal(err)
+	trades := fakeCodexTokens(t, nil)
+	if _, err := ImportLogins(t.Context(), "claude", []string{"not-a-codex-token"}); err == nil {
+		t.Fatal("Claude accepted an account import")
 	}
-	name := claudeTokenName(testSetupToken)
-	if got := importStatuses(rs); got != "max@example.com:added,"+name+":added,#3:failed,"+name+":failed,#5:failed" || asked != 0 {
-		t.Fatalf("got %s %+v, asked %d", got, rs, asked)
+	const file = `export CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-test-only"`
+	res, err := ImportLogins(t.Context(), "codex", []string{file})
+	if err != nil || len(res) != 1 || res[0].Status != "failed" || !strings.Contains(res[0].Error, "Claude setup-token") {
+		t.Fatalf("Codex import result: %+v, %v", res, err)
 	}
-	if !strings.Contains(rs[4].Error, "API key") {
-		t.Fatalf("an API key pasted: %q", rs[4].Error)
-	}
-	for _, r := range rs {
-		if strings.Contains(r.User+r.Error, "sk-ant-oat01-setup") {
-			t.Fatalf("the token said back: %+v", r)
-		}
-	}
-	if tok := ClaudeDirToken(claudeAccountDir(name)); tok != testSetupToken {
-		t.Fatalf("the setup-token account's token %q", tok)
-	}
-	if !claudeTokenAccount(name) {
-		t.Fatal("not kept as a setup-token account")
-	}
-	// the same token again is the account magpie has
-	rs, err = ImportLogins(context.Background(), "claude", []string{testSetupToken})
-	if err != nil || importStatuses(rs) != name+":exists" {
-		t.Fatalf("again: %+v %v", rs, err)
-	}
-
-	rs, err = ImportLogins(context.Background(), "codex", []string{testSetupToken})
-	if err != nil || len(rs) != 1 || rs[0].Status != "failed" || !strings.Contains(rs[0].Error, "Claude setup-token") || asked != 0 {
-		t.Fatalf("a setup-token in the ChatGPT import: %+v %v, asked %d", rs, err, asked)
+	if trades.Load() != 0 {
+		t.Fatal("a Claude token reached the Codex refresh endpoint")
 	}
 }

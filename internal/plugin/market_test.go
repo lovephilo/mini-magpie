@@ -31,7 +31,7 @@ func TestBuiltinMarket(t *testing.T) {
 		}
 		// gateway middleware signs in to nothing
 		if x.Kind == "middleware" {
-			if len(x.Providers) != 0 || x.Replaces != "" {
+			if len(x.Providers) != 0 {
 				t.Errorf("%s: middleware with providers", x.Package)
 			}
 		} else if len(x.Providers) == 0 || x.Icon == "" {
@@ -41,7 +41,7 @@ func TestBuiltinMarket(t *testing.T) {
 			t.Errorf("%s: kind %q", x.Package, x.Kind)
 		}
 	}
-	if len(l) < 10 {
+	if len(l) == 0 {
 		t.Errorf("%d listed", len(l))
 	}
 }
@@ -139,21 +139,22 @@ func TestMarketKeepsAuthorsOwnListings(t *testing.T) {
 	}
 }
 
-// A plugin's provider shows its vendor's icon: the one its package is
-// listed with, else that of a listed plugin for the same provider.
+// A plugin's provider shows its icon: the one its package is listed with,
+// else that of a listed community plugin for the same provider.
 func TestMarketIcon(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	marketMu.Lock()
-	marketList = nil
+	marketList = []Listing{
+		{Package: "@acme/opencode-alpha-auth", Name: "Alpha", Icon: "alpha", Providers: []string{"alpha"}, Community: true},
+		{Package: "@acme/opencode-beta-auth", Name: "Beta", Icon: "beta", Providers: []string{"beta"}},
+	}
 	marketMu.Unlock()
+	t.Cleanup(func() { marketMu.Lock(); marketList = nil; marketMu.Unlock() })
 	for _, c := range []struct{ spec, id, want string }{
-		{"@cognitionai/opencode-devin@0.3.1", "devin", "devin"},
-		{"opencode-gemini-auth@2.0.1", "google", "gemini-color"},
-		{"opencode-copilot-auth", "github-copilot", "githubcopilot"},
-		{"some-unlisted-plugin", "anthropic", "claude-color"},
-		{"opencode-antigravity-auth", "google", "antigravity-color"},
-		{"/Users/me/plugins/packages/zed", "zed", "zed"},
-		{"some-unlisted-plugin", "commandcode-plan", "commandcode"},
+		{"@acme/opencode-alpha-auth@1.2.3", "alpha", "alpha"},
+		{"some-unlisted-plugin", "alpha", "alpha"},
+		{"@acme/opencode-beta-auth@0.1.0", "beta", "beta"},
+		{"some-unlisted-plugin", "beta", ""},
 		{"some-unlisted-plugin", "nobody", ""},
 	} {
 		if got := Icon(c.spec, c.id); got != c.want {

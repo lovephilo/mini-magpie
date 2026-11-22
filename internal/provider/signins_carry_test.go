@@ -2,7 +2,6 @@ package provider
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,43 +18,40 @@ import (
 // over, an account that could be more than one here is left alone, and a
 // sign-in is taken away only when it was removed on the other side.
 
-// geminiLogin is a saved Gemini CLI account whose token runs out at exp
-// (ms), the way Google's oauth_creds.json says when it was renewed.
-func geminiLogin(user, token string, exp int64) savedLogin {
-	auth := fmt.Sprintf(`{"access_token":%q,"refresh_token":"r-%s","expiry_date":%d}`, token, token, exp)
-	return savedLogin{Agent: "gemini", User: user, Auth: json.RawMessage(auth)}
+func backupLogin(user, token string, at int64) savedLogin {
+	return savedLogin{Agent: "codex", User: user, Auth: carriedCodexAuth(user, "", "r-"+token, time.Unix(at, 0).UTC().Format(time.RFC3339)), Renewed: time.Unix(at, 0)}
 }
 
 func onlyHashes(s *SignIns) map[string]string { return s.Hashes() }
 
 func TestMergeSignInsTheLaterRenewedStays(t *testing.T) {
-	older := &SignIns{Logins: []savedLogin{geminiLogin("a@x.com", "old", 2000)}}
-	newerS := &SignIns{Logins: []savedLogin{geminiLogin("a@x.com", "new", 3000)}}
+	older := &SignIns{Logins: []savedLogin{backupLogin("a@x.com", "old", 2000)}}
+	newerS := &SignIns{Logins: []savedLogin{backupLogin("a@x.com", "new", 3000)}}
 
 	// the server's is newer: it comes in, and stays on the server
 	shared, plan, hashes := MergeSignIns(older, newerS, nil)
-	if len(plan.put) != 1 || !strings.Contains(string(plan.put[0].login.Auth), `"new"`) {
+	if len(plan.put) != 1 || !strings.Contains(string(plan.put[0].login.Auth), `"r-new"`) {
 		t.Fatalf("the server's newer sign-in isn't put in here: %+v", plan.put)
 	}
-	if want := onlyHashes(newerS); hashes["gemini|a@x.com"] != want["gemini|a@x.com"] || !strings.Contains(string(shared.Logins[0].Auth), `"new"`) {
+	if want := onlyHashes(newerS); hashes["codex|a@x.com"] != want["codex|a@x.com"] || !strings.Contains(string(shared.Logins[0].Auth), `"r-new"`) {
 		t.Fatalf("the server keeps the older sign-in: %v", hashes)
 	}
 
 	// this computer's is newer: nothing is put in here, and it goes up,
 	// whatever the last sync knew
-	shared, plan, _ = MergeSignIns(newerS, older, map[string]string{"gemini|a@x.com": onlyHashes(older)["gemini|a@x.com"]})
+	shared, plan, _ = MergeSignIns(newerS, older, map[string]string{"codex|a@x.com": onlyHashes(older)["codex|a@x.com"]})
 	if !plan.Empty() {
 		t.Fatalf("an older sign-in is put over the newer one here: %+v", plan)
 	}
-	if !strings.Contains(string(shared.Logins[0].Auth), `"new"`) {
+	if !strings.Contains(string(shared.Logins[0].Auth), `"r-new"`) {
 		t.Fatalf("the newer sign-in here doesn't go up: %s", shared.Logins[0].Auth)
 	}
 }
 
 func TestMergeSignInsRemovedOnlyWhenTheOtherSideRemovedIt(t *testing.T) {
-	a := geminiLogin("a@x.com", "tok", 2000)
+	a := backupLogin("a@x.com", "tok", 2000)
 	local := &SignIns{Logins: []savedLogin{a}}
-	id, h := "gemini|a@x.com", onlyHashes(local)["gemini|a@x.com"]
+	id, h := "codex|a@x.com", onlyHashes(local)["codex|a@x.com"]
 	empty := &SignIns{}
 
 	// never synced with it: the server not having it is no removal
@@ -92,10 +88,11 @@ func TestMergeSignInsRemovedOnlyWhenTheOtherSideRemovedIt(t *testing.T) {
 func TestCollectSignInsCarriesMagpiesOwnCopiesOnly(t *testing.T) {
 	signIn(t)
 	ls := []savedLogin{
-		geminiLogin("a@x.com", "tok", 2000),
-		{Agent: "gemini", User: "own@x.com"}, // the agent's own, read in place
-		{Agent: "grok", User: "g@x.com", Home: "/somewhere", Auth: json.RawMessage(`{"k":1}`)},
-		func() savedLogin { l := geminiLogin("hid@x.com", "h", 1); l.Hidden = "x"; return l }(),
+		backupLogin("a@x.com", "tok", 2000),
+		{Agent: "codex", User: "own@x.com"}, // the agent's own, read in place
+		{Agent: "claude", User: "retired@x.com", Auth: json.RawMessage(`{"k":1}`)},
+		{Agent: "codex", User: "held@x.com", Home: "/somewhere", Auth: json.RawMessage(`{"k":1}`)},
+		func() savedLogin { l := backupLogin("hid@x.com", "h", 1); l.Hidden = "x"; return l }(),
 	}
 	if err := writeLogins(ls); err != nil {
 		t.Fatal(err)
@@ -133,10 +130,10 @@ func savedNow(t *testing.T) []savedLogin {
 // added.
 func TestRestoreSignInsNeverWritesAnOlderTokenOver(t *testing.T) {
 	signIn(t)
-	if err := writeLogins([]savedLogin{geminiLogin("a@x.com", "here", 3000)}); err != nil {
+	if err := writeLogins([]savedLogin{backupLogin("a@x.com", "here", 3000)}); err != nil {
 		t.Fatal(err)
 	}
-	stale := &SignIns{Logins: []savedLogin{geminiLogin("a@x.com", "stale", 2000), geminiLogin("b@x.com", "b", 2000)}}
+	stale := &SignIns{Logins: []savedLogin{backupLogin("a@x.com", "stale", 2000), backupLogin("b@x.com", "b", 2000)}}
 	r, err := RestoreSignIns(stale)
 	if err != nil {
 		t.Fatal(err)
@@ -145,16 +142,16 @@ func TestRestoreSignInsNeverWritesAnOlderTokenOver(t *testing.T) {
 		t.Fatalf("result: %+v", r)
 	}
 	for _, l := range savedNow(t) {
-		if l.User == "a@x.com" && !strings.Contains(string(l.Auth), `"here"`) {
+		if l.User == "a@x.com" && !strings.Contains(string(l.Auth), `"r-here"`) {
 			t.Fatalf("the stale backup wrote over the newer sign-in: %s", l.Auth)
 		}
 	}
-	later := &SignIns{Logins: []savedLogin{geminiLogin("a@x.com", "later", 4000)}}
+	later := &SignIns{Logins: []savedLogin{backupLogin("a@x.com", "later", 4000)}}
 	if r, err := RestoreSignIns(later); err != nil || r.Updated != 1 {
 		t.Fatalf("a later sign-in isn't put in: %+v %v", r, err)
 	}
 	for _, l := range savedNow(t) {
-		if l.User == "a@x.com" && !strings.Contains(string(l.Auth), `"later"`) {
+		if l.User == "a@x.com" && !strings.Contains(string(l.Auth), `"r-later"`) {
 			t.Fatalf("not updated: %s", l.Auth)
 		}
 	}
@@ -166,15 +163,17 @@ func TestRestoreSignInsNeverWritesAnOlderTokenOver(t *testing.T) {
 // over.
 func TestRestoreSignInsLeavesAnAmbiguousAccount(t *testing.T) {
 	signIn(t)
-	one := savedLogin{Agent: "claude", User: "me@x.com", Profile: json.RawMessage(`{"emailAddress":"me@x.com","organizationUuid":"org-a"}`), Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"one","expiresAt":2000}}`)}
-	two := savedLogin{Agent: "claude", User: "me@x.com", Profile: json.RawMessage(`{"emailAddress":"me@x.com","organizationUuid":"org-b"}`), Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"two","expiresAt":2000}}`)}
+	one := backupLogin("me@x.com", "one", 2000)
+	one.Auth = carriedCodexAuth(one.User, "ws-a", "r-one", "")
+	two := backupLogin("me@x.com", "two", 2000)
+	two.Auth = carriedCodexAuth(two.User, "ws-b", "r-two", "")
 	if err := writeLogins([]savedLogin{one, two}); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(savedNow(t)); n != 2 {
 		t.Fatalf("fixture: %d accounts saved", n)
 	}
-	in := savedLogin{Agent: "claude", User: "me@x.com", Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"new","expiresAt":9000}}`)}
+	in := backupLogin("me@x.com", "new", 9000)
 	r, err := RestoreSignIns(&SignIns{Logins: []savedLogin{in}})
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +182,7 @@ func TestRestoreSignInsLeavesAnAmbiguousAccount(t *testing.T) {
 		t.Fatalf("an account that could be either of two here was written: %+v", r)
 	}
 	for _, l := range savedNow(t) {
-		if strings.Contains(string(l.Auth), `"new"`) {
+		if strings.Contains(string(l.Auth), `"r-new"`) {
 			t.Fatalf("written over: %+v", l)
 		}
 	}
@@ -294,20 +293,20 @@ func TestApplySignInsPlugins(t *testing.T) {
 // the plan was made over what was here then.
 func TestApplySignInsKeepsWhatChangedSinceTheMerge(t *testing.T) {
 	signIn(t)
-	if err := writeLogins([]savedLogin{geminiLogin("a@x.com", "here", 1000)}); err != nil {
+	if err := writeLogins([]savedLogin{backupLogin("a@x.com", "here", 1000)}); err != nil {
 		t.Fatal(err)
 	}
 	local, err := CollectSignIns()
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote := &SignIns{Logins: []savedLogin{geminiLogin("a@x.com", "server", 2000)}}
+	remote := &SignIns{Logins: []savedLogin{backupLogin("a@x.com", "server", 2000)}}
 	_, plan, _ := MergeSignIns(local, remote, nil)
 	if len(plan.put) != 1 {
 		t.Fatalf("plan: %+v", plan)
 	}
 	// renewed here meanwhile
-	if err := writeLogins([]savedLogin{geminiLogin("a@x.com", "renewed", 9000)}); err != nil {
+	if err := writeLogins([]savedLogin{backupLogin("a@x.com", "renewed", 9000)}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := ApplySignIns(plan)
@@ -317,7 +316,7 @@ func TestApplySignInsKeepsWhatChangedSinceTheMerge(t *testing.T) {
 	if r.Updated != 0 || r.Kept != 1 {
 		t.Fatalf("result: %+v", r)
 	}
-	if ls := savedNow(t); !strings.Contains(string(ls[0].Auth), `"renewed"`) {
+	if ls := savedNow(t); !strings.Contains(string(ls[0].Auth), `"r-renewed"`) {
 		t.Fatalf("written over: %s", ls[0].Auth)
 	}
 }

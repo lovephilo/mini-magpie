@@ -24,8 +24,7 @@ func bigProviders() providersJSON {
 		s.Providers = append(s.Providers, row)
 	}
 	s.Presets = []presetJSON{}
-	s.CodexApp = "someone"
-	s.Movable = []string{"x"}
+	s.Fetching = true
 	return s
 }
 

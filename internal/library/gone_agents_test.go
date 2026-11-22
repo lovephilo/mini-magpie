@@ -6,17 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/yetone/magpie/internal/appdir"
 )
-
-// holdApp puts a macOS app bundle, its Info.plist saying id, in the sandbox
-// home's Applications, where a Mac's apps are looked for.
-func holdApp(t *testing.T, h, name, id string) {
-	t.Helper()
-	write(t, filepath.Join(h, "Applications", name, "Contents", "Info.plist"),
-		`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>`+id+`</string></dict></plist>`)
-}
 
 // @jiahao_jayden on X: the library's rows listed agents that aren't
 // installed. One gone from here (uninstalled: its CLI gone, its folder
@@ -25,31 +15,27 @@ func holdApp(t *testing.T, h, name, id string) {
 // folder; a sync gives it nothing new, and once it has nothing it isn't
 // listed at all.
 func TestGoneAgentListedToTakeOut(t *testing.T) {
-	h := sandbox(t)
-	// Hermes's own home: ~/.hermes, or %LOCALAPPDATA%\hermes on Windows
-	t.Setenv("LOCALAPPDATA", filepath.Join(h, "AppData", "Local"))
-	hh := appdir.HermesHome()
-	write(t, filepath.Join(hh, "config.yaml"), "")
-	holdCLI(t, h, "hermes")
+	h := sandbox(t, "claude")
+	dir := filepath.Join(h, ".pi", "agent")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	skill(t, filepath.Join(src, "csv"), "csv", "Read CSVs")
-	ok(t)(InstallSkills(src, []string{"pdf", "csv"}, []string{"claude", "hermes"}))
-	pdf, csv := filepath.Join(hh, "skills/pdf"), filepath.Join(hh, "skills/csv")
+	ok(t)(InstallSkills(src, []string{"pdf", "csv"}, []string{"claude", "pi"}))
+	pdf, csv := filepath.Join(dir, "skills/pdf"), filepath.Join(dir, "skills/csv")
 	if !ours(pdf, "pdf") || !ours(csv, "csv") {
-		t.Fatal("hermes wasn't given the skills")
+		t.Fatal("Pi wasn't given the skills")
 	}
-	cfg := filepath.Join(hh, "config.yaml")
-	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "@mcp/fs"}, Agents: []string{"claude", "hermes"}}))
+	cfg := filepath.Join(dir, "mcp.json")
+	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "@mcp/fs"}, Agents: []string{"claude", "pi"}}))
 	if !strings.Contains(read(t, cfg), "@mcp/fs") {
-		t.Fatalf("hermes wasn't given the server:\n%s", read(t, cfg))
+		t.Fatalf("Pi wasn't given the server:\n%s", read(t, cfg))
 	}
 
 	// uninstalled: its CLI gone, its folder left
-	os.Remove(filepath.Join(h, "bin/hermes"))
-	os.Remove(filepath.Join(h, "bin/hermes.exe"))
-	if targetByID("hermes") != nil {
-		t.Fatal("hermes is still a target without its CLI")
+	os.Remove(filepath.Join(h, "bin/pi"))
+	os.Remove(filepath.Join(h, "bin/pi.exe"))
+	if targetByID("pi") != nil {
+		t.Fatal("Pi is still a target without its CLI")
 	}
 	gone := func() *AgentView {
 		t.Helper()
@@ -58,14 +44,14 @@ func TestGoneAgentListedToTakeOut(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, a := range v.Agents {
-			if a.ID == "hermes" {
+			if a.ID == "pi" {
 				return &v.Agents[i]
 			}
 		}
 		return nil
 	}
 	if a := gone(); a == nil || !a.Gone || a.Skills == "" || a.MCP == "" {
-		t.Fatalf("hermes, holding a skill and a server, isn't listed as gone: %+v", a)
+		t.Fatalf("Pi, holding a skill and a server, isn't listed as gone: %+v", a)
 	}
 	// claude is no gone agent
 	if v, _ := Read(nil); !slices.ContainsFunc(v.Agents, func(a AgentView) bool { return a.ID == "claude" && !a.Gone }) {
@@ -76,13 +62,13 @@ func TestGoneAgentListedToTakeOut(t *testing.T) {
 	os.Remove(csv)
 	ok(t)(Sync())
 	if _, err := os.Lstat(csv); !os.IsNotExist(err) {
-		t.Error("a sync gave the gone hermes a skill again")
+		t.Error("a sync gave the gone Pi a skill again")
 	}
 
 	// unticked, the skill and the server come out of its folder
 	ok(t)(SkillAgents("pdf", []string{"claude"}))
 	if _, err := os.Lstat(pdf); !os.IsNotExist(err) {
-		t.Errorf("pdf unticked is still in the gone hermes's skills: %v", err)
+		t.Errorf("pdf unticked is still in the gone Pi's skills: %v", err)
 	}
 	if !ours(filepath.Join(h, ".claude/skills/pdf"), "pdf") {
 		t.Error("claude lost pdf")
@@ -90,11 +76,11 @@ func TestGoneAgentListedToTakeOut(t *testing.T) {
 	ok(t)(SkillAgents("csv", []string{"claude"}))
 	ok(t)(ServerAgents("fs", []string{"claude"}))
 	if strings.Contains(read(t, cfg), "@mcp/fs") {
-		t.Errorf("the server unticked is still in the gone hermes's config:\n%s", read(t, cfg))
+		t.Errorf("the server unticked is still in the gone Pi's config:\n%s", read(t, cfg))
 	}
 	// with nothing left it isn't listed
 	if a := gone(); a != nil {
-		t.Errorf("hermes, holding nothing, is still listed: %+v", a)
+		t.Errorf("Pi, holding nothing, is still listed: %+v", a)
 	}
 }
 
@@ -105,7 +91,7 @@ func TestGoneAgentListedToTakeOut(t *testing.T) {
 // here: an agent not installed is listed only for what it holds
 // (Applied), as for a server or a skill alike.
 func TestGoneAgentWithOnlySyncedTicksIsNotListed(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	write(t, filepath.Join(h, ".claude/settings.json"), "{}")
 	write(t, filepath.Join(h, ".pi/agent/settings.json"), "{}")
 	for _, n := range []string{"claude", "claude.exe", "pi", "pi.exe"} {

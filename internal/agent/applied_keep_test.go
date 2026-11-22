@@ -103,63 +103,6 @@ func TestUnreadAppliedNotWrittenWhenItCantBeKept(t *testing.T) {
 	}
 }
 
-// wsl.json holds every distro's last probe. A file that doesn't parse is
-// read as no distro, and the next save writes that over it.
-func TestUnreadWSLConfigKeptAside(t *testing.T) {
-	stashHome(t)
-	p := wslStatePath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	half := `{"Ubuntu":{"name":"Ubuntu","home":"/home/me","probe":2,"values":{"claude.model":"magpie/opus"}}`
-	if err := os.WriteFile(p, []byte(half), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	saveFreshWSL(t)
-	kept := keptAside(t, p)
-	if string(kept) != half {
-		t.Fatalf("the file kept aside isn't the one that was there: %s", kept)
-	}
-	live, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(live), `"Fresh"`) {
-		t.Fatalf("wsl.json after the save: %s", live)
-	}
-}
-
-func TestUnreadWSLConfigArrayKeptAside(t *testing.T) {
-	stashHome(t)
-	p := wslStatePath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	arr := []byte(`[]`)
-	if err := os.WriteFile(p, arr, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	saveFreshWSL(t)
-	if kept := keptAside(t, p); string(kept) != string(arr) {
-		t.Fatalf("the file kept aside isn't the one that was there: %s", kept)
-	}
-}
-
-func saveFreshWSL(t *testing.T) {
-	t.Helper()
-	wsl.Lock()
-	oldSeen, oldDirty, oldAt, oldRun := wsl.seen, wsl.dirty, wsl.at, wsl.runAt
-	wsl.seen = map[string]*distro{"Fresh": {Name: "Fresh", Home: "/home/fresh", Probe: wslProbeVersion}}
-	wsl.dirty = true
-	wsl.Unlock()
-	t.Cleanup(func() {
-		wsl.Lock()
-		wsl.seen, wsl.dirty, wsl.at, wsl.runAt = oldSeen, oldDirty, oldAt, oldRun
-		wsl.Unlock()
-	})
-	wslSave()
-}
-
 func keptAside(t *testing.T, path string) []byte {
 	t.Helper()
 	matches, err := filepath.Glob(path + ".bad-*")

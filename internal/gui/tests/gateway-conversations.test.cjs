@@ -117,7 +117,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.waitForFunction(() => document.querySelector(".sm-record-switch")?.getAttribute("aria-checked") === "true");
       assert.deepEqual(writes, [{ on: true }]);
       const row = page.locator('.sm-sess[data-id="gateway-session"]');
-      assert.equal(await row.locator(".sm-del, .sess-carry").count(), 0);
+      assert.equal(await row.locator(".sm-del").count(), 0);
       await row.locator(".who").click();
       const top = await row.evaluate((e) => e.getBoundingClientRect().top);
       await page.locator(".sess-talk-btn").click();

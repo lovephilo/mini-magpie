@@ -107,7 +107,6 @@ func (c *rowChunk) within(lo, hi time.Time) *rowChunk {
 	defer rows.release()
 	open := rows.of(c)
 	out := &rowChunk{Source: c.Source, Computer: c.Computer}
-	var actors codexActors
 	// ids is each string's id in out, plus one, and order out's strings
 	// by their id in c; the first is "" in both
 	ids := make([]uint32, len(open.Strings))
@@ -149,9 +148,6 @@ func (c *rowChunk) within(lo, hi time.Time) *rowChunk {
 		row := *p
 		out.setTexts(&row, t)
 		out.Rows = append(out.Rows, row)
-		if c.codexActors.ids != nil {
-			actors.add(c.codexActors.at(i))
-		}
 		if t := p.Time(); t.After(out.Latest) {
 			out.Latest = t
 		}
@@ -170,7 +166,7 @@ func (c *rowChunk) within(lo, hi time.Time) *rowChunk {
 		n := len(open.Strings[id])
 		out.Strings[i], text = text[:n], text[n:]
 	}
-	out.shapeIDs, out.codexActors = nil, actors
+	out.shapeIDs = nil
 	out.Count = len(out.Rows)
 	out.Bytes = int64(len(out.Rows)) * int64(unsafe.Sizeof(packedRow{}))
 	return out

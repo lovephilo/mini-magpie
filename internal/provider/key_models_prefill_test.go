@@ -162,39 +162,6 @@ func TestNewKeyListUnknownKeepsAll(t *testing.T) {
 	}
 }
 
-// A key imported from another app (CC Switch keeps an entry a key, folded
-// into one provider) is asked for its own list as one added by hand is.
-func TestImportedKeysTakeTheirOwnModels(t *testing.T) {
-	home := foldHome(t)
-	srv := keyRelay(t, map[string]string{
-		"sk-a": groupAll,
-		"sk-b": `{"data":[{"id":"claude-opus-4-7"}]}`,
-	})
-	sqliteFixture(t, filepath.Join(home, ".cc-switch", "cc-switch.db"),
-		`CREATE TABLE providers (id TEXT, app_type TEXT, name TEXT, settings_config TEXT, website_url TEXT, category TEXT, created_at INTEGER, sort_index INTEGER, PRIMARY KEY (id, app_type))`,
-		`INSERT INTO providers VALUES ('a','claude','Relay #1','{"env":{"ANTHROPIC_BASE_URL":"`+srv.URL+`","ANTHROPIC_AUTH_TOKEN":"sk-a"}}','','custom',1,0)`,
-		`INSERT INTO providers VALUES ('b','claude','Relay #2','{"env":{"ANTHROPIC_BASE_URL":"`+srv.URL+`","ANTHROPIC_AUTH_TOKEN":"sk-b"}}','','custom',2,1)`,
-	)
-	had := KeysHeld()
-	if added, err := ImportFromApps([]AppPick{{Source: "cc-switch", Ref: "claude/a"}, {Source: "cc-switch", Ref: "claude/b"}}); err != nil || len(added) != 2 {
-		t.Fatalf("%v %v", added, err)
-	}
-	if n := PrefillNewKeys(context.Background(), had); n != 1 {
-		t.Fatalf("%d keys given a list, want 1", n)
-	}
-	ps := load().Providers
-	if len(ps) != 1 {
-		t.Fatalf("%d providers", len(ps))
-	}
-	p := ps[0]
-	if got := p.AccountModels[keyID("sk-b")]; !slices.Equal(got, []string{"claude-opus-4-7"}) {
-		t.Fatalf("the imported key's models %v (%+v)", got, p.AccountModels)
-	}
-	if _, ok := p.AccountModels[keyID("sk-a")]; ok {
-		t.Fatalf("the key listing every model was given a list: %v", p.AccountModels)
-	}
-}
-
 // A key whose list one of the provider's bases didn't answer is unknown:
 // that base's part would be the provider's list saved before, not the
 // key's own answer.

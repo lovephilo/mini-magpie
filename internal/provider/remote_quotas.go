@@ -147,32 +147,21 @@ func CachedCards(now time.Time) []SubscriptionQuota {
 	data := c.data
 	c.Unlock()
 	subs := withDailyCredits(visibleQuotas(withAccountReadings(data)), now)
-	p := &planQuotaCache
-	p.Lock()
-	plans := slices.Clone(p.data)
-	p.Unlock()
 	b := &keyBalanceCache
 	b.Lock()
 	balances := slices.Clone(b.data)
 	b.Unlock()
 	ps := keyCardProviders()
-	if plans == nil || balances == nil {
-		keptPlans, keptBalances := keptKeyCards(ps)
-		if plans == nil {
-			plans = keptPlans
-		}
-		if balances == nil {
-			balances = keptBalances
-		}
+	if balances == nil {
+		balances = keptKeyBalances(ps)
 	}
-	plans, balances = withKeyReadings(plans, ps, "plan"), withKeyReadings(balances, ps, "balance")
-	plans, subs = seatCards(plans, subs)
+	balances = withKeyReadings(balances, ps)
 	subs = WithImageLane(withAccountNames(subs), now)
 	out := []SubscriptionQuota{}
 	for _, g := range []struct {
 		kind string
 		qs   []SubscriptionQuota
-	}{{"subscription", subs}, {"plan", plans}, {"balance", balances}} {
+	}{{"subscription", subs}, {"balance", balances}} {
 		for _, q := range g.qs {
 			if q.From == "" {
 				q.Kind = g.kind
@@ -209,19 +198,10 @@ func passedOnCards() []SubscriptionQuota {
 	return out
 }
 
-// ReadAllCards has every card read again, the page's Refresh asked by
-// another magpie whose card of this one's said nothing was read yet, or
-// by an app holding a gateway key (POST RemoteRefreshPath with no card
-// named). It is the user's refresh of every allowance, as the Usage
-// page's Refresh is (AskEveryClaudeUsage): each saved Claude account's
-// /usage is run too, under the same 30-second floor and holds (#5443,
-// prgrmrwy: it asked AskUsage alone, and a saved account kept its old
-// reading). The accounts are read side by side, each bounded by
-// subscriptionTimeout, so many of them answer within the gateway's wait.
+// ReadAllCards refreshes all allowances after an explicit request from a
+// remote Magpie or another client holding a gateway key.
 func ReadAllCards(ctx context.Context) {
-	AskEveryClaudeUsage()
 	ForgetBalances()
-	forgetPlanQuotas()
 	Quotas(Asked(ctx))
 }
 

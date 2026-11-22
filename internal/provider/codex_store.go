@@ -728,3 +728,16 @@ func (findOnly) Put(string, string, []byte) error {
 func (findOnly) Remove(string, string) error {
 	return errors.New("this test's keychain removes nothing")
 }
+
+// keychainText undoes `security find-generic-password -w` printing a
+// password with a character it can't print — a newline — as hex.
+func keychainText(out []byte) ([]byte, bool) {
+	if len(out) == 0 || len(out)%2 != 0 || out[0] == '{' {
+		return out, false
+	}
+	b, err := hex.DecodeString(string(out))
+	if err != nil || !json.Valid(b) {
+		return out, false
+	}
+	return b, true
+}

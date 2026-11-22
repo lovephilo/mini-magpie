@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh <target> <out.zip>: pf-serve for one of darwin-arm64,
-# darwin-amd64, linux-amd64, linux-arm64, windows-amd64, zipped.
+# darwin-amd64, linux-amd64, linux-arm64, zipped.
 #
 # privacy-filter.cpp and ggml are taken at the commits pinned here, with
 # patches/ applied. A target with a GPU through Vulkan (linux-amd64,
@@ -94,9 +94,7 @@ build() {
   cmake -S "$here" -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPF_SRC="$src" \
     -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF "$@"
   cmake --build "$b" -j "$jobs" --target pf-serve
-  local exe=pf-serve
-  case $target in windows-*) exe=pf-serve.exe ;; esac
-  cp "$b/$exe" "$stage/$name${exe#pf-serve}"
+  cp "$b/pf-serve" "$stage/$name"
 }
 
 x86=(-DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON)
@@ -121,14 +119,6 @@ case $target in
     ;;
   linux-arm64)
     build pf-serve -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++"
-    ;;
-  windows-amd64)
-    fetch_vulkan
-    x86_64-w64-mingw32-dlltool -d "$vk/vulkan-1.def" -l "$vk/lib/libvulkan-1.a"
-    win=(-DCMAKE_TOOLCHAIN_FILE="$here/mingw.cmake" -DCMAKE_C_FLAGS=-D_WIN32_WINNT=0x0A00 -DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00)
-    build pf-serve "${win[@]}" "${x86[@]}"
-    build pf-serve-vulkan "${win[@]}" "${x86[@]}" "${vkargs[@]}" -DVulkan_LIBRARY="$vk/lib/libvulkan-1.a"
-    build pf-serve-base "${win[@]}" "${base[@]}"
     ;;
   *)
     echo "unknown target $target" >&2

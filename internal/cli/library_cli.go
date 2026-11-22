@@ -55,13 +55,12 @@ const libraryUsage = `magpie library                     what the library gives 
   magpie library skill use-library <name> <agent>   an agent's own skill by that name is in the way: set it aside, link the library's
   magpie library skill keep-own <name> <agent>      …or keep the agent's, and take the agent off the library's
   magpie library project …           a project folder's own skills (Library › Projects): magpie library project help
-  magpie library native              what plugins Codex and Claude Code and packages Pi installed themselves declare (read only; the agent loads them)
-  magpie library rtk                 which agents run their shell commands through RTK (rtk-ai.app), to save tokens
-  magpie library rtk on|off <agent>  switch it (on with RTK's own installer; off works with RTK gone)
+  magpie library native              list installed Pi packages
+  magpie library rtk                 whether Pi runs its shell commands through RTK (rtk-ai.app), to save tokens
+  magpie library rtk on|off pi       switch Pi's RTK extension (off works with RTK gone)
   magpie library rtk install         install RTK (Homebrew, winget, or RTK's own script)
-  magpie library rtk install <distro>  install RTK in a WSL distro, for the agents there (RTK's own script, run there)
   magpie library rtk upgrade         bring RTK up to its latest release, the way it was installed
-  magpie library rtk path            put RTK on the PATH the agents get, when it isn't (their hooks run it by name)
+  magpie library rtk path            put RTK on the PATH Pi gets, when it isn't
 `
 
 // libraryCmd is magpie library …: the instructions, MCP servers and skills
@@ -450,11 +449,6 @@ func libraryAgents(s, kind string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// one in a stopped WSL distro is recorded, and written there once
-		// the distro runs: asking would start it (#3896)
-		if d := library.AsleepIn(id); d != "" {
-			fmt.Fprintln(os.Stderr, amber.Render("!"), muted.Render("WSL "+d+" isn't running: "+id+" is recorded, and magpie writes it there once it sees the distro running"))
-		}
 		out = append(out, id)
 	}
 	return out, nil
@@ -558,14 +552,13 @@ func libraryStatus() error {
 			}
 		}
 		fmt.Printf("  %s → %s\n", bold.Render("magpie")+muted.Render(" (one server in place of these, at "+v.HubPath+"<agent>)"), on(given))
-		for _, why := range []string{"no-remote", "taken", "own"} {
+		for _, why := range []string{"taken", "own"} {
 			if len(keep[why]) == 0 {
 				continue
 			}
 			say := map[string]string{
-				"no-remote": "reaches no MCP server over HTTP, so it keeps each server's own entry",
-				"taken":     "a library server is called magpie, so each agent keeps each server's own entry",
-				"own":       "has an MCP server called magpie of its own, so it keeps each server's own entry",
+				"taken": "a library server is called magpie, so each agent keeps each server's own entry",
+				"own":   "has an MCP server called magpie of its own, so it keeps each server's own entry",
 			}[why]
 			fmt.Println("   ", amber.Render("!"), strings.Join(keep[why], ", "), muted.Render(say))
 		}
@@ -604,7 +597,7 @@ func libraryStatus() error {
 	return nil
 }
 
-// rtkCmd is magpie library rtk …: RTK's hook in each agent.
+// rtkCmd manages local RTK and its Pi extension.
 func rtkCmd(args []string) error {
 	var v *library.RTKView
 	switch {
@@ -614,12 +607,6 @@ func rtkCmd(args []string) error {
 		fmt.Println(muted.Render("installing rtk…"))
 		var err error
 		if v, err = library.InstallRTK(); err != nil {
-			return err
-		}
-	case len(args) == 2 && args[0] == "install":
-		fmt.Println(muted.Render("installing rtk in WSL " + args[1] + "…"))
-		var err error
-		if v, err = library.InstallRTKIn(args[1]); err != nil {
 			return err
 		}
 	case len(args) == 1 && args[0] == "path":
@@ -670,7 +657,7 @@ func rtkCmd(args []string) error {
 			fmt.Println(green.Render("  up to date"))
 		}
 		if v.OffPath {
-			fmt.Println(amber.Render("  rtk isn't on your PATH"), muted.Render("— the agents' hooks run it by name, so RTK does nothing for them"))
+			fmt.Println(amber.Render("  rtk isn't on your PATH"), muted.Render("— Pi's extension needs rtk on PATH"))
 			switch {
 			case v.PathDir == "":
 				fmt.Println(muted.Render("  add " + filepath.Dir(v.Path) + " to PATH in your shell profile"))
@@ -686,56 +673,22 @@ func rtkCmd(args []string) error {
 		case v.GainErr != "":
 			fmt.Println(amber.Render("  what rtk saved isn't known:"), muted.Render(v.GainErr))
 		}
-		switch v.CodexSandbox {
-		case "elevated":
-			fmt.Println(muted.Render("  Codex runs its commands in its Windows sandbox as its own account, so what RTK saves there isn't counted"))
-		case "unelevated":
-			fmt.Println(muted.Render("  Codex runs its commands in its Windows sandbox, which can't write RTK's history, so what RTK saves there isn't counted"))
-		}
-	}
-	// an agent in WSL runs its distro's rtk
-	wslRTK := map[string]library.RTKDistro{}
-	for _, d := range v.WSL {
-		wslRTK[d.Name] = d
-		switch {
-		case d.Asleep:
-			fmt.Println(muted.Render("  WSL " + d.Name + " isn't running: its agents are left as they are, and magpie doesn't start it"))
-		case d.Path == "" && d.Install != "":
-			fmt.Println(amber.Render("  rtk isn't installed in WSL "+d.Name), muted.Render("— magpie library rtk install "+d.Name+" runs there: "+d.Install))
-		case d.Path == "":
-			fmt.Println(amber.Render("  magpie couldn't look for rtk in WSL " + d.Name))
-		case d.OffPath:
-			fmt.Println(bold.Render("  WSL "+d.Name), muted.Render(d.Version+" · "+d.Path))
-			fmt.Println(amber.Render("  rtk isn't on the PATH of WSL "+d.Name+"'s shells"), muted.Render("— add "+d.Path[:strings.LastIndex(d.Path, "/")]+" to PATH in your shell profile there"))
-		default:
-			fmt.Println(bold.Render("  WSL "+d.Name), muted.Render(d.Version+" · "+d.Path))
-		}
 	}
 	for _, a := range v.Agents {
 		mark := muted.Render("off")
 		note := ""
-		if a.NoHook {
-			mark, note = muted.Render(" – "), muted.Render(" — "+a.Blocked)
-		}
-		path, offPath := v.Path, v.OffPath
-		if a.WSL != "" {
-			path, offPath = wslRTK[a.WSL].Path, wslRTK[a.WSL].OffPath
-		}
-		if a.Asleep {
-			mark, note = muted.Render(" ? "), muted.Render(" — WSL "+a.WSL+" isn't running")
-		}
 		if a.On {
 			mark = green.Render("on ")
-			if path == "" {
-				mark, note = amber.Render("on "), muted.Render(" — its hook calls rtk, which isn't installed: install it, or switch this off")
-			} else if offPath {
-				mark, note = amber.Render("on "), muted.Render(" — its hook can't find rtk on PATH, so it does nothing")
+			if v.Path == "" {
+				mark, note = amber.Render("on "), muted.Render(" — the extension needs RTK: install it, or switch this off")
+			} else if v.OffPath {
+				mark, note = amber.Render("on "), muted.Render(" — the extension can't find rtk on PATH")
 			}
 		}
 		fmt.Println(" ", mark, a.Name+note)
 	}
 	if len(v.Agents) == 0 {
-		fmt.Println(" ", muted.Render("none of the agents here is one RTK has a hook for"))
+		fmt.Println(" ", muted.Render("no Pi RTK extension to manage"))
 	}
 	if len(v.Restart) > 0 {
 		fmt.Println(muted.Render("  restart " + strings.Join(v.Restart, ", ") + " for it to take effect"))

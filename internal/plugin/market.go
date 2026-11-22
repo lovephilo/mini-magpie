@@ -55,7 +55,6 @@ type Listing struct {
 	Icon      string            `json:"icon,omitempty"`
 	Providers []string          `json:"providers,omitempty"` // OpenCode's ids of those it signs in to
 	Community bool              `json:"community,omitempty"` // written by magpie's community; see Listing
-	Replaces  string            `json:"replaces,omitempty"`  // the built-in subscription it does the work of
 	Kind      string            `json:"kind,omitempty"`      // "middleware" for gateway middleware, "agent" for an agent, "tools" for tools alone, "page" for a page alone; none for a provider
 	Summary   map[string]string `json:"summary,omitempty"`   // by language: en, zh
 }
@@ -946,9 +945,6 @@ func Icon(spec, id string) string {
 			return x.Icon
 		}
 	}
-	if ic, ok := otherIcons[pkg]; ok {
-		return ic
-	}
 	for _, x := range Community(l) {
 		for _, p := range x.Providers {
 			if p == id && x.Icon != "" {
@@ -956,26 +952,5 @@ func Icon(spec, id string) string {
 			}
 		}
 	}
-	if ic, ok := otherIcons[id]; ok {
-		return ic
-	}
 	return ""
-}
-
-// otherIcons are the icons of OpenCode plugins the market no longer lists,
-// by package, and of the providers they sign in to, so one installed still
-// shows its vendor's.
-var otherIcons = map[string]string{
-	"opencode-gemini-auth":                "gemini-color",
-	"opencode-antigravity-auth":           "antigravity-color",
-	"opencode-copilot-auth":               "githubcopilot",
-	"opencode-openai-codex-auth":          "openai",
-	"oc-codex-multi-auth":                 "openai",
-	"@ex-machina/opencode-anthropic-auth": "claude-color",
-	"@servoy/opencode-kiro-auth":          "kiro-color",
-	"opencode-qoder-bridge":               "qoder",
-	"google":                              "gemini-color",
-	"github-copilot":                      "githubcopilot",
-	"openai":                              "openai",
-	"anthropic":                           "claude-color",
 }

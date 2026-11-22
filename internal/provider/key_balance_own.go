@@ -419,11 +419,7 @@ func (p Provider) TakesOwnBalance() bool {
 	if p.Account != nil || p.Key == "" {
 		return false
 	}
-	if hasBalanceSource(p) || clineKeyCard(p) || openCodeZen(p) {
-		return false
-	}
-	_, plan := planQuotaSourceOf(p)
-	return !plan
+	return !hasBalanceSource(p)
 }
 
 // ownBalanceCard is the card of key (one of p's) with a balance typed by

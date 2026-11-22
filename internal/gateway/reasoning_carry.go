@@ -40,23 +40,6 @@ var reasonKeyLen = len(sigKey(""))
 // reasonTail is what an id carrying reasoning ends with before its key.
 var reasonTail = reasonMark + strconv.Itoa(reasonKeyLen) + reasonEnd
 
-// asksSealedReasoning says whether a request from a client of from is
-// made to ask p for its sealed reasoning, to carry it in the calls' ids:
-// a Grok subscription's plugin, asked as Grok Build asks it. A Responses
-// client asks for itself, and keeps the items it is given.
-func asksSealedReasoning(p provider.Provider, from provider.Protocol) bool {
-	return from != provider.Responses && p.PluginProvider() == "grok"
-}
-
-// askSealedReasoning adds reasoning.encrypted_content to r's include when
-// asksSealedReasoning says so (buildResponses sends it only with reasoning).
-func askSealedReasoning(p provider.Provider, from provider.Protocol, r *Request) {
-	const v = "reasoning.encrypted_content"
-	if asksSealedReasoning(p, from) && !slices.Contains(r.Include, v) {
-		r.Include = append(slices.Clip(r.Include), v)
-	}
-}
-
 // reasonedID is a call's id carrying the reasoning items before it, or the
 // id as it was when they couldn't be kept.
 func reasonedID(id string, items []json.RawMessage) string {

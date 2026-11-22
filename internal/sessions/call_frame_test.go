@@ -5,7 +5,6 @@ import (
 	"encoding/gob"
 	"reflect"
 	"testing"
-	"time"
 )
 
 func encodedFrame(t *testing.T, v any) []byte {
@@ -34,7 +33,7 @@ func TestDecodeFrameAsAFreshDecoder(t *testing.T) {
 	for i := range 5 {
 		f := callFrame{State: callDiskState{Path: "p", Size: int64(i), Mod: int64(i * 7)}, Strings: []string{"", "m", string(rune('a' + i))}}
 		for j := range i {
-			f.Patches = append(f.Patches, callPatch{Index: j, Text: [13]uint32{uint32(j)}, Began: time.Unix(int64(j), 0).UTC()})
+			f.Patches = append(f.Patches, callPatch{Index: j, Text: [9]uint32{uint32(j)}})
 		}
 		frames = append(frames, encodedFrame(t, f))
 	}

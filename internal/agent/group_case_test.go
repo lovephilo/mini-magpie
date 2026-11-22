@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,7 +12,7 @@ import (
 // every agent's model picker: it was in none, without a word, while the
 // Routing page listed it on (@CHENGJIAHEGOXIS on X, Codex's picker).
 func TestGroupOfMembersInAnotherCaseInEveryPicker(t *testing.T) {
-	home, _ := codexHome(t, "", "")
+	home := syncHome(t)
 	for _, p := range []provider.Provider{
 		{ID: "deepseek-agents", Name: "DeepSeek-Agents", Key: "k", Chat: "https://api.deepseek.com/v1", Anthropic: "https://api.deepseek.com/anthropic",
 			Models: []string{"deepseek-v4.1-flash", "deepseek-v4-pro"}},
@@ -31,7 +30,7 @@ func TestGroupOfMembersInAnotherCaseInEveryPicker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, a := range []*Agent{codex(home), claude(home), opencode(home, filepath.Join(home, ".config"))} {
+	for _, a := range []*Agent{pi(home)} {
 		var groups []string
 		for _, o := range a.Picks(a.Fields[0], nil) {
 			if o.Group == RoutingGroups {

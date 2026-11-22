@@ -1,12 +1,9 @@
 package usage
 
 import (
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/yetone/magpie/internal/sessions"
 )
 
 // The heatmap's year and the whole history's page pair the same chunks
@@ -75,8 +72,8 @@ func TestBigBuildsBegunTogetherPairOnce(t *testing.T) {
 	for i := range 8 {
 		at := now.AddDate(0, 0, -20*i).Add(-time.Hour)
 		id := string(rune('a' + i))
-		path := filepath.Join(sessions.CodexDir(), "sessions", at.Format("2006/01/02"), "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
-		writeCodexCall(t, path, id, "s"+id, `"vscode"`, "resp-"+id, "m", "low", at, 100+i, 10)
+		path := piSessionPath(at.Format("2006-01-02T15-04-05") + "_" + id)
+		writePiCall(t, path, "s"+id, "m", at, 100+i, 10)
 	}
 	rows := bigBuildRows
 	bigBuildRows = 1

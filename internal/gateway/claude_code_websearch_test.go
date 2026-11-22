@@ -71,9 +71,6 @@ func TestClaudeCodeWebSearchKeepsMetadata(t *testing.T) {
 		if got.Metadata.UserID != userID {
 			t.Errorf("metadata lost: %s", f.got)
 		}
-		if f.head.Get("User-Agent") != "claude-cli/2.1.285 (external, cli)" || f.head.Get("X-App") != "cli" {
-			t.Errorf("Claude Code's headers lost: %v", f.head)
-		}
 	}
 
 	t.Run("no searcher", func(t *testing.T) {
@@ -119,34 +116,6 @@ func TestClaudeCodeWebSearchKeepsMetadata(t *testing.T) {
 		check(t, f)
 		if !strings.Contains(string(f.got), `"name":"web_search"`) {
 			t.Errorf("magpie's search not offered: %s", f.got)
-		}
-	})
-
-	t.Run("bedrock", func(t *testing.T) {
-		// Bedrock still never gets it (#176), built again or not
-		fresh(t)
-		up := &bedrock{}
-		srv := httptest.NewServer(up)
-		t.Cleanup(srv.Close)
-		p, err := provider.FromPreset("bedrock")
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.ID, p.Key = "fake", "ABSK-test"
-		p.Anthropic, p.Chat = srv.URL+"/anthropic", srv.URL+"/openai/v1"
-		p.Models = []string{"apac.anthropic.claude-opus-5-5"}
-		if err := provider.Save(p); err != nil {
-			t.Fatal(err)
-		}
-		if code, body := ask(t, "fake/apac.anthropic.claude-opus-5-5"); code != 200 {
-			t.Fatalf("%d %s", code, body)
-		}
-		c := up.last()
-		if c.path != "/anthropic/v1/messages" {
-			t.Fatalf("upstream %s", c.path)
-		}
-		if _, ok := c.body["metadata"]; ok {
-			t.Errorf("metadata sent to Bedrock: %v", c.body)
 		}
 	})
 }

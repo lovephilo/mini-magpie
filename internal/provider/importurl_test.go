@@ -9,25 +9,38 @@ import (
 )
 
 func TestParseImportPreset(t *testing.T) {
-	p, err := ParseImport("magpie://import?preset=deepseek&key=sk-abc123&models=deepseek-v4-pro,%20deepseek-v4-flash")
+	presets := AddablePresets()
+	if len(presets) != 1 || presets[0].ID != RemoteMagpiePreset || presets[0].Kind != KindRemote {
+		t.Fatalf("AddablePresets = %+v, want Remote magpie", presets)
+	}
+	const old = "deepseek"
+	if _, err := FromAddablePreset(old); err == nil {
+		t.Fatal("DeepSeek was addable as a preset")
+	}
+	if pr := Preset(old); pr == nil || pr.ID != old || pr.Name == "" || pr.Icon == "" {
+		t.Fatalf("metadata for saved DeepSeek providers: %+v", pr)
+	}
+	if _, err := ParseImport("magpie://import?preset=deepseek&key=relay-key"); err == nil {
+		t.Fatal("a bare DeepSeek preset link was accepted")
+	}
+	if p, err := ParseImport("magpie://import?preset=remote-magpie"); err != nil || !p.IsRemoteMagpie() {
+		t.Fatalf("bare Remote magpie link: %+v, %v", p, err)
+	}
+	p, err := ParseImport("magpie://import?preset=remote-magpie&chat=https://magpie.example/v1&key=relay-key&models=a,%20b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.ID != "deepseek" || p.Preset != "deepseek" || p.Key != "sk-abc123" || p.Chat == "" {
+	if p.ID != RemoteMagpiePreset || !p.IsRemoteMagpie() || p.Key != "relay-key" || p.Chat != "https://magpie.example/v1" {
 		t.Fatalf("got %+v", p)
 	}
-	if !slices.Equal(p.Models, []string{"deepseek-v4-pro", "deepseek-v4-flash"}) {
+	if !slices.Equal(p.Models, []string{"a", "b"}) {
 		t.Fatalf("models %q", p.Models)
 	}
 }
 
-// A region with a key page of its own (Qianfan's pay as you go, on the
-// IAM page) names it in the parsed provider, before it is ever saved.
-func TestParseImportRegionKeys(t *testing.T) {
-	p, err := ParseImport("magpie://import?preset=baidu-qianfan&region=api")
-	if err != nil {
-		t.Fatal(err)
-	}
+// A region with a key page of its own gives it to the provider.
+func TestPresetRegionKeys(t *testing.T) {
+	p := presetInRegion(t, "baidu-qianfan", "api")
 	if p.Chat != "https://qianfan.baidubce.com/v2" || p.KeysURL != "https://console.bce.baidu.com/iam/#/iam/apikey/list" {
 		t.Fatalf("got %q %q", p.Chat, p.KeysURL)
 	}
@@ -36,15 +49,9 @@ func TestParseImportRegionKeys(t *testing.T) {
 // SiliconFlow's international site is another account: its endpoint, key
 // page and console, while the preset's default stays the China site.
 func TestSiliconFlowInternational(t *testing.T) {
-	p, err := ParseImport("magpie://import?preset=siliconflow&region=intl")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := presetInRegion(t, "siliconflow", "intl")
 	if p.Chat != "https://api.siliconflow.com/v1" || p.KeysURL != "https://cloud.siliconflow.com/account/ak" || p.Website != "https://cloud.siliconflow.com" {
 		t.Fatalf("intl: got %q %q %q", p.Chat, p.KeysURL, p.Website)
-	}
-	if src, ok := balanceSourceOf(p); !ok || !strings.Contains(src.url, "api.siliconflow.com") {
-		t.Fatalf("intl balance: %+v %v", src, ok)
 	}
 	d, err := FromPreset("siliconflow")
 	if err != nil {
@@ -82,64 +89,31 @@ func TestParseImportCustom(t *testing.T) {
 	if p.Website != "https://relay.example" || p.KeysURL != "" {
 		t.Fatalf("pages: %q %q", p.Website, p.KeysURL)
 	}
+	q.Set("preset", "deepseek")
+	p, err = ParseImport("magpie://import?" + q.Encode())
+	if err != nil || p.Preset != "" || p.Chat != "https://relay.example/v1" || p.Responses != "" {
+		t.Fatalf("an explicit endpoint with an old preset: %+v, %v", p, err)
+	}
 }
 
-func TestParseImportRegion(t *testing.T) {
-	var pr *PresetDef
-	for i := range presets {
-		if len(presets[i].Regions) > 1 {
-			pr = &presets[i]
-			break
+func presetInRegion(t *testing.T, id, region string) Provider {
+	t.Helper()
+	p, err := FromPreset(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if region == "" {
+		return p
+	}
+	pr := Preset(p.Preset)
+	for _, r := range pr.Regions {
+		if r.ID == RegionID(p.Preset, region) {
+			p.atRegionOf(pr, r)
+			return p
 		}
 	}
-	if pr == nil {
-		t.Skip("no preset with regions")
-	}
-	r := pr.Regions[1]
-	p, err := ParseImport("magpie://import?preset=" + pr.ID + "&region=" + r.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Chat != r.Chat || p.Anthropic != r.Anthropic || p.Preset != pr.ID {
-		t.Fatalf("got %+v, want region %+v", p, r)
-	}
-	if _, err := ParseImport("magpie://import?preset=" + pr.ID + "&region=nowhere"); err == nil {
-		t.Fatal("unknown region accepted")
-	}
-}
-
-// Bailian's decision regions are different hosts. The CLI's region= and
-// plan= put the provider on that host; an import link that names the same
-// region kept the preset's Beijing workspace host, while the key page
-// followed the region.
-func TestParseImportBailianDecisionRegion(t *testing.T) {
-	sg, err := ParseImport("magpie://import?preset=bailian-decision&region=ap-southeast-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sg.Decide != "https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" {
-		t.Fatalf("Singapore decide = %q", sg.Decide)
-	}
-	if sg.KeysURL != "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key" {
-		t.Fatalf("Singapore keys = %q", sg.KeysURL)
-	}
-	plan, err := ParseImport("magpie://import?preset=bailian-decision&region=token-plan")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Decide != "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" {
-		t.Fatalf("Token Plan decide = %q", plan.Decide)
-	}
-	if plan.KeysURL != "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal" {
-		t.Fatalf("Token Plan keys = %q", plan.KeysURL)
-	}
-	bj, err := ParseImport("magpie://import?preset=bailian-decision&region=cn-beijing")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bj.Decide != "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" {
-		t.Fatalf("Beijing decide = %q", bj.Decide)
-	}
+	t.Fatalf("preset %q has no region %q", id, region)
+	return Provider{}
 }
 
 // A Gemini-compatible relay is added in the app, the TUI and
@@ -178,23 +152,11 @@ func TestParseImportRejects(t *testing.T) {
 		"magpie://import?name=X&chat=file:///etc/passwd",
 		"magpie://import?name=magpie&chat=https://x.example/v1",
 		"magpie://import?name=%E2%80%94&chat=https://x.example/v1",
-		"magpie://import?preset=deepseek&key=sk%0Aevil",
+		"magpie://import?preset=remote-magpie&key=sk%0Aevil",
+		"magpie://import?preset=remote-magpie&region=nowhere",
 	} {
 		if p, err := ParseImport(link); err == nil {
 			t.Errorf("%s: accepted as %+v", link, p)
-		}
-	}
-}
-
-// Google Vertex AI is asked at the user's own Google Cloud project with
-// their own credentials, none of which a link has: one naming it is
-// refused, saying how it is added, rather than offered as a provider that
-// wants a key and can't be saved.
-func TestParseImportVertex(t *testing.T) {
-	for _, link := range []string{"magpie://import?preset=google-vertex", "magpie://import?preset=Google-Vertex&key=AQ.abc&name=Vertex"} {
-		_, err := ParseImport(link)
-		if err == nil || !strings.Contains(err.Error(), "magpie provider add google-vertex project=") {
-			t.Errorf("%s: %v", link, err)
 		}
 	}
 }
@@ -242,7 +204,7 @@ func TestParseImportLocalHTTP(t *testing.T) {
 }
 
 func TestParseImportForms(t *testing.T) {
-	for _, link := range []string{"magpie:import?preset=deepseek", "magpie:///import?preset=deepseek", "MAGPIE://import/?preset=deepseek"} {
+	for _, link := range []string{"magpie:import?preset=remote-magpie", "magpie:///import?preset=remote-magpie", "MAGPIE://import/?preset=remote-magpie"} {
 		if _, err := ParseImport(link); err != nil {
 			t.Errorf("%s: %v", link, err)
 		}
@@ -283,8 +245,9 @@ func TestParseImportBalance(t *testing.T) {
 	if p.BalanceURL != "https://relay.example/api/usage/token" || p.BalancePath != "data.total_available" || p.BalanceMethod != "POST" {
 		t.Fatalf("balance %q %q %q", p.BalanceURL, p.BalancePath, p.BalanceMethod)
 	}
-	// a preset's endpoint host counts as the link's own
-	q = url.Values{"preset": {"deepseek"}, "balance": {"https://api.deepseek.com/user/balance"}, "balance_method": {"GET"}}
+	// The explicitly supplied Remote magpie host is eligible too.
+	q = url.Values{"preset": {RemoteMagpiePreset}, "chat": {"https://magpie.example/v1"},
+		"balance": {"https://magpie.example/api/balance"}, "balance_method": {"GET"}}
 	if p, err = ParseImport("magpie://import?" + q.Encode()); err != nil || p.BalanceURL == "" || p.BalanceMethod != "" {
 		t.Fatalf("preset: %+v %v", p.BalanceURL, err)
 	}

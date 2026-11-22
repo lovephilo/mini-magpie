@@ -209,62 +209,6 @@ func unsealed(schema json.RawMessage) json.RawMessage {
 	return out
 }
 
-// asksSealing is a Responses request whose tools mark a parameter
-// "encrypted" (MultiAgentV2's spawn_agent message): an upstream that
-// honours the mark answers the call with that argument sealed.
-func asksSealing(body []byte) bool {
-	if !bodyHas(body, `"encrypted"`) {
-		return false
-	}
-	var q struct {
-		Tools []struct {
-			Parameters json.RawMessage `json:"parameters"`
-			Tools      []struct {
-				Parameters json.RawMessage `json:"parameters"`
-			} `json:"tools"`
-		} `json:"tools"`
-	}
-	if decodeJSON(body, &q) != nil {
-		return false
-	}
-	var mark func(any) bool
-	mark = func(v any) bool {
-		switch x := v.(type) {
-		case map[string]any:
-			if b, ok := x["encrypted"].(bool); ok && b {
-				return true
-			}
-			for _, c := range x {
-				if mark(c) {
-					return true
-				}
-			}
-		case []any:
-			for _, c := range x {
-				if mark(c) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	marked := func(schema json.RawMessage) bool {
-		var v any
-		return bodyHas(schema, `"encrypted"`) && decodeJSON(schema, &v) == nil && mark(v)
-	}
-	for _, t := range q.Tools {
-		if marked(t.Parameters) {
-			return true
-		}
-		for _, nt := range t.Tools {
-			if marked(nt.Parameters) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func flatName(namespace, name string) string {
 	return provider.FlatName(namespace, name)
 }
@@ -1177,11 +1121,10 @@ func responsesParts(raw json.RawMessage) []Part {
 // replaysReasoning is whether model, served by host's Responses API, wants
 // a turn's reasoning text back between tool calls (DeepSeek: "The
 // reasoning_text in the thinking mode must be passed back", #388). OpenAI's,
-// xAI's, Copilot's and Azure's read only their own sealed reasoning.
+// xAI's and Copilot's read only their own sealed reasoning.
 func replaysReasoning(model, host string) bool {
 	return strings.Contains(strings.ToLower(model), "deepseek") &&
-		!slices.Contains([]string{"chatgpt.com", "api.openai.com", "api.x.ai", "api.githubcopilot.com"}, host) &&
-		!strings.HasSuffix(host, ".openai.azure.com")
+		!slices.Contains([]string{"chatgpt.com", "api.openai.com", "api.x.ai", "api.githubcopilot.com"}, host)
 }
 
 // withReasoningText gives each reasoning item in a Responses request that
@@ -1594,7 +1537,7 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 	var include []string
 	for _, v := range r.Include {
 		if v == "" || slices.Contains(include, v) || (v == "reasoning.encrypted_content" && out["reasoning"] == nil) ||
-			v == outputReplay && host != "chatgpt.com" && host != "api.openai.com" || !includeTaken(host, v) {
+			v == outputReplay && host != "chatgpt.com" && host != "api.openai.com" {
 			continue
 		}
 		include = append(include, v)
@@ -1609,33 +1552,23 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 		}
 		if r.WebSearch {
 			tools = append(tools, map[string]any{"type": "web_search"})
-			// the pages it found, which a client of another protocol is
-			// told of (OpenAI's option; xAI's API isn't known to take it,
-			// and Ark's refuses it, arkIncludes)
-			if host != "api.x.ai" && includeTaken(host, "web_search_call.action.sources") && !slices.Contains(include, "web_search_call.action.sources") {
+			// Include the search sources for a client of another protocol.
+			if !slices.Contains(include, "web_search_call.action.sources") {
 				include = append(include, "web_search_call.action.sources")
 			}
 		}
 		if len(tools) > 0 {
 			out["tools"] = tools
-		}
-		switch {
-		case r.ToolChoice == "auto" || r.ToolChoice == "none" || r.ToolChoice == "required":
-			out["tool_choice"] = r.ToolChoice
-		case strings.HasPrefix(r.ToolChoice, "name:"):
-			out["tool_choice"] = map[string]any{"type": "function", "name": strings.TrimPrefix(r.ToolChoice, "name:")}
+			switch {
+			case r.ToolChoice == "auto" || r.ToolChoice == "none" || r.ToolChoice == "required":
+				out["tool_choice"] = r.ToolChoice
+			case strings.HasPrefix(r.ToolChoice, "name:"):
+				out["tool_choice"] = map[string]any{"type": "function", "name": strings.TrimPrefix(r.ToolChoice, "name:")}
+			}
 		}
 		if r.Parallel != nil {
 			out["parallel_tool_calls"] = *r.Parallel
 		}
-	} else if r.ToolChoice == "none" {
-		// tools turned off with none declared (Chat's "none", Anthropic's
-		// {"type":"none"}, Gemini's NONE) still says so here, as a
-		// Responses client's own request would, for a provider plugin that
-		// adds a server-side tool (Grok's x_search) to tell it from no
-		// choice (#3110). Only a plugin is sent it (the gateway leaves it
-		// out for a vendor, which has no use for it: xAI turns it away).
-		out["tool_choice"] = "none"
 	}
 	if len(include) > 0 {
 		out["include"] = include

@@ -118,14 +118,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
       for (const linkOnly of [true, false]) {
         await t.test(`${lang}: a sign-in ${linkOnly ? "kept to its link" : "opened"} in a browser tab`, async () => {
-          const sign = { id: "s1", agent: "factory", state: "waiting", url: LINK, ...(linkOnly ? { linkOnly: true } : {}) };
+          const sign = { id: "s1", agent: "codex", state: "waiting", url: LINK, ...(linkOnly ? { linkOnly: true } : {}) };
           const { context, page, errors } = await newPage(browser, 900, server(lang, true, sign, []));
           await page.goto("http://magpie.test/?view=providers");
           await page.locator("#addProvider").click();
           const sheet = page.locator("#addSheet");
-          await sheet.locator('.tile[data-pick="Factory"]').click();
+          await sheet.locator('.tile[data-pick="ChatGPT"]').click();
           const box = sheet.locator(".signing");
-          await box.locator("button", { hasText: w.anyway }).click();
           await box.locator(".signlink").waitFor();
           assert.equal(await box.locator(".signlink code").textContent(), LINK);
           assert.equal(await box.locator(".signlink button.copy").getAttribute("title"), w.copy);

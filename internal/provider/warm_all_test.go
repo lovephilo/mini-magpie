@@ -77,8 +77,10 @@ func TestWarmAllWarmsEachIdleAccountInUse(t *testing.T) {
 }
 
 // Warm up all is only for the agents with a warm-up.
-func TestWarmAllOnlyCodexAndClaude(t *testing.T) {
-	if _, err := WarmAll(context.Background(), "copilot"); err == nil {
-		t.Fatal("warmed Copilot accounts")
+func TestWarmAllOnlyChatGPT(t *testing.T) {
+	for _, id := range []string{"claude", "copilot", "custom"} {
+		if _, err := WarmAll(context.Background(), id); err == nil {
+			t.Fatalf("warmed %s accounts", id)
+		}
 	}
 }

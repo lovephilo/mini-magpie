@@ -19,65 +19,6 @@ func agyLaunchDesc() agentplug.Desc {
 			Args: map[string]string{"--settings": "{config}"}, Plain: []string{"remote-control", "--remote-control", "-remote-control"}}}
 }
 
-// The function a distro's shell gets starts the agent with launch.args
-// before the model, the user's arguments after, and runs a plain argument
-// as the agent is: in bash, zsh and fish, whichever are here.
-func TestPluggedDistroFunctionArgsAndPlain(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the distro's shells")
-	}
-	dir := t.TempDir()
-	cfg := filepath.Join(dir, "magpie settings.json")
-	writeFile(t, cfg, `{"model": "magpie/relay/glm"}`)
-	bin := t.TempDir()
-	writeFile(t, filepath.Join(bin, "agy"), "#!/bin/sh\necho \"key=$GEMINI_API_KEY args=$*\"\n")
-	os.Chmod(filepath.Join(bin, "agy"), 0o755)
-	l := newLaunch(agyLaunchDesc(), cfg)
-	read := modelSed("json", "model", "magpie/")
-	vars := l.vars("http://gw", "k1")
-	for _, sh := range []string{"bash", "zsh", "fish"} {
-		path, err := exec.LookPath(sh)
-		if err != nil {
-			t.Logf("no %s", sh)
-			continue
-		}
-		kind := "posix"
-		if sh == "fish" {
-			kind = "fish"
-		}
-		fn := filepath.Join(t.TempDir(), "fn")
-		writeFile(t, fn, l.distroFunction(kind, vars, read, cfg, ""))
-		run := func(args string) string {
-			t.Helper()
-			cmd := exec.Command(path, "-c", "source "+posixQuote(fn)+"; agy "+args)
-			cmd.Env = []string{"HOME=" + dir, "PATH=" + bin + ":/usr/bin:/bin"}
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("%s %s: %v\n%s", sh, args, err, out)
-			}
-			return strings.TrimSpace(string(out))
-		}
-		on := "key=k1 args=--settings " + cfg + " "
-		for args, want := range map[string]string{
-			"-p hi":                  on + "--model magpie/relay/glm -p hi",
-			"--model=own -p hi":      on + "--model=own -p hi",
-			"remote-control start":   "key= args=remote-control start",
-			"--remote-control":       "key= args=--remote-control",
-			"-p x -remote-control=y": "key= args=-p x -remote-control=y",
-		} {
-			if got := run(args); got != want {
-				t.Errorf("%s agy %s:\n got %s\nwant %s", sh, args, got, want)
-			}
-		}
-		// off magpie: as it is
-		writeFile(t, cfg, `{"model": "gemini-3-pro"}`)
-		if got := run("-p hi"); got != "key= args=-p hi" {
-			t.Errorf("%s off magpie: %s", sh, got)
-		}
-		writeFile(t, cfg, `{"model": "magpie/relay/glm"}`)
-	}
-}
-
 // The PowerShell function starts the agent with launch.args from what
 // `magpie <id> env` prints (settings=…), and runs a plain argument as the
 // agent is.

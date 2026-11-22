@@ -1,21 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// miantiao_me on X: Slash commands, a Library tab after Subagents. A slash
-// command (a name, a description, a prompt with $ARGUMENTS and $1, $2…)
-// is kept once and given to agents with the chips every other tab has.
-// Its row shows /name and what it is for, wrapped. Asides say which
-// agents it is given to take only $ARGUMENTS (so a command using $1 isn't
-// written for them) and which agents magpie can't write one for: Codex,
-// which reads custom prompts no more, and an agent in WSL. Their chips
-// are greyed, say why, and post nothing. A row's chip posts
-// commands/agents. Add opens the editor with every agent that can take
-// one picked: the prompt's Enter is a new line, not a save; an input
-// method's Enter saves nothing; a hint names the agents picked that take
-// only $ARGUMENTS while the prompt uses $1; a leading / on the name is
-// dropped; Save posts commands/save. A row opens it again, and Remove
-// asks first, then posts commands/remove.
-// At 420 and 1100 wide in en, zh, zh-TW, ja and de: no sideways scroll,
-// and what each click pressed stays where it was on the screen.
-// No backend: the API is faked here.
+// The Slash commands tab lists prompts and lets Pi use them. Editing
+// preserves positional arguments, line breaks and IME composition. In
+// five languages and at two widths. No backend: the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -26,19 +12,12 @@ const { strings } = require("./strings.cjs");
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/mian";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, ...more });
-const LONG = "审阅指定文件或目录里改动过的代码，只报告真正的 bug：逻辑错误、边界条件、并发问题和资源泄漏；不评论代码风格，也不提出与本次改动无关的重构建议。";
+const LONG = "审阅指定文件或目录里改动过的代码，只报告真正的 bug：逻辑错误、边界条件、并发问题和资源泄漏；不评论代码风格，也不提出与本次改动无关的重构建议。每条问题说明触发条件、受影响的调用路径和预期行为，并指出相关文件。";
 const cmd = (name, description, prompt, agents) => ({ name, description, prompt, agents });
-const WSL = "claude@wsl:Ubuntu";
-const COMMAND_AGENTS = [
-  { id: "claude", dir: `${HOME}/.claude/commands`, args: true },
-  { id: "codex", no: "Codex reads custom prompts no more: its skills took their place" },
-  { id: "gemini", dir: `${HOME}/.gemini/commands` },
-  { id: "opencode", dir: `${HOME}/.config/opencode/commands`, args: true },
-  { id: WSL, wsl: true, no: "magpie gives no slash commands to an agent in WSL yet" },
-];
+const COMMAND_AGENTS = [{ id: "pi", dir: `${HOME}/.pi/agent/prompts`, args: true }];
 const lib = (commands) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("gemini", "Gemini CLI"), agent("opencode", "OpenCode"), agent(WSL, "Claude Code (Ubuntu)")],
+  agents: [agent("pi", "Pi"), agent("goose", "Goose")],
   instructions: { agents: [] }, servers: [], skills: [], foundServers: [], projects: [], foundSkills: [], problems: [],
   hooks: [], hookAgents: [], subagents: [], subagentAgents: [], commands, commandAgents: COMMAND_AGENTS,
 });
@@ -68,7 +47,7 @@ function server(lang, state, posts) {
       if (what === "commands/agents") state.commands = state.commands.map((x) => (x.name === body.name ? { ...x, agents: body.agents } : x));
       if (what === "commands/save") state.commands = [...state.commands.filter((x) => x.name !== body.old), body.command];
       if (what === "commands/remove") state.commands = state.commands.filter((x) => x.name !== body.name);
-      return json({ ...lib(state.commands), result: { changed: ["claude"] } });
+      return json({ ...lib(state.commands), result: { changed: ["pi"] } });
     }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
@@ -119,7 +98,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
       await t.test(lang, async () => {
         const w = (key, vars) => tr(lang, key, vars);
-        const state = { commands: [cmd("review", LONG, "Review $1 for bugs.\n\nFocus: $ARGUMENTS", ["claude", "gemini"])] };
+        const state = { commands: [cmd("review", LONG, "Review $1 for bugs.\n\nFocus: $ARGUMENTS", [])] };
         const posts = [], errors = [];
         const open = async (width) => {
           const ctx = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
@@ -168,28 +147,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(tabs.slice(at - 1, at + 2), [w("Subagents"), w("Slash commands") + " · 1", w("Rules")]);
         assert.equal((await row("review").locator(".lib-commanddesc").textContent()).trim(), LONG);
         await wrapped(page, 420);
-        // Gemini takes only $ARGUMENTS, and review uses $1
-        await v.locator(".lib-commands-noargs").filter({ hasText: w("{agents} take only $ARGUMENTS, all the words at once: a command that uses $1, $2… isn't written for them.", { agents: "Gemini CLI" }) }).waitFor();
-        await v.locator(".lib-commands-no").filter({ hasText: w("magpie can't give slash commands to {agents}: their chips are greyed, and say why.", { agents: "Codex, Claude Code (Ubuntu)" }) }).waitFor();
-
-        // Codex and the agent in WSL: greyed, say why, and a click posts nothing
-        const codex = row("review").locator('.lib-ag[data-agent="codex"]');
-        assert.equal(await codex.getAttribute("aria-disabled"), "true");
-        assert.equal(await codex.getAttribute("title"), w("Codex reads custom prompts no more: its skills took their place"));
-        const wsl = row("review").locator(`.lib-ag[data-agent="${WSL}"]`);
-        assert.equal(await wsl.getAttribute("aria-disabled"), "true");
-        assert.equal(await wsl.getAttribute("title"), w("magpie gives slash commands only to agents on this computer, not yet to {agent} in WSL", { agent: "Claude Code (Ubuntu)" }));
-        await press(page, codex);
-        await press(page, wsl);
-        await page.waitForTimeout(150);
-        assert.deepEqual(posts, [], "a greyed chip posted");
-
-        // a row's chip gives it to OpenCode
-        await press(page, row("review").locator('.lib-ag[data-agent="opencode"]'));
-        await page.waitForFunction(() => document.querySelector('#view-library .lib-command .lib-ag[data-agent="opencode"][aria-pressed="true"]'));
-        await page.waitForTimeout(200);
-        assert.deepEqual(posts.shift(), { what: "commands/agents", body: { name: "review", agents: ["claude", "gemini", "opencode"] } });
-        assert.deepEqual(agentsOf("review"), ["claude", "gemini", "opencode"]);
+        const rowAgents = row("review").locator(".lib-ag[data-agent]");
+        assert.deepEqual(await rowAgents.evaluateAll((chips) => chips.map((chip) => chip.dataset.agent)), ["pi"]);
+        await press(page, rowAgents);
+        await page.waitForFunction(() => document.querySelector('#view-library .lib-command .lib-ag[data-agent="pi"][aria-pressed="true"]'));
+        for (let i = 0; !posts.length && i < 40; i++) await page.waitForTimeout(50);
+        assert.deepEqual(posts.shift(), { what: "commands/agents", body: { name: "review", agents: ["pi"] } });
+        assert.deepEqual(agentsOf("review"), ["pi"]);
 
         // Add: the editor, every agent that can take it picked
         await press(page, v.locator(".after-list button"));
@@ -198,9 +162,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await settled(page);
         assert.equal(await page.locator("#modal select").count(), 0, "a native <select>");
         assert.equal((await ed.locator(".ehead b").textContent()).trim(), w("New slash command"));
-        const edChip = (id) => ed.locator(`.lib-ag[data-agent="${id}"]`);
-        for (const id of ["claude", "gemini", "opencode"]) assert.equal(await edChip(id).getAttribute("aria-pressed"), "true", id);
-        for (const id of ["codex", WSL]) assert.equal(await edChip(id).getAttribute("aria-pressed"), "false", id);
+        assert.equal(await ed.locator('.lib-ag[data-agent="pi"]').getAttribute("aria-pressed"), "true");
         await ed.locator("input").first().fill("/explain");
         const desc = ed.locator(".lib-commanddescin");
         assert.equal(await desc.getAttribute("placeholder"), w("e.g. Review a diff for bugs"));
@@ -220,14 +182,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForTimeout(150);
         assert.deepEqual(posts, [], "the prompt's Enter saved");
         assert.equal(await prompt.inputValue(), "Explain $ARGUMENTS.\nStart with $1.");
-        // the hint names the agents picked that take only $ARGUMENTS
-        assert.equal((await hint.textContent()).trim(), w("Not written for {agents} while it uses $1, $2…: they take only $ARGUMENTS", { agents: "Gemini CLI" }));
-        await edChip("gemini").click();
         assert.equal((await hint.textContent()).trim(), "");
         assert.deepEqual(await sideways(page), [], "sideways scroll in the editor");
         await ed.locator(".bar button.primary").click();
         await ed.waitFor({ state: "detached" });
-        assert.deepEqual(posts.shift(), { what: "commands/save", body: { old: "", command: { name: "explain", description: "讲解代码", prompt: "Explain $ARGUMENTS.\nStart with $1.", agents: ["claude", "opencode"] } } });
+        assert.deepEqual(posts.shift(), { what: "commands/save", body: { old: "", command: { name: "explain", description: "讲解代码", prompt: "Explain $ARGUMENTS.\nStart with $1.", agents: ["pi"] } } });
         await row("explain").waitFor();
 
         // a row opens it again; Remove asks first, Cancel posts nothing
@@ -236,7 +195,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await settled(page);
         assert.equal((await ed.locator(".ehead b").textContent()).trim(), "/review");
         assert.equal(await ed.locator(".lib-commandprompt").inputValue(), "Review $1 for bugs.\n\nFocus: $ARGUMENTS");
-        assert.equal((await hint.textContent()).trim(), w("Not written for {agents} while it uses $1, $2…: they take only $ARGUMENTS", { agents: "Gemini CLI" }));
         await ed.locator(".bar button.danger").click();
         const sheet = page.locator("dialog.action-confirm");
         await sheet.waitFor();
@@ -251,7 +209,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(posts.shift(), { what: "commands/remove", body: { name: "review" } });
         assert.equal(await row("review").count(), 0);
         await row("explain").waitFor();
-        // with no command given to Gemini using $1, its aside is gone
         assert.equal(await v.locator(".lib-commands-noargs").count(), 0);
 
         assert.deepEqual(posts, []);

@@ -3,6 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,21 +17,24 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// Run the public command in a fresh process, with only a fake account,
-// fake /usage and an on-disk snapshot in a temporary home.
+func fixtureCodexAuth(email string) map[string]any {
+	return map[string]any{"auth_mode": "chatgpt", "tokens": map[string]any{
+		"id_token":      importJWT(map[string]any{"email": email, "https://api.openai.com/auth": map[string]any{"chatgpt_plan_type": "plus"}}),
+		"access_token":  importJWT(map[string]any{"exp": time.Now().Add(time.Hour).Unix()}),
+		"refresh_token": "fixture-refresh-" + email, "account_id": "fixture-" + email,
+	}}
+}
+
+// Run the public command in a fresh process with a fake ChatGPT account,
+// a loopback usage endpoint, and a quota snapshot from a previous process.
 func TestAccountsCachedReading(t *testing.T) {
 	if mode := os.Getenv("MAGPIE_TEST_ACCOUNTS_READING"); mode != "" {
-		provider.UsageClaudeVia(func(context.Context, string) (string, error) {
-			if strings.HasPrefix(mode, "fresh") {
-				return "Current session: 25% used", nil
-			}
-			return "You are currently using your subscription to power your Claude Code usage.", nil
-		})
-		args := []string{"accounts", "claude"}
+		provider.CodexBase = os.Getenv("MAGPIE_TEST_ACCOUNTS_URL") + "/backend-api/codex"
+		args := []string{"accounts", "codex"}
 		if strings.HasSuffix(mode, "json") {
 			args = append(args, "--json")
 		}
-		if err := accountsCmd(args); err != nil {
+		if err := run(args); err != nil {
 			t.Fatal(err)
 		}
 		os.Exit(0)
@@ -38,7 +44,7 @@ func TestAccountsCachedReading(t *testing.T) {
 			home := t.TempDir()
 			config := filepath.Join(home, ".config", "magpie")
 			at := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
-			reset := at.Add(time.Hour)
+			reset := at.Add(5 * time.Hour)
 			write := func(path string, value any) {
 				t.Helper()
 				b, err := json.Marshal(value)
@@ -52,32 +58,54 @@ func TestAccountsCachedReading(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write(filepath.Join(home, ".claude", ".credentials.json"), map[string]any{"claudeAiOauth": map[string]any{
-				"accessToken": "sk-ant-oat01-test", "refreshToken": "sk-ant-ort01-test", "expiresAt": time.Now().Add(time.Hour).UnixMilli(),
-				"subscriptionType": "max", "scopes": []string{"user:inference", "user:profile"},
+			const email = "a@example.com"
+			write(filepath.Join(home, ".codex", "auth.json"), fixtureCodexAuth(email))
+			write(filepath.Join(config, "quotas.json"), map[string]any{"codex/" + email: map[string]any{
+				"at": at, "quota": provider.SubscriptionQuota{Provider: "codex", User: email, Windows: []provider.QuotaWindow{{Name: "5 hours", Used: 100, ResetsAt: &reset}}},
 			}})
-			write(filepath.Join(home, ".claude", ".claude.json"), map[string]any{"oauthAccount": map[string]any{"emailAddress": "a@example.com"}})
-			write(filepath.Join(config, "quotas.json"), map[string]any{"claude/a@example.com": map[string]any{
-				"at": at, "quota": provider.SubscriptionQuota{Provider: "claude", User: "a@example.com", Windows: []provider.QuotaWindow{{Name: "5 hours", Used: 100, ResetsAt: &reset}}},
-			}})
+			cached := strings.HasPrefix(mode, "cached")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/backend-api/wham/usage":
+					if r.Header.Get("chatgpt-account-id") != "fixture-"+email || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+						t.Error("usage asked without the fixture account")
+					}
+					if cached {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					io.WriteString(w, `{"plan_type":"plus","rate_limit":{"allowed":true,"primary_window":{"used_percent":25,"limit_window_seconds":18000,"reset_after_seconds":3600}}}`)
+				case "/backend-api/codex/models":
+					io.WriteString(w, `{"models":[]}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
 			self, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command(self, "-test.run=^TestAccountsCachedReading$")
 			// A minimal environment prevents discovering real sign-ins or tools.
-			cmd.Env = []string{"MAGPIE_TEST_ACCOUNTS_READING=" + mode, "HOME=" + home, "USERPROFILE=" + home,
+			cmd.Env = []string{"MAGPIE_TEST_ACCOUNTS_READING=" + mode, "MAGPIE_TEST_ACCOUNTS_URL=" + server.URL, "HOME=" + home, "USERPROFILE=" + home,
 				"XDG_CONFIG_HOME=" + filepath.Dir(config), "XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
-				"CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude"), "CODEX_HOME=" + filepath.Join(home, ".codex"), "PATH=" + home,
+				"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
+				"APPDATA=" + filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA=" + filepath.Join(home, "AppData", "Local"),
+				"CODEX_HOME=" + filepath.Join(home, ".codex"), "PATH=" + home,
 				"SystemRoot=" + os.Getenv("SystemRoot"), "USER=magpie-test", "NO_COLOR=1",
 				// so that the binary keeps this home instead of a sandbox of its own
 				testenv.Marker + "=" + os.Getenv(testenv.Marker),
 				"TMP=" + os.Getenv("TMP"), "TEMP=" + os.Getenv("TEMP"), "TMPDIR=" + os.Getenv("TMPDIR")}
-			out, err := cmd.CombinedOutput()
+			out, err := cmd.Output()
 			if err != nil {
-				t.Fatalf("accounts: %v: %s", err, out)
+				if exit, ok := err.(*exec.ExitError); ok {
+					t.Fatalf("accounts: %v: %s\n%s", err, out, exit.Stderr)
+				}
+				t.Fatal(err)
 			}
-			cached := strings.HasPrefix(mode, "cached")
 			if strings.HasSuffix(mode, "json") {
 				var rows []struct {
 					AsOf    *time.Time           `json:"asOf"`
@@ -95,7 +123,7 @@ func TestAccountsCachedReading(t *testing.T) {
 					t.Fatalf("fresh reading still marked cached: %s", out)
 				}
 			} else if cached {
-				for _, want := range []string{"100%", "as of", "(cached)", "reset time passed", "current allowance unknown"} {
+				for _, want := range []string{"100%", "as of", "(cached)"} {
 					if !strings.Contains(string(out), want) {
 						t.Errorf("accounts missing %q: %s", want, out)
 					}
@@ -104,6 +132,17 @@ func TestAccountsCachedReading(t *testing.T) {
 				t.Fatalf("fresh accounts output: %s", out)
 			}
 		})
+	}
+}
+
+func TestQuotaReadingCellSaysWhenACachedResetPassed(t *testing.T) {
+	at := time.Now().Add(-2 * time.Hour)
+	reset := at.Add(time.Hour)
+	got := quotaReadingCell(&at, nil, []quotaSpan{{Name: "5 hours", Used: 100, ResetsAt: &reset}})
+	for _, want := range []string{"as of", "(cached)", "expired window", "current allowance unknown"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("cached reading missing %q: %s", want, got)
+		}
 	}
 }
 

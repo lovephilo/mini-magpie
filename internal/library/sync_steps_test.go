@@ -18,7 +18,7 @@ import (
 // after each agent's part: a read that comes meanwhile waits for one
 // part, and the sync goes on after it.
 func TestReadDuringSyncWaitsForOnePart(t *testing.T) {
-	sandbox(t)
+	sandbox(t, "claude", "codex", "gemini")
 	src := filepath.Join(t.TempDir(), "src")
 	var names []string
 	for i := range 4 {

@@ -17,7 +17,7 @@ import (
 // gateway counted but recorded nothing of is passed over.
 func TestGatewayOnlySessionsRead(t *testing.T) {
 	sb := newSandbox(t)
-	list, read = listed, transcriptOf
+	list, read = listed, sessions.TranscriptOf
 	sb.at = time.Now()
 	on(t, "")
 	if err := sessions.SetGatewayRecording(true, false); err != nil {
@@ -38,7 +38,7 @@ func TestGatewayOnlySessionsRead(t *testing.T) {
 	for i, id := range []string{"wb-1", "wb-1", "unrecorded"} {
 		usage.Append(usage.Record{Time: at.Add(time.Duration(i) * time.Minute), Agent: "workbuddy", Session: id, Provider: "p", Model: "m", Input: 10, Output: 2, Status: 200})
 	}
-	ss, _ := due(State{Since: sb.at.Add(-Back)}, sb.at)
+	ss, _ := due(State{Since: sb.at.Add(-Back)}, sb.at, &ran{done: map[string]time.Time{}})
 	if len(ss) != 2 || !ss[0].Gateway || !ss[1].Gateway {
 		t.Fatalf("due: %+v", ss)
 	}

@@ -48,7 +48,7 @@ func TestReadNpx(t *testing.T) {
 // cmd.exe a server on Windows (#3885). Before the install is done the
 // agent has npx, as the library does; the install is asked for once.
 func TestNpxServerRunsByNode(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	cfg := filepath.Join(h, ".codex/config.toml")
 	installs := make(chan string, 4)
 	release := make(chan struct{})

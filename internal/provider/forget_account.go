@@ -119,20 +119,6 @@ func forgetPluginAccounts(pp plugin.Provider) error {
 		}
 	}
 	loginsMu.Unlock()
-	if PluginServes(pp.ID) {
-		// moving back would bring the accounts forgotten back from the
-		// backup the move set aside
-		mv := movers[pp.ID]
-		err := setMigration(pp.ID, func(m *Migration) {
-			m.Accounts = slices.DeleteFunc(m.Accounts, func(a movedAccount) bool { return !a.Own && (!own || keys[a.Key]) })
-			m.Backup = slices.DeleteFunc(m.Backup, func(b savedLogin) bool {
-				return mv != nil && slices.Contains(mv.agents, b.Agent) && !b.own() && (!own || users[strings.ToLower(b.User)])
-			})
-		})
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
 	ForgetAccounts()
 	return errors.Join(errs...)
 }

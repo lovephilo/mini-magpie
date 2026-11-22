@@ -168,7 +168,7 @@ export default {
 
 func TestPluggedRefused(t *testing.T) {
 	pluggedHome(t,
-		`export const agent = { id: "codex", config: "~/x.json", model: "m" };`,
+		`export const agent = { id: "pi", config: "~/x.json", model: "m" };`,
 		`export const agent = { id: "bad", config: "~/x.toml", model: "m" };`,
 		`export const agent = { id: "boom", config: "~/.boom.json", model: "m" };
 export function connect() { throw new Error("no gateway for me"); }`,
@@ -180,12 +180,12 @@ export function connect() { throw new Error("no gateway for me"); }`,
 		got = append(got, e)
 	}
 	all := strings.Join(got, "\n")
-	if !strings.Contains(all, `"codex" is magpie's own`) || !strings.Contains(all, "agent.format") || len(errs) != 3 {
+	if !strings.Contains(all, `"pi" is magpie's own`) || !strings.Contains(all, "agent.format") || len(errs) != 3 {
 		t.Fatalf("errors: %v", errs)
 	}
-	codex, _ := Find("codex")
-	if codex == nil || codex.Plugin != "" {
-		t.Fatal("a plugin took codex's place")
+	pi, _ := Find("pi")
+	if pi == nil || pi.Plugin != "" {
+		t.Fatal("a plugin took Pi's place")
 	}
 	// connect throws: the error says so and the file isn't written
 	a, err := Find("boom")

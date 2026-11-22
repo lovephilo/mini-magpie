@@ -35,7 +35,7 @@ const searchUsage = `usage:
                                              Codex's web_search): 1 to 20, 6 by default;
                                              "magpie search count default" puts 6 back
 
-  apis: tavily, brave, exa, firecrawl, you, deepseek, volcengine, wsa, tinyfish, searxng
+  apis: tavily, brave, exa, firecrawl, you, wsa, tinyfish, searxng
         and the ones a plugin gives (its search hook), as <plugin>:<id> in magpie's Settings
         › Models › Web search; a plugin that is off gives none
 
@@ -52,10 +52,9 @@ const searchUsage = `usage:
   For Tavily, magpie search shows what each key has used of its limit (GET /usage).
 
   A client's web search (Claude Code's WebSearch, Codex's web_search) is done by the
-  model's provider when it can search, then by a provider that can (a Claude or ChatGPT
-  account, OpenAI, Anthropic, OpenRouter…), and then by these, in their order (the order
-  they were added, until one is moved), skipping one switched off: what they find goes
-  to the model as it is, and no model is asked to read it.
+  model's provider when it can search, then by another provider that supports search.
+  The search APIs are tried in their configured order, skipping any switched off.
+  Results go directly to the model.
   Without any of them, the client's search is left out.
 
   Each result carries up to 1500 bytes of its page's text, so twice the results is
@@ -74,7 +73,7 @@ func searchCmd(args []string) error {
 	if len(args) == 0 {
 		as := provider.StoredSearchAPIs()
 		if len(as) == 0 {
-			fmt.Println(muted.Render("  no search API · magpie search add <tavily|brave|exa|firecrawl|you|deepseek|volcengine|wsa|tinyfish|searxng> <key>"))
+			fmt.Println(muted.Render("  no search API · magpie search add <tavily|brave|exa|firecrawl|you|wsa|tinyfish|searxng> <key>"))
 			return nil
 		}
 		for i, a := range as {

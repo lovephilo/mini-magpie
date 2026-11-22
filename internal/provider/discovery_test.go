@@ -118,9 +118,6 @@ func TestAccountDiscoveryOffReadsNoSignIn(t *testing.T) {
 	limitsHome(t)
 	home, _ := os.UserHomeDir()
 	cfg := os.Getenv("XDG_CONFIG_HOME")
-	oldClaude := claudeKeychain
-	claudeKeychain = true // every OS: the Keychain is asked, by the fake
-	t.Cleanup(func() { claudeKeychain = oldClaude; ForgetAccounts() })
 	ForgetAccounts()
 
 	if err := settings.Save(settings.Settings{NoAccountDiscovery: true}); err != nil {
@@ -128,18 +125,13 @@ func TestAccountDiscoveryOffReadsNoSignIn(t *testing.T) {
 	}
 	ran := recordingTools(t, []string{"security", "secret-tool", "claude", "codex", "cursor-agent", "devin", "grok", "kiro-cli", "copilot"})
 	files := []string{
-		claudeCredentialsPath(),
+		filepath.Join(home, ".claude", ".credentials.json"),
 		filepath.Join(home, ".claude.json"),
 		codexAuthPath(),
-		filepath.Join(copilotCLIHome(), "config.json"),
+		filepath.Join(home, ".copilot", "config.json"),
 		filepath.Join(cfg, "github-copilot", "apps.json"),
 		filepath.Join(cfg, "github-copilot", "hosts.json"),
-		cursorAuthFile(),
-		DevinCredentialsPath(),
 		filepath.Join(geminiDir(), "oauth_creds.json"),
-		zcodeCredentialsPath(),
-		cmdAuthPath(),
-		filepath.Join(kiroIDEDir(), "kiro-auth-token.json"),
 		filepath.Join(home, ".local", "share", "opencode", "auth.json"),
 	}
 	slices.Sort(files)
@@ -191,31 +183,11 @@ func TestAccountDiscoveryOffReadsNoSignIn(t *testing.T) {
 	}
 	SubscriptionUsage(ctx)
 	RenewLogins(ctx, 0)
-	SessionIdentities(filepath.Dir(codexAuthPath()))
 	CodexAPIKeySignedIn()
 	CodexUsedUp(ctx)
-	ClaudeLoginVersion("someone@example.com")
-	claudeIdentity()
-	cursorIdentity()
-	devinIdentity()
-	cursorTokenOf(true)
-	readKiroCLI()
-	readKiroIDE()
-	copilotCLILogin()
-	_, _, _ = DevinAuth()
-	MoveCandidates()
-	MoveRetiring(ctx)
-	HandOver(ctx, true)
-	CheckInWorkBuddy(ctx)
-	CheckInMiniMax(ctx)
-	CheckInTrae(ctx)
-	CheckInQoder(ctx)
 	CheckInPlugins(ctx)
 	if _, err := ImportLogins(ctx, "codex", []string{`{"tokens":{"access_token":"a"}}`}); err == nil {
 		t.Error("ImportLogins with discovery off")
-	}
-	if _, err := ImportFactoryKeys(ctx, []string{"fk-0123456789abcdef0123456789abcdef"}); err == nil {
-		t.Error("ImportFactoryKeys with discovery off")
 	}
 
 	// anything started in the background has its moment

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/codexrelay"
 	"github.com/yetone/magpie/internal/gateway"
 )
 
@@ -45,9 +44,6 @@ func plainServe(args []string) bool {
 func awaitGatewayFree(every time.Duration) {
 	said := false
 	for {
-		// the Codex relay a magpie quitting left at the port lets go of
-		// it for this one, as for the app (codexrelay)
-		codexrelay.Leave()
 		o := gateway.ServedBy()
 		if !o.Running && !gateway.Taken() {
 			if said {

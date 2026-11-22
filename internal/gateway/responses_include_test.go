@@ -34,8 +34,6 @@ func TestResponsesKeepsInclude(t *testing.T) {
 			[]string{"reasoning.encrypted_content", "web_search_call.action.sources"}},
 		{"sources once", `{"model":"m","input":"hi","include":["web_search_call.action.sources","web_search_call.action.sources"],"tools":[{"type":"web_search"}]}`, "relay.example",
 			[]string{"web_search_call.action.sources"}},
-		{"xAI keeps the client's only", `{"model":"m","input":"hi","reasoning":{"effort":"low"},"include":["reasoning.encrypted_content"],"tools":[{"type":"web_search"}]}`, "api.x.ai",
-			[]string{"reasoning.encrypted_content"}},
 		// OpenAI refuses sealed reasoning of a model that isn't reasoning
 		{"no reasoning, no sealed reasoning", `{"model":"m","input":"hi","include":["reasoning.encrypted_content","message.output_text.logprobs"]}`, "relay.example",
 			[]string{"message.output_text.logprobs"}},

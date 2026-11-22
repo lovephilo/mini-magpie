@@ -120,19 +120,12 @@ type KeyOn struct {
 // goes over; unlisted, those the vendor lists the model to no key of
 // (tried after out, or as out when no key lists it); barred, those the
 // user set not to serve it (AccountModels, #474) and those held reports
-// held back (the gateway's spend caps; nil holds none). A key on a plan
-// of its own whose models leave this one out (KeyAccount.Plan) is never
-// asked while another can be: only when no key's plan has it, a model
-// the vendor added since, are they out. A key made for a protocol p has
-// no endpoint for is in none of them; noURL is the first such key's.
+// held back (the gateway's spend caps; nil holds none). A key made for a
+// protocol p has no endpoint for is in none of them. noURL is the first
+// such key's protocol.
 func (p Provider) KeysFor(model string, held func(KeyOn) bool) (out, unlisted, barred []KeyOn, noURL Protocol) {
 	keys := p.KeysOn()
 	serves := p.Serving(model) // the lists read once, not once a key (@NetRozee on X)
-	// the Agent Plan's key is never sent the pay as you go's
-	// deepseek-v4-1-flash-261017, while a key whose plan has it can take
-	// it (yckonnnn on X)
-	planHas := p.PlanServing(model)
-	var planless []KeyOn
 	for i, k := range keys {
 		q := p.WithKey(k)
 		if len(q.Speaks()) == 0 && !q.DecidesModel(model) {
@@ -147,8 +140,6 @@ func (p Provider) KeysFor(model string, held func(KeyOn) bool) (out, unlisted, b
 			barred = append(barred, ko)
 		case held != nil && held(ko):
 			barred = append(barred, ko)
-		case !planHas(k):
-			planless = append(planless, ko)
 		case !serves(k):
 			// the vendor lists the model to another key only
 			unlisted = append(unlisted, ko)
@@ -158,13 +149,6 @@ func (p Provider) KeysFor(model string, held func(KeyOn) bool) (out, unlisted, b
 	}
 	if len(out) == 0 {
 		out, unlisted = unlisted, nil // no key lists it: try them all the same
-	}
-	if len(out) == 0 {
-		// no key's plan has it as magpie knows the plans: a model the
-		// vendor added since, tried on them all the same. Else a key
-		// whose plan lacks it is never asked, not even after the others
-		// refused it: its endpoint has no such model either
-		out = planless
 	}
 	return out, unlisted, barred, noURL
 }

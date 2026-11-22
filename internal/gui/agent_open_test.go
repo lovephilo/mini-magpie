@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,10 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/agent"
+	"github.com/yetone/magpie/internal/agentplug"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/proc"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // Open in terminal on an Agents row (coolmantou on Discord): the page
@@ -24,13 +26,13 @@ func TestAgentOpenRunsOnlyTheAgent(t *testing.T) {
 		t.Skip("the .command file is a POSIX shell's")
 	}
 	sandboxHome(t)
-	// the folder Claude Code's program is in, named to run commands if
+	// the folder Pi's program is in, named to run commands if
 	// its path went into the line unquoted
 	dir := filepath.Join(t.TempDir(), `it's a' $(touch made1) `+"`touch made2`"+`; touch made3 #`)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prog := filepath.Join(dir, "claude")
+	prog := filepath.Join(dir, "pi")
 	if err := os.WriteFile(prog, []byte("#!/bin/sh\necho ran >> ran\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func TestAgentOpenRunsOnlyTheAgent(t *testing.T) {
 		return rec.Code
 	}
 	// an id that isn't an agent's, whatever it spells, opens nothing
-	for _, id := range []string{"claude; touch made4", "claude'$(touch made5)'", "cl"} {
+	for _, id := range []string{"pi; touch made4", "pi'$(touch made5)'", "codex"} {
 		if code := post(id); code == http.StatusNoContent || len(opened) != 0 {
 			t.Fatalf("%q: %d, opened %q", id, code, opened)
 		}
@@ -61,23 +63,23 @@ func TestAgentOpenRunsOnlyTheAgent(t *testing.T) {
 	var row *agentJSON
 	s := state()
 	for i := range s.Agents {
-		if s.Agents[i].ID == "claude" {
+		if s.Agents[i].ID == "pi" {
 			row = &s.Agents[i]
 		}
 	}
 	if row == nil {
-		t.Fatalf("claude not detected on PATH %q", os.Getenv("PATH"))
+		t.Fatalf("pi not detected on PATH %q", os.Getenv("PATH"))
 	}
 	if !row.Terminal || row.Command == "" {
 		t.Fatalf("the row's terminal is %v on %s", row.Terminal, runtime.GOOS)
 	}
 
-	a, err := agent.Find("claude")
+	a, err := agent.Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := post("claude"); code != http.StatusNoContent || len(opened) != 1 {
-		t.Fatalf("claude on %s: %d, opened %q", runtime.GOOS, code, opened)
+	if code := post("pi"); code != http.StatusNoContent || len(opened) != 1 {
+		t.Fatalf("pi on %s: %d, opened %q", runtime.GOOS, code, opened)
 	}
 	run := opened[0]
 	if run != agentCommand(a) || run != row.Command {
@@ -99,24 +101,15 @@ func TestAgentOpenRunsOnlyTheAgent(t *testing.T) {
 	}
 }
 
-// A desktop app's row has no command to open, and neither has an agent in
-// a WSL distro off Windows: no Open in terminal.
+// An app without a CLI has no Open in terminal action.
 func TestAgentCommandNeedsAProgram(t *testing.T) {
 	sandboxHome(t)
 	proc.Forget()
 	t.Cleanup(proc.Forget)
-	wsl := &agent.Agent{ID: "claude@wsl:Ubuntu", Bin: "claude", WSL: "Ubuntu"}
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		if run := agentLine(&agent.Agent{ID: "app", Name: "An app"}, "", goos); run != "" {
 			t.Errorf("app on %s: %q", goos, run)
 		}
-		if run := agentLine(wsl, "", goos); (run != "") != (goos == "windows") {
-			t.Errorf("wsl on %s: %q", goos, run)
-		}
-	}
-	// a program name a shell would read more into is not sent into a distro
-	if run := agentLine(&agent.Agent{ID: "x@wsl:U", Bin: "claude;rm", WSL: "U"}, "", "windows"); run != "" {
-		t.Errorf("wsl with a bad name: %q", run)
 	}
 	// one that starts on magpie by its environment (agy) opens on that
 	if run := agentCommand(&agent.Agent{ID: "agy", Bin: "agy", Launch: func() string { return "X=1 agy" }}); run != "X=1 agy" {
@@ -124,71 +117,55 @@ func TestAgentCommandNeedsAProgram(t *testing.T) {
 	}
 }
 
-// Codex's Open the Codex app (Yink88564391 on X) opens the desktop app where one
-// is installed and the setting codexOpen doesn't say terminal; the row menu's
-// Open in terminal still opens the terminal; a value the setting can't
-// take is refused.
-func TestCodexOpenButton(t *testing.T) {
+// A plugin using a former built-in ID is launched using its own program.
+func TestAgentOpensCodexNamedPlugin(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in codex is a POSIX script")
+		t.Skip("the stand-in agent is a POSIX script")
 	}
-	sandboxHome(t)
+	home := sandboxHome(t)
+	t.Setenv("MAGPIE_NO_ACCOUNTS", "1")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\necho codex-cli 0.1.0\n"), 0o755); err != nil {
+	prog := filepath.Join(dir, "fixture-agent")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	config := filepath.Join(home, ".fixture-agent.json")
+	if err := os.WriteFile(config, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	module := "export const agent = {id: 'codex', name: 'Fixture Agent', bin: 'fixture-agent', config: '~/.fixture-agent.json', model: 'model', prefix: 'magpie/'}; export function connect() { return {}; }"
+	for name, body := range map[string]string{
+		"package.json": "{\"name\":\"fixture-agent\",\"magpie\":{\"agent\":\"./agent.js\"}}",
+		"agent.js":     module,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(settings.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list, err := json.Marshal(plugin.List{Plugins: []plugin.Entry{{Spec: dir}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plugin.ListPath(), list, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agentplug.Reload()
+	t.Cleanup(agentplug.Reload)
 	proc.Forget()
 	t.Cleanup(proc.Forget)
-	var apps, terms []string
-	wasApp, wasTerm := codexAppOpener, agentTerminal
-	t.Cleanup(func() { codexAppOpener, agentTerminal = wasApp, wasTerm })
-	codexAppOpener = func(context.Context) error { apps = append(apps, "app"); return nil }
-	agentTerminal = func(run, label, choice string) error { terms = append(terms, run); return nil }
-	wasInst := codexAppInstalled
-	t.Cleanup(func() { codexAppInstalled = wasInst })
-	codexAppInstalled = func() bool { return true }
+	var ran, name string
+	was := agentTerminal
+	agentTerminal = func(line, label, _ string) error { ran, name = line, label; return nil }
+	t.Cleanup(func() { agentTerminal = was })
 
-	h := Handler(nil, nil)
-	post := func(path string, body any) int {
-		t.Helper()
-		b, _ := json.Marshal(body)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(string(b))))
-		return rec.Code
-	}
-	row := func() agentJSON {
-		for _, a := range state().Agents {
-			if a.ID == "codex" {
-				return a
-			}
-		}
-		return agentJSON{}
-	}
-
-	if !row().OpenApp {
-		t.Fatal("app installed and no choice, yet Codex does not open in the app")
-	}
-	if code := post("/api/agents/open", map[string]any{"agent": "codex"}); code != http.StatusNoContent || len(apps) != 1 {
-		t.Fatalf("Open: %d, apps %v", code, apps)
-	}
-	if code := post("/api/settings/codex-open", map[string]string{"open": "browser"}); code == http.StatusOK {
-		t.Fatal("an Open that opens a browser was accepted")
-	}
-	if code := post("/api/settings/codex-open", map[string]string{"open": "terminal"}); code != http.StatusOK {
-		t.Fatalf("terminal: %d", code)
-	}
-	if row().OpenApp {
-		t.Fatal("terminal chosen, yet the button is the app's")
-	}
-	post("/api/agents/open", map[string]any{"agent": "codex"})
-	if len(apps) != 1 {
-		t.Fatalf("terminal chosen, yet the app opened: %v", apps)
-	}
-	post("/api/settings/codex-open", map[string]string{"open": "app"})
-	post("/api/agents/open", map[string]any{"agent": "codex", "terminal": true})
-	if len(apps) != 1 {
-		t.Fatalf("Open in terminal opened the app: %v", apps)
+	rec := httptest.NewRecorder()
+	Handler(nil, nil).ServeHTTP(rec, httptest.NewRequest("POST", "/api/agents/open", strings.NewReader("{\"agent\":\"codex\"}")))
+	if rec.Code != http.StatusNoContent || name != "Fixture Agent" || !strings.Contains(ran, prog) {
+		t.Fatalf("open plugin: %d %s, launched %q as %q", rec.Code, rec.Body, ran, name)
 	}
 }
 
@@ -207,23 +184,23 @@ func (h revealHost) OpenFolder(p string) error   { *h.shown = append(*h.shown, p
 // browser shows nothing on the computer it runs on.
 func TestAgentRevealShowsOnlyItsFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("claude here is a POSIX shell's program")
+		t.Skip("pi here is a POSIX shell's program")
 	}
 	h := sandboxHome(t)
 	dir := t.TempDir()
-	prog := filepath.Join(dir, "claude")
+	prog := filepath.Join(dir, "pi")
 	if err := os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
 	proc.Forget()
 	t.Cleanup(proc.Forget)
-	a, err := agent.Find("claude")
+	a, err := agent.Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Path == "" || !strings.HasPrefix(a.Path, h) {
-		t.Fatalf("claude's file is %q, not in the sandbox %q", a.Path, h)
+		t.Fatalf("pi's file is %q, not in the sandbox %q", a.Path, h)
 	}
 	if err := os.MkdirAll(filepath.Dir(a.Path), 0o755); err != nil {
 		t.Fatal(err)
@@ -240,21 +217,21 @@ func TestAgentRevealShowsOnlyItsFile(t *testing.T) {
 		Handler(w, nil).ServeHTTP(rec, httptest.NewRequest("POST", "/api/agents/reveal", strings.NewReader(string(b))))
 		return rec.Code
 	}
-	for _, id := range []string{"nope", a.Path, "../claude", ""} {
+	for _, id := range []string{"nope", a.Path, "../pi", ""} {
 		if code := post(revealHost{shown: &shown}, id); code == http.StatusNoContent || len(shown) != 0 {
 			t.Fatalf("%q: %d, shown %q", id, code, shown)
 		}
 	}
-	if code := post(webTab{}, "claude"); code == http.StatusNoContent {
+	if code := post(webTab{}, "pi"); code == http.StatusNoContent {
 		t.Fatalf("the browser's page showed a file: %d", code)
 	}
-	if code := post(revealHost{shown: &shown}, "claude"); code != http.StatusNoContent || len(shown) != 1 || shown[0] != a.Path {
-		t.Fatalf("claude: %d, shown %q, want %q", code, shown, a.Path)
+	if code := post(revealHost{shown: &shown}, "pi"); code != http.StatusNoContent || len(shown) != 1 || shown[0] != a.Path {
+		t.Fatalf("pi: %d, shown %q, want %q", code, shown, a.Path)
 	}
 	// not written yet: its folder
 	os.Remove(a.Path)
 	shown = nil
-	if code := post(revealHost{shown: &shown}, "claude"); code != http.StatusNoContent || len(shown) != 1 || shown[0] != filepath.Dir(a.Path) {
-		t.Fatalf("claude with no file: %d, shown %q", code, shown)
+	if code := post(revealHost{shown: &shown}, "pi"); code != http.StatusNoContent || len(shown) != 1 || shown[0] != filepath.Dir(a.Path) {
+		t.Fatalf("pi with no file: %d, shown %q", code, shown)
 	}
 }

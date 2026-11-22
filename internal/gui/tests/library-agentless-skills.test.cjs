@@ -23,14 +23,14 @@ const fixture = (st) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   mcpHub: false, hubPath: "/mcp/magpie/hub/",
   // in gateway mode this computer's agents are there, and not shown
-  agents: st.gateway ? [{ id: "claude", name: "Claude Code", icon: "claudecode-color", skills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json`, instructions: `${HOME}/.claude/CLAUDE.md` }] : [],
+  agents: st.gateway ? [{ id: "pi", name: "Pi", icon: "pi", skills: `${HOME}/.pi/agent/skills`, mcp: `${HOME}/.pi/agent/mcp.json`, instructions: `${HOME}/.pi/agent/AGENTS.md` }] : [],
   instructions: {
-    agents: st.gateway ? [{ agent: "claude", name: "Claude Code", on: false, file: `${HOME}/.claude/CLAUDE.md` }] : [],
+    agents: st.gateway ? [{ agent: "pi", name: "Pi", on: false, file: `${HOME}/.pi/agent/AGENTS.md` }] : [],
     sets: [{ id: "default", name: "", active: true, text: "Be brief." }],
   },
   skills: [{ name: "pdf", description: "PDFs", kind: "github", agents: [], source: "https://github.com/owner/repo/tree/main/pdf" }],
-  foundSkills: st.gateway ? [{ name: "agent-own", description: "Own", agents: ["claude"] }] : [],
-  projects: st.gateway ? [{ path: `${HOME}/code/app`, skills: { pdf: ["claude"] } }] : [],
+  foundSkills: st.gateway ? [{ name: "agent-own", description: "Own", agents: ["pi"] }] : [],
+  projects: st.gateway ? [{ dir: `${HOME}/code/app`, name: "app", skills: { pdf: ["pi"] } }] : [],
   problems: [], foundServers: [], servers: [],
 });
 
@@ -51,7 +51,10 @@ function server(lang, st) {
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:${st.web}${st.gateway ? ",gateway:true" : ""}};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light", gateway: "http://127.0.0.1:3425" } });
-    if (url.pathname === "/api/library") return json(fixture(st));
+    if (url.pathname === "/api/library") {
+      if (st.firstRead && url.searchParams.has("glance")) await st.firstRead;
+      return json(fixture(st));
+    }
     if (url.pathname.startsWith("/api/library/market/")) return json({ items: [] });
     if (url.pathname === "/api/library/skills/check") return json({ ...fixture(st) });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
@@ -97,13 +100,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     t.after(() => browser.close());
 
     for (const width of [1100, 420]) for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
-      await t.test(`${lang} ${width}px`, async () => {
+      await t.test(`${lang} ${width}px`, async (t) => {
         const w = (key, vars) => tr(lang, key, vars);
         const web = width < 800;
         const st = { web, gateway: web };
+        let releaseRead;
+        if (web) st.firstRead = new Promise((resolve) => { releaseRead = resolve; });
         const where = web ? "gateway mode" : "no agents";
         const errors = [];
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+        t.after(() => { releaseRead?.(); return ctx.close(); });
         const page = await ctx.newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
@@ -112,10 +118,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.goto("http://magpie.test/");
         await page.locator('button[data-view="library"]').click();
         const v = page.locator("#view-library");
-        await tabs(page).first().waitFor();
-
-        // the tabs a client takes from, opened on MCP with none picked
-        assert.deepEqual((await v.locator(".lib-tabs .opt").allTextContents()).map((x) => x.trim().replace(/ · \d+$/, "")), [w("Instructions"), w("MCP servers"), w("Skills")], `${where}: the tabs`);
+        const expected = [w("Instructions"), w("MCP servers"), w("Skills")];
+        const stripNames = async () => (await v.locator(".lib-tabs .opt").allTextContents()).map((x) => x.trim().replace(/ · \d+$/, ""));
+        if (web) {
+          await v.locator(".lib-skel").waitFor();
+          assert.deepEqual(await stripNames(), expected, "gateway tabs while loading");
+          releaseRead();
+        }
+        await v.locator(".lib-body:not(.lib-skel)").waitFor();
+        assert.deepEqual(await stripNames(), expected, `${where}: the tabs`);
         assert.equal(await tabName(v), w("MCP servers"), `${where}: opened on`);
 
         // Skills: the skill, who takes it, and nothing of agents
@@ -126,7 +137,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.ok((await v.textContent()).includes("pdf"), `${where}: the skill isn't listed`);
         assert.equal(await v.locator(".lib-ag").count(), 0, `${where}: agent chips`);
         let text = await v.textContent();
-        for (const gone of [w("In your agents"), w("Project skills"), "Claude Code", "agent-own"]) assert.ok(!text.includes(gone), `${where}: ${gone} is shown`);
+        for (const gone of [w("In your agents"), w("Project skills"), "agent-own"]) assert.ok(!text.includes(gone), `${where}: ${gone} is shown`);
+        assert.doesNotMatch(text, /\bPi\b/, where);
         assert.ok(await v.locator('.mk[data-market="skills"]').count(), `${where}: no Discover`);
         assert.equal(await page.locator("select").count(), 0);
         assert.deepEqual(await sideways(page), [], `${where}: sideways scroll, skills`);
@@ -136,7 +148,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await v.locator(".lib-sets").waitFor();
         assert.equal((await v.locator(".lib-intro").first().textContent()).trim(), w("A magpie on another computer that adds this one as a provider, with Use its skills and prompts on, takes these sets, and its agents read them."), where);
         text = await v.textContent();
-        for (const gone of [w("None of your agents reads a user-wide instructions file magpie knows."), w("Project instructions"), "Claude Code"]) assert.ok(!text.includes(gone), `${where}: ${gone} is shown`);
+        for (const gone of [w("None of your agents reads a user-wide instructions file magpie knows."), w("Project instructions")]) assert.ok(!text.includes(gone), `${where}: ${gone} is shown`);
+        assert.doesNotMatch(text, /\bPi\b/, where);
         assert.deepEqual(await sideways(page), [], `${where}: sideways scroll, instructions`);
 
         // the pick is kept: the page opens on it again
@@ -155,7 +168,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         }
 
         assert.deepEqual(errors, []);
-        await ctx.close();
       });
     }
   });

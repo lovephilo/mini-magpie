@@ -15,29 +15,8 @@ import (
 	"github.com/yetone/magpie/internal/filememo"
 )
 
-// A relay can serve only the agents its plan is sold for, and tell them by
-// the headers they send: "This account only allows Codex official
-// clients", "only accessible via the official Claude CLI". The gateway
-// lets those headers go on to a provider reached with a key, as the agent
-// sent them (gateway.go: fromCodex, fromClaudeCode), so the agent's own
-// requests are served, while a test request, magpie's own, was turned away
-// and said the provider didn't work (耍赖天都爱 on Discord). A test can be
-// asked as one of them asks instead (TestAs): on the API that agent's
-// requests go to, streamed as they are, with the headers the gateway last
-// let through for it.
-//
-// Claude Code's are never made up: they are the ones a Claude Code request
-// that came through this magpie had, and they go to a relay alone, never to
-// Anthropic's own API or a cloud's, nor to a signed-in account. Until
-// Claude Code has come through, a test as it says so. Codex's, until Codex
-// has come through, are the ones a ChatGPT account's requests are made with
-// (codexSign).
-
-// The clients a test can be asked as.
-const (
-	ClientCodex      = "codex"
-	ClientClaudeCode = "claude-code"
-)
+// ClientCodex is the client a relay test can use.
+const ClientCodex = "codex"
 
 type testClientKey struct{}
 
@@ -52,14 +31,9 @@ func testClient(ctx context.Context) string {
 	return c
 }
 
-// clientProto is the API client's requests go to, of those p speaks: Codex
-// asks on Responses, else Chat Completions; Claude Code on Anthropic's
-// Messages alone.
-func clientProto(client string, speaks []Protocol) Protocol {
+// clientProto prefers Responses, then Chat Completions.
+func clientProto(speaks []Protocol) Protocol {
 	want := []Protocol{Responses, Chat}
-	if client == ClientClaudeCode {
-		want = []Protocol{Anthropic}
-	}
 	for _, pr := range want {
 		if slices.Contains(speaks, pr) {
 			return pr
@@ -73,35 +47,15 @@ func (p Provider) TestsAs(client string) string {
 	switch client {
 	case "":
 		return ""
-	case ClientCodex, ClientClaudeCode:
+	case ClientCodex:
 	default:
-		return "no such client \"" + client + "\": codex or claude-code"
+		return "no such client \"" + client + "\": codex"
 	}
 	if p.Account != nil || p.DecideOnly() {
 		return "a signed-in account is asked as its own client already"
 	}
-	if p.IsOpenCode() || p.IsCline() || p.IsKilo() {
-		return "its requests are asked as its own client already"
-	}
-	if p.IsVertex() && client == ClientCodex {
-		// Google's own endpoints, as Claude Code's are below: its chat
-		// completions serve the partner models alone
-		return "a test is asked as Codex only of a relay"
-	}
-	if clientProto(client, p.Speaks()) == "" {
-		if client == ClientClaudeCode {
-			return "it has no Anthropic endpoint, where Claude Code's requests go"
-		}
+	if clientProto(p.Speaks()) == "" {
 		return "it has no Responses or Chat Completions endpoint, where Codex's requests go"
-	}
-	if client == ClientClaudeCode {
-		h := HostOf(p.Base(Anthropic))
-		if strings.HasSuffix(h, "anthropic.com") || strings.HasSuffix(h, "googleapis.com") || p.IsBedrock() || p.IsAzure() {
-			return "a test is asked as Claude Code only of a relay"
-		}
-		if clientShape(ClientClaudeCode) == nil {
-			return errNotSeen
-		}
 	}
 	return ""
 }
@@ -219,15 +173,14 @@ func clientHeaders(client string, h http.Header) {
 	h.Set("Accept", "application/json, text/event-stream")
 }
 
-// asClient is a test body asked as client asks: streamed, as both agents
-// ask every request, and on Responses not kept, as Codex asks.
-func asClient(client string, proto Protocol, body string) string {
+// asClient is a test body asked as client asks: streamed, and on Responses not kept, as Codex asks.
+func asClient(proto Protocol, body string) string {
 	var m map[string]any
 	if json.Unmarshal([]byte(body), &m) != nil {
 		return body
 	}
 	m["stream"] = true
-	if client == ClientCodex && proto == Responses {
+	if proto == Responses {
 		m["store"] = false
 	}
 	b, err := json.Marshal(m)
@@ -237,24 +190,10 @@ func asClient(client string, proto Protocol, body string) string {
 	return string(b)
 }
 
-// errNotSeen is TestsAs's answer for Claude Code before it has come through.
-const errNotSeen = "no Claude Code request has come through magpie yet: run Claude Code through magpie once, then test again"
-
-// TestClients is the clients p's models can be tested as, each with why
-// it can't be yet ("" when it can): those whose API p has, of a provider
-// reached with a key; Claude Code only of a relay.
+// TestClients lists the test mode available for this provider.
 func (p Provider) TestClients() map[string]string {
-	if p.ModelTest() != "" {
+	if p.ModelTest() != "" || p.TestsAs(ClientCodex) != "" {
 		return nil
 	}
-	out := map[string]string{}
-	for _, c := range []string{ClientCodex, ClientClaudeCode} {
-		if why := p.TestsAs(c); why == "" || why == errNotSeen {
-			out[c] = why
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return map[string]string{ClientCodex: ""}
 }

@@ -5,19 +5,12 @@ package gateway
 // image MCP came back at 2K). Settings › Images › Resolution sets the one
 // the image MCP asks when the agent names none (settings.ImageResolution),
 // and an agent can name one in generate_image's resolution, or in size
-// ("4K"). The images API takes it as resolution, OpenRouter's name for it,
-// and each vendor is asked for it in its own field:
+// ("4K"). The gateway converts the tier into the upstream API's fields.
 //
 //   - Gemini's generateContent: imageConfig.imageSize "1K", "2K" or "4K"
 //     (the Gemini 3 image models; a 2.x or Lite one draws at 1K alone);
-//   - chat completions (OpenRouter, a relay's Gemini): image_config's
-//     image_size beside its aspect_ratio, for a Gemini image model;
-//   - OpenRouter's Image API: resolution;
-//   - Ark's Seedream: size as the tier, or the doc's WIDTHxHEIGHT for the
-//     ratio asked at that tier (each model takes the tiers its doc lists:
-//     https://docs.volcengine.com/docs/82379/1541523);
-//   - xAI's Imagine: resolution "1k" or "2k", its largest;
-//   - MiniMax's H3-Image: area;
+//   - chat completions: image_config's image_size beside aspect_ratio
+//     for a Gemini image model;
 //   - an OpenAI-shaped images API (GPT Image 2 and later, a relay's
 //     models): size as the WIDTHxHEIGHT the tier is at the ratio asked,
 //     within GPT Image 2's 3840px edge and 8,294,400 pixels.
@@ -33,7 +26,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -194,103 +186,6 @@ func tierPixels(t, r string, gpt bool) string {
 	return fmt.Sprintf("%dx%d", px(w), px(h))
 }
 
-// seedreamTiers are the tiers each Seedream model's size takes, as Ark's
-// doc lists them, and arkTierSizes the WIDTHxHEIGHT its tables give each
-// ratio at a tier: Seedream 4.0's for 1K, 4.0, 4.5 and 5.0 lite's for 2K
-// and 4K, and 5.x pro and flash's own.
-var (
-	seedream40Tiers   = []string{"1K", "2K", "4K"}
-	seedream45Tiers   = []string{"2K", "4K"}
-	seedream5LiteTier = []string{"2K", "3K", "4K"}
-	seedream5Tiers    = []string{"1K", "1.5K", "2K"}
-)
-
-var arkTierSizes = map[string]map[string]string{
-	"1K": {"1:1": "1024x1024", "4:3": "1152x864", "3:4": "864x1152", "16:9": "1280x720", "9:16": "720x1280", "3:2": "1248x832", "2:3": "832x1248", "21:9": "1512x648"},
-	"2K": arkRatioSizes,
-	"4K": {"1:1": "4096x4096", "4:3": "4704x3520", "3:4": "3520x4704", "16:9": "5504x3040", "9:16": "3040x5504", "3:2": "4992x3328", "2:3": "3328x4992", "21:9": "6240x2656"},
-}
-
-// seedream5Sizes are Seedream 5.x pro and flash's sizes (5.5's too).
-var seedream5Sizes = map[string]map[string]string{
-	"1K": {"1:1": "1024x1024", "4:3": "1152x864", "3:4": "864x1152", "16:9": "1424x800", "9:16": "800x1424", "3:2": "1248x832", "2:3": "832x1248", "21:9": "1568x672"},
-	"2K": {"1:1": "2048x2048", "4:3": "2368x1776", "3:4": "1776x2368", "16:9": "2816x1584", "9:16": "1584x2816", "3:2": "2496x1664", "2:3": "1664x2496", "21:9": "3136x1344"},
-}
-
-// seedreamTiersOf is the tiers a Seedream model takes; nil for one magpie
-// doesn't know, which is asked the tier as given.
-func seedreamTiersOf(model string) []string {
-	m := strings.ReplaceAll(bareModel(model), ".", "-")
-	switch {
-	case !strings.Contains(m, "seedream"):
-		return nil
-	case strings.Contains(m, "seedream-4-5"):
-		return seedream45Tiers
-	case strings.Contains(m, "seedream-4"):
-		return seedream40Tiers
-	case strings.Contains(m, "seedream-5-0-lite") || strings.Contains(m, "seedream-5-lite"):
-		return seedream5LiteTier
-	case strings.Contains(m, "seedream-5"):
-		return seedream5Tiers
-	}
-	return nil
-}
-
-// tierValue is a tier's size in K, for nearest.
-func tierValue(t string) float64 {
-	v, _ := strconv.ParseFloat(strings.TrimSuffix(t, "K"), 64)
-	return v
-}
-
-// nearestTier is the largest of tiers at or under t, else the smallest.
-func nearestTier(t string, tiers []string) string {
-	if len(tiers) == 0 || slices.Contains(tiers, t) {
-		return t
-	}
-	best := ""
-	for _, x := range tiers {
-		if tierValue(x) <= tierValue(t) && (best == "" || tierValue(x) > tierValue(best)) {
-			best = x
-		}
-	}
-	if best == "" {
-		best = tiers[0]
-	}
-	return best
-}
-
-// isSeedream is whether model is a Seedream.
-func isSeedream(model string) bool {
-	return strings.Contains(bareModel(model), "seedream")
-}
-
-// seedreamSize is size and tier t as a Seedream model takes size: the tier
-// it takes nearest t, as the tier with no ratio asked, or as the doc's
-// WIDTHxHEIGHT for the ratio at that tier. size alone is arkSize's.
-func seedreamSize(model, size, t string) (string, error) {
-	if t == "" {
-		return arkSize(size)
-	}
-	t = nearestTier(t, seedreamTiersOf(model))
-	size = strings.ReplaceAll(strings.TrimSpace(size), " ", "")
-	if size == "" || strings.EqualFold(size, "auto") || !strings.Contains(size, ":") {
-		return t, nil
-	}
-	table := arkTierSizes
-	if slices.Equal(seedreamTiersOf(model), seedream5Tiers) {
-		table = seedream5Sizes
-	}
-	if px, ok := table[t][size]; ok {
-		return px, nil
-	}
-	if _, ok := table["2K"][size]; ok {
-		// a tier with no table of its own (1.5K, 3K): asked as the tier,
-		// the ratio in the prompt as the doc says
-		return t, nil
-	}
-	return arkSize(size)
-}
-
 // imagesAPISize is the size an OpenAI-shaped images API is sent for d:
 // d's own, or with a tier, the WIDTHxHEIGHT the tier is at d's ratio
 // for a model that takes it.
@@ -300,47 +195,17 @@ func imagesAPISize(p provider.Provider, model string, d drawing) string {
 	}
 	m := strings.ToLower(model)
 	switch {
-	case isSeedream(model):
-		if s, err := seedreamSize(model, d.shape(), d.Tier); err == nil {
-			return s
-		}
-		return d.shape()
 	case fixedSizes(model) || senseNovaDrawer(m):
 		return d.shape()
 	}
 	r := aspectOf(d.shape())
-	return tierPixels(d.Tier, r, gptImageAny(model) || drawsCodex(p) || drawsCopilot(p))
-}
-
-// grokImagesReq is d as xAI's Imagine API takes it, but its images: an
-// aspect ratio and a resolution, not a size or a quality.
-func grokImagesReq(model string, d drawing) map[string]any {
-	req := map[string]any{"model": model, "prompt": d.Prompt, "n": d.N, "response_format": "b64_json"}
-	if ar := aspectAmong(d.shape(), grokAspects); ar != "" {
-		req["aspect_ratio"] = ar
-	}
-	if t := grokResolution(d.Tier); t != "" {
-		req["resolution"] = t
-	}
-	return req
-}
-
-// grokResolution is tier t as xAI's Imagine takes resolution: 1k or 2k,
-// its largest; "" for none.
-func grokResolution(t string) string {
-	switch t {
-	case "1K":
-		return "1k"
-	case "2K", "4K":
-		return "2k"
-	}
-	return ""
+	return tierPixels(d.Tier, r, gptImageAny(model) || drawsCodex(p))
 }
 
 // chatImageConfig is the image_config a chat model is asked to draw with:
 // the ratio, and for a Gemini image model the image_size (a tier, or what
-// a pixel size asks past 1K), as OpenRouter's and relays' chat completions
-// take them. nil for none.
+// a pixel size asks past 1K). A request that supplies neither gets no
+// image_config.
 func chatImageConfig(model string, d drawing) map[string]string {
 	c := map[string]string{}
 	if r := aspectOf(d.shape()); r != "" {

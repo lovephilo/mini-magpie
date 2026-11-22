@@ -29,7 +29,7 @@ func stillLink(t *testing.T, p string) {
 // linked in from a dotfiles repo (#323): saving writes the files they
 // point at, and clearing the text empties them, the links staying.
 func TestLinkedFilesStayLinked(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	repo := filepath.Join(h, "dotfiles")
 	write(t, filepath.Join(repo, "library.json"), "{}\n")
 	write(t, filepath.Join(repo, "instructions.md"), "Old.\n")

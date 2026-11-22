@@ -1,15 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The add sheet's search shows its hint whole (WJaunita45604 on X:
-// 输入框里面的提示的字显示不全). Since v0.1.4044 the hint is "Find a vendor,
-// or paste a URL and key…", in Chinese 查找供应商，或粘贴地址和密钥…, and the
-// box was 160px: cut off in every language. The box is now as wide as its
-// hint; where even that has no room (a narrow window's title bar, with the
-// tools floated there, or a phone-wide row beside Custom provider and
-// Import…) it gives the shorter "Find a provider", whole too.
-// The hint's width is measured here by drawing it in a span with the box's
-// own font, not as the app measures it. Every language, both engines, at
-// 1300px, 1024px, 900px, 420px and 360px, in the sheet's row and floated in
-// the title bar; no backend, the API is faked here.
+// The Add sheet shows the complete Find a provider placeholder in every
+// language. Measure it in the input's font at regular and narrow widths,
+// in the sheet's row and floated in the title bar.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -18,11 +10,7 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 
-const preset = (id, name, kind) => ({ id, name, icon: "openai", kind, chat: `https://api.${id}.example.com/v1`, added: false });
-const presets = [
-  ...Array.from({ length: 90 }, (_, i) => preset("vendor-" + i, "Vendor " + i, "vendor")),
-  ...Array.from({ length: 30 }, (_, i) => preset("relay-" + i, "Relay " + i, "relay")),
-];
+const plugins = Array.from({ length: 72 }, (_, i) => ({ id: `fixture-${i}`, name: `Fixture ${i}`, icon: "generic", spec: "fixture-provider" }));
 const providers = [{ id: "openai", name: "OpenAI", icon: "openai", preset: "", models: [], agents: [], key: { set: true, masked: "sk-…ab12" } }];
 
 function server(lang) {
@@ -32,7 +20,7 @@ function server(lang) {
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-    if (url.pathname === "/api/providers") return json({ providers, presets, excluded: [], gateway: { running: true, window: true } });
+    if (url.pathname === "/api/providers") return json({ providers, presets: [], plugins, excluded: [], gateway: { running: true, window: true } });
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/gateway/trace") return json({ routes: [] });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -51,8 +39,11 @@ const hint = (page) => page.evaluate(() => {
   document.body.append(s);
   const need = s.getBoundingClientRect().width;
   s.remove();
-  const room = q.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const bar = document.querySelector(".top").getBoundingClientRect(), f = q.getBoundingClientRect();
+  // Chromium can report an input's content width for clientWidth. The
+  // border box and its computed edges describe the same area in both engines.
+  const room = f.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) -
+    parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
   return { text: q.placeholder, need, room, afloat: f.top >= bar.top - 1 && f.bottom <= bar.bottom + 1 };
 });
 
@@ -82,17 +73,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const sheet = page.locator("#addSheet");
           await sheet.locator(".tile").first().waitFor();
           await sheet.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
-          const long = await page.evaluate(() => t("Find a vendor, or paste a URL and key…"));
-          const short = await page.evaluate(() => t("Find a provider"));
-          if (lang !== "en") assert.notEqual(short, "Find a provider", "the short hint in " + lang);
-
-          // in its row there is room for the whole hint, at every width
+          const placeholder = await page.evaluate(() => t("Find a provider"));
+          if (lang !== "en") assert.notEqual(placeholder, "Find a provider", lang);
+          const fits = async () => {
+            const h = await hint(page);
+            assert.equal(h.text, placeholder);
+            assert(h.need <= h.room + 0.5, `the hint fits: ${h.need} > ${h.room} (${h.text})`);
+            return h;
+          };
           await page.waitForFunction(() => document.querySelector("#addSheet .find").style.getPropertyValue("--hint-w"));
-          let h = await hint(page);
-          assert(!h.afloat);
-          assert([long, short].includes(h.text), h.text);
-          if (width === 1300 || width === 900) assert.equal(h.text, long, "the whole hint in its row");
-          assert(h.need <= h.room + 0.5, `the hint fits: ${h.need} > ${h.room} (${h.text})`);
+          assert.equal((await fits()).afloat, false);
 
           // floated in the title bar: whichever hint it gives, whole
           for (let i = 0; i < 40; i++) {
@@ -102,22 +92,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             await page.waitForTimeout(30);
           }
           await page.waitForTimeout(250);
-          h = await hint(page);
-          assert([long, short].includes(h.text), h.text);
-          assert(h.need <= h.room + 0.5, `the hint fits ${h.afloat ? "in the bar" : "in the held head"}: ${h.need} > ${h.room} (${h.text})`);
-          if (width >= 1300) assert.equal(h.text, long, "the whole hint where the bar has room");
+          await fits();
 
-          // squeezed: the window made narrow under it, the hint goes short
-          // rather than cut, and comes back with the room
           await page.setViewportSize({ width: Math.max(320, width - 300), height: 700 });
           await page.waitForTimeout(250);
-          h = await hint(page);
-          assert(h.need <= h.room + 0.5, `the hint fits once narrowed: ${h.need} > ${h.room} (${h.text})`);
+          await fits();
           await page.setViewportSize({ width, height: 700 });
           await page.waitForTimeout(250);
-          h = await hint(page);
-          assert(h.need <= h.room + 0.5, `the hint fits once widened: ${h.need} > ${h.room} (${h.text})`);
-          if (width >= 1300) assert.equal(h.text, long, "the whole hint back with the room");
+          await fits();
           assert.deepEqual(errors, []);
           await context.close();
         });

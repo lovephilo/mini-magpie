@@ -13,26 +13,24 @@ import (
 	"github.com/yetone/magpie/internal/agent"
 )
 
-// piTwo is the sandbox's own Pi, found as magpie finds it, and a second
-// one standing for a Pi in a WSL distro (leokon3's), its home a folder of
-// the test's.
-func piTwo(t *testing.T) (here, wsl string) {
+const secondPiID = "pi-secondary"
+
+// piTwo provides two local Pi folders for the copy tests.
+func piTwo(t *testing.T) (here, other string) {
 	t.Helper()
 	h := sandbox(t)
 	here = filepath.Join(h, ".pi", "agent")
-	wh := filepath.Join(t.TempDir(), "home", "u")
-	wsl = filepath.Join(wh, ".pi", "agent")
-	if err := os.MkdirAll(wsl, 0o755); err != nil {
+	other = filepath.Join(h, "other-pi")
+	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	real := piPlaces
 	piPlaces = func() []piPlace {
-		out := real()
-		w := &agent.Agent{ID: "pi@wsl:Ubuntu", Name: "Pi", WSL: "Ubuntu"}
-		return append(out, piPlace{a: w, dir: wsl, home: wh})
+		a := &agent.Agent{ID: secondPiID, Name: "Pi (second installation)"}
+		return append(real(), piPlace{a: a, dir: other, home: h})
 	}
 	t.Cleanup(func() { piPlaces = real })
-	return here, wsl
+	return here, other
 }
 
 func piOf(t *testing.T, v *PiExtensions, id string) PiHere {
@@ -224,14 +222,14 @@ func TestPiPackageSwitch(t *testing.T) {
 // there installs when it starts; one it has already, however pinned, isn't
 // written twice, and a local folder isn't sent at all.
 func TestPiCopyPackage(t *testing.T) {
-	here, wsl := piTwo(t)
+	here, other := piTwo(t)
 	write(t, filepath.Join(here, "settings.json"), `{"packages": [{"source": "npm:pi-foo@2.0.0", "extensions": ["-a.ts"]}, "git:github.com/a/b@v1", "../mine"]}`)
-	write(t, filepath.Join(wsl, "settings.json"), "{\n  \"packages\": [\"git:https://github.com/a/b\"]\n}\n")
+	write(t, filepath.Join(other, "settings.json"), "{\n  \"packages\": [\"git:https://github.com/a/b\"]\n}\n")
 
-	if _, err := CopyPi("pi", "pi@wsl:Ubuntu", "", "npm:pi-foo@2.0.0"); err != nil {
+	if _, err := CopyPi("pi", secondPiID, "", "npm:pi-foo@2.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile(filepath.Join(wsl, "settings.json"))
+	raw, _ := os.ReadFile(filepath.Join(other, "settings.json"))
 	var s struct{ Packages []any }
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
@@ -242,18 +240,18 @@ func TestPiCopyPackage(t *testing.T) {
 	if o, _ := s.Packages[1].(map[string]any); o["source"] != "npm:pi-foo@2.0.0" || o["extensions"] == nil {
 		t.Errorf("copied entry = %#v, want it whole, filters kept", s.Packages[1])
 	}
-	if _, err := CopyPi("pi", "pi@wsl:Ubuntu", "", "git:github.com/a/b@v1"); err == nil || !strings.Contains(err.Error(), "already") {
+	if _, err := CopyPi("pi", secondPiID, "", "git:github.com/a/b@v1"); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Errorf("a package the other Pi has (another pin, another spelling) copied: %v", err)
 	}
-	if _, err := CopyPi("pi", "pi@wsl:Ubuntu", "", "../mine"); err == nil {
+	if _, err := CopyPi("pi", secondPiID, "", "../mine"); err == nil {
 		t.Error("a local folder's path was written into the other Pi")
 	}
-	if _, err := CopyPi("pi", "pi@wsl:Ubuntu", "", "npm:pi-foo@2.0.0"); err == nil {
+	if _, err := CopyPi("pi", secondPiID, "", "npm:pi-foo@2.0.0"); err == nil {
 		t.Error("copied twice")
 	}
 	// the other way round, to a Pi with no settings.json yet
 	os.Remove(filepath.Join(here, "settings.json"))
-	if _, err := CopyPi("pi@wsl:Ubuntu", "pi", "", "git:https://github.com/a/b"); err != nil {
+	if _, err := CopyPi(secondPiID, "pi", "", "git:https://github.com/a/b"); err != nil {
 		t.Fatal(err)
 	}
 	if p := piOf(t, ReadPiExtensions(), "pi"); len(p.Packages) != 1 || p.Packages[0].Source != "git:https://github.com/a/b" {
@@ -265,22 +263,22 @@ func TestPiCopyPackage(t *testing.T) {
 // node_modules; one with dependencies says they need installing there,
 // and one by a name the other Pi has isn't written over.
 func TestPiCopyExtension(t *testing.T) {
-	here, wsl := piTwo(t)
-	write(t, filepath.Join(wsl, "extensions", "one.ts"), "export default 1\n")
-	write(t, filepath.Join(wsl, "extensions", "kit", "index.ts"), "x")
-	write(t, filepath.Join(wsl, "extensions", "kit", "package.json"), `{"dependencies":{"zod":"^3"}}`)
-	write(t, filepath.Join(wsl, "extensions", "kit", "lib", "u.ts"), "u")
-	write(t, filepath.Join(wsl, "extensions", "kit", "node_modules", "zod", "index.js"), "")
+	here, other := piTwo(t)
+	write(t, filepath.Join(other, "extensions", "one.ts"), "export default 1\n")
+	write(t, filepath.Join(other, "extensions", "kit", "index.ts"), "x")
+	write(t, filepath.Join(other, "extensions", "kit", "package.json"), `{"dependencies":{"zod":"^3"}}`)
+	write(t, filepath.Join(other, "extensions", "kit", "lib", "u.ts"), "u")
+	write(t, filepath.Join(other, "extensions", "kit", "node_modules", "zod", "index.js"), "")
 	write(t, filepath.Join(here, "extensions", "taken.ts"), "mine")
-	write(t, filepath.Join(wsl, "extensions", "taken.ts"), "theirs")
+	write(t, filepath.Join(other, "extensions", "taken.ts"), "theirs")
 
-	if _, err := CopyPi("pi@wsl:Ubuntu", "pi", "extensions/one.ts", ""); err != nil {
+	if _, err := CopyPi(secondPiID, "pi", "extensions/one.ts", ""); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(here, "extensions", "one.ts")); string(b) != "export default 1\n" {
 		t.Errorf("one.ts = %q", b)
 	}
-	c, err := CopyPi("pi@wsl:Ubuntu", "pi", "extensions/kit", "")
+	c, err := CopyPi(secondPiID, "pi", "extensions/kit", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +294,7 @@ func TestPiCopyExtension(t *testing.T) {
 	if e := piExtOf(t, piOf(t, c.PiExtensions, "pi"), "extensions/kit"); !e.On {
 		t.Error("the copy isn't listed on")
 	}
-	if _, err := CopyPi("pi@wsl:Ubuntu", "pi", "extensions/taken.ts", ""); err == nil {
+	if _, err := CopyPi(secondPiID, "pi", "extensions/taken.ts", ""); err == nil {
 		t.Error("an extension of the same name was written over")
 	}
 	if b, _ := os.ReadFile(filepath.Join(here, "extensions", "taken.ts")); string(b) != "mine" {
@@ -320,24 +318,6 @@ func TestPiUnreadSettingsNotWritten(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(here, "settings.json")); string(b) != bad {
 		t.Errorf("settings.json written: %q", b)
-	}
-}
-
-// A Pi in a stopped distro is listed, with nothing read of it, and
-// nothing is changed in it.
-func TestPiAsleepNotRead(t *testing.T) {
-	piTwo(t)
-	real := piPlaces
-	piPlaces = func() []piPlace {
-		return append(real(), piPlace{a: &agent.Agent{ID: "pi@wsl:Debian", Name: "Pi", WSL: "Debian"}, asleep: true})
-	}
-	t.Cleanup(func() { piPlaces = real })
-	p := piOf(t, ReadPiExtensions(), "pi@wsl:Debian")
-	if !p.Asleep || len(p.Extensions) != 0 {
-		t.Errorf("asleep Pi = %+v", p)
-	}
-	if _, err := CopyPi("pi", "pi@wsl:Debian", "", "npm:x"); err == nil || !strings.Contains(err.Error(), "isn't running") {
-		t.Errorf("copy to a stopped distro: %v", err)
 	}
 }
 

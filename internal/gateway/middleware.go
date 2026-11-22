@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"slices"
 
@@ -222,13 +221,9 @@ func forwarded(r *http.Request) bool {
 	return slices.ContainsFunc(forwardHeaders, func(h string) bool { return r.Header.Get(h) != "" })
 }
 
-// ownComputer: r's connection was made on this computer, where magpie
-// writes the sharing key into agents (agent.keyAt): loopback (a WSL
-// distro on the WSL network is mapped to it by lanGuard), one of this
-// computer's own addresses (an agent calling MAGPIE_ADDR beyond loopback),
-// or a WSL distro's address under NAT calling this computer's network
-// address. Never a request with forwarding headers, a trusted proxy's
-// included, nor one through magpie web's page port.
+// ownComputer checks direct calls from loopback or one of this computer's
+// own addresses, where magpie writes the sharing key into agents (agent.keyAt).
+// Forwarded calls and requests via magpie web's page port count as remote.
 func ownComputer(r *http.Request) bool {
 	if forwarded(r) || viaPagePort(r) {
 		return false
@@ -237,14 +232,7 @@ func ownComputer(r *http.Request) bool {
 		return true
 	}
 	a, ok := peerAddr(r)
-	if !ok {
-		return false
-	}
-	if ownAddr(a) {
-		return true
-	}
-	ip := net.IP(a.AsSlice())
-	return slices.ContainsFunc(WSLNets(), func(n *net.IPNet) bool { return n.Contains(ip) })
+	return ok && ownAddr(a)
 }
 
 // hookKind is the kind a request tells an async hook: "subagent" when the

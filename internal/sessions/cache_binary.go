@@ -21,16 +21,12 @@ import (
 // reflection. A file without it is the old JSON, read once and written
 // back in this form; an older magpie finds this one invalid and reads its
 // files again, as it would any file of another version.
-const cacheMagic = "MGPSC\x01"
+const cacheMagic = "MGPSC\x02"
 
 // what a kept state has, past its fixed fields (encodeState)
 const (
 	stHead = 1 << iota
 	stContentHash
-	stCdRead
-	stTotal
-	stClaude
-	stCodexIdentity
 	stMore
 )
 
@@ -149,18 +145,6 @@ func (st *state) appendBinary(b []byte) ([]byte, error) {
 	if st.ContentHash != (digest{}) {
 		flags |= stContentHash
 	}
-	if st.CdRead {
-		flags |= stCdRead
-	}
-	if st.Total != nil {
-		flags |= stTotal
-	}
-	if st.Claude != nil {
-		flags |= stClaude
-	}
-	if st.CodexIdentity != nil {
-		flags |= stCodexIdentity
-	}
 	if st.StateMore != nil {
 		flags |= stMore
 	}
@@ -207,26 +191,7 @@ func (st *state) appendBinary(b []byte) ([]byte, error) {
 		b = appendNamedInt(b, d.Tools)
 		b = appendNamedInt(b, d.Skills)
 	}
-	b = appendStr(b, st.Entry)
-	b = appendStr(b, st.Msg)
-	b = appendStr(b, st.MsgModel)
-	b = appendTokens(b, st.MsgUse)
-	b = appendStr(b, st.MsgDay)
 	b = appendStr(b, st.Model)
-	if st.Total != nil {
-		b = appendTokens(b, *st.Total)
-	}
-	b = appendStr(b, st.Provider)
-	if st.Claude != nil {
-		if b, err = appendJSON(b, st.Claude); err != nil {
-			return nil, err
-		}
-	}
-	if st.CodexIdentity != nil {
-		if b, err = appendJSON(b, st.CodexIdentity); err != nil {
-			return nil, err
-		}
-	}
 	if st.StateMore != nil {
 		if b, err = appendJSON(b, st.StateMore); err != nil {
 			return nil, err
@@ -383,7 +348,6 @@ func (r *reader) state() *state {
 		copy(st.Head[:], r.take(uint64(len(st.Head))))
 	}
 	st.HeadSize = int32(r.varint())
-	st.CdRead = flags&stCdRead != 0
 	if flags&stContentHash != 0 {
 		copy(st.ContentHash[:], r.take(uint64(len(st.ContentHash))))
 	}
@@ -418,23 +382,7 @@ func (r *reader) state() *state {
 			st.Days = append(st.Days, entry[*day]{name, d})
 		}
 	}
-	st.Entry = r.name()
-	st.Msg = r.str()
-	st.MsgModel = r.name()
-	st.MsgUse = r.tokens()
-	st.MsgDay = r.name()
 	st.Model = r.name()
-	if flags&stTotal != 0 {
-		t := r.tokens()
-		st.Total = &t
-	}
-	st.Provider = r.name()
-	if flags&stClaude != 0 {
-		r.json(&st.Claude)
-	}
-	if flags&stCodexIdentity != 0 {
-		r.json(&st.CodexIdentity)
-	}
 	if flags&stMore != 0 {
 		r.json(&st.StateMore)
 	}

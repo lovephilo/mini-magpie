@@ -170,8 +170,7 @@ func TestDrainEndsAtItsGrace(t *testing.T) {
 	}
 	// the cut request's handler outlives the gateway's end, holding the
 	// provider catalog (holdCatalog) until it returns: the next test's
-	// catalog would be read through the hold (TestGrokGetsAgentMessageAsUser
-	// found migrations.json unread in a full run)
+	// catalog would otherwise be read through the hold.
 	for deadline := time.Now().Add(30 * time.Second); s.Busy().Requests != 0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the cut stream is still in flight: %d", s.Busy().Requests)

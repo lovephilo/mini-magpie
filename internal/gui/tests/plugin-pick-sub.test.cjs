@@ -17,7 +17,7 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 const QODER = "@magpie-community/opencode-qoder-auth";
-const listings = [{ package: QODER, name: "Qoder", icon: "qoder", providers: ["qoder", "qoder-cn", "qwenwork", "qwenwork-enterprise"], community: true, replaces: "qoder", summary: { en: "Qoder.", zh: "Qoder。" }, npm: { version: "0.2.52", weekly: 10 } }];
+const listings = [{ package: QODER, name: "Qoder", icon: "qoder", providers: ["qoder", "qoder-cn", "qwenwork", "qwenwork-enterprise"], community: true, summary: { en: "Qoder.", zh: "Qoder。" }, npm: { version: "0.2.52", weekly: 10 } }];
 // the plugin's own providers and sign-in labels (packages/qoder/index.mjs)
 const subs = [
   { id: "qoder", pid: "qoder", name: "Qoder", icon: "qoder", spec: QODER, signedIn: false, models: 2, methods: [{ type: "oauth", label: "Sign in with Qoder" }, { type: "oauth", label: "Sign in with Qoder PAT" }] },
@@ -37,12 +37,13 @@ function server(lang, asked, installed) {
     if (url.pathname === "/api/providers") {
       return json({ providers: [{ id: "openai", name: "OpenAI", icon: "openai", preset: "openai", models: [], agents: [], key: { set: true, masked: "sk-…ab12" } }],
         presets: [], excluded: [], gateway: { running: true, window: true },
-        movable: ["qoder", "qoder-cn"], movesTo: { qoder: QODER, "qoder-cn": QODER },
-        onPlugins: installed ? ["qoder", "qoder-cn"] : undefined, plugins: installed ? subs : [] });
+        plugins: installed ? subs : [] });
     }
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/gateway/trace") return json({ routes: [] });
     if (url.pathname === "/api/plugins/market" || url.pathname === "/api/plugins" || url.pathname === "/api/plugins/listings") return json(url.pathname === "/api/plugins" ? state : url.pathname === "/api/plugins/listings" ? { listings } : { listings, state });
+    if (url.pathname === "/api/plugins/search") return json({ hits: [] });
+    if (url.pathname === "/api/plugins/github") return json({ repos: [] });
     if (url.pathname === "/api/plugin-signin/prompt") { asked.push(route.request().postDataJSON()); return json({ prompt: null, inputs: {} }); }
     if (url.pathname === "/api/plugin-signin") { asked.push(route.request().postDataJSON()); return json({ id: "s1", agent: "qoder-cn", state: "waiting", url: "https://fake.test/device" }); }
     if (url.pathname === "/api/signin/s1") return json({ id: "s1", agent: "qoder-cn", state: "waiting", url: "https://fake.test/device" });
@@ -55,11 +56,11 @@ function server(lang, asked, installed) {
 }
 
 const L = {
-  en: { signIn: "Sign in", installed: "Installed", head: "Sign in to which subscription", intl: "Qoder (international)", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn", anyway: "Sign in anyway" },
-  zh: { signIn: "登录", installed: "已安装", head: "登录哪个订阅", intl: "Qoder 国际版 (qoder.com)", cn: "Qoder 中国版 (qoder.cn)", tile: "Qoder 中国版", find: "中国版", anyway: "仍然登录" },
-  "zh-TW": { signIn: "登入", installed: "已安裝", head: "登入哪個訂閱", intl: "Qoder 國際版 (qoder.com)", cn: "Qoder 中國版 (qoder.cn)", tile: "Qoder 中國版", find: "中國版" },
-  ja: { signIn: "サインイン", installed: "インストール済み", head: "サインインするサブスクリプション", intl: "Qoder（海外版）", cn: "Qoder 中国版", tile: "Qoder 中国版", find: "中国版" },
-  de: { signIn: "Anmelden", installed: "Installiert", head: "Bei welchem Abo anmelden", intl: "Qoder (international)", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn" },
+  en: { signIn: "Sign in", installed: "Installed", head: "Sign in to which subscription", intl: "Qoder", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn" },
+  zh: { signIn: "登录", installed: "已安装", head: "登录哪个订阅", intl: "Qoder", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn" },
+  "zh-TW": { signIn: "登入", installed: "已安裝", head: "登入哪個訂閱", intl: "Qoder", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn" },
+  ja: { signIn: "サインイン", installed: "インストール済み", head: "サインインするサブスクリプション", intl: "Qoder", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn" },
+  de: { signIn: "Anmelden", installed: "Installiert", head: "Bei welchem Abo anmelden", intl: "Qoder", cn: "Qoder CN", tile: "Qoder CN", find: "qoder cn" },
 };
 
 async function open(browser, lang, width, installed, view) {
@@ -106,12 +107,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const signing = page.locator("#addSheet .signing").first();
           await signing.waitFor();
           assert.ok((await signing.innerText()).includes(w.cn), "the sign-in is Qoder CN's");
-          if (w.anyway) {
-            await signing.locator("button", { hasText: w.anyway }).click();
-            // the plugin is asked for Qoder CN, not qoder.com
-            for (let i = 0; i < 100 && !asked.length; i++) await page.waitForTimeout(50);
-            assert.ok(asked.length && asked.every((x) => x.provider === "qoder-cn"), JSON.stringify(asked));
-          }
+          await signing.locator("button[data-method='1']").click();
+          await page.waitForFunction(() => document.querySelector(".signing .signlink"));
+          assert.ok(asked.length && asked.every((x) => x.provider === "qoder-cn"), JSON.stringify(asked));
           if (process.env.ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `plugin-pick-sub-${engine}-${lang}-${width}.png`) });
           assert.deepEqual(errors, []);
           await page.context().close();
@@ -147,7 +145,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.locator("#addSheet .tile").first().waitFor();
           assert.equal(await page.locator(`#addSheet .tile[data-pick="${w.tile}"]`).count(), 0, "the plugin's to install");
           await page.locator("#addSheet input").first().fill(w.find);
-          await page.locator('#addSheet .tile[data-pick="plugins"]').waitFor();
+          await page.locator('#addSheet .none button').filter({ hasText: await page.evaluate(() => t("look for a plugin")) }).click();
+          const discover = page.locator("#view-plugins .pm-find input");
+          await discover.waitFor();
+          assert.equal(await discover.inputValue(), w.find);
           assert.deepEqual(errors, []);
           await page.context().close();
         });

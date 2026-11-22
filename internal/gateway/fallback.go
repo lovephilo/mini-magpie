@@ -199,15 +199,8 @@ func (c candidate) seat() string {
 	return provider.WithMemberEffort(c.rest+"/"+c.model, cmp.Or(c.effort, strings.Join(c.levels, "+")))
 }
 
-func (c candidate) isOpenRouterFree() bool {
-	return c.p.VendorPreset() == "openrouter" && strings.HasSuffix(c.model, ":free")
-}
-
-// restID is the candidate's model's own rest key: a free OpenRouter
-// model's, whose rate limit is its free-tier limit, a subscription's, out
-// of a pool of its allowance that counts some models only (pooled), and
-// any key's or account's model its vendor said it doesn't serve it
-// (modelRefused). An account-level rest stays on restKey.
+// restID is the model's own rest key. A rest scoped to the whole key or
+// account uses restKey.
 func (c candidate) restID() string {
 	return c.restKey() + "/" + c.model
 }
@@ -1731,23 +1724,6 @@ func modelRefused(status int, body []byte) bool {
 // are the refusal itself.
 var poolLastError = lazyre.New(`(?i)no auth available \(providers=[^;)"]*; last upstream error: ([^"\n]+)`)
 
-// codeAssistModelMissing says a Google account's Code Assist — the
-// Antigravity or Gemini CLI built-in's — answered 404 NOT_FOUND
-// ("Requested entity was not found."). Its endpoint is the same for every
-// model, so what isn't there is the model: one fetchAvailableModels lists
-// that the account's plan doesn't serve (Packing1 on Discord: Argon on
-// Google AI Pro). Only that model rests, on that account; its others are
-// asked as before.
-func codeAssistModelMissing(p provider.Provider, status int, body []byte) bool {
-	if status != http.StatusNotFound || p.Account == nil || p.IsPlugin() {
-		return false
-	}
-	if p.Account.Agent != "antigravity" && p.Account.Agent != "gemini" {
-		return false
-	}
-	return bodyHas(body, "NOT_FOUND") || bodyHas(bytes.ToLower(body), "not found")
-}
-
 // retiredWords are how a vendor says the model is retired, though its
 // list may still name it: OpenCode Zen's 410 {"type":"error","error":
 // {"type":"ModelDeprecated","message":"Model exo-free has been
@@ -1762,10 +1738,6 @@ var retiredWords = lazyre.New(`(?i)"ModelDeprecated"|model_deprecated|model.{0,8
 func modelRetired(status int, body []byte) bool {
 	switch status {
 	case 400, 404, 410, 422:
-	case 401:
-		// OpenCode Zen's word for a model it serves no more, said with
-		// its sign-in status: the key is good (a bad one is AuthError)
-		return zenModelGone.Match(body)
 	default:
 		return false
 	}
@@ -1778,16 +1750,6 @@ func modelRetired(status int, body []byte) bool {
 	body = wordsOf(body)
 	return retiredWords.Match(body) && !quotaWords.Match(body)
 }
-
-// zenModelGone is OpenCode Zen's 401 for a model it no longer serves,
-// as it answered glm-5-free and kimi-k2.5-free on 2026-10-10 once they
-// left its free list: {"type":"error","error":{"type":"ModelError",
-// "message":"Model glm-5-free is not supported"}}. Read in the vendor's
-// body, or in the message magpie put it into ("OpenCode Zen Free: Model
-// glm-5-free is not supported"). Not its "is not supported for format
-// anthropic", a model served on another API (wrongEndpoint), and not its
-// AuthError "Invalid API key." for a key it doesn't take.
-var zenModelGone = lazyre.New(`(^|[\s:"])Model [^"\s]+ is not supported("|\s*$)`)
 
 // refusedWords are how a vendor says it won't take requests from this
 // client at all — WorkBuddy's "Illegal API invocation from an unapproved
@@ -1892,7 +1854,7 @@ func shapeRefused(status int, body []byte) bool {
 // and OpenAI's "unsupported_country_region_territory", which a relay may
 // pass on as a 400. It is about the address the request leaves from, not
 // the request, the model or the account: another member, going another
-// way, may answer, and none rests for it (restAfterMarked, #5182). Google
+// way, may answer, and none rests for it (restAfter, #5182). Google
 // decides it per connection, so the connection it came on is not used
 // again (regionFresh).
 // A request's own field named location ("location field is not
@@ -1927,10 +1889,9 @@ func regionNote(model string, status int, body []byte) string {
 	return fmt.Sprintf("%s doesn't serve %s to requests from the region this one left from: a regional restriction on the model, not on the account, so no account rests for it and the provider's other models may still answer. Use another provider for %s, or give the provider a proxy in a region %s serves (its Proxy setting)", who, model, model, who)
 }
 
-// explained is p's words for a failed reply b, as the agent is told them
-// (Provider.Explain), with regionNote for a refusal of where it came from.
+// explained formats the upstream error and adds guidance for a region refusal.
 func explained(p provider.Provider, model string, res *http.Response, b []byte) string {
-	msg := p.Explain(p.Name+": "+provider.APIError(b, res.Status), res.StatusCode, b)
+	msg := p.Name + ": " + provider.APIError(b, res.Status)
 	if note := regionNote(model, res.StatusCode, b); note != "" {
 		msg += " — " + note
 	}
@@ -2005,50 +1966,6 @@ func elsewhere(left []candidate, c candidate) []candidate {
 		}
 	}
 	return out
-}
-
-// riskRefused says c's vendor refused it for the account's safety — its
-// risk control restricted or blocked the account (failRestricted:
-// WorkBuddy's 11140, ZCode's 3012, or any plugin's refusal ending in
-// provider.WBRestrictedHint or provider.ZCodeRestrictedHint) — rather
-// than for quota or a passing fault. A vendor's risk control reads the
-// request as well as the account, so the same request sent on to another
-// of its accounts trips it there too. Another computer's magpie that
-// says so (remoteModelRest) speaks for one account of its own, and its
-// other models may be other vendors: it walls off nothing here. Nor does
-// Google's suspension of an account for its terms (googleSuspended): it
-// says the service was disabled in this account before the request came,
-// a ruling on the account, not on what was sent, so the provider's other
-// accounts are asked (bestony on Discord). Nor does Anthropic's disabling
-// of a Claude account or organization (claudeAccountOff): the same.
-func riskRefused(c candidate, status int, header http.Header, body []byte) bool {
-	if failureOf(c, status, body) != failRestricted || remoteModelRest(c, failRestricted, header) {
-		return false
-	}
-	status = carriedStatus(status, body)
-	return !googleSuspended(c.p, status, body) && !claudeAccountOff(c.p, status, body)
-}
-
-// elsewhereWeighed is elsewhere on a list of candidates beside their
-// weights (roomy's left out as too small), the two kept paired: weights
-// that don't pair with the list are kept as they are.
-func elsewhereWeighed(left []candidate, w []Weighed, c candidate) ([]candidate, []Weighed) {
-	paired := len(w) == len(left)
-	var out []candidate
-	var outW []Weighed
-	for k, x := range left {
-		if x.p.ID == c.p.ID {
-			continue
-		}
-		out = append(out, x)
-		if paired {
-			outW = append(outW, w[k])
-		}
-	}
-	if !paired {
-		outW = w
-	}
-	return out, outW
 }
 
 // retryable says whether another provider may do better with a request
@@ -2408,19 +2325,6 @@ func passing(status int, header http.Header, body []byte, again int) (time.Durat
 // the agent has the error at once.
 var wallCodes = map[string]bool{"user_model_rate_limited": true}
 
-// zcodeRateWall is ZCode's account-wide 429, the same bucket as
-// wallCodes' (#5406, erlinerd): rested and retried, the 429 came back, and
-// two further accounts sat there while magpie kept asking (yetone on two
-// Discord reports, v0.1.3216). It is matched by the ZCode plugin's own
-// naming of the refusal, the vendor's three-part label `[1302][<its
-// words>][<its request id>]`, its words whole — the shape the two log
-// lines of #5406 show — never by the bare code: Zhipu's own API answers
-// 1302 for a concurrency or minute limit ("并发数过高", "您的账户已达到速率限制"
-// with no label), which a moment does clear, and a GLM key asked again
-// in place stays so. The words and the id together are the label's own,
-// not words anywhere in the body a prompt may quote.
-var zcodeRateWall = lazyre.New(`\[1302\]\[您的账户已达到速率限制[^\]]*\]\[[0-9a-fA-F]{16,}\]`)
-
 // walled says whether body is a refusal whose error.code is one of
 // wallCodes: the code where the vendor puts it, not the words anywhere in
 // the body (a prompt or a message quoting it).
@@ -2434,10 +2338,7 @@ func walled(body []byte) bool {
 		return false
 	}
 	var code string
-	if json.Unmarshal(e.Error.Code, &code) == nil && wallCodes[code] {
-		return true
-	}
-	return zcodeRateWall.Match(wordsOf(body))
+	return json.Unmarshal(e.Error.Code, &code) == nil && wallCodes[code]
 }
 
 // withRoom is, of the candidates left, those another member than c's may
@@ -2570,40 +2471,6 @@ func matesFirst(left []candidate, c candidate) {
 	copy(left, append(mates, others...))
 }
 
-// retellMost is the size, in tokens, of a refused conversation past which
-// another Claude subscription account isn't told it again: each is a new
-// Claude Code that writes the whole of it to that account's cache.
-const retellMost = 100_000
-
-// claudeAccount is whether c is a Claude subscription account, served
-// through Claude Code (serveClaudeSubscription).
-func (c candidate) claudeAccount() bool {
-	return c.p.Account != nil && c.p.Account.Agent == "claude"
-}
-
-// tooBigToRetell is whether a conversation is too big to be told again to
-// another Claude subscription account after one refused it (retellMost),
-// and its size in tokens as estimate counts it.
-func tooBigToRetell(from provider.Protocol, body []byte) (int, bool) {
-	req, err := parse(from, body)
-	if err != nil {
-		return 0, false
-	}
-	n := estimate(req)
-	return n, n >= retellMost
-}
-
-// otherThanClaudeAccounts is left without its Claude subscription accounts.
-func otherThanClaudeAccounts(left []candidate) []candidate {
-	var kept []candidate
-	for _, x := range left {
-		if !x.claudeAccount() {
-			kept = append(kept, x)
-		}
-	}
-	return kept
-}
-
 // matesLast puts last, of the candidates left, the other keys or accounts
 // of the member c is of: what turns one of them away is in the request, so
 // it turns them all away the same, and the group is better spent on a
@@ -2643,19 +2510,11 @@ type holdWriter struct {
 	passing bool
 	held    bytes.Buffer
 
-	stream     bool      // a stream held until its first content
-	since      time.Time // when it began
-	scanned    int       // how much of held has been read as events
-	failure    int       // the status the stream's error stands for
-	failMsg    string
-	sharedPool bool // an OpenRouter upstream pool rejected this attempt
-
-	// turnedAway: the account is asked with the system prompt Antigravity
-	// answers with a 429 whatever quota it has left — Claude Code's, its
-	// Agent SDK's — so the account isn't at fault and doesn't rest (#666)
-	turnedAway bool
-	// turnedAwayHint says why, for that system prompt (antigravityHint)
-	turnedAwayHint string
+	stream  bool      // a stream held until its first content
+	since   time.Time // when it began
+	scanned int       // how much of held has been read as events
+	failure int       // the status the stream's error stands for
+	failMsg string
 
 	// refused: the vendor's safety filter ended the reply before any of it
 	// was said — Anthropic's stop_reason "refusal", OpenAI's content_filter
@@ -5038,11 +4897,9 @@ func pinnedName(raw string) string {
 	return raw
 }
 
-// unservedTry says c's try failed as the vendor refusing the model as one
-// it doesn't serve the account or key (modelRefused, codeAssistModelMissing):
-// what restAfterMarked rests for that model alone.
-func unservedTry(c candidate, status int, body []byte) bool {
-	return failure(status, body) == failOther && (modelRefused(status, body) || codeAssistModelMissing(c.p, status, body))
+// unservedTry reports a model refusal that only rests that model.
+func unservedTry(status int, body []byte) bool {
+	return failure(status, body) == failOther && modelRefused(status, body)
 }
 
 // unlistedNext takes out of a plan's unlisted accounts (planned.unlisted,

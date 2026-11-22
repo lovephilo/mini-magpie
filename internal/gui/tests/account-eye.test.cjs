@@ -30,7 +30,6 @@ const provider = () => ({
     ],
   },
   accountNames: { [ME]: "Personal" },
-  accountSeats: { [TEAM]: SEAT },
 });
 const quotas = () => [
   { provider: "zcode", name: "ZCode", icon: "zcode", plan: "Pro", user: TEAM, alias: SEAT, seat: SEAT,

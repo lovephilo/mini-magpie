@@ -226,7 +226,7 @@ func TestSessionTracingSuppressesSupportedLocalClientsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := &sessionAvailability{config: cfg, agents: map[string]time.Time{}}
-	for _, agent := range []string{"codex", "pi", "omp", "opencode", "gemini", "claude", "claude-desktop"} {
+	for _, agent := range []string{"pi"} {
 		if OTelSessionAgent(agent) {
 			t.Fatal("unreadable store suppressed gateway")
 		}
@@ -248,31 +248,31 @@ func TestSessionTracingSuppressesSupportedLocalClientsOnly(t *testing.T) {
 		t.Fatal("supported clients duplicated gateway records")
 	}
 	offerOTel(Record{Agent: "cursor", Time: time.Now(), Status: 200})
-	offerOTel(Record{Agent: "opencode", Via: "remote", Time: time.Now(), Status: 200})
-	testX.offerSpan(Record{Agent: "claude", Time: time.Now(), Status: 200}, &OTelSpan{Session: true})
+	offerOTel(Record{Agent: "pi", Via: "remote", Time: time.Now(), Status: 200})
+	testX.offerSpan(Record{Agent: "pi", Time: time.Now(), Status: 200}, &OTelSpan{Session: true})
 	if len(e.queue) != 3 {
 		t.Fatal("fallback, remote or session record suppressed")
 	}
-	// Empty Via does not prove locality: LAN/container/WSL clients may call
+	// Empty Via does not prove locality: LAN/container clients may call
 	// this gateway directly while its own same-agent session reader is active.
-	offerOTel(Record{Agent: "codex", Time: time.Now(), Status: 200})
+	offerOTel(Record{Agent: "pi", Time: time.Now(), Status: 200})
 	offerOTel(Record{Agent: "pi", Local: true, CallerKeyID: "gateway-key", Time: time.Now(), Status: 200})
 	if len(e.queue) != 5 {
 		t.Fatal("remote or keyed gateway trace suppressed")
 	}
 	// Gateway spans already started before availability changed must finish.
-	testX.offerSpan(Record{Agent: "codex", Time: time.Now(), Status: 200}, &OTelSpan{TraceID: "existing"})
+	testX.offerSpan(Record{Agent: "pi", Time: time.Now(), Status: 200}, &OTelSpan{TraceID: "existing"})
 	if len(e.queue) != 6 {
 		t.Fatal("in-flight gateway span suppressed")
 	}
-	stale := &sessionAvailability{config: cfg, agents: map[string]time.Time{"codex": time.Now().Add(-6 * time.Minute)}}
+	stale := &sessionAvailability{config: cfg, agents: map[string]time.Time{"pi": time.Now().Add(-6 * time.Minute)}}
 	e.sessions.Store(stale)
-	if OTelSessionAgent("codex") {
+	if OTelSessionAgent("pi") {
 		t.Fatal("stale availability suppressed gateway")
 	}
 	cfg.Bodies = !cfg.Bodies
-	e.sessions.Store(&sessionAvailability{config: cfg, agents: map[string]time.Time{"codex": time.Now()}})
-	if OTelSessionAgent("codex") {
+	e.sessions.Store(&sessionAvailability{config: cfg, agents: map[string]time.Time{"pi": time.Now()}})
+	if OTelSessionAgent("pi") {
 		t.Fatal("availability survived changed config")
 	}
 }

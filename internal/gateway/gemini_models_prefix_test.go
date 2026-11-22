@@ -24,7 +24,7 @@ func TestGeminiImageModelListedWithModelsPrefix(t *testing.T) {
 	fresh(t)
 	var path string
 	var body []byte
-	if err := provider.Save(provider.Provider{ID: "gg", Name: "Google", Chat: "https://generativelanguage.googleapis.com/v1beta/openai", Key: "key",
+	if err := provider.Save(provider.Provider{ID: "gg", Name: "Google", Gemini: "https://relay.example/v1beta", Key: "key",
 		Models: []string{"models/gemini-nano-banana-2.1", "models/gemini-3-pro-image-preview", "models/gemini-3.1-flash-lite-image", "gemini-3.1-flash-lite-image"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,23 +74,6 @@ func TestGeminiImageModelListedWithModelsPrefix(t *testing.T) {
 		draw(m, "1024x1536")
 		if sent := gjson.GetBytes(body, "generationConfig.imageConfig").Raw; !sameConfig(sent, `{"aspectRatio":"2:3"}`) {
 			t.Fatalf("%s 1024x1536: imageConfig was %s", m, sent)
-		}
-	}
-}
-
-// OpenRouter's Image API is sent no resolution for a model that draws at
-// 1K alone, and one for any other model asked past 1K, as before.
-func TestOpenRouterSizeOfALiteImageModel(t *testing.T) {
-	for _, c := range []struct{ model, res string }{
-		{"google/gemini-3.1-flash-lite-image", ""},
-		{"google/gemini-3-pro-image-preview", "2K"},
-		{"sourceful/riverflow-v2", "2K"},
-	} {
-		req := map[string]any{}
-		openRouterSize(req, c.model, "1024x1536")
-		got, _ := req["resolution"].(string)
-		if got != c.res || req["aspect_ratio"] != "2:3" {
-			t.Errorf("%s: %v, want resolution %q beside 2:3", c.model, req, c.res)
 		}
 	}
 }

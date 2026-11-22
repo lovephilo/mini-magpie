@@ -7,14 +7,11 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// A routing group an agent's model picker doesn't offer comes with the
-// field, with why, as the agent's picker would take it: Codex's and
-// Claude Code's group/<id>, OpenCode's magpie/group/<id>. One switched off can't
-// be picked; one only the agent's lists leave out (shown only its picks)
-// can, and is put back in them (@CHENGJIAHEGOXIS on X: DeepSeek-API-Agents
-// was in no section of Codex's picker, without a word).
+// Both Pi and an installed plugin explain why a model picker omits a
+// routing group. Only a group hidden by model picks can be added back.
 func TestModelFieldSaysWhichGroupsItLacks(t *testing.T) {
-	sandboxHome(t)
+	home := sandboxHome(t)
+	testModelAgent(t, home)
 	for _, p := range []provider.Provider{
 		{ID: "deepseek-agents", Name: "DeepSeek-Agents", Key: "k", Chat: "https://api.deepseek.com/v1", Anthropic: "https://api.deepseek.com/anthropic",
 			Models: []string{"deepseek-v4.1-flash", "deepseek-v4-pro"}},
@@ -36,11 +33,11 @@ func TestModelFieldSaysWhichGroupsItLacks(t *testing.T) {
 	if err := provider.SwitchGroup("open-chatgpt", false); err != nil {
 		t.Fatal(err)
 	}
-	// Codex shown only its picks, made before the DeepSeek group was
-	if err := provider.SetOnlyPicked("codex", true); err != nil {
+	// Pi shows only the picks it had before the DeepSeek group was added.
+	if err := provider.SetOnlyPicked("pi", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.SetPickedModels("codex", []string{"group/x-grok-agent", "xai/grok-5"}); err != nil {
+	if err := provider.SetPickedModels("pi", []string{"group/x-grok-agent", "xai/grok-5"}); err != nil {
 		t.Fatal(err)
 	}
 	unserved := func(id string) map[string]unservedJSON {
@@ -59,24 +56,21 @@ func TestModelFieldSaysWhichGroupsItLacks(t *testing.T) {
 		}
 		return out
 	}
-	cx := unserved("codex")
-	if u := cx["group/deepseek-api-agents"]; u.Value != "group/deepseek-api-agents" || u.Why != provider.WhyGroupNotPicked || !u.Pick {
-		t.Errorf("Codex's DeepSeek-API-Agents: %+v", u)
+	piReasons := unserved("pi")
+	if u := piReasons["group/deepseek-api-agents"]; u.Value != "magpie/group/deepseek-api-agents" || u.Why != provider.WhyGroupNotPicked || !u.Pick {
+		t.Errorf("Pi's DeepSeek-API-Agents: %+v", u)
 	}
-	if u := cx["group/open-chatgpt"]; u.Value != "group/open-chatgpt" || u.Why != provider.WhyGroupOff || u.Pick {
-		t.Errorf("Codex's Open-ChatGPT: %+v", u)
+	if u := piReasons["group/open-chatgpt"]; u.Value != "magpie/group/open-chatgpt" || u.Why != provider.WhyGroupOff || u.Pick {
+		t.Errorf("Pi's Open-ChatGPT: %+v", u)
 	}
-	if _, ok := cx["group/x-grok-agent"]; ok {
-		t.Error("Codex's picker offers X-Grok-Agent, yet says it lacks it")
+	if _, ok := piReasons["group/x-grok-agent"]; ok {
+		t.Error("Pi's picker offers X-Grok-Agent, yet says it lacks it")
 	}
-	cl := unserved("claude")
-	if u := cl["group/open-chatgpt"]; u.Value != "group/open-chatgpt" || u.Why != provider.WhyGroupOff {
-		t.Errorf("Claude Code's Open-ChatGPT: %+v", u)
+	other := unserved("fixture")
+	if u := other["group/open-chatgpt"]; u.Value != "magpie/group/open-chatgpt" || u.Why != provider.WhyGroupOff {
+		t.Errorf("plugin's Open-ChatGPT: %+v", u)
 	}
-	if _, ok := cl["group/deepseek-api-agents"]; ok {
-		t.Error("Claude Code isn't shown only its picks, yet lacks DeepSeek-API-Agents")
-	}
-	if u := unserved("opencode")["group/open-chatgpt"]; u.Value != "magpie/group/open-chatgpt" || u.Why != provider.WhyGroupOff {
-		t.Errorf("OpenCode's Open-ChatGPT: %+v", u)
+	if _, ok := other["group/deepseek-api-agents"]; ok {
+		t.Error("plugin offers DeepSeek-API-Agents, yet says it lacks the group")
 	}
 }

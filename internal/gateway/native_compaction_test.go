@@ -145,66 +145,6 @@ func TestNativeCompactionStaysWithItsWriter(t *testing.T) {
 	}
 }
 
-// GitHub Copilot's GPT models answer on Responses, so a Copilot account
-// set to compact natively is asked Codex's compaction as it was sent; its
-// Claude models, on chat completions, keep magpie's summary.
-func TestNativeCompactionCopilot(t *testing.T) {
-	var mu sync.Mutex
-	var asked []string
-	copilotFake(t, "gho_compact1099", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.URL.Path {
-		case "/models":
-			io.WriteString(w, `{"data":[
-			  {"id":"gpt-5.3-codex","name":"GPT-5.3-Codex","model_picker_enabled":true,"policy":{"state":"enabled"},"supported_endpoints":["/responses"],"capabilities":{"type":"chat"}},
-			  {"id":"claude-sonnet-4.5","name":"Claude Sonnet 4.5","model_picker_enabled":true,"policy":{"state":"enabled"},"supported_endpoints":["/chat/completions"],"capabilities":{"type":"chat"}}]}`)
-		case "/responses":
-			asked = append(asked, "/responses "+string(b))
-			w.Header().Set("Content-Type", "text/event-stream")
-			io.WriteString(w, nativeSealedReply("gAAAAB-sealed-by-copilot"))
-		case "/chat/completions":
-			asked = append(asked, "/chat/completions "+string(b))
-			w.Header().Set("Content-Type", "text/event-stream")
-			io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"SUMMARY\"}}]}\n\ndata: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n")
-		default:
-			w.WriteHeader(404)
-		}
-	})
-	chatgpt(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(400) })
-	p, err := provider.Find("copilot")
-	if err != nil || !p.CarriesCompaction() {
-		t.Fatalf("copilot: %v %+v", err, p)
-	}
-	nativeOn(t, "copilot")
-	if p, _ := provider.Find("copilot"); !p.NativeCompaction {
-		t.Fatal("a Copilot account didn't keep native compaction on")
-	}
-	code, body := nativeAsk(t, "copilot/gpt-5.3-codex", compactTurn)
-	if code != 200 || !strings.Contains(body, `"encrypted_content":"gAAAAB-sealed-by-copilot"`) {
-		t.Fatalf("gpt: %d %s", code, body)
-	}
-	mu.Lock()
-	if len(asked) != 1 || !strings.HasPrefix(asked[0], "/responses ") || !strings.Contains(asked[0], `{"type":"compaction_trigger"}`) {
-		t.Errorf("Copilot was asked %q", asked)
-	}
-	asked = nil
-	mu.Unlock()
-
-	code, body = nativeAsk(t, "copilot/claude-sonnet-4.5", compactTurn)
-	if code != 200 || !strings.Contains(body, magpieCompaction) {
-		t.Fatalf("claude: %d %s", code, body)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, a := range asked {
-		if strings.Contains(a, "compaction_trigger") {
-			t.Errorf("Claude on Copilot was asked the trigger: %s", a)
-		}
-	}
-}
-
 // #2271 (JasonBuildAI): a native compaction its provider couldn't answer,
 // sealed by the fallback it went to, whose own native compaction is off,
 // is that fallback's to read: it is recorded as the writer, the next turn
@@ -941,29 +881,15 @@ func TestNativeCompactionDecisionLeavesTheTurnsAlone(t *testing.T) {
 	}
 }
 
-// echo_ts (Discord #feedback): Codex's turns on GitHub Copilot, compacted
-// natively there, and its auto-review on codex-auto-review through the
-// ChatGPT sign-in. The review carries the conversation's history, the
-// Copilot compaction in it, and OpenAI refused every review: 400
-// invalid_encrypted_content "The encrypted content P4ih...bDU could not be
-// verified". A seal goes only to its writer: the review, a call beside
-// the conversation, goes without it, its instructions and tool evidence
-// kept; a turn of the conversation on a model the writer doesn't serve is
-// refused saying why, never relayed to be refused there.
+// Codex's auto-review can carry history compacted on another Responses
+// provider. The seal goes only to its writer, and side calls keep the
+// reviewer instructions and tool evidence after the seal is removed.
 func TestForeignCompactionLeftOutOfAutoReview(t *testing.T) {
-	const seal = "P4ihCopilotSealedThisbDU"
-	copilotFake(t, "gho_echo_ts", func(w http.ResponseWriter, r *http.Request) {
-		io.ReadAll(r.Body)
-		switch r.URL.Path {
-		case "/models":
-			io.WriteString(w, `{"data":[{"id":"gpt-5.3-codex","name":"GPT-5.3-Codex","model_picker_enabled":true,"policy":{"state":"enabled"},"supported_endpoints":["/responses"],"capabilities":{"type":"chat"}}]}`)
-		case "/responses":
-			w.Header().Set("Content-Type", "text/event-stream")
-			io.WriteString(w, nativeSealedReply(seal))
-		default:
-			w.WriteHeader(404)
-		}
-	})
+	const seal = "P4ihRelaySealedThisbDU"
+	fresh(t)
+	writer := &fake{t: t, reply: nativeSealedReply(seal)}
+	origin := httptest.NewServer(writer)
+	t.Cleanup(origin.Close)
 	var mu sync.Mutex
 	var openai []string
 	chatgpt(t, func(w http.ResponseWriter, r *http.Request) {
@@ -987,9 +913,12 @@ func TestForeignCompactionLeftOutOfAutoReview(t *testing.T) {
 	if err := provider.Save(provider.Provider{ID: "other", Name: "Other", Key: "k2", Models: []string{"m1"}, Responses: up.URL + "/v1"}); err != nil {
 		t.Fatal(err)
 	}
-	nativeOn(t, "copilot")
-	if code, body := nativeAsk(t, "copilot/gpt-5.3-codex", compactTurn); code != 200 || !strings.Contains(body, seal) {
-		t.Fatalf("Copilot's compaction: %d %s", code, body)
+	if err := provider.Save(provider.Provider{ID: "writer", Key: "writer-key", Models: []string{"m1"}, Responses: origin.URL + "/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	nativeOn(t, "writer")
+	if code, body := nativeAsk(t, "writer/m1", compactTurn); code != 200 || !strings.Contains(body, seal) {
+		t.Fatalf("writer's compaction: %d %s", code, body)
 	}
 	ask := func(path, model, kind string) (int, string) {
 		t.Helper()
@@ -1013,7 +942,7 @@ func TestForeignCompactionLeftOutOfAutoReview(t *testing.T) {
 	kept := func(t *testing.T, got string) {
 		t.Helper()
 		if strings.Contains(got, seal) || strings.Contains(got, `"compaction"`) {
-			t.Errorf("Copilot's seal went on: %s", got)
+			t.Errorf("the writer's seal went on: %s", got)
 		}
 		for _, want := range []string{"You are the reviewer", "approval policy: on-request", "clean the build folder", `"function_call_output"`, "app.o main.o", "Review: rm -rf build"} {
 			if !strings.Contains(got, want) {
@@ -1062,7 +991,7 @@ func TestForeignCompactionLeftOutOfAutoReview(t *testing.T) {
 		openai = nil
 		mu.Unlock()
 		code, body := ask("/responses", "gpt-5.5", "")
-		if code != 400 || !strings.Contains(body, "compacted natively") || !strings.Contains(body, "copilot") {
+		if code != 400 || !strings.Contains(body, "compacted natively") || !strings.Contains(body, "writer") {
 			t.Errorf("%d %s", code, body)
 		}
 		code, body = ask("/responses/compact", "gpt-5.5", "")
@@ -1072,7 +1001,7 @@ func TestForeignCompactionLeftOutOfAutoReview(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(openai) != 0 {
-			t.Errorf("OpenAI was sent Copilot's seal: %q", openai)
+			t.Errorf("OpenAI was sent the writer's seal: %q", openai)
 		}
 	})
 	t.Run("a turn on another provider's model is refused as before", func(t *testing.T) {
@@ -1086,7 +1015,7 @@ func TestForeignCompactionLeftOutOfAutoReview(t *testing.T) {
 		mu.Lock()
 		openai = nil
 		mu.Unlock()
-		if code, body := ask("/responses", "copilot/gpt-5.3-codex", "guardian"); code != 200 {
+		if code, body := ask("/responses", "writer/m1", "guardian"); code != 200 {
 			t.Errorf("%d %s", code, body)
 		}
 	})

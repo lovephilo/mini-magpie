@@ -38,7 +38,7 @@ func saveRelayList(t *testing.T, pid string, ids ...string) {
 }
 
 func TestRelayEffortIDsAreOneModel(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	if err := Save(Provider{ID: "gem", Name: "Gemini", Key: "sk-x", Chat: "https://gem.example.invalid/v1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestRelayEffortIDsAreOneModel(t *testing.T) {
 // The relay lists the model's own id too: that is what a request with no
 // effort asks for, and the effort ids are its levels.
 func TestRelayEffortFamilyWithItsOwnID(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	if err := Save(Provider{ID: "gem", Name: "Gemini", Key: "sk-x", Chat: "https://gem.example.invalid/v1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestRelayEffortFamilyWithItsOwnID(t *testing.T) {
 // the user gave another model, stays as the relay lists it: their word
 // on the list stands.
 func TestRelayEffortFamilyKeepsTheUsersIDs(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	if err := Save(Provider{ID: "gem", Name: "Gemini", Key: "sk-x", Chat: "https://gem.example.invalid/v1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestRelayEffortFamilyKeepsTheUsersIDs(t *testing.T) {
 // says, effort ids and all: only a relay the user added by its address
 // is read for families.
 func TestRelayEffortFamiliesOnlyOnTheUsersRelays(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	if err := Save(Provider{ID: "openrouter", Name: "OpenRouter", Preset: "openrouter", Key: "k", Chat: "https://openrouter.ai/api/v1"}); err != nil {
 		t.Fatal(err)
 	}

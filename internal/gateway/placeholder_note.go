@@ -30,20 +30,11 @@ const placeholderNote = "Values written like {{NAME_ab12cd34}} are placeholders 
 // (Anthropic or Gemini to Chat) keeps it a paragraph of its own.
 const noteBlock = "\n\n" + placeholderNote
 
-// notesPlaceholders says whether a request masked with a value swapped
-// for a placeholder is told so (placeholderNote) on its way to p. Not on
-// two paths, where the request is to look as its own client sent it:
-//   - a Claude subscription, run through the Claude Code binary, which
-//     puts the caller's instructions in the run's first message, the
-//     content Anthropic classifies (claude-subscription-bridge.md);
-//   - Codex's ChatGPT sign-in, whose instructions are Codex's own
-//     base_instructions and are never changed.
-//
-// Nor a Responses turn that goes on from a stored response: its input is
-// only the new items, and the note, said each turn, would pile up in the
-// stored conversation.
+// notesPlaceholders reports whether the upstream needs guidance on masked
+// placeholders. ChatGPT keeps its own base instructions. Responses turns
+// continuing a stored reply already have the note from earlier input.
 func notesPlaceholders(p provider.Provider, from provider.Protocol, body []byte) bool {
-	if p.Account != nil && (p.Account.Agent == "claude" || p.Account.Agent == "codex") {
+	if p.Account != nil && p.Account.Agent == "codex" {
 		return false
 	}
 	if from == provider.Responses && gjson.GetBytes(body, "previous_response_id").String() != "" {

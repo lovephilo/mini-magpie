@@ -60,28 +60,9 @@ func TestImportBoxFinishesThePastedSignIn(t *testing.T) {
 	}
 }
 
-// Claude's page shows code#state for Claude Code's sign-in; pasted into the
-// Import box, it is typed into the `claude auth login` waiting for it.
-func TestImportBoxFinishesAPastedClaudeCode(t *testing.T) {
-	claudeHome(t)
-	noAnthropic(t)
-	fakeClaudeLogin(t, fakeClaudeAccount{email: "paste@example.com", plan: "pro", refresh: "sk-ant-ort01-paste"}, "", false)
-
-	st, err := StartSignIn("claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer CancelSignIn(st.ID)
-	done, rest := PastedSignIns([]string{"the-code#st"})
-	if len(rest) != 0 || len(done) != 1 || done[0].Status != "added" || done[0].User != "paste@example.com" {
-		t.Fatalf("done %+v rest %q", done, rest)
-	}
-}
-
 // What isn't a sign-in's end is left to import, and an address among
 // refresh tokens is never sent to the vendor as one.
 func TestImportTellsAddressesFromAccounts(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
 	for _, s := range []string{
 		`{"tokens":{"refresh_token":"rt_x"}}`,
 		"rt_abc123",
@@ -117,8 +98,5 @@ func TestImportTellsAddressesFromAccounts(t *testing.T) {
 	if n := trades.Load(); n != 0 {
 		t.Fatalf("the address went to ChatGPT %d times", n)
 	}
-	gs, err := parseGoogleImport("antigravity", "1//0gAbc\nhttp://127.0.0.1:51121/oauth-callback?code=4/0Ab&state=s1")
-	if err != nil || len(gs) != 2 || gs[0].refreshToken != "1//0gAbc" || gs[1].err != "not a refresh token" {
-		t.Fatalf("google %+v %v", gs, err)
-	}
+
 }

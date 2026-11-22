@@ -528,7 +528,7 @@ func (p Provider) TakesDecideAPI() bool {
 // DecideAPIKind reports whether p is a provider whose models could be set
 // to be asked on System One once it has a URL for it there.
 func (p Provider) DecideAPIKind() bool {
-	return p.Account == nil && !p.IsRemoteMagpie() && !p.IsVertex()
+	return p.Account == nil && !p.IsRemoteMagpie()
 }
 
 // decideSet reports whether the user set p's model to be asked on System
@@ -564,8 +564,7 @@ func (p Provider) apiSet(model string) (Protocol, bool) {
 // modelAPIAmong is ModelAPI with the number of protocols p speaks (up to
 // two) and the one set found already.
 func (p Provider) modelAPIAmong(speaks int, proto Protocol) (Protocol, bool) {
-	// Vertex AI's model id says its one API (ListedAPIs)
-	if speaks < 2 || p.IsVertex() {
+	if speaks < 2 {
 		return "", false
 	}
 	if !modelAPI(proto) || p.Base(proto) == "" {
@@ -1276,110 +1275,17 @@ func UpstreamNameAsIn(wires map[string]string, pid, model, sent string) string {
 	return sent
 }
 
-// SentNameIn is the name a call on the provider's model goes out under at
-// that effort: the name the vendor would be asked for now, which is the one
-// magpie knows the model by unless the user gave one. It is UpstreamNameAs for
-// the id that call asks for, which is not the model magpie knows everywhere:
-// on an Antigravity account it is the variant of it that effort picks, so a
-// name given for the provider asks for each level by its own id, and a ledger
-// reading a record back reads the vendor's reply against the name that
-// really went out — the same one the gateway sent — rather than against the
-// family it is one level of.
-//
-// The effort is the one the gateway sent, already fitted to the model's own
-// levels, which is what a record keeps of it, so a level of the model's own
-// is one of its variants and goes out as that one. An effort that is no
-// level of the family names the same id the gateway asked for all the same:
-// the level of the family's own nearest (AntigravitySentID), which is where
-// the envelope went out.
-//
-// It is SentNameOnIn for the caller that has nothing but the id — a record in
-// the ledger, which keeps the id the call went out on and nothing else. A
-// provider that is an account is built with that account's own id as its own
-// (googleProvider and the rest of the account providers), so the id says
-// which account it was, and a provider of the user's own is no account's
-// whatever its id is. A record's provider need not even be signed in now,
-// which is why nothing here goes looking for the account behind the id: the
-// id a call went out on is all a record has and all it can be read by.
+// SentNameIn reconstructs the upstream model name from a ledger entry.
+// Older records identify the account by its provider ID. For a record
+// from the former "antigravity" provider, the saved catalog and effort
+// identify the variant that was sent.
 func SentNameIn(wires map[string]string, pid, model, effort string) string {
 	return SentNameOnIn(wires, pid, pid, model, effort)
 }
 
-// SentNameOnIn is SentNameIn for a caller holding the provider itself, and so
-// the account behind it: the call goes out on that account, and it is the
-// account the id the effort picks is a question about. A provider's id is
-// that account's own id today (googleProvider and the rest of the account
-// providers build each one with it), so passing the id for the account reads
-// the same — but the two are one id by construction rather than by rule, and
-// a provider of the user's own has no account at all whatever its id is. So
-// the route, which is holding the provider, asks about the account and lets
-// the gateway's dispatch (codeAssistID, on the same agent) be the one rule.
-func SentNameOnIn(wires map[string]string, pid, account, model, effort string) string {
-	if account == "antigravity" {
-		// a family the user lists by an id of theirs (SetModelID) goes
-		// out as the variant of its own id the effort picks, as the
-		// gateway's envelope does (codeAssistBody)
-		if own := modelIDsOf(pid).ownOf(model); own != model {
-			return UpstreamNameAsIn(wires, pid, own, antigravitySentID(account, own, effort))
-		}
-	}
-	if account != "antigravity" {
-		// a relay's effort family goes out as the id of the effort sent
-		// (effort_variants.go), as the gateway asked for it
-		return UpstreamNameAsIn(wires, pid, model, SentIDOf(pid, model, effort))
-	}
-	return UpstreamNameAsIn(wires, pid, model, antigravitySentID(account, model, effort))
-}
-
-// antigravitySentID is the id a call on the model goes out under at that
-// effort on an Antigravity account. Every other account is asked for the
-// model magpie knows, and so is one of a model this account does not serve
-// as a family of levels.
-func antigravitySentID(account, model, effort string) string {
-	if account != "antigravity" {
-		return model
-	}
-	return AntigravitySentID(model, effort)
-}
-
-// AntigravitySentID is the id a request for model goes out under at that
-// effort on an Antigravity account: the variant of the family the effort
-// picks, at the level of that family nearest the effort asked for; with no
-// effort asked for, the family's own default. One of the family's own
-// variant ids — an id a pick or an agent's model list kept from before the
-// families were one model — goes as it is when no effort is asked for, and
-// at the level the effort picks otherwise, since the effort the client
-// asks for wins, as it does for the family. Any other id goes as it is.
-//
-// The gateway sends the envelope under this and the ledger judges what the
-// vendor answered against it, so there is one of it rather than one each:
-// a reply naming the id a call went out under is that model answering, and
-// read against the family instead every level of it reads as another
-// model having swapped in, in the routing view and in the ledger alike.
-func AntigravitySentID(model, effort string) string {
-	if base, _, ok := AntigravityBase(model); ok {
-		if effort == "" {
-			return model
-		}
-		model = base
-	}
-	vs, ok := AntigravityVariants(model)
-	if !ok {
-		return model
-	}
-	if effort == "" {
-		return vs[""]
-	}
-	var levels []string
-	for _, l := range Levels {
-		if vs[l] != "" {
-			levels = append(levels, l)
-		}
-	}
-	if id := vs[nearestEffort(effort, levels)]; id != "" {
-		return id
-	}
-	return vs[""]
+// SentNameOnIn resolves the upstream model id for a provider/model/effort call.
+func SentNameOnIn(wires map[string]string, pid, _, model, effort string) string {
+	return UpstreamNameAsIn(wires, pid, model, SentIDOf(pid, model, effort))
 }
 
 // nearestEffort is the level of levels nearest want in Levels' order, a tie
@@ -1419,10 +1325,6 @@ func nearestEffort(want string, levels []string) string {
 // for every model of the provider rather than for one, and a removal is
 // exempt, so an entry left for a model that has since gone can still be
 // taken away.
-//
-// A provider magpie asks through an agent's own backend has no model field
-// to put a name in — the request goes out carrying the id the agent knows —
-// so a name given for one of its models would never be sent (asksOwnBackend).
 //
 // The ref is taken as the provider it names, by its id now, and the name is
 // kept under that id: a ref is as likely to be spelled with an id the
@@ -1467,9 +1369,6 @@ func SetUpstreamName(ref, name string) error {
 	}
 	if model != "*" && !p.serves(model) {
 		return fmt.Errorf("%s has no model %s (magpie provider %s lists them)", p.ID, model, p.ID)
-	}
-	if p.asksOwnBackend() {
-		return fmt.Errorf("%s is %s's own account: magpie asks it for the model by the id it knows, so there is no upstream name to give it", p.Name, p.Account.Agent)
 	}
 	s := settings.Load()
 	if s.ModelWires == nil {
@@ -1573,28 +1472,4 @@ func (p Provider) UpstreamNames() map[string]string {
 		}
 	}
 	return out
-}
-
-// asksOwnBackend reports whether p is a signed-in account magpie reaches
-// through that agent's own backend rather than through a vendor API: the
-// request goes out carrying the model id the agent already knows, with no
-// model field for magpie to name differently, so a wire name given for one
-// of its models would never be sent. It is the account dispatch in
-// internal/gateway that decides which agents those are, so this and that
-// have to keep saying the same thing — a name accepted for an account the
-// gateway asks its own way is a name never sent — and
-// TestAsksOwnBackendAgreesWithTheGatewayDispatch reads the dispatch itself
-// rather than a list written out a second time to keep them so.
-//
-// Codex is deliberately not among them: it is served by the ChatGPT backend
-// (codex_backend.go), which has no provider id to key a name by.
-func (p Provider) asksOwnBackend() bool {
-	if p.Account == nil {
-		return false
-	}
-	switch p.Account.Agent {
-	case "claude":
-		return true
-	}
-	return false
 }

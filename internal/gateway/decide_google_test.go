@@ -65,15 +65,11 @@ func (u *googleDecisionsUp) got() ([]string, []map[string]any) {
 	return slices.Clone(u.asked), slices.Clone(u.bodies)
 }
 
-// googleKey saves WangYeruo's provider, the google preset with an AI
-// Studio key, and has the gateway's Google be up.
+// googleKey configures the Gemini Decisions endpoint explicitly.
 func googleKey(t *testing.T, up *googleDecisionsUp) *Server {
 	t.Helper()
-	p, err := provider.FromPreset("google")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Key = "AIza-test"
+	p := provider.Provider{ID: "google", Name: "Google Gemini", Key: "AIza-test",
+		Decide: provider.AIStudioGemini, Models: []string{provider.GoogleDecision}}
 	if err := provider.Save(p); err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,9 +137,6 @@ func TestCachedCardsKeepBothKeysOfOneName(t *testing.T) {
 			Balance: fmt.Sprintf("$%d.00", i+1)}, keyTag("balance", key))
 	}
 	forget := func() {
-		planQuotaCache.Lock()
-		planQuotaCache.data = nil
-		planQuotaCache.Unlock()
 		keyBalanceCache.Lock()
 		keyBalanceCache.data = nil
 		keyBalanceCache.Unlock()
@@ -208,11 +204,8 @@ func TestKeyReadingsReachBothCardsOfOneName(t *testing.T) {
 			at: now, seq: uint64(i + 1)}}
 	}
 	keyAllowances.Unlock()
-	if !strings.HasPrefix(keyCardTag(p), "balance ") {
-		t.Fatalf("not a balance card: %s", keyCardTag(p))
-	}
 	cards := []SubscriptionQuota{{Provider: "sub2api", User: "main"}, {Provider: "sub2api", User: "main"}}
-	got := withKeyReadings(cards, []Provider{p}, "balance")
+	got := withKeyReadings(cards, []Provider{p})
 	if len(got) != 2 || len(got[0].Windows) != 1 || len(got[1].Windows) != 1 || got[0].Windows[0].Used != 10 || got[1].Windows[0].Used != 20 {
 		t.Fatalf("each key's windows on its own card: %+v", got)
 	}

@@ -1,12 +1,8 @@
 package provider
 
-// Several subscriptions per agent. magpie keeps following each agent's own
-// sign-in; it also remembers every Codex and Claude Code account it has
-// seen signed in, so the user can switch back to one without signing in
-// again. A switch moves the saved credentials into the agent's own store
-// and saves the ones they replace, so each account's refresh token lives in
-// exactly one place: the vendor rotates it on every refresh, and two holders
-// of the same one would sign each other out.
+// Magpie follows the ChatGPT account signed in to Codex and remembers other
+// accounts so the user can switch between them. A switch moves the chosen
+// credentials into Codex's store and saves the credentials they replace.
 
 import (
 	"bytes"
@@ -28,13 +24,11 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/codexcat"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filelock"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/lastgood"
-	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
@@ -64,22 +58,11 @@ type Login struct {
 	// Returns is the account magpie signed the agent out of when it was
 	// spent, and signs it back in to once it has room again (#408).
 	Returns bool `json:"returns,omitempty"`
-	// Token is a Claude account added by a setup-token: magpie's
-	// requests use it, and Claude Code itself only through its
-	// settings.json (Uses).
-	Token bool `json:"token,omitempty"`
-	// Uses is the setup-token account Claude Code itself uses now, its
-	// token put in its settings.json by magpie (claude_token_env.go). The
-	// account Claude Code's stored sign-in is (Active) stays as it is.
-	Uses bool `json:"uses,omitempty"`
 	// AccessOnly is a ChatGPT account kept access token only
 	// (codex_access_only.go): magpie never renews its sign-in, nor signs
 	// Codex in to it.
 	AccessOnly bool `json:"accessOnly,omitempty"`
 
-	// first is the saved Claude account served in the place of Claude
-	// Code's own while it is signed out (claudeStandIn).
-	first bool
 	// home is the other Codex folder a ChatGPT account is signed in to
 	// in, Codex's own there (codexHomeLogins): not one to switch ~/.codex to.
 	home string
@@ -94,43 +77,27 @@ type savedLogin struct {
 	ID string `json:"id,omitempty"`
 	// Order is the user-arranged routing order within this agent. Zero keeps
 	// the original alphabetical order for accounts not arranged yet.
-	Order     int       `json:"order,omitempty"`
-	Agent     string    `json:"agent"`
-	User      string    `json:"user"`
-	Plan      string    `json:"plan,omitempty"`
-	AccessSKU string    `json:"accessSku,omitempty"`
-	Seen      time.Time `json:"seen"`
+	Order int       `json:"order,omitempty"`
+	Agent string    `json:"agent"`
+	User  string    `json:"user"`
+	Plan  string    `json:"plan,omitempty"`
+	Seen  time.Time `json:"seen"`
 	// On puts the account in use beside the one the agent is signed in to:
 	// requests go to it when that one is out of quota (see logins_on.go).
-	On bool `json:"on,omitempty"`
-	// Auth is the agent's credential blob as the agent stores it: Codex's
-	// auth.json, Claude Code's keychain item / .credentials.json.
+	On   bool            `json:"on,omitempty"`
 	Auth json.RawMessage `json:"auth"`
-	// Profile is Claude Code's oauthAccount from .claude.json, which says
-	// whose credentials those are.
-	Profile json.RawMessage `json:"profile,omitempty"`
-	// Home is where a Grok account magpie signed in keeps its sign-in; the
-	// Grok CLI's own account has none (see grok_accounts.go). First puts a
-	// Grok or Copilot account ahead of the agent's own (side_logins.go).
+	// Home is a separate Codex directory or a plugin's account key.
 	Home  string `json:"home,omitempty"`
 	First bool   `json:"first,omitempty"`
-	// Project is the Google Cloud project a Gemini CLI or Antigravity
-	// account's requests go to, when the user named one (google.go).
-	Project string `json:"project,omitempty"`
-	// Renewed is when magpie last refreshed a saved account's sign-in (a
-	// Claude one: when Claude Code last refreshed it, or ran on it for the
-	// keep-alive), and Lapsed why the vendor last refused to (logins_on.go,
-	// keepalive.go).
+	// Renewed records the last refresh. Lapsed and Refused record a failed
+	// or revoked ChatGPT sign-in and the credential it applies to.
 	Renewed time.Time `json:"renewed,omitzero"`
 	Lapsed  string    `json:"lapsed,omitempty"`
+	Refused string    `json:"refused,omitempty"`
 	// AccessOnly keeps a ChatGPT account access token only: its sign-in
 	// is never refreshed, which would sign out the place it came from
 	// (codex_access_only.go).
 	AccessOnly bool `json:"accessOnly,omitempty"`
-	// Refused is the Claude credential Anthropic refused (its version, in
-	// claude_auth.go): Lapsed holds while the account has that one, and
-	// says nothing of the one it is refreshed or signed in to next.
-	Refused string `json:"refused,omitempty"`
 	// Hidden is the agent's own sign-in removed in magpie, with the mark
 	// of the sign-in it was (side_logins.go): it is listed and tried no
 	// more until the agent signs in anew. The agent's files stay as they are.
@@ -139,20 +106,14 @@ type savedLogin struct {
 	// paused it in magpie (#263): the gateway passes over it while another
 	// of the agent's accounts is on, the agent staying signed in to it.
 	Paused bool `json:"paused,omitempty"`
-	// Held is the Claude account Claude Code itself was signed in to when
-	// magpie last looked: its saved copy is that very sign-in, which
-	// Claude Code's /logout revokes (claudeLoggedOut).
-	Held bool `json:"held,omitempty"`
-	// HeldAs is, on the Held account, the account ~/.claude.json named
-	// when magpie last looked (claudeProfileKey): it can be another's, a
-	// Claude Code started on that one writing its profile after a switch
-	// (claudeSignInOwner). A sign-in renewed under that same profile is
-	// the Held account's still (claudeRenewedHeld).
-	HeldAs string `json:"heldAs,omitempty"`
-	// was is the name a Copilot account read under a new one had in the
-	// file (#1220): its per-account settings are still kept by it, and
-	// move to the new one before the new name is written (renameSettled).
-	was string
+
+	// Legacy account metadata is kept when a ChatGPT update rewrites the
+	// shared file. It does not make those accounts available as providers.
+	AccessSKU string          `json:"accessSku,omitempty"`
+	Profile   json.RawMessage `json:"profile,omitempty"`
+	Project   string          `json:"project,omitempty"`
+	Held      bool            `json:"held,omitempty"`
+	HeldAs    string          `json:"heldAs,omitempty"`
 }
 
 var (
@@ -177,9 +138,6 @@ func loginsLookDue() bool {
 	at := loginsSeenAt.Load()
 	return at == 0 || time.Since(time.Unix(0, at)) >= 30*time.Second
 }
-
-// switchable agents: those whose sign-in magpie can save and put back.
-var loginAgents = []string{"claude", "codex"}
 
 // loginID is the account's stable id (#905): the one saved with it, or a
 // stand-in made of its name until the logins are next written — set then,
@@ -223,20 +181,6 @@ func parseLogins(b []byte) ([]savedLogin, error) {
 	var out []savedLogin
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, err
-	}
-	// DimAgent's accounts: magpie no longer signs in to it (DimAgent
-	// doesn't allow its subscription used outside its client), so one
-	// signed in before is left out, and gone from the file at its next write
-	out = slices.DeleteFunc(out, func(l savedLogin) bool { return l.Agent == "dimagent" })
-	for i := range out {
-		// a Max 20x saved before it was named Ultra
-		if out[i].Agent == "claude" && out[i].Plan == "max" {
-			if c, ok := parseClaudeCredentials(out[i].Auth); ok {
-				var acct map[string]any
-				_ = json.Unmarshal(out[i].Profile, &acct)
-				out[i].Plan = claudePlanShown(out[i].Plan, c.OAuth.RateLimitTier, claudeShownPlan(acct))
-			}
-		}
 	}
 	return nameAlike(dedupeLogins(out)), nil
 }
@@ -317,10 +261,7 @@ func writeLoginsTold(ls []savedLogin, tell bool) error {
 		ls[i].ID = loginID(ls[i])
 	}
 	sortLogins(ls)
-	// a Copilot account renamed on read is written under its new name
-	// once its settings have moved to it; until they can, under its old
-	disk := renameSettled(ls)
-	b, err := json.MarshalIndent(disk, "", "  ")
+	b, err := json.MarshalIndent(ls, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -435,16 +376,8 @@ func fileHolds(path string, b []byte, perm os.FileMode) bool {
 
 func upsertLogin(ls []savedLogin, l savedLogin) []savedLogin {
 	l.User = codexName(ls, l)
-	if claudeSignInOfAnother(ls, l) {
-		return ls
-	}
 	for i := range ls {
 		if sameLogin(ls[i], l) {
-			// a refused Claude credential stays refused while it is the
-			// one the account has
-			if l.Agent == "claude" && l.Lapsed == "" && ls[i].Refused != "" && ls[i].Refused == claudeLoginVersion(l) {
-				l.Lapsed, l.Refused = ls[i].Lapsed, ls[i].Refused
-			}
 			// so does a revoked sign-in's mark (signin_revoked.go), while
 			// the credential is the same: a sign-in anew or a refresh
 			// clears it, as does a request it serves
@@ -461,15 +394,12 @@ func upsertLogin(ls []savedLogin, l savedLogin) []savedLogin {
 	return append(ls, l)
 }
 
-// dedupeLogins keeps one record per Claude or Codex account, which
-// sameLogin tells by email and organization or workspace. Other agents'
-// accounts are told by name alone: a Grok account magpie signed in and the
-// CLI's own sign-in to the same one are two records (side_logins.go), and
-// folding them would lose the first's sign-in at the next write.
+// dedupeLogins keeps one record per Codex account. Other subscriptions'
+// stored sign-ins are carried through when Codex updates logins.json.
 func dedupeLogins(ls []savedLogin) []savedLogin {
 	out := make([]savedLogin, 0, len(ls))
 	for _, l := range ls {
-		if !slices.Contains(loginAgents, l.Agent) {
+		if !BuiltinSubscription(l.Agent) {
 			out = append(out, l)
 			continue
 		}
@@ -512,9 +442,6 @@ func sameLogin(a, b savedLogin) bool {
 	}
 	var ea, oa, eb, ob string
 	switch a.Agent {
-	case "claude":
-		ea, oa = claudeWho(a.Profile)
-		eb, ob = claudeWho(b.Profile)
 	case "codex":
 		ea, oa = codexWho(a.Auth)
 		eb, ob = codexWho(b.Auth)
@@ -618,17 +545,11 @@ func codexName(ls []savedLogin, l savedLogin) string {
 
 // nameAlike gives each Codex account in ls a name of its own (codexName),
 // the first by a name keeping it: two saved by one name before are told
-// apart from the next write on. A Copilot account on an enterprise's host
-// is named with it (copilotSavedName, #1220).
+// apart from the next write on.
 func nameAlike(ls []savedLogin) []savedLogin {
 	for i := range ls {
 		if ls[i].Agent == "codex" {
 			ls[i].User = codexName(ls[:i], ls[i])
-		}
-		if ls[i].Agent == "copilot" {
-			if now := copilotSavedName(ls[i]); now != ls[i].User {
-				ls[i].renameTo(now)
-			}
 		}
 	}
 	return ls
@@ -658,34 +579,11 @@ func codexUser(id map[string]any) string {
 	return email
 }
 
-// claudeWho reads the email and organization of Claude Code's oauthAccount.
-func claudeWho(profile json.RawMessage) (email, org string) {
-	var acct struct {
-		Email string `json:"emailAddress"`
-		Org   string `json:"organizationUuid"`
-	}
-	if json.Unmarshal(profile, &acct) != nil {
-		return "", ""
-	}
-	return acct.Email, acct.Org
-}
-
-// claudeUser names a Claude account: its email, and for a seat on a Team
-// or Enterprise the organization too, so it reads apart from a personal
-// subscription of the same email.
-func claudeUser(email, plan string, acct map[string]any) string {
-	if email == "" || (plan != "team" && plan != "enterprise") {
-		return email
-	}
-	org, _ := acct["organizationName"].(string)
-	if org = strings.TrimSpace(org); org == "" || strings.Contains(org, email) {
-		org = strings.ToUpper(plan[:1]) + plan[1:]
-	}
-	return email + " · " + org
-}
-
 // codexAuthPath is Codex's sign-in, under its home (appdir.CodexHome).
 func codexAuthPath() string { return filepath.Join(appdir.CodexHome(), "auth.json") }
+
+// codexHome is the home of the active ChatGPT sign-in.
+func codexHome() string { return filepath.Dir(codexAuthPath()) }
 
 // CodexAPIKeySignedIn says Codex itself is signed in with an OpenAI
 // API key rather than a ChatGPT account (auth.json's auth_mode): its
@@ -700,133 +598,27 @@ func CodexAPIKeySignedIn() bool {
 	return json.Unmarshal(b, &a) == nil && a.AuthMode == "apikey"
 }
 
-// claudeProfilePath is Claude Code's global state file, which holds the
-// signed-in account's identity next to much else.
-func claudeProfilePath() string {
-	if dir := appdir.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, ".claude.json")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude.json")
-}
-
-func readClaudeProfile() (map[string]any, error) {
-	b, err := readAccountFile(claudeProfilePath())
-	if err != nil {
-		return nil, err
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber() // numbers go back exactly as they came
-	var m map[string]any
-	if err := d.Decode(&m); err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-
-// claudeProfileAccount is the account ~/.claude.json says Claude Code is
-// signed in to, read again only when the file changes: it is large, and a
-// page asks for it for every provider it lists. It must not be changed.
-func claudeProfileAccount() (map[string]any, bool) {
-	if settings.AccountDiscoveryOff() {
-		return nil, false
-	}
-	acct, err := filememo.Read("claude account", claudeProfilePath(), func(b []byte) (map[string]any, error) {
-		var m struct {
-			OAuthAccount map[string]any `json:"oauthAccount"`
-		}
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.UseNumber()
-		err := d.Decode(&m)
-		return m.OAuthAccount, err
-	})
-	return acct, err == nil && acct != nil
-}
-
-// ClaudeTrustedProjects are the projects keys of the folders the user
-// told Claude Code to trust (hasTrustDialogAccepted), in the state file of
-// the account it is signed in to (claudeProfilePath, so CLAUDE_CONFIG_DIR's
-// when set), read again only when the file changes. Only read, never
-// written: the answers are the user's. A file that isn't there trusts
-// nothing; one that can't be read or parsed, which Claude Code may be
-// writing, or account discovery turned off, is an error: unknown. What it
-// returns is shared and must not be changed.
-func ClaudeTrustedProjects() (map[string]bool, error) {
-	if settings.AccountDiscoveryOff() {
-		return nil, errAccountDiscoveryOff
-	}
-	trusted, err := filememo.Read("claude trusted projects", claudeProfilePath(), func(b []byte) (map[string]bool, error) {
-		var m struct {
-			Projects map[string]struct {
-				Trusted any `json:"hasTrustDialogAccepted"`
-			} `json:"projects"`
-		}
-		if err := json.Unmarshal(b, &m); err != nil {
-			return nil, err
-		}
-		out := map[string]bool{}
-		for k, p := range m.Projects {
-			// Claude Code counts only true (=== true, or truthy: a
-			// bool either way in what it writes)
-			if t, _ := p.Trusted.(bool); t {
-				out[k] = true
-			}
-		}
-		return out, nil
-	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]bool{}, nil
-	}
-	return trusted, err
-}
-
-// claudeSignedInUser names the account Claude Code is signed in to, by the
-// one name both the account (claudeAccount) and its saved login (liveLogin)
-// go by: ~/.claude.json's, or status, what `claude auth status` said, when
-// that has none. plan is the credentials', or else the CLI's; acct is the
-// profile it was named from.
-func claudeSignedInUser(plan, statusPlan, status string) (user string, acct map[string]any) {
-	if plan == "" {
-		plan = statusPlan
-	}
-	if acct, ok := claudeProfileAccount(); ok {
-		if email, _ := acct["emailAddress"].(string); strings.TrimSpace(email) != "" {
-			return claudeUser(strings.TrimSpace(email), plan, acct), acct
-		}
-	}
-	return status, nil
-}
-
-// savedButSignedOut is, for each agent with accounts saved in magpie that
-// isn't signed in where magpie looks, why none of them is offered: they
-// are served beside the account the agent is signed in to, and there is
-// none.
+// savedButSignedOut reports saved ChatGPT accounts awaiting an active sign-in.
 func savedButSignedOut() []Exclusion {
-	saved := map[string]int{}
-	users := map[string][]string{}
+	var users []string
 	for _, l := range readLogins() {
-		saved[l.Agent]++
-		users[l.Agent] = append(users[l.Agent], l.User)
+		if l.Agent == "codex" {
+			users = append(users, l.User)
+		}
 	}
-	var out []Exclusion
-	for _, a := range loginAgents {
-		// Claude Code signed out, its saved accounts are served all the
-		// same (claudeStandIn)
-		if saved[a] == 0 || a == "claude" {
-			continue
-		}
-		if _, ok := liveLogin(a); ok {
-			continue
-		}
-		n := "1 account is"
-		if saved[a] > 1 {
-			n = fmt.Sprintf("%d accounts are", saved[a])
-		}
-		_, _, err := readCodexLogin(codexHome(), false)
-		out = append(out, Exclusion{Agent: a, SignedOut: true, Users: users[a], Retry: codexKeychainUnread(err),
-			Why: fmt.Sprintf("%s saved in magpie, and they are only offered beside the account Codex is signed in to. %s", n, codexSignedOutWhy())})
+	if len(users) == 0 {
+		return nil
 	}
-	return out
+	if _, ok := liveLogin("codex"); ok {
+		return nil
+	}
+	n := "1 account is"
+	if len(users) > 1 {
+		n = fmt.Sprintf("%d accounts are", len(users))
+	}
+	_, _, err := readCodexLogin(codexHome(), false)
+	return []Exclusion{{Agent: "codex", SignedOut: true, Users: users, Retry: codexKeychainUnread(err),
+		Why: fmt.Sprintf("%s saved in magpie and available after an active ChatGPT sign-in. %s", n, codexSignedOutWhy())}}
 }
 
 // codexSignedOutWhy says why magpie sees no Codex sign-in: none where
@@ -843,15 +635,15 @@ func codexSignedOutWhy() string {
 				where += " nor " + codexAuthPath()
 			}
 		}
-		return fmt.Sprintf("Codex isn't signed in here (nothing in %s). Sign in (codex login) with this HOME.", where)
+		return fmt.Sprintf("ChatGPT isn't signed in here (nothing in %s). Sign in to ChatGPT in Magpie.", where)
 	}
 	switch {
 	case se.Setting.Mode == "ephemeral":
-		return se.Error() + ". Set cli_auth_credentials_store = \"file\" there and sign in again (codex login)."
+		return se.Error() + ". Set cli_auth_credentials_store = \"file\" there and sign in to ChatGPT in Magpie."
 	case se.Cause != nil:
-		return se.Error() + ". Allow magpie when macOS asks for the keychain (\"Always Allow\" lets /usr/bin/security read that item from then on, so macOS stops asking each time Codex changes it), or set cli_auth_credentials_store = \"file\" there and sign in again (codex login)."
+		return se.Error() + ". Allow magpie when macOS asks for the keychain (\"Always Allow\" lets /usr/bin/security read that item from then on, so macOS stops asking each time Codex changes it), or set cli_auth_credentials_store = \"file\" there and sign in to ChatGPT in Magpie."
 	}
-	return se.Error() + fmt.Sprintf(": here it reads only %s. Set cli_auth_credentials_store = \"file\" there and sign in again (codex login).", codexAuthPath())
+	return se.Error() + fmt.Sprintf(": here it reads only %s. Set cli_auth_credentials_store = \"file\" there and sign in to ChatGPT in Magpie.", codexAuthPath())
 }
 
 // liveLogin reads the account an agent is signed in to now.
@@ -862,32 +654,7 @@ func liveLogin(agent string) (savedLogin, bool) {
 	switch agent {
 	case "codex":
 		return codexLoginIn(codexHome())
-	case "claude":
-		c, _, ok := claudeCredential()
-		if !ok {
-			return savedLogin{}, false
-		}
-		b, err := c.marshal()
-		if err != nil {
-			return savedLogin{}, false
-		}
-		// credentials a logout left behind are not a sign-in: Claude Code
-		// says so, and the account is not a provider either (claudeAccount)
-		user, plan, signedOut := claudeIdentity()
-		if signedOut {
-			return savedLogin{}, false
-		}
-		l := savedLogin{Agent: agent, Auth: b}
-		var acct map[string]any
-		if l.User, acct = claudeSignedInUser(c.OAuth.SubscriptionType, plan, user); acct != nil {
-			l.Profile, _ = json.Marshal(acct)
-			l.HeldAs = claudeProfileKey(l.Profile)
-		}
-		l.Plan = claudeLivePlan(c, "", acct)
-		if l.User == "" {
-			return savedLogin{}, false
-		}
-		return claudeSignInOwner(readLogins(), l), true
+
 	}
 	return savedLogin{}, false
 }
@@ -903,40 +670,6 @@ func CodexSignInPlan() string {
 }
 
 func init() { codexcat.SignInPlan = CodexSignInPlan }
-
-// CodexSignInWho names the ChatGPT account this machine's Codex is signed
-// in to now and its plan, "" when it isn't: what the backend's model list
-// (CodexLiveList) is the list of. A Pro account lists models a Plus one
-// doesn't (chzbz on X: GPT-6.1 Sol).
-func CodexSignInWho() string {
-	l, ok := liveLogin("codex")
-	if !ok {
-		return ""
-	}
-	return l.User + "\x00" + l.Plan
-}
-
-// CodexSignInListed is the models the account Codex is signed in to listed
-// when magpie last asked for its list (KeepAccountsListed), and when that
-// was; ok is false while none is kept. The Codex app's list beside the
-// sign-in (gateway.CodexDesktopCatalog) is the same backend's list for the
-// same account, asked apart: one older than this that lacks a model this
-// has is asked for again, or the app's picker went without a model
-// magpie's own lists had (ANAGABRIELRLki on X: GPT-6.2 Astra).
-func CodexSignInListed() (ids []string, fetched time.Time, ok bool) {
-	l, found := liveLogin("codex")
-	if !found {
-		return nil, time.Time{}, false
-	}
-	ms, at, ok := catalog.Live(accountModels("codex", l.User))
-	if !ok {
-		return nil, time.Time{}, false
-	}
-	for _, m := range ms {
-		ids = append(ids, m.ID)
-	}
-	return ids, at, true
-}
 
 // codexLoginIn is the ChatGPT account Codex is signed in to in its folder
 // home, as Codex keeps it there (auth.json, or the keychain item named by
@@ -1036,9 +769,8 @@ func sameRefresh(x, y json.RawMessage) bool {
 		a.Tokens.RefreshToken != "" && a.Tokens.RefreshToken == b.Tokens.RefreshToken
 }
 
-// rememberLogins saves the accounts the agents are signed in to now. The
-// copy of an active account is only a bookmark: the agent keeps refreshing
-// its own, and a switch saves that fresher one first.
+// rememberLogins records the ChatGPT sign-ins found in Codex's folders.
+// The active account's copy is a bookmark for switching accounts.
 // accountRemoved: the user removed the agent's account from magpie, which
 // then neither saves its sign-ins nor keeps them renewed.
 func accountRemoved(agent string) bool {
@@ -1063,46 +795,28 @@ func rememberLogins(force bool) {
 		return
 	}
 	loginsSeenAt.Store(time.Now().UnixNano())
+	if accountRemoved("codex") {
+		return
+	}
+	live, ok := liveLogin("codex")
+	seen := codexHomeLogins(live, ok)
+	if ok {
+		seen = append(seen, live)
+	}
+	if len(seen) == 0 {
+		return
+	}
 	was := readLogins()
 	ls := slices.Clone(was)
 	now := time.Now().UTC().Truncate(time.Second)
-	changed := false
-	for _, agent := range loginAgents {
-		if accountRemoved(agent) {
-			continue
-		}
-		l, ok := liveLogin(agent)
-		if agent == "codex" {
-			// Codex's other folders' accounts (phantom3792 on X: only the
-			// default profile's account read a quota)
-			for _, h := range codexHomeLogins(l, ok) {
-				h.Seen = now
-				ls = upsertLogin(ls, h)
-				changed = true
-			}
-		}
-		if !ok {
-			// half-written as Claude Code rewrites it on Windows: unknown,
-			// not a sign-out (claudeSignInUnsure)
-			if agent == "claude" && !claudeSignInUnsure() && claudeLoggedOut(ls) {
-				changed = true
-			}
-			continue
-		}
+	for _, l := range seen {
 		l.Seen = now
-		if agent == "claude" {
-			for i := range ls {
-				ls[i].Held, ls[i].HeldAs = false, ""
-			}
-			l.Held = true
-		}
 		ls = upsertLogin(ls, l)
-		changed = true
 	}
 	// every magpie run from a terminal is a new process, which the 30
 	// seconds above don't hold for: one that would only move Seen on, and
 	// that recently, writes nothing (#1674)
-	if changed && !onlySeenMoved(was, ls, now) {
+	if !onlySeenMoved(was, ls, now) {
 		_ = writeLoginsTold(ls, !sameButSeen(was, ls))
 	}
 }
@@ -1183,11 +897,18 @@ func (p Provider) SignedOut() bool {
 	return n > 0
 }
 
-// Logins lists the remembered accounts of an agent ("" for every one),
-// the active one flagged. A request lists an agent's once: /api/providers
-// asks it of every provider, twice with its account models, and each
-// took logins.json's lock, a file opened across magpies (a seventh of
-// the list's CPU). The caller gets its own copy.
+// ManagesLogins reports whether agent names ChatGPT or an installed plugin's accounts.
+func ManagesLogins(agent string) bool {
+	if BuiltinSubscription(agent) {
+		return true
+	}
+	_, ok := pluginOfAgent(agent)
+	return ok
+}
+
+// Logins lists ChatGPT or plugin accounts ("" for all subscriptions),
+// with the active account flagged. A request lists each subscription once.
+// The caller gets its own copy.
 func Logins(agent string) []Login {
 	return slices.Clone(heldOf("logins\x00"+agent, func() []Login { return loginsNow(agent) }))
 }
@@ -1200,142 +921,79 @@ func loginsNow(agent string) []Login {
 	if settings.AccountDiscoveryOff() {
 		return nil
 	}
+	if agent == "" {
+		return append(codexLoginList(), allPluginLogins()...)
+	}
 	if pp, ok := pluginOfAgent(agent); ok {
 		return pluginLoginList(pp)
 	}
-	var side []Login
-	switch agent {
-	case "copilot":
-		return copilotLoginList()
-	case ChatGPTAPIID:
-		return siwcLoginList()
-	case "gemini", "antigravity":
-		return googleLoginList(agent)
-	case "":
-		// a plugin's accounts go by its provider's id (a moved built-in's
-		// by the built-in's), the one in use first marked, as its own page
-		// lists them
-		byPlugin := map[string][]Login{}
-		for _, pp := range plugin.Cached() {
-			for _, l := range pluginLoginList(pp) {
-				l.Agent = PluginID(pp.ID)
-				byPlugin[pp.ID] = append(byPlugin[pp.ID], l)
-			}
-		}
-		// a built-in moved onto its plugin lists its accounts there (an
-		// agent's own sign-in, which the built-in still finds, too); a
-		// retired one (no list) keeps its place, its plugin serving it
-		for _, b := range []struct {
-			id   string
-			list func() []Login
-		}{
-			{"grok", nil}, {"copilot", copilotLoginList}, {"zcode", nil}, {"kiro", nil},
-			{"devin", nil}, {"workbuddy", nil}, {WorkBuddyAIID, nil}, {CommandCodePlanID, nil},
-			{"qoder", nil}, {QoderCNID, nil}, {"zed", nil}, {"factory", nil},
-			{MiMoID, nil}, {ChatGPTAPIID, siwcLoginList}, {"gemini", func() []Login { return googleLoginList("gemini") }},
-			{"antigravity", func() []Login { return googleLoginList("antigravity") }},
-		} {
-			if !PluginServes(b.id) {
-				side = append(side, b.list()...)
-				continue
-			}
-			// a moved built-in's, from its plugin, where the built-in's stood
-			side = append(side, byPlugin[b.id]...)
-			delete(byPlugin, b.id)
-		}
-		// the other plugins' after them
-		for _, pp := range plugin.Cached() {
-			side = append(side, byPlugin[pp.ID]...)
-			delete(byPlugin, pp.ID)
-		}
+	if BuiltinSubscription(agent) {
+		return codexLoginList()
 	}
+	return nil
+}
+
+func codexLoginList() []Login {
 	rememberLogins(false)
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
-	active := map[string]string{}
-	var liveCodex json.RawMessage
-	for _, a := range loginAgents {
-		if l, ok := liveLogin(a); ok {
-			active[a] = l.User
-			if a == "codex" {
-				liveCodex = l.Auth
-			}
+	live, signedIn := liveLogin("codex")
+	ls := readLogins()
+	var back string
+	if signedIn && returnsToFirst("codex") {
+		if r, ok := loginReturnOf("codex", live.User); ok {
+			back = r.Back
 		}
 	}
 	var out []Login
-	ls := readLogins()
-	if _, ok := active["claude"]; !ok && claudeSignInUnsure() {
-		// read as Claude Code writes it: the account it held is still its own
-		if u := claudeHeldUser(ls); u != "" {
-			active["claude"] = u
-		}
-	}
-	tokenUser := ""
-	if agent == "" || agent == "claude" {
-		tokenUser = claudeTokenUserIn(ls, claudeTokenInUse())
-	}
-	standIn := ""
-	if _, ok := active["claude"]; !ok {
-		// the one the provider is listed on (claudeStandInAccount), a
-		// signed-out one too, which the row then says is signed out
-		standIn = claudeListed(ls)
-	}
-	back := map[string]string{}
-	for a, user := range active {
-		// only where magpie goes back to it (returnsToFirst): a return
-		// kept from before stays on record, for In order or KeepLogin
-		if r, ok := loginReturnOf(a, user); ok && returnsToFirst(a) {
-			back[a] = r.Back
-		}
-	}
 	for _, l := range ls {
-		if (agent != "" && l.Agent != agent) || sideAgent(l.Agent) || strings.HasPrefix(l.Agent, "plugin:") {
+		if l.Agent != "codex" {
 			continue
 		}
-		using := strings.EqualFold(active[l.Agent], l.User)
-		first := l.Agent == "claude" && strings.EqualFold(standIn, l.User)
-		lg := Login{Agent: l.Agent, User: l.User, Plan: l.Plan, Seen: l.Seen, Active: using, On: using || first || l.On,
-			Paused: (using || first) && pausedOwn(ls, l.Agent, l.User), first: first}
-		if !using && l.Agent == "codex" {
-			lg.home = l.Home
-		}
-		if l.Agent == "codex" {
-			// from the sign-in Codex holds, where it holds this one: it
-			// refreshes it there, and logins.json's copy may be older
-			auth := l.Auth
-			if using {
-				auth = liveCodex
-			} else if home := codexHeldIn(l); home != "" {
+		using := signedIn && strings.EqualFold(live.User, l.User)
+		lg := Login{Agent: l.Agent, User: l.User, Plan: l.Plan, Seen: l.Seen, Active: using, On: using || l.On,
+			Paused: using && pausedOwn(ls, l.Agent, l.User)}
+		auth := l.Auth
+		if using {
+			auth = live.Auth
+			lg.Lapsed = revokedLapse(l)
+		} else {
+			lg.home, lg.Lapsed = l.Home, l.Lapsed
+			if home := codexHeldIn(l); home != "" {
 				if in, ok := codexLoginIn(home); ok {
 					auth = in.Auth
 				}
 			}
-			lg.Until = codexUntil(auth, time.Now())
-		}
-		if l.Agent == "claude" {
-			lg.Lapsed = claudeSignedOut(l)
-			lg.Token = claudeSetupToken(l.Auth) != ""
-			lg.Uses = lg.Token && strings.EqualFold(tokenUser, l.User)
-		} else {
-			// the one in use too, its sign-in revoked (#1793)
-			lg.Lapsed = revokedLapse(l)
-		}
-		if !using {
-			if l.Agent != "claude" {
-				lg.Lapsed = l.Lapsed
-			}
-			if l.Agent == "codex" && l.AccessOnly {
+			if l.AccessOnly {
 				lg.AccessOnly = true
-				// run out with no request to say so yet: passed over now
 				if lg.Lapsed == "" && accessOnlyExpired(l.Auth, time.Now()) {
 					lg.Lapsed = accessOnlyLapse(l.User)
 				}
 			}
-			lg.Returns = l.On && strings.EqualFold(back[l.Agent], l.User)
+			lg.Returns = l.On && strings.EqualFold(back, l.User)
 		}
+		lg.Until = codexUntil(auth, time.Now())
 		out = append(out, lg)
 	}
-	return append(out, side...)
+	return out
+}
+
+// allPluginLogins keeps moved subscriptions in their established order.
+func allPluginLogins() []Login {
+	pps := plugin.Cached()
+	byPlugin := map[string][]Login{}
+	for _, pp := range pps {
+		for _, l := range pluginLoginList(pp) {
+			l.Agent = PluginID(pp.ID)
+			byPlugin[pp.ID] = append(byPlugin[pp.ID], l)
+		}
+	}
+	var out []Login
+	for _, pp := range pps {
+		out = append(out, byPlugin[pp.ID]...)
+		delete(byPlugin, pp.ID)
+	}
+	return out
 }
 
 // InUseLogin is the account of an agent's the gateway goes to first: the
@@ -1354,9 +1012,9 @@ func InUseLogin(agent string) string {
 // of the user's choosing, the first on in the order (#1957). An account
 // spent is still named, so a list that names it isn't rewritten each time
 // an allowance is read. "" when the agent has none, or is none whose
-// own sign-in is paused for its others (Claude Code's and Codex's).
+// own sign-in is paused for its others.
 func FirstLogin(agent string) string {
-	if !slices.Contains(loginAgents, agent) {
+	if !BuiltinSubscription(agent) {
 		return ""
 	}
 	return inUseLogin(agent, nil)
@@ -1376,8 +1034,8 @@ func inUseLogin(agent string, room func(user string) (known, spent bool)) string
 
 func inUseOf(ls []Login, room func(user string) (known, spent bool)) string {
 	for _, l := range ls {
-		if (l.Active || l.first) && !l.Paused {
-			// The account the agent is signed in to leads, but magpie moves
+		if l.Active && !l.Paused {
+			// The account Codex is signed in to leads, but magpie moves
 			// the sign-in only every few minutes (SwitchWhenSpent, and for
 			// the agents it signs in at all), while the gateway moves its
 			// requests as soon as an account is spent. So the one in use can
@@ -1444,17 +1102,14 @@ func loginRoom(agent string) func(user string) (known, spent bool) {
 	}
 }
 
-// SwitchLogin signs an agent in to a remembered account. Sessions of the
-// agent that are already running keep the account they started with until
-// they restart; so does Codex's background app-server, which new Codex
-// sessions attach to (CodexDaemonStale says when it is).
+// SwitchLogin signs an agent in to a remembered account.
 func SwitchLogin(agent, user string) error {
 	if settings.AccountDiscoveryOff() {
 		return errAccountDiscoveryOff
 	}
 	// the user's own choice: magpie doesn't sign the agent back in to the
 	// account it moved it off
-	if slices.Contains(loginAgents, agent) {
+	if BuiltinSubscription(agent) {
 		setLoginReturn(agent, loginReturn{})
 	}
 	if err := switchLogin(agent, user); err != nil {
@@ -1464,274 +1119,69 @@ func SwitchLogin(agent, user string) error {
 	return nil
 }
 
-func switchLogin(agent, user string) error { return switchLoginBy(agent, user, false) }
-
-// switchLoginBy is switchLogin, byMagpie saying magpie made the switch by
-// itself (SwitchWhenSpent) rather than the user: the Codex app is then
-// restarted to follow it only when the user asked for that (RestartApp).
-func switchLoginBy(agent, user string, byMagpie bool) error {
+func switchLogin(agent, user string) error {
 	if pp, ok := pluginOfAgent(agent); ok {
 		return switchPluginLogin(pp, user)
 	}
-	switch agent {
-	case "copilot":
-		return switchCopilotLogin(user)
-	case ChatGPTAPIID:
-		return switchSIWCLogin(user)
-	case "gemini", "antigravity":
-		return switchGoogleLogin(agent, user)
+	if !BuiltinSubscription(agent) {
+		return fmt.Errorf("%q does not support account management", agent)
 	}
-	from, err := switchSavedLogin(agent, user)
-	if err == nil && agent == "codex" && from != "" {
-		noteCodexSwitchBy(from, user, byMagpie)
-	}
-	if err == nil && agent == "claude" {
-		// the account's own way out goes with it (#1807)
-		if p, perr := SyncClaudeProxyEnv(user); perr != nil {
-			log.Printf("claude: writing %s's proxy to settings.json: %v", user, perr)
-		} else if p != "" {
-			log.Printf("claude: Claude Code sessions started from now on go through %s's proxy %s", user, netproxy.Redact(p))
-		}
-	}
-	return err
+	return switchCodexLogin(user)
 }
 
-// switchSavedLogin puts a Codex or Claude Code account magpie saved into
-// the agent's own store, and answers the account it replaced: "" when there
-// was none, or the agent was on that one already.
-func switchSavedLogin(agent, user string) (from string, _ error) {
-	if agent == "claude" {
-		// nor while Claude Code runs in the account's own directory for
-		// magpie (inSavedClaudeDir), which may refresh it there
-		mu := claudeDirRun(user)
-		mu.Lock()
-		defer mu.Unlock()
-		// nor while another magpie process runs it there (#4532)
-		if err := waitClaudeRuns(user); err != nil {
-			return "", err
-		}
-	}
-	// not while a saved account is being refreshed: the agent would be
-	// given the refresh token that refresh is spending
+// switchCodexLogin puts a saved ChatGPT account into Codex's credential store.
+func switchCodexLogin(user string) error {
+	// The saved account and Codex's current sign-in must not be refreshed
+	// while their tokens move between stores.
 	savedTokenMu.Lock()
 	defer savedTokenMu.Unlock()
-	if agent == "codex" {
-		// nor while Codex's own sign-in is being refreshed
-		// (codexTokenRenewing): the one saved below as the account being
-		// replaced would hold the refresh token that refresh is spending,
-		// and the refresh would write its account back over the switch
-		codexMu.Lock()
-		defer codexMu.Unlock()
-	}
+	codexMu.Lock()
+	defer codexMu.Unlock()
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
 	ls := readLogins()
 	var target *savedLogin
 	for i := range ls {
-		if ls[i].Agent == agent && strings.EqualFold(ls[i].User, user) {
+		if ls[i].Agent == "codex" && strings.EqualFold(ls[i].User, user) {
 			target = &ls[i]
 		}
 	}
 	if target == nil {
-		return "", fmt.Errorf("no saved %s account %q", agent, user)
+		return fmt.Errorf("no saved codex account %q", user)
 	}
 	if home := codexHeldIn(*target); home != "" {
-		// Codex there keeps it signed in and refreshes it: a copy in
-		// ~/.codex would be a second holder of one refresh token, and
-		// whichever refreshed first would sign the other out
-		return "", fmt.Errorf("%s is signed in to Codex in %s: run Codex there (CODEX_HOME=%s codex) to use it, or turn it on for magpie's requests", target.User, home, home)
+		return fmt.Errorf("%s is signed in to Codex in %s: run Codex there (CODEX_HOME=%s codex) to use it, or turn it on for magpie's requests", target.User, home, home)
 	}
-	// the setup-token account Claude Code itself uses now, if magpie has
-	// it use one (claude_token_env.go): its stored sign-in is then not
-	// the one it is on
-	tokenFrom := ""
-	if agent == "claude" {
-		tokenFrom = claudeTokenUserIn(ls, claudeTokenInUse())
-	}
-	if tok := claudeSetupToken(target.Auth); agent == "claude" && tok != "" {
-		// no sign-in to put in its store: Claude Code is given the token
-		// in its settings.json's env, over its stored sign-in, which stays
-		if why := claudeSignedOut(*target); why != "" {
-			return "", fmt.Errorf("%s: %s", target.User, why)
-		}
-		if strings.EqualFold(tokenFrom, target.User) {
-			return "", nil
-		}
-		from = tokenFrom
-		if from == "" {
-			if live, ok := liveLogin(agent); ok {
-				from = live.User
-			}
-		}
-		if err := setClaudeEnvToken(tok); err != nil {
-			return "", err
-		}
-		loginsSeenAt.Store(0)
-		forgetAccountCaches()
-		return from, nil
-	}
-	if agent == "codex" && target.AccessOnly {
-		return "", fmt.Errorf(errCodexAccessOnlySwitch, target.User)
-	}
-	if agent == "claude" {
-		// as Claude Code keeps it, if it has run on the account beside the
-		// one it is signed in to; never one that can't be used, which
-		// Claude Code would only be refused on
-		_, changed, err := syncClaudeDir(target)
-		if err != nil {
-			return "", err
-		}
-		if why := claudeSignedOut(*target); why != "" {
-			if changed {
-				_ = writeLogins(ls)
-			}
-			return "", fmt.Errorf("%s: %s", target.User, why)
-		}
+	if target.AccessOnly {
+		return fmt.Errorf(errCodexAccessOnlySwitch, target.User)
 	}
 	want := *target
-	if agent == "claude" {
-		// not while Claude Code refreshes its sign-in: the one read below
-		// to keep would be the refresh token that refresh is spending
-		// (#4532). Held till the new sign-in is written, so the refresh
-		// that follows starts from it.
-		release, err := claudeRefreshLocks()
-		if err != nil {
-			return "", err
-		}
-		defer release()
-		// the credentials as Claude Code has them this moment, not as last
-		// looked at: one it refreshed since has a new refresh token and the
-		// old one is dead (0xAncientTwo on X: signed out again and again)
-		forgetClaudeCredential()
-	}
-	if agent == "codex" {
-		// so for Codex's keychain item, which Codex may have refreshed
-		forgetCodexKeychain()
-	}
-	if live, ok := liveLogin(agent); ok {
+	forgetCodexKeychain()
+	if live, ok := liveLogin("codex"); ok {
 		if strings.EqualFold(live.User, want.User) {
-			if tokenFrom == "" {
-				return "", nil
-			}
-			// signed in to it still: the setup-token goes, and Claude
-			// Code is on its sign-in again
-			if err := setClaudeEnvToken(""); err != nil {
-				return "", err
-			}
-			loginsSeenAt.Store(0)
-			forgetAccountCaches()
-			return tokenFrom, nil
+			return nil
 		}
-		from = live.User
-		// the credentials being replaced, as fresh as the agent has them;
-		// in use still if the one taking over was: it is next in line now
 		live.Seen = time.Now().UTC().Truncate(time.Second)
 		ls = upsertLogin(ls, live)
 		for i := range ls {
-			if ls[i].Agent == agent && strings.EqualFold(ls[i].User, live.User) {
+			if ls[i].Agent == "codex" && strings.EqualFold(ls[i].User, live.User) {
 				ls[i].On, ls[i].Paused = want.On, false
 			}
 		}
 		if err := writeLogins(ls); err != nil {
-			return "", err
+			return err
 		}
 	}
-	var err error
-	switch agent {
-	case "codex":
-		// where Codex's config.toml keeps it (#2367); never over a sign-in
-		// there that couldn't be read
-		err = saveCodexLogin(codexHome(), want.Auth)
-	case "claude":
-		// magpie's setup-token out of its settings.json first, or Claude
-		// Code would stay on that over the sign-in; one that can't be
-		// taken out (settings.json unreadable) leaves it where it is
-		if err = setClaudeEnvToken(""); err != nil {
-			break
-		}
-		if tokenFrom != "" {
-			from = tokenFrom
-		}
-		if err = putClaudeLogin(want); err == nil {
-			// Claude Code's own now: its only holder
-			forgetClaudeDir(want.User)
-			claudeHandedOver(want.User)
-		}
-	default:
-		err = fmt.Errorf("%s accounts can't be switched", agent)
-	}
-	if err != nil {
-		return "", err
+	if err := saveCodexLogin(codexHome(), want.Auth); err != nil {
+		return err
 	}
 	loginsSeenAt.Store(0)
 	forgetAccountCaches()
-	return from, nil
+	return nil
 }
 
-// putClaudeLogin signs Claude Code in to l. The caller holds Claude Code's
-// refresh locks (claudeRefreshLocks).
-func putClaudeLogin(l savedLogin) error {
-	if claudeSetupToken(l.Auth) != "" {
-		return fmt.Errorf(errClaudeTokenSwitch, l.User)
-	}
-	c, ok := parseClaudeCredentials(l.Auth)
-	if !ok {
-		return errors.New("the saved Claude Code sign-in is unreadable")
-	}
-	_, loc, found := readClaudeCredential()
-	if !found {
-		// signed out: put it where Claude Code keeps it on this system
-		dir := appdir.ClaudeDir()
-		loc = claudeCredentialLocation{path: filepath.Join(dir, ".credentials.json")}
-		if claudeKeychain {
-			loc = claudeCredentialLocation{keychain: true, account: claudeKeychainAccount()}
-		} else if err := os.MkdirAll(dir, 0o700); err != nil {
-			// Claude Code never run here yet
-			return err
-		}
-	}
-	if err := saveClaudeCredential(loc, c); err != nil {
-		return err
-	}
-	if len(l.Profile) == 0 {
-		return nil
-	}
-	// read and written back under the lock Claude Code saves the file
-	// under, or a save of its own between the two is lost
-	release, err := claudeConfigLock()
-	if err != nil {
-		return err
-	}
-	defer release()
-	m, err := readClaudeProfile()
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return err
-		}
-		m = map[string]any{}
-	}
-	d := json.NewDecoder(bytes.NewReader(l.Profile))
-	d.UseNumber()
-	var acct map[string]any
-	if err := d.Decode(&acct); err != nil {
-		return err
-	}
-	m["oauthAccount"] = acct
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writePrivate(claudeProfilePath(), append(b, '\n'))
-}
-
-// ForgetLogin drops a remembered account. The one an agent is signed in to
-// now would only be remembered again, so Codex and Claude Code are signed
-// in to another of their accounts first (nextOnForget), as its Use would
-// (StringKe, #4532: Claude's was refused while Codex's switched). Codex's
-// last one is signed out instead, as `codex logout` does (mamba on
-// Discord: a single Codex account couldn't be removed at all). Claude
-// Code's last one that it can be signed in to is kept, and the removal
-// refused (SignedInError, Only): magpie never signs Claude Code out.
+// ForgetLogin removes one Codex or plugin account. If Codex is signed in
+// to it, first switch to another saved account or sign Codex out.
 func ForgetLogin(agent, user string) error {
 	if settings.AccountDiscoveryOff() {
 		return errAccountDiscoveryOff
@@ -1739,42 +1189,16 @@ func ForgetLogin(agent, user string) error {
 	if pp, ok := pluginOfAgent(agent); ok {
 		return forgetPluginLogin(pp, user)
 	}
-	if agent == "claude" {
-		// nor while a run is in the account's own directory: magpie's own
-		// (a /usage, a warm-up) ends first, and another magpie process's
-		// is refused past the wait (#4532's run marks) — the removal here
-		// would take the directory from under that run (#3254)
-		mu := claudeDirRun(user)
-		mu.Lock()
-		defer mu.Unlock()
-		if err := waitClaudeRuns(user); err != nil {
-			return err
+	if !BuiltinSubscription(agent) {
+		return fmt.Errorf("%q does not support account management", agent)
+	}
+	if next := nextOnForget(agent, user); next != "" {
+		if err := SwitchLogin(agent, next); err != nil {
+			return fmt.Errorf("%s is signed in to %s now, and signing it in to %s first failed, so %s is kept: %w", loginAgentName(agent), user, next, user, err)
 		}
 	}
-	switch agent {
-	case "copilot":
-		return forgetCopilotLogin(user)
-	case ChatGPTAPIID:
-		return forgetSIWCLogin(user)
-	case "gemini", "antigravity":
-		return forgetGoogleLogin(agent, user)
-	}
-	if agent == "codex" || agent == "claude" {
-		// the account the agent is signed in to, with another saved: the
-		// agent is signed in to that one first, as its Use would, and this
-		// one is forgotten then, rather than Codex left signed out or the
-		// removal refused (vincentzhang1_55530 on Discord: a Team account
-		// removed beside a Plus one, and Codex was at its sign-in screen).
-		// A switch that fails removes nothing: the agent is still on user.
-		if next := nextOnForget(agent, user); next != "" {
-			if err := SwitchLogin(agent, next); err != nil {
-				return fmt.Errorf("%s is signed in to %s now, and signing it in to %s first failed, so %s is kept: %w", loginAgentName(agent), user, next, user, err)
-			}
-		}
-	}
-	signedOut, err := forgetLogin(agent, user)
+	signedOut, err := forgetCodexLogin(user)
 	if signedOut {
-		// gone from the agent too: nothing of it is served any more
 		ForgetAccounts()
 	}
 	return err
@@ -1809,78 +1233,46 @@ func nextOnForget(agent, user string) string {
 // alone (claude_token_env.go: its allowance can't be read, so magpie
 // can't tell when to move off or back), nor a ChatGPT account Codex
 // keeps in another folder (codexHeldIn).
-func switchable(l Login) bool { return !l.Token && !l.AccessOnly && l.home == "" }
+func switchable(l Login) bool { return !l.AccessOnly && l.home == "" }
 
-func forgetLogin(agent, user string) (signedOut bool, err error) {
+func forgetCodexLogin(user string) (signedOut bool, err error) {
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
 	ls := readLogins()
-	if live, ok := liveLogin(agent); ok && strings.EqualFold(live.User, user) {
-		other := slices.ContainsFunc(ls, func(l savedLogin) bool { return l.Agent == agent && !strings.EqualFold(l.User, user) })
-		if agent == "claude" {
-			// Claude Code is never signed out: its sign-in may be in the
-			// keychain, and magpie serves its saved accounts while it is
-			// signed out (claudeStandIn). Still on user, after a switch
-			// to another (ForgetLogin): that one couldn't be signed in to.
-			other = slices.ContainsFunc(ls, func(l savedLogin) bool {
-				return l.Agent == agent && !strings.EqualFold(l.User, user) && claudeSetupToken(l.Auth) == ""
-			})
-			return false, &SignedInError{Agent: agent, User: user, Only: !other}
+	if live, ok := liveLogin("codex"); ok && strings.EqualFold(live.User, user) {
+		other := slices.ContainsFunc(ls, func(l savedLogin) bool {
+			return l.Agent == "codex" && !strings.EqualFold(l.User, user) && codexHeldIn(l) == ""
+		})
+		if other {
+			return false, &SignedInError{Agent: "codex", User: user}
 		}
-		if agent == "codex" {
-			// nor one Codex keeps in another folder, which ~/.codex
-			// can't be signed in to (codexHeldIn)
-			other = slices.ContainsFunc(ls, func(l savedLogin) bool {
-				return l.Agent == agent && !strings.EqualFold(l.User, user) && codexHeldIn(l) == ""
-			})
-		}
-		if agent != "codex" || other {
-			return false, &SignedInError{Agent: agent, User: user}
-		}
-		// as `codex logout` does: the sign-in goes, all of it, from the
-		// keychain item and auth.json both (#2367)
 		if err := deleteCodexLogin(codexHome()); err != nil {
 			return false, err
 		}
 		signedOut = true
 	}
+	out := ls[:0]
+	found := false
 	for _, l := range ls {
-		if l.Agent == agent && strings.EqualFold(l.User, user) {
-			if home := codexHeldIn(l); home != "" {
-				// it would be read again from there at the next look: that
-				// folder's sign-in is set aside instead, its files left as
-				// they are (charliepu's .codex-db-backup-…, which no Codex
-				// runs in, refused with "codex logout")
-				in, _ := codexLoginIn(home)
-				if err := setCodexAside(home, in.Auth); err != nil {
-					return false, fmt.Errorf("removing %s, signed in to Codex in %s: %w", l.User, home, err)
-				}
+		if l.Agent != "codex" || !strings.EqualFold(l.User, user) {
+			out = append(out, l)
+			continue
+		}
+		found = true
+		if home := codexHeldIn(l); home != "" {
+			// Leave the other Codex folder's credential in place and record
+			// that magpie should not discover it again.
+			in, _ := codexLoginIn(home)
+			if err := setCodexAside(home, in.Auth); err != nil {
+				return false, fmt.Errorf("removing %s, signed in to Codex in %s: %w", l.User, home, err)
 			}
 		}
 	}
-	out := ls[:0]
-	found := false
-	var gone savedLogin
-	for _, l := range ls {
-		if l.Agent == agent && strings.EqualFold(l.User, user) {
-			found, gone = true, l
-			continue
-		}
-		out = append(out, l)
-	}
 	if !found {
 		if signedOut {
-			return true, nil // signed in, not saved yet
+			return true, nil
 		}
-		return false, fmt.Errorf("no saved %s account %q", agent, user)
-	}
-	if agent == "claude" {
-		// a setup-token Claude Code uses: taken out of its settings.json,
-		// and Claude Code is on its own sign-in again
-		if err := claudeTokenGone(gone); err != nil {
-			return false, fmt.Errorf("removing %s, which Claude Code uses: %w", user, err)
-		}
-		forgetClaudeDir(user)
+		return false, fmt.Errorf("no saved codex account %q", user)
 	}
 	return signedOut, writeLogins(out)
 }
@@ -1908,8 +1300,6 @@ func loginAgentName(agent string) string {
 	switch agent {
 	case "codex":
 		return "Codex"
-	case "claude":
-		return "Claude Code"
 	}
 	return agent
 }
@@ -1935,121 +1325,8 @@ func ForgetAccounts() {
 // forgetAccountCaches makes the next look at the accounts read them afresh.
 func forgetAccountCaches() {
 	Changed() // the providers a request holds (All)
-	forgetClaudeCredential()
-	forgetClaudeStatus()
-	forgetCursorStatus()
 	subscriptionUsageCache.Lock()
 	subscriptionUsageCache.at = time.Time{}
 	subscriptionUsageCache.data = nil
 	subscriptionUsageCache.Unlock()
-}
-
-// claudeSignInOfAnother says the Claude sign-in l carries is another saved
-// account's, not the one its profile names: Claude Code's credential and
-// ~/.claude.json were read from two moments, as when magpie switches
-// Claude Code (keeping it signed in to one account) and a Claude Code
-// started on the account before writes that one's profile after. Saved,
-// it put the one account's sign-in and plan under the other's name, whose
-// runs and Usage card then were the first's (netfishx on X). The account
-// the profile names holding the sign-in already, it is that one's.
-func claudeSignInOfAnother(ls []savedLogin, l savedLogin) bool {
-	same, others := claudeHolders(ls, l)
-	return !same && len(others) > 0
-}
-
-// claudeHolders are the saved Claude accounts holding the sign-in l
-// carries: same when l's own record (sameLogin) is one of them, others the
-// rest.
-func claudeHolders(ls []savedLogin, l savedLogin) (same bool, others []savedLogin) {
-	if l.Agent != "claude" {
-		return false, nil
-	}
-	c, ok := parseClaudeCredentials(l.Auth)
-	tok := claudeSetupToken(l.Auth)
-	if !ok && tok == "" {
-		return false, nil
-	}
-	holds := func(x savedLogin) bool {
-		if tok != "" {
-			return claudeSetupToken(x.Auth) == tok
-		}
-		o, ok := parseClaudeCredentials(x.Auth)
-		return ok && (c.OAuth.AccessToken != "" && o.OAuth.AccessToken == c.OAuth.AccessToken ||
-			c.OAuth.RefreshToken != "" && o.OAuth.RefreshToken == c.OAuth.RefreshToken)
-	}
-	for _, x := range ls {
-		if x.Agent != "claude" || !holds(x) {
-			continue
-		}
-		if sameLogin(x, l) {
-			return true, nil
-		}
-		others = append(others, x)
-	}
-	return false, others
-}
-
-// claudeSignInOwner is the account Claude Code is signed in to by its
-// sign-in, l named by its profile: when the profile is another's
-// (claudeSignInOfAnother) and one saved account alone holds the sign-in,
-// that one. Named by the profile, the account switched to was taken for
-// the one before: its /usage went through the other's proxy and was shown
-// on the other's card (#1938).
-//
-// Held by none, the sign-in is new: Claude Code signed in anew, or renewed
-// the one it had, whose tokens are new too. Under a profile that names
-// another account than the one Claude Code held at the last look, and the
-// very profile it named then (HeldAs), it is the held account's renewed:
-// a /login writes its own account's profile, while a Claude Code started
-// on the other account before a switch kept writing that one's. Named by
-// the profile, the account the user made first was saved with the other's
-// name and shown as that one, and the other's record took its tokens
-// (motui9535: made first in Providers, then a refresh of Usage, whose
-// /usage renewed the sign-in, turned the first back).
-func claudeSignInOwner(ls []savedLogin, l savedLogin) savedLogin {
-	same, others := claudeHolders(ls, l)
-	switch {
-	case !same && len(others) == 1:
-		l.User, l.Profile = others[0].User, others[0].Profile
-	case !same && len(others) == 0:
-		if h, ok := claudeRenewedHeld(ls, l); ok {
-			l.User, l.Profile = h.User, h.Profile
-		}
-	}
-	return l
-}
-
-// claudeRenewedHeld is the Held account whose sign-in Claude Code renewed,
-// when l, held by no saved account, is that (claudeSignInOwner): its
-// profile is the one read at the last look, and names another account
-// than the held one; the plan, when both say one, the held one's.
-func claudeRenewedHeld(ls []savedLogin, l savedLogin) (savedLogin, bool) {
-	key := claudeProfileKey(l.Profile)
-	if l.Agent != "claude" || key == "" {
-		return savedLogin{}, false
-	}
-	c, ok := parseClaudeCredentials(l.Auth)
-	if !ok {
-		return savedLogin{}, false
-	}
-	for _, h := range ls {
-		if h.Agent != "claude" || !h.Held || h.HeldAs != key || sameLogin(h, l) || claudeSetupToken(h.Auth) != "" {
-			continue
-		}
-		if plan := c.OAuth.plan(); plan != "" && h.Plan != "" && !strings.EqualFold(plan, h.Plan) {
-			return savedLogin{}, false
-		}
-		return h, true
-	}
-	return savedLogin{}, false
-}
-
-// claudeProfileKey is the account a ~/.claude.json profile names, by
-// email and organization: "" for none.
-func claudeProfileKey(profile json.RawMessage) string {
-	email, org := claudeWho(profile)
-	if strings.TrimSpace(email) == "" {
-		return ""
-	}
-	return strings.ToLower(strings.TrimSpace(email)) + " " + org
 }

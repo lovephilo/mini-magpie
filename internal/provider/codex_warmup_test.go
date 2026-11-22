@@ -184,7 +184,6 @@ func TestWarmAfterResetCardThenOfficialReset(t *testing.T) {
 	}{
 		{"codex week", "week", "7 days", week, nil, false},
 		{"codex 5 hours", "all", "5 hours", fiveHours, nil, false},
-		{"claude week, left out", "week", "7 days", week, claudeWindowsExpected, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "codex-warmup.json")

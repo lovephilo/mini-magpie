@@ -11,7 +11,7 @@ import (
 // as indexing, or the page shows its indexing show for every catch-up read
 // (Image #15: the show came back again and again at 3 of 3 files read).
 func TestSaveBehindTheRead(t *testing.T) {
-	setup(t)
+	setupMore(t)
 	release := make(chan struct{})
 	writing := make(chan struct{}, 8)
 	var once sync.Once

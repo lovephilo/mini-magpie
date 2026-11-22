@@ -21,10 +21,8 @@ import (
 	"github.com/yetone/magpie/internal/edit"
 )
 
-// Pi's extensions and packages, for each Pi magpie knows of: this
-// machine's, and one in each WSL distro (leokon3 on Discord, who runs both
-// and moves an extension from one to the other). Everything here is read
-// and written as Pi's own package manager and `pi config` do it
+// Pi's extensions and packages, read and written as Pi's own package
+// manager and `pi config` do it
 // (@earendil-works/pi-coding-agent 1.4.0, dist/core/package-manager.js and
 // dist/modes/interactive/components/config-selector.js):
 //
@@ -49,15 +47,11 @@ type PiExtensions struct {
 	Pis []PiHere `json:"pis"`
 }
 
-// PiHere is one Pi: this machine's, or one in a WSL distro.
+// PiHere describes a local Pi installation.
 type PiHere struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Icon string `json:"icon"`
-	WSL  string `json:"wsl,omitempty"`
-	// Asleep: its distro isn't running, and nothing in it is read, as that
-	// would start it (#3896)
-	Asleep bool `json:"asleep,omitempty"`
 	// Dir is its agent folder, as magpie opens it
 	Dir string `json:"dir,omitempty"`
 	// Err says why its settings.json can't be read: nothing is listed,
@@ -111,45 +105,21 @@ type PiPackage struct {
 	raw json.RawMessage
 }
 
-// piPlace is a Pi as this file reads it: its agent folder, and where its
-// own machine's ~ and / are, as magpie opens them.
+// piPlace identifies the agent folder, home and npm roots Pi reads.
 type piPlace struct {
-	a      *agent.Agent
-	dir    string
-	home   string
-	root   string // a WSL distro's /, "" for this machine
-	roots  []string
-	asleep bool
-	err    error
+	a     *agent.Agent
+	dir   string
+	home  string
+	roots []string
 }
 
 // piPlaces are the Pis here; a var for tests.
 var piPlaces = func() []piPlace {
 	var out []piPlace
 	for _, a := range detected() {
-		kind, _, _ := strings.Cut(a.ID, "@")
-		if kind != "pi" || a.CLIMissing() {
-			continue
-		}
-		if a.WSL == "" {
+		if a.ID == "pi" && !a.CLIMissing() {
 			out = append(out, piPlace{a: a, dir: a.Dir, home: home(), roots: piGlobalRoots()})
-			continue
 		}
-		if isAsleep(a) {
-			out = append(out, piPlace{a: a, asleep: true})
-			continue
-		}
-		t := wslTargetOf(a)
-		if t == nil {
-			out = append(out, piPlace{a: a, asleep: true})
-			continue
-		}
-		h := a.Home
-		p := piPlace{a: a, dir: filepath.Dir(t.Skills), home: h, roots: wslPiRoots(h), err: t.Unreached}
-		if lh := linuxHome(h); lh != "" && strings.HasSuffix(filepath.ToSlash(h), lh) {
-			p.root = h[:len(h)-len(lh)]
-		}
-		out = append(out, p)
 	}
 	return out
 }
@@ -203,14 +173,7 @@ func (p piPlace) settings() (piConf, error) {
 }
 
 func (p piPlace) read() PiHere {
-	h := PiHere{ID: p.a.ID, Name: p.a.Name, Icon: p.a.Icon, WSL: p.a.WSL, Asleep: p.asleep, Dir: p.dir, Extensions: []PiExt{}, Packages: []PiPackage{}}
-	if p.asleep {
-		return h
-	}
-	if p.err != nil {
-		h.Err = p.err.Error()
-		return h
-	}
+	h := PiHere{ID: p.a.ID, Name: p.a.Name, Icon: p.a.Icon, Dir: p.dir, Extensions: []PiExt{}, Packages: []PiPackage{}}
 	s, err := p.settings()
 	if err != nil {
 		h.Err = err.Error()
@@ -233,13 +196,13 @@ func (p piPlace) extensions(s piConf) []PiExt {
 			continue
 		}
 		at := p.resolve(e)
-		fi, err := os.Stat(p.open(at))
+		fi, err := os.Stat(at)
 		if err != nil {
 			continue
 		}
 		var files []string
 		if fi.IsDir() {
-			files = p.under(at, piDirEntries)
+			files = piDirEntries(at)
 		} else {
 			files = []string{at}
 		}
@@ -255,7 +218,7 @@ func (p piPlace) extensions(s piConf) []PiExt {
 	dir := filepath.Join(p.dir, "extensions")
 	// a folder that is itself one extension (a package.json or an index
 	// there): its files, as one
-	if files := p.under(dir, piResolveEntries); files != nil {
+	if files := piResolveEntries(dir); files != nil {
 		x := PiExt{ID: "extensions", Name: "extensions", Path: p.shown(dir), Folder: true, files: files}
 		if !slices.ContainsFunc(files, func(f string) bool { return seen[f] }) {
 			out = append(out, p.judge(x, s.exts, false))
@@ -269,7 +232,7 @@ func (p piPlace) extensions(s piConf) []PiExt {
 			continue
 		}
 		at := filepath.Join(dir, n)
-		fi, err := os.Stat(p.open(at))
+		fi, err := os.Stat(at)
 		if err != nil {
 			continue
 		}
@@ -278,7 +241,7 @@ func (p piPlace) extensions(s piConf) []PiExt {
 		case fi.Mode().IsRegular() && (strings.HasSuffix(n, ".ts") || strings.HasSuffix(n, ".js")):
 			files = []string{at}
 		case fi.IsDir():
-			files = p.under(at, piResolveEntries)
+			files = piResolveEntries(at)
 		}
 		if len(files) == 0 || slices.ContainsFunc(files, func(f string) bool { return seen[f] }) {
 			continue
@@ -319,25 +282,14 @@ func (p piPlace) key(f string) string {
 	return filepath.ToSlash(rel)
 }
 
-// posixAbs is f as its own machine names it: in a WSL distro, the
-// distro's path.
-func (p piPlace) posixAbs(f string) string {
-	if p.root != "" && strings.HasPrefix(strings.ToLower(f), strings.ToLower(p.root)) {
-		return "/" + strings.TrimLeft(filepath.ToSlash(f[len(p.root):]), "/")
-	}
-	return filepath.ToSlash(f)
-}
-
-// shown is f as the Pi's own machine names it, ~ for its home.
+// shown displays a path under the user's home with a tilde.
 func (p piPlace) shown(f string) string {
-	a := p.posixAbs(f)
-	if h := p.posixAbs(p.home); h != "" && strings.HasPrefix(a, strings.TrimRight(h, "/")+"/") {
-		return "~" + a[len(strings.TrimRight(h, "/")):]
+	a := filepath.ToSlash(f)
+	h := strings.TrimRight(filepath.ToSlash(p.home), "/")
+	if p.home != "" && strings.HasPrefix(a, h+"/") {
+		return "~" + a[len(h):]
 	}
-	if p.root == "" {
-		return f
-	}
-	return a
+	return f
 }
 
 // resolve is a path settings.json names, where magpie opens it: from the
@@ -349,43 +301,10 @@ func (p piPlace) resolve(e string) string {
 		return p.home
 	case strings.HasPrefix(e, "~/") || strings.HasPrefix(e, `~\`):
 		return filepath.Join(p.home, filepath.FromSlash(e[2:]))
-	case p.root != "" && strings.HasPrefix(e, "/"):
-		return filepath.Join(p.root, filepath.FromSlash(e))
 	case filepath.IsAbs(e):
 		return e
 	}
 	return filepath.Join(p.dir, filepath.FromSlash(e))
-}
-
-// open is f where magpie can open it: in a WSL distro, below a link of
-// the distro's, where the link leads (agent.WSLOpen).
-func (p piPlace) open(f string) string {
-	if p.a == nil || p.a.WSL == "" {
-		return f
-	}
-	if o, err := agent.WSLOpen(p.a, f); err == nil {
-		return o
-	}
-	return f
-}
-
-// under is find's files of the folder dir, named under dir as Pi names
-// them (its path, not where a link there leads), though read where magpie
-// opens it.
-func (p piPlace) under(dir string, find func(string) []string) []string {
-	o := p.open(dir)
-	got := find(o)
-	if o == dir || got == nil {
-		return got
-	}
-	out := make([]string, 0, len(got))
-	for _, f := range got {
-		if rel, err := filepath.Rel(o, f); err == nil {
-			f = filepath.Join(dir, rel)
-		}
-		out = append(out, f)
-	}
-	return out
 }
 
 func piIsPattern(s string) bool {
@@ -452,14 +371,14 @@ func (p piPlace) applied(f string, entries []string) bool {
 func (p piPlace) exact(f, pat string) bool {
 	pat = strings.TrimPrefix(strings.TrimPrefix(pat, "./"), `.\`)
 	pat = posix.Clean(filepath.ToSlash(pat))
-	return pat == p.key(f) || pat == p.posixAbs(f)
+	return pat == p.key(f) || pat == filepath.ToSlash(f)
 }
 
 // matches is matchesAnyPattern: a glob against f's path from the agent
 // folder, its name, or its whole path.
 func (p piPlace) matches(f, pat string) bool {
 	re := piGlob(filepath.ToSlash(pat))
-	return re.MatchString(p.key(f)) || re.MatchString(filepath.Base(f)) || re.MatchString(p.posixAbs(f))
+	return re.MatchString(p.key(f)) || re.MatchString(filepath.Base(f)) || re.MatchString(filepath.ToSlash(f))
 }
 
 // piGlob is a minimatch pattern as a regexp: ** any path, * and ? within
@@ -734,12 +653,6 @@ func piPlaceOf(id string) (piPlace, error) {
 		if p.a.ID != id {
 			continue
 		}
-		if p.asleep {
-			return p, fmt.Errorf("WSL %s isn't running, and magpie doesn't start it to change %s: start the distro (open its terminal), then try again", p.a.WSL, p.a.Name)
-		}
-		if p.err != nil {
-			return p, p.err
-		}
 		return p, nil
 	}
 	return piPlace{}, fmt.Errorf("%s isn't installed", id)
@@ -937,7 +850,7 @@ func CopyPi(from, to, ext, pkg string) (*PiCopied, error) {
 	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
 		return nil, err
 	}
-	if err := piCopyTree(src.open(x.src), at); err != nil {
+	if err := piCopyTree(x.src, at); err != nil {
 		os.RemoveAll(at)
 		return nil, err
 	}

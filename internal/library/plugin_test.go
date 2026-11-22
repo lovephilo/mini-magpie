@@ -1,9 +1,9 @@
 package library
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -31,9 +31,20 @@ func pluginAgents(t *testing.T, h string) {
 	write(t, filepath.Join(h, ".config/opencode/opencode.json"), "{}\n")
 }
 
+func importedHook(t *testing.T, l *Library, bundle, event string) *Hook {
+	t.Helper()
+	for _, hook := range l.Hooks {
+		if hook.Bundle == bundle && hook.Event == event {
+			return hook
+		}
+	}
+	t.Fatalf("plugin %s has no %s hook", bundle, event)
+	return nil
+}
+
 func TestPluginImportCarryOnOffRemove(t *testing.T) {
-	h := sandbox(t)
-	pluginAgents(t, h)
+	h := toySandbox(t)
+	setPiVersion(t, "1.4.0")
 	src := filepath.Join(t.TempDir(), "acme")
 	writePlugin(t, src)
 
@@ -46,7 +57,7 @@ func TestPluginImportCarryOnOffRemove(t *testing.T) {
 		t.Fatalf("candidate: %+v", c)
 	}
 
-	res := ok(t)(InstallPlugins(src, nil, []string{"claude", "codex"}))
+	res := ok(t)(InstallPlugins(src, nil, []string{"pi", "toy"}))
 	if len(res.Installed) != 1 || res.Installed[0] != "acme-kit" {
 		t.Fatalf("installed: %+v", res.Installed)
 	}
@@ -62,69 +73,70 @@ func TestPluginImportCarryOnOffRemove(t *testing.T) {
 		t.Fatalf("skills: %+v", v.Skills)
 	}
 
-	// carried, each part to the agents that take it
-	if got := read(t, filepath.Join(h, ".claude/agents/reviewer.md")); !strings.Contains(got, "You review code.") || !strings.Contains(got, `skills: ["tdd"]`) {
-		t.Errorf("claude subagent:\n%s", got)
+	// Hooks and subagents keep their definitions in the Library.
+	l := loaded(t)
+	if got := l.subagent("reviewer"); got == nil || got.Bundle != "acme-kit" || got.Prompt != "You review code." || !slices.Equal(got.Skills, []string{"tdd"}) {
+		t.Errorf("subagent: %+v", got)
 	}
-	if _, err := os.Stat(filepath.Join(h, ".codex/agents/reviewer.toml")); err != nil {
-		t.Errorf("codex subagent: %v", err)
+	lint := importedHook(t, l, "acme-kit", "after-tool")
+	if strings.Trim(lint.Command, `"`) != root+"/scripts/lint.sh" || lint.Matcher != "shell" || lint.Timeout != 20 {
+		t.Errorf("lint hook: %+v", lint)
 	}
-	if _, err := os.Lstat(filepath.Join(h, ".claude/skills/tdd")); err != nil {
-		t.Errorf("claude skill: %v", err)
+	if got := importedHook(t, l, "acme-kit", "turn-end").Command; got != "echo done" {
+		t.Errorf("turn-end command: %q", got)
 	}
-	// ${CLAUDE_PLUGIN_ROOT} is replaced as written, so the rest of the path
-	// keeps its forward slashes (as Claude Code expands it on Windows), and
-	// the files hold it JSON-escaped
-	inJSON := func(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }
-	settings := read(t, filepath.Join(h, ".claude/settings.json"))
-	for _, want := range []string{inJSON(root + "/scripts/lint.sh"), "Bash", "echo done"} {
-		if !strings.Contains(settings, want) {
-			t.Errorf("claude settings lack %q:\n%s", want, settings)
+	if got := importedHook(t, l, "acme-kit", "claude:PreCompact").Command; got != "echo compacting" {
+		t.Errorf("PreCompact command: %q", got)
+	}
+
+	placed := func(agentID, skillPath string, want bool) {
+		t.Helper()
+		if want {
+			if !ours(skillPath, "tdd") {
+				t.Errorf("%s has no library skill at %s", agentID, skillPath)
+			}
+		} else if _, err := os.Lstat(skillPath); !os.IsNotExist(err) {
+			t.Errorf("%s still has its skill at %s: %v", agentID, skillPath, err)
+		}
+		target := targetByID(agentID)
+		if target == nil || target.MCP == nil {
+			t.Fatalf("%s has no MCP test target", agentID)
+		}
+		servers, err := target.MCP.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := servers["acme-db"]
+		if !want {
+			if s != nil {
+				t.Errorf("%s still has the plugin's server: %+v", agentID, s)
+			}
+			return
+		}
+		if s == nil || s.Command != root+"/bin/db" || !slices.Equal(s.Args, []string{"--data", data}) {
+			t.Errorf("%s's server lacks the plugin's folders: %+v", agentID, s)
 		}
 	}
-	if strings.Contains(settings, "compacting") == false {
-		t.Errorf("claude's own PreCompact hook missing:\n%s", settings)
-	}
-	if codexHooks := read(t, filepath.Join(h, ".codex/hooks.json")); strings.Contains(codexHooks, "compacting") {
-		t.Errorf("codex was given claude's own event:\n%s", codexHooks)
-	}
-	cj := read(t, filepath.Join(h, ".claude.json"))
-	if !strings.Contains(cj, inJSON(root+"/bin/db")) || !strings.Contains(cj, inJSON(data)) {
-		t.Errorf("claude's server lacks the plugin's folders:\n%s", cj)
-	}
-	if !strings.Contains(read(t, filepath.Join(h, ".codex/config.toml")), "acme-db") {
-		t.Errorf("codex lacks the server")
-	}
+	piSkill, toySkill := filepath.Join(h, ".pi/agent/skills/tdd"), filepath.Join(h, ".toy/skills/tdd")
+	placed("pi", piSkill, true)
+	placed("toy", toySkill, true)
 	if _, err := os.Stat(data); err != nil {
 		t.Errorf("data folder: %v", err)
 	}
 
-	// off: every part leaves every agent, and stays in the library
+	// Turning off withdraws placed resources and retains the definitions.
 	ok(t)(PluginOn("acme-kit", false))
-	for _, f := range []string{".claude/agents/reviewer.md", ".claude/skills/tdd", ".codex/agents/reviewer.toml"} {
-		if _, err := os.Lstat(filepath.Join(h, f)); err == nil {
-			t.Errorf("%s stays while the plugin is off", f)
-		}
-	}
-	if s := read(t, filepath.Join(h, ".claude/settings.json")); strings.Contains(s, "echo done") || strings.Contains(s, "compacting") {
-		t.Errorf("hooks stay while off:\n%s", s)
-	}
-	if s := read(t, filepath.Join(h, ".claude.json")); strings.Contains(s, "acme-db") {
-		t.Errorf("server stays while off:\n%s", s)
-	}
-	if v := View0(t); len(v.Skills) != 1 || len(v.Servers) != 1 || len(v.Subagents) != 1 || !v.Plugins[0].Off {
+	placed("pi", piSkill, false)
+	placed("toy", toySkill, false)
+	if v := View0(t); len(v.Skills) != 1 || len(v.Servers) != 1 || len(v.Hooks) != 3 || len(v.Subagents) != 1 || len(v.Plugins) != 1 || !v.Plugins[0].Off {
 		t.Fatalf("off keeps the parts in the library: %+v", v)
 	}
 
-	// on again, and for one agent only
-	ok(t)(PluginAgents("acme-kit", []string{"codex"}))
+	// Give the plugin to one target when switching it back on.
+	ok(t)(PluginAgents("acme-kit", []string{"toy"}))
 	ok(t)(PluginOn("acme-kit", true))
-	if _, err := os.Stat(filepath.Join(h, ".claude/agents/reviewer.md")); err == nil {
-		t.Errorf("claude got the subagent it wasn't ticked for")
-	}
-	if _, err := os.Stat(filepath.Join(h, ".codex/agents/reviewer.toml")); err != nil {
-		t.Errorf("codex: %v", err)
-	}
+	placed("pi", piSkill, false)
+	placed("toy", toySkill, true)
 
 	// removed: nothing of it is left, in an agent or the library
 	ok(t)(RemovePlugin("acme-kit"))
@@ -135,20 +147,19 @@ func TestPluginImportCarryOnOffRemove(t *testing.T) {
 	if _, err := os.Stat(root); err == nil {
 		t.Errorf("its folder stays")
 	}
-	if _, err := os.Stat(filepath.Join(h, ".codex/agents/reviewer.toml")); err == nil {
-		t.Errorf("codex's subagent stays")
-	}
+	placed("toy", toySkill, false)
 }
 
 // The user's own items by the same names are never written over, and a
 // plugin never takes them for its own.
 func TestPluginNameClashKeepsTheUsersOwn(t *testing.T) {
 	h := sandbox(t)
-	pluginAgents(t, h)
-	ok(t)(SaveServer("", Server{Name: "acme-db", Transport: "stdio", Command: "mine", Agents: []string{"claude"}}))
+	setPiVersion(t, "1.4.0")
+	mcpFile := filepath.Join(h, ".pi/agent/mcp.json")
+	ok(t)(SaveServer("", Server{Name: "acme-db", Transport: "stdio", Command: "mine", Agents: []string{"pi"}}))
 	src := filepath.Join(t.TempDir(), "acme")
 	writePlugin(t, src)
-	res := ok(t)(InstallPlugins(src, nil, []string{"claude"}))
+	res := ok(t)(InstallPlugins(src, nil, []string{"pi"}))
 	if len(res.Skipped) == 0 {
 		t.Fatalf("nothing said about the clash")
 	}
@@ -165,11 +176,16 @@ func TestPluginNameClashKeepsTheUsersOwn(t *testing.T) {
 	if own != 1 || theirs != 1 {
 		t.Fatalf("servers: %+v", v.Servers)
 	}
+	if servers := piServers(t, mcpFile); servers["acme-db"]["command"] != "mine" || servers["acme-kit-acme-db"]["command"] != pluginDir("acme-kit")+"/bin/db" {
+		t.Errorf("Pi's servers after import: %+v", servers)
+	}
 	ok(t)(RemovePlugin("acme-kit"))
 	if v := View0(t); len(v.Servers) != 1 || v.Servers[0].Command != "mine" {
 		t.Errorf("remove took the user's own: %+v", v.Servers)
 	}
-	_ = h
+	if servers := piServers(t, mcpFile); len(servers) != 1 || servers["acme-db"]["command"] != "mine" {
+		t.Errorf("Pi's servers after remove: %+v", servers)
+	}
 }
 
 // A marketplace lists several plugins, each a folder in it; one picked is
@@ -177,7 +193,7 @@ func TestPluginNameClashKeepsTheUsersOwn(t *testing.T) {
 // where it was given.
 func TestPluginMarketplaceAndUpdate(t *testing.T) {
 	h := sandbox(t)
-	pluginAgents(t, h)
+	setPiVersion(t, "1.4.0")
 	mk := filepath.Join(t.TempDir(), "market")
 	write(t, filepath.Join(mk, ".claude-plugin/marketplace.json"), `{"name":"m","plugins":[
 	  {"name":"one","source":"./plugins/one","description":"First"},
@@ -197,21 +213,24 @@ func TestPluginMarketplaceAndUpdate(t *testing.T) {
 	if _, err := InstallPlugins(mk, nil, nil); err == nil {
 		t.Fatalf("a marketplace with no pick installs nothing")
 	}
-	ok(t)(InstallPlugins(mk, []string{"one", "two"}, []string{"claude"}))
+	ok(t)(InstallPlugins(mk, []string{"one", "two"}, []string{"pi"}))
 	v := View0(t)
 	if len(v.Plugins) != 2 || v.Plugins[0].Description != "First" || len(v.Skills) != 1 || len(v.Servers) != 1 || v.Servers[0].Transport != "http" {
 		t.Fatalf("%+v", v)
+	}
+	if !given(h, ".pi/agent", "a") || piServers(t, filepath.Join(h, ".pi/agent/mcp.json"))["two-srv"]["url"] != "https://example.com/mcp" {
+		t.Error("Pi didn't get both plugins' resources")
 	}
 	ok(t)(PluginOn("one", false))
 	write(t, filepath.Join(mk, "plugins/one/skills/b/SKILL.md"), "---\nname: b\ndescription: B\n---\nB\n")
 	ok(t)(UpdatePlugin("one"))
 	v = View0(t)
-	if len(v.Skills) != 2 || !v.Plugins[0].Off || len(v.Plugins[0].Agents) != 1 {
+	if len(v.Skills) != 2 || !v.Plugins[0].Off || !slices.Equal(v.Plugins[0].Agents, []string{"pi"}) {
 		t.Fatalf("update keeps off and agents: %+v", v.Plugins[0])
 	}
 	for _, s := range v.Skills {
-		if len(s.Agents) != 0 {
-			t.Errorf("%s was given to %v while off", s.Name, s.Agents)
+		if len(s.Agents) != 0 || given(h, ".pi/agent", s.Name) {
+			t.Errorf("%s was given to an agent while off: %v", s.Name, s.Agents)
 		}
 	}
 }
@@ -248,7 +267,7 @@ func View0(t *testing.T) *View {
 // Every route that takes an agent's id takes a profile's: the plugin's
 // agents, an agent's own instructions and how it is given skills.
 func TestLibraryTakesAProfilesAgentID(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	pluginAgents(t, h)
 	write(t, filepath.Join(h, ".claude-magpie-desktop/settings.json"), "{}\n")
 	const prof = "claude#magpie-desktop"
@@ -256,8 +275,8 @@ func TestLibraryTakesAProfilesAgentID(t *testing.T) {
 	writePlugin(t, src)
 	ok(t)(InstallPlugins(src, nil, []string{"claude", prof}))
 	skill := filepath.Join(h, ".claude-magpie-desktop/skills/tdd")
-	if _, err := os.Lstat(skill); err != nil {
-		t.Fatalf("the profile's skill: %v", err)
+	if _, err := os.Lstat(skill); !os.IsNotExist(err) {
+		t.Fatalf("the uninstalled profile was given a skill: %v", err)
 	}
 
 	// off for the profile alone
@@ -270,8 +289,8 @@ func TestLibraryTakesAProfilesAgentID(t *testing.T) {
 	}
 	// and on again
 	ok(t)(PluginAgents("acme-kit", []string{"claude", prof}))
-	if _, err := os.Lstat(skill); err != nil {
-		t.Errorf("on again: %v", err)
+	if v := View0(t); len(v.Plugins) != 1 || !slices.Contains(v.Plugins[0].Agents, prof) {
+		t.Fatalf("legacy profile assignment was dropped: %+v", v.Plugins)
 	}
 
 	ok(t)(SetSkillHow(prof, HowCopy))

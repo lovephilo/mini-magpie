@@ -98,6 +98,33 @@ func TestDistillCompleteThroughGateway(t *testing.T) {
 	}
 }
 
+// The page only needs aggregate progress, never session or recording keys.
+func TestDistillViewOmitsSourceProgress(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	path := memdistill.Path()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := `{"on":true,"done":{"pi/secret-session":"2026-01-01T00:00:00Z"},"gatewayInitialized":true,"gatewayGroups":{"pi/secret-session":{"last":"2026-01-01T00:00:00Z","sources":["private-client"]}},"gatewaySources":{"private-client/secret-session":{"seen":"2026-01-01T00:00:00Z","read":"2026-01-01T00:00:00Z"}}}`
+	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	view, err := readDistill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"secret-session", "private-client", "gatewayInitialized", "gatewayGroups", "gatewaySources", `"done"`} {
+		if strings.Contains(string(body), private) {
+			t.Fatalf("page includes internal progress %q: %s", private, body)
+		}
+	}
+}
+
 // The nightly tidy's routes: switched on and off, and the last tidy
 // undone once, the memories it set aside back where they were.
 func TestDreamRoutes(t *testing.T) {

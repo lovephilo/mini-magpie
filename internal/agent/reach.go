@@ -1,22 +1,16 @@
 package agent
 
 import (
-	"cmp"
 	"crypto/tls"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/netproxy"
-	"github.com/yetone/magpie/internal/wslrun"
 )
 
 // An agent pointed at magpie by an address other than this machine's
@@ -295,116 +289,58 @@ func (a *Agent) unreachable(on Field, now string) *Drift {
 	if !offLoopback(addr) {
 		return nil
 	}
-	// both asked at once, so one round of probes settles it
-	inside := a.reachFrom != nil && gateway.OnWSLNet(addr)
-	var ok, known bool
-	if inside {
-		ok, known = a.reachFrom(addr)
-	} else {
-		ok, known = reachable(addr)
-	}
+	ok, known := reachable(addr)
 	up, upKnown := reachable(gateway.URL())
 	if ok || !known || !up || !upKnown {
 		return nil
 	}
-	d := &Drift{Kind: "unreachable", Field: on.Key, Now: now, Want: now, Addr: addr}
-	host := strings.TrimPrefix(strings.TrimPrefix(addr, "http://"), "https://")
-	if inside {
-		// magpie listens there itself (gateway/wsl.go): what keeps WSL out
-		// is Windows' firewall
-		d.Detail = a.Name + " is pointed at magpie at " + addr + ", where magpie listens for WSL, but nothing answers there from WSL " + a.WSL + ": Windows' firewall keeps WSL out. " +
-			"Allow magpie in when Windows asks, or, in PowerShell as administrator: " + wslFirewallCommand() + ". " +
-			"On Windows 11, networkingMode=mirrored under [wsl2] in %UserProfile%\\.wslconfig lets WSL reach magpie at 127.0.0.1 instead."
-		if to, distro := wslMovedFrom(addr); to != "" {
-			// another of Windows' addresses answers from WSL (wslFindVia)
-			d.Move = to
-			d.Detail = a.Name + " is pointed at magpie at " + addr + ", where nothing answers from WSL " + distro + ", but magpie answers it at " + to + ": Use " + to + " points " + a.Name + " there."
-		}
-		return d
-	}
-	d.Detail = a.Name + " is pointed at magpie at " + addr + ", where nothing answers from this computer, though magpie answers at " + gateway.URL() + ". "
-	if a.WSL != "" || runtime.GOOS == "windows" {
-		d.Detail += "Under WSL's NAT networking, Windows as WSL sees it reaches magpie only while something listens on " + host +
-			": magpie itself with Settings › Network and sharing › Share on local network on (it then listens on every address, and asks other computers for a gateway key), or a forward of your own (netsh interface portproxy, which may need setting up again after Windows restarts). " +
-			"Once it answers here and WSL still can't connect, Windows' firewall may be keeping WSL out: allow the port " + gateway.Port() + " for the WSL network. " +
-			"On Windows 11, networkingMode=mirrored under [wsl2] in %UserProfile%\\.wslconfig lets WSL reach magpie at 127.0.0.1 instead."
-	} else {
-		d.Detail += "Whatever forwarded " + host + " to magpie isn't listening now; start it again, or point " + a.Name + " at " + gateway.URL() + "."
-	}
-	if to, distro := wslMovedFrom(addr); to != "" {
-		d.Move = to
-		d.Detail += " WSL " + distro + " reaches Windows at " + to + " now, not " + addr + " as before: Use " + to + " points " + a.Name + " there."
-	}
-	return d
+	detail := a.Name + " is pointed at magpie at " + addr + ", where nothing answers from this computer, though magpie answers at " + gateway.URL() + "."
+	return &Drift{Kind: "unreachable", Field: on.Key, Now: now, Want: now, Addr: addr, Detail: detail}
 }
 
-// wslFirewallCommand lets magpie in from WSL's networks through Windows'
-// firewall, for an administrator's PowerShell. WSL's network is a Public
-// one, so a rule for Private networks only (what Windows' own prompt
-// offers ticked) doesn't do.
-func wslFirewallCommand() string {
-	exe, err := os.Executable()
-	if err != nil || exe == "" {
-		exe = "magpie.exe"
+// onAnotherMachine says base is an http(s) address whose host isn't this
+// machine's loopback.
+func onAnotherMachine(base string) bool {
+	if loopbackAuthority(base) {
+		return false
 	}
-	return "New-NetFirewallRule -DisplayName 'magpie (WSL)' -Direction Inbound -Action Allow -Profile Any -InterfaceAlias 'vEthernet (WSL*)' -Program '" + strings.ReplaceAll(exe, "'", "''") + "'"
-}
-
-// wslMovedFrom is the address a WSL distro reaches Windows at now, when
-// base is on one it reached Windows at before (its networking's address
-// changed since, or it is in mirrored or consomme networking now, where
-// that is 127.0.0.1), and that distro's name; "" otherwise. A host no
-// distro was seen at is the user's own, and is never offered to be moved.
-func wslMovedFrom(base string) (to, name string) {
 	u, err := url.Parse(base)
-	if err != nil {
-		return "", ""
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return false
 	}
-	h, port := u.Hostname(), u.Port()
-	wsl.Lock()
-	defer wsl.Unlock()
-	for n, d := range wsl.seen {
-		if d == nil {
-			continue
-		}
-		loopback := wslrun.HostLoopback(d.Net)
-		host := d.host()
-		if !loopback && (host == "" || host == h) {
-			continue
-		}
-		// the WSL network's address, passed over for a via (wslFindVia),
-		// is one it reached Windows at before too
-		if !slices.Contains(d.Was, h) && (loopback || h != d.Gateway) {
-			continue
-		}
-		if loopback {
-			return gateway.URL(), n
-		}
-		if port == "" {
-			port = gateway.Port()
-		}
-		return "http://" + net.JoinHostPort(host, port), n
+	h := u.Hostname()
+	if h == "localhost" {
+		return false
 	}
-	return "", ""
+	ip := net.ParseIP(h)
+	return ip == nil || !ip.IsLoopback() && !ip.IsUnspecified()
 }
 
-// proxied is the drift of an agent whose requests for the gateway go
-// through a proxy that doesn't pass them on to it, while the gateway
-// answers here; nil when they get there, or it isn't known yet.
-func (a *Agent) proxied(on Field, now string) *Drift {
-	if a.viaProxy == nil {
-		return nil
+// loopbackAuthority is the common case of onAnotherMachine without
+// url.Parse: an http(s) base on localhost, 127.0.0.1 or [::1], no user
+// info.
+func loopbackAuthority(base string) bool {
+	rest, ok := strings.CutPrefix(base, "http://")
+	if !ok {
+		if rest, ok = strings.CutPrefix(base, "https://"); !ok {
+			return false
+		}
 	}
-	// with no proxy in the way, nothing is tried; with one, both are asked
-	// at once, so one round of probes settles it
-	ok, known, proxy, from := a.viaProxy()
-	if proxy == "" {
-		return nil
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
 	}
-	up, upKnown := reachable(gateway.URL())
-	if ok || !known || !up || !upKnown {
-		return nil
+	host := rest
+	if i := strings.LastIndexByte(rest, ':'); i >= 0 && !strings.HasSuffix(rest, "]") {
+		host = rest[:i]
+		for _, c := range rest[i+1:] {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
 	}
-	base := cmp.Or(a.pointedAt(), gateway.URL())
-	return &Drift{Kind: "proxied", Field: on.Key, Now: now, Want: now, Addr: netproxy.Redact(proxy), Detail: codexProxiedDetail(base, proxy, from)}
+	switch host {
+	case "localhost", "127.0.0.1", "[::1]":
+		return true
+	}
+	return false
 }

@@ -64,11 +64,8 @@ func isServerReviewBeta(b string) bool { return strings.HasPrefix(b, serverRevie
 // Only Claude reviews actions, so a body naming another vendor's model
 // (DeepSeek's, Kimi's, behind their Anthropic APIs) goes without the beta
 // and the safeguards: a vendor that checks the fields it is sent turns the
-// whole request away over them. Neither does a body p is no longer asked
-// the beta for, having turned it away (Bedrock's "Unexpected value(s)"):
-// the safeguards ask for a review that the beta turns on. A body that names
-// no model (the model in Bedrock's path), or goes to Anthropic's own API,
-// is Claude's.
+// whole request away over them. If the provider refuses the review beta,
+// the retry drops its safeguards too.
 func (s *Server) serverReview(p provider.Provider, asked []string, body []byte) ([]string, []byte) {
 	model := gjson.GetBytes(body, "model").String()
 	claude := model == "" || AutoModeReviewed(p, model)
@@ -84,23 +81,13 @@ func (s *Server) serverReview(p provider.Provider, asked []string, body []byte) 
 	return betas, body
 }
 
-// AutoModeReviewed reports whether a request for model on p can have its
-// actions reviewed by Anthropic for Claude Code's auto mode: the Claude
-// subscription (the bridge hands the review to Claude Code's own binary),
-// a Claude model (Anthropic's API, a relay in front of it, Bedrock's or
-// Vertex's names for it), or anything on Anthropic's own API. No other
-// vendor runs Anthropic's classifier, and magpie answers none on its
-// behalf: another subscription's or a plugin's Claude model (Copilot,
-// Kiro, Cursor…) is that vendor's service, which turns the safeguards
-// away (#1756) or drops them, so it isn't reviewed by its name alone.
+// AutoModeReviewed reports whether a request to Anthropic's Messages API
+// can carry Claude Code's safeguards for a Claude model.
 func AutoModeReviewed(p provider.Provider, model string) bool {
 	if provider.HostOf(p.Base(provider.Anthropic)) == "api.anthropic.com" {
 		return true
 	}
-	if p.Account != nil {
-		return p.Account.Agent == "claude"
-	}
-	return anthropicModel.MatchString(model)
+	return p.Account == nil && anthropicModel.MatchString(model)
 }
 
 // AutoModeReviewable reports whether Claude Code, asking for model at p
@@ -115,9 +102,6 @@ func AutoModeReviewable(p provider.Provider, model string) bool {
 	if !AutoModeReviewed(p, model) {
 		return false
 	}
-	if p.Account != nil {
-		return true // the Claude subscription, through Claude Code's own binary
-	}
 	if p.Base(provider.Anthropic) == "" {
 		return false
 	}
@@ -125,19 +109,9 @@ func AutoModeReviewable(p provider.Provider, model string) bool {
 	return apis == nil || slices.Contains(apis, provider.Anthropic)
 }
 
-// AutoModeAnswered reports whether Claude Code, asking for model at p
-// through magpie, surely gets the review's results back: AutoModeReviewable
-// on Anthropic's own API, or on the Claude subscription. A relay in front
-// of Anthropic is sent the safeguards (AutoModeReviewed) but may drop the
-// results, which 2.1.322 with its telemetry off reads as no check at all.
+// AutoModeAnswered reports whether Anthropic's API returns the review.
 func AutoModeAnswered(p provider.Provider, model string) bool {
-	if !AutoModeReviewable(p, model) {
-		return false
-	}
-	if p.Account != nil {
-		return p.Account.Agent == "claude"
-	}
-	return provider.HostOf(p.Base(provider.Anthropic)) == "api.anthropic.com"
+	return AutoModeReviewable(p, model) && provider.HostOf(p.Base(provider.Anthropic)) == "api.anthropic.com"
 }
 
 // classifierRoom is what a model that reasons is given on top of the
@@ -256,24 +230,4 @@ func autoModeClassifierAsk(body []byte) bool {
 	}
 	req, err := parseAnthropic(body)
 	return err == nil && autoModeClassifier(req)
-}
-
-// ClassifierStandIn is the model Claude Code's auto mode classifier goes
-// to in place of the tier's it named, while that tier follows a main model
-// /model has moved since magpie wrote it; "" leaves it as asked. Set by
-// main (agent.ClassifierStandIn).
-var ClassifierStandIn func(agent, model string) string
-
-// classifierStandIn is ClassifierStandIn for a request Claude Code sent,
-// when it is the auto mode classifier: Claude Code names its sonnet tier
-// for it, not the session's model, so the first one after a switch in
-// /model went to the model before it until magpie moved the tier.
-func classifierStandIn(agent string, from provider.Protocol, asked string, body []byte) string {
-	if ClassifierStandIn == nil || agent != "claude" || from != provider.Anthropic || !autoModeClassifierAsk(body) {
-		return ""
-	}
-	if m := ClassifierStandIn(agent, asked); m != asked {
-		return m
-	}
-	return ""
 }

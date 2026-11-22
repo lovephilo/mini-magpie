@@ -39,7 +39,7 @@ func blockSkillSubtree(t *testing.T, root, dir string) {
 func TestSkillCopyScanErrorPreservesEdits(t *testing.T) {
 	for _, how := range []string{HowLink, HowCopy, "shared"} {
 		t.Run(how, func(t *testing.T) {
-			h := sandbox(t)
+			h := sandbox(t, "claude", "codex", "goose")
 			id := "claude"
 			other := "codex"
 			if how == "shared" {
@@ -73,7 +73,7 @@ func TestSkillCopyScanErrorPreservesEdits(t *testing.T) {
 			if how == "shared" {
 				// Kimi gives it to ~/.agents/skills, so Codex no longer needs
 				// its own copy. That copy still has edits to take first.
-				res, err = SkillAgents("pdf", []string{"claude", "codex", "kimi"})
+				res, err = SkillAgents("pdf", []string{"claude", "codex", "goose"})
 			} else {
 				res, err = SetSkillHow(id, how)
 			}
@@ -120,7 +120,7 @@ func TestSyncDoesNotReadUnchangedCopies(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("a file that can't be read needs Unix permissions and no root")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src/skills")
 	for _, n := range []string{"pdf", "xlsx", "docx"} {
 		skill(t, filepath.Join(src, n), n, n)
@@ -160,7 +160,7 @@ func TestSyncDoesNotReadUnchangedCopies(t *testing.T) {
 // edit in an agent's copy is still taken, whether its mark says what was
 // copied or is one from before marks did (no hash in it).
 func TestCopyFreshByMark(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	fresh := func(p string) bool {
 		t.Helper()
 		current, err := copyIsFresh(p, hashDir(realDir(skillDir("pdf"))), false)

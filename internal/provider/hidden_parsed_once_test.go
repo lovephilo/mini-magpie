@@ -11,14 +11,13 @@ import (
 // for each signed-in account: the Providers page asks it on every load. A
 // save since is seen at once.
 func TestHiddenParsedOnceUntilTheFileChanges(t *testing.T) {
-	home := claudeHome(t)
-	claudeSignIn(t, home, time.Now().Add(24*time.Hour))
+	signIn(t)
 	var models []string
 	for i := range 100 {
 		models = append(models, fmt.Sprintf("m-%d", i))
 	}
 	save := func(hidden bool) {
-		saved := []map[string]any{{"id": "claude", "hidden": hidden}}
+		saved := []map[string]any{{"id": "codex", "hidden": hidden}}
 		for i := range 30 {
 			id := fmt.Sprintf("r%d", i)
 			saved = append(saved, map[string]any{"id": id, "name": id, "key": "k", "chat": "http://127.0.0.1:1/v1", "models": models})
@@ -31,7 +30,7 @@ func TestHiddenParsedOnceUntilTheFileChanges(t *testing.T) {
 	if err := os.Chtimes(Path(), old, old); err != nil {
 		t.Fatal(err)
 	}
-	if h := Hidden(); len(h) != 1 || h[0].ID != "claude" {
+	if h := Hidden(); len(h) != 1 || h[0].ID != "codex" {
 		t.Fatalf("Hidden = %+v", h)
 	}
 	parsed := testing.AllocsPerRun(5, func() { load() })
@@ -51,9 +50,8 @@ func TestHiddenParsedOnceUntilTheFileChanges(t *testing.T) {
 // the Providers page asks it twice a poll, and reading every sign-in
 // for an empty answer was ~0.6 MB of each poll's garbage.
 func TestHiddenNoneMakesNoAccount(t *testing.T) {
-	home := claudeHome(t)
-	claudeSignIn(t, home, time.Now().Add(24*time.Hour))
-	writeFile(t, Path(), map[string]any{"providers": []map[string]any{{"id": "claude"}}})
+	signIn(t)
+	writeFile(t, Path(), map[string]any{"providers": []map[string]any{{"id": "codex"}}})
 	Hidden()
 	accounts := testing.AllocsPerRun(10, func() { Accounts() })
 	if accounts == 0 {
@@ -62,8 +60,8 @@ func TestHiddenNoneMakesNoAccount(t *testing.T) {
 	if h := testing.AllocsPerRun(10, func() { Hidden() }); h >= accounts {
 		t.Errorf("Hidden with nothing removed made %.0f allocations, its accounts %.0f", h, accounts)
 	}
-	writeFile(t, Path(), map[string]any{"providers": []map[string]any{{"id": "claude", "hidden": true}}})
-	if h := Hidden(); len(h) != 1 || h[0].ID != "claude" {
+	writeFile(t, Path(), map[string]any{"providers": []map[string]any{{"id": "codex", "hidden": true}}})
+	if h := Hidden(); len(h) != 1 || h[0].ID != "codex" {
 		t.Fatalf("a removed account: Hidden = %+v", h)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"runtime/pprof"
 	"strings"
 	"sync"
@@ -149,55 +148,5 @@ func TestComputerUseTurnTiming(t *testing.T) {
 		body := computerUseTurn("codex/gpt-5.5", shots[:n+turn-1])
 		local, all := tt.turn(t, s, body, fmt.Sprint(turn))
 		t.Logf("turn %d: %d images, %d MB: magpie %v before the upstream had it, %v in all", turn, n+turn-1, len(body)>>20, local, all)
-	}
-}
-
-// TestCopilotLongTurnTiming times magpie's own work on a long Codex turn
-// with no images to a Copilot account (echo_ts, Discord). Run it with
-// MAGPIE_TURN_TIMING=1.
-func TestCopilotLongTurnTiming(t *testing.T) {
-	if os.Getenv("MAGPIE_TURN_TIMING") == "" {
-		t.Skip("MAGPIE_TURN_TIMING=1 times a long Copilot turn")
-	}
-	fresh(t)
-	cfg := os.Getenv("XDG_CONFIG_HOME")
-	os.MkdirAll(filepath.Join(cfg, "github-copilot"), 0o755)
-	os.WriteFile(filepath.Join(cfg, "github-copilot", "apps.json"), mustJSON(map[string]any{
-		"github.com:Iv1.x": map[string]any{"user": "echo", "oauth_token": "gho_timing"},
-	}), 0o600)
-	tt := &turnTimer{}
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/models" {
-			io.WriteString(w, `{"data":[{"id":"gpt-6.1-sol","name":"GPT-6.1 Sol","model_picker_enabled":true,"policy":{"state":"enabled"},"supported_endpoints":["/responses"],"capabilities":{"type":"chat","supports":{"reasoning_effort":["low","medium","high"]}}}]}`)
-			return
-		}
-		tt.handler(w, r)
-	}))
-	t.Cleanup(api.Close)
-	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/token") {
-			json.NewEncoder(w).Encode(map[string]any{"token": "sess", "expires_at": time.Now().Add(time.Hour).Unix(), "endpoints": map[string]string{"api": api.URL}})
-			return
-		}
-		io.WriteString(w, `{"copilot_plan":"individual","access_type_sku":"monthly_subscriber_quota"}`)
-	}))
-	t.Cleanup(gh.Close)
-	oldTok, oldUser := provider.CopilotTokenURL, provider.CopilotUserURL
-	provider.CopilotTokenURL, provider.CopilotUserURL = gh.URL+"/token", gh.URL+"/user"
-	t.Cleanup(func() { provider.CopilotTokenURL, provider.CopilotUserURL = oldTok, oldUser })
-	p, err := provider.Find("copilot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.Fetch(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	s := New()
-	for _, words := range []int{2_000, 30_000, 150_000} {
-		body := largeConversation(provider.Responses, "copilot/gpt-6.1-sol", words)
-		for turn := 1; turn <= 3; turn++ {
-			local, all := tt.turn(t, s, body, fmt.Sprintf("%dk-%d", words/1000, turn))
-			t.Logf("%d KB, turn %d: magpie %v before the upstream had it, %v in all", len(body)>>10, turn, local, all)
-		}
 	}
 }

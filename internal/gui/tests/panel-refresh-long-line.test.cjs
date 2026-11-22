@@ -29,7 +29,7 @@ function fixtures(now) {
     quotas: [
       { provider: "codex", name: "Codex", icon: "openai", user: "pace@example.com", plan: "Pro", readAt: iso(now - 60e3),
         windows: [{ name: "Weekly", used: 70, startsAt: iso(start), resetsAt: iso(reset) }] },
-      { provider: "kimi", name: "Kimi", error: "this account has no GLM Coding Plan, and ZCode's Start Plan has ended or was never started", windows: [] },
+      { provider: "kimi", name: "Kimi", error: "The provider could not read this account's allowance because its usage endpoint is temporarily unavailable. Try again in a few minutes.", pluginError: true, windows: [] },
       { provider: "unlimited", name: "Unlimited plan", readAt: iso(now - 60e3), windows: [{ name: "Requests", unlimited: true }] },
     ],
     history: [{ provider: "codex", user: "pace@example.com", lines: [{ name: "Weekly", points }] }],

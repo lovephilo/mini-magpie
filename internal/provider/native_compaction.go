@@ -10,27 +10,25 @@ import (
 // sealed compaction item given back, on the Responses API, as Codex sent
 // them. A provider of no sign-in with a Responses API does (Sub2API and
 // other relays of OpenAI's, OpenAI's own, a remote magpie), as do a
-// ChatGPT account and GitHub Copilot, whose GPT models answer on
-// Responses. Another signed-in agent's, or a plugin's, is asked in its own
-// client's format, which has no such item.
+// ChatGPT account on Responses. Plugins use their own request format.
 func (p Provider) CarriesCompaction() bool {
 	if p.Account != nil {
-		return !p.IsPlugin() && (p.Account.Agent == "codex" || p.Account.Agent == "copilot") && p.Base(Responses) != ""
+		return !p.IsPlugin() && p.Account.Agent == "codex" && p.Base(Responses) != ""
 	}
 	return p.Base(Responses) != ""
 }
 
 // CompactsOn says whether a Codex compaction for model at p goes to it as
 // Codex sent it: the user turned NativeCompaction on, its wire carries
-// it, and model is asked on Responses there (Copilot's Claude models are
-// not). The gateway also asks whether the model fits Responses as it has
+// it, and the model is asked on Responses. The gateway also checks whether
+// the model fits Responses as it has
 // seen it answer (Server.compactsNatively).
 func (p Provider) CompactsOn(model string) bool {
 	if !p.NativeCompaction || !p.CarriesCompaction() {
 		return false
 	}
 	apis := p.APIs(model)
-	return apis == nil && !p.NamedOnlyOn(Responses) || slices.Contains(apis, Responses)
+	return apis == nil || slices.Contains(apis, Responses)
 }
 
 // SetNativeCompaction turns a provider's native compaction on or off
@@ -42,7 +40,7 @@ func SetNativeCompaction(id string, on bool) error {
 		return err
 	}
 	if on && !p.CarriesCompaction() {
-		return fmt.Errorf("%s can't carry Codex's native compaction: only a provider with a Responses API, a ChatGPT account or GitHub Copilot can", p.Name)
+		return fmt.Errorf("%s can't carry Codex's native compaction: requires a Responses endpoint or a ChatGPT account", p.Name)
 	}
 	p.NativeCompaction = on
 	return Save(*p)

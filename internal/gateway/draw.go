@@ -31,11 +31,9 @@ import (
 // The gateway draws: /v1/images/generations and /v1/images/edits take
 // OpenAI's images request and answer in its shape, whichever vendor draws.
 // A model on an images API (gpt-image, dall-e, imagen, flux, seedream,
-// qwen-image…) is asked there. OpenRouter uses its /images endpoint for
-// those models; its chat image models (gemini-*-image, gpt-5-image) stay on
-// chat completions with modalities. Gemini at Google is asked on its own
-// generateContent. A request that names no model draws with the Settings'
-// image generation model, or one magpie picks (AutoDrawer).
+// qwen-image…) is asked there. Other image models can draw on Chat
+// Completions or Gemini generateContent. A request that names no model
+// uses the Settings' image generation model or an automatic pick.
 
 // DrawAgent is the User-Agent magpie's generate_image tool adds to its own.
 const DrawAgent = "magpie-image/1"
@@ -204,8 +202,7 @@ func resolveDrawing(id string) (provider.Provider, string, bool) {
 			}
 		}
 	}
-	// a subscription's newer image model, named before magpie lists it
-	// (grok-imagine-image-2.0, #1857): its vendor draws it, or says why not
+	// A newer GPT Image model can be asked before it is listed.
 	for _, p := range provider.All() {
 		if p.On() && !p.DecideOnly() && drawsFamily(p, id) {
 			return p, drawnAs(p, id), true
@@ -227,25 +224,12 @@ func drawnAs(p provider.Provider, id string) string {
 	return id
 }
 
-// drawsFamily is whether a subscription whose image models magpie lists
-// itself (codexDrawers, grokDrawers) draws id, a model of the family those
-// are of: any grok-imagine-image* on a Grok subscription, any gpt-image-*
-// on a ChatGPT account, and any gpt-image-* on a keyed relay at a Responses
-// base (a Codex backend relay such as sub2api) whose own list draws one of
-// that family already (#4432), by the name past the namespace its list may
-// carry (openai/gpt-image-2, loscoy's). The vendor's newer ones work before
-// magpie names them, as grok-imagine-video* do for videos; one it doesn't
-// serve is refused by the vendor, in its own words. A relay whose list
-// draws no GPT Image isn't taken to: a Codex turn on it draws with the
-// Settings pick, as it did (TestCodexDrawingFallsBackToImageSetting).
+// drawsFamily reports whether a ChatGPT account or a Responses relay
+// already serving GPT Image can accept another GPT Image model (#4432).
 func drawsFamily(p provider.Provider, id string) bool {
 	switch {
-	case drawsGrok(p):
-		return strings.HasPrefix(id, grokDrawerFamily)
 	case drawsCodex(p):
 		return strings.HasPrefix(id, codexDrawerFamily)
-	case drawsMuse(p):
-		return strings.HasPrefix(id, "muse-image")
 	case p.Account == nil && p.Base(provider.Responses) != "" && strings.HasPrefix(id, codexDrawerFamily):
 		return slices.ContainsFunc(Drawers(p), func(m catalog.Model) bool {
 			return strings.HasPrefix(m.ID[strings.LastIndexByte(m.ID, '/')+1:], codexDrawerFamily)
@@ -254,12 +238,7 @@ func drawsFamily(p provider.Provider, id string) bool {
 	return false
 }
 
-// The families of the image models a ChatGPT account and a Grok
-// subscription draw with (drawsFamily).
-const (
-	codexDrawerFamily = "gpt-image-"
-	grokDrawerFamily  = "grok-imagine-image"
-)
+const codexDrawerFamily = "gpt-image-"
 
 // codexDrawers is the image model a ChatGPT account draws with, at its
 // Codex backend's images API, as Codex CLI does (gpt-image-2 is the one it
@@ -293,53 +272,9 @@ func ListedDrawer(ref string) string {
 	return pid + "/" + codexDrawer
 }
 
-// listsCantName is whether p's image models are ones magpie names itself
-// (a ChatGPT account's GPT Image, a Grok subscription's Grok Imagine, a
-// WorkBuddy plan's those its config lists), apart from its chat models:
-// an account's own list of models (#474), picked in the editor from the
-// chat models, can't name them, so it never bars one (heyiwei5 on X).
-func listsCantName(p provider.Provider) bool {
-	return drawsCodex(p) || drawsGrok(p) || drawsMuse(p) || drawsWorkBuddy(p)
-}
-
 // codexDrawer is the image model Codex CLI asks a ChatGPT account for, the
 // one Automatic picks there.
 const codexDrawer = "gpt-image-2"
-
-// grokDrawers are the image models a Grok subscription (SuperGrok, X Premium+)
-// draws with, at the Imagine API of the backend Grok Build's image_gen tool
-// calls: cli-chat-proxy.grok.com/v1/images/generations.
-var grokDrawers = []catalog.Model{
-	{ID: "grok-imagine-image", Name: "Grok Imagine"},
-	{ID: "grok-imagine-image-quality", Name: "Grok Imagine Quality"},
-}
-
-// drawsGrok is whether p is a Grok subscription, which draws at the Imagine
-// API of the backend Grok Build talks to: the built-in's, or the Grok
-// plugin's, which signs what it is sent there as the built-in does.
-func drawsGrok(p provider.Provider) bool {
-	return p.Account != nil && (p.Account.Agent == "grok" || p.PluginProvider() == "grok") && p.Base(provider.Responses) != ""
-}
-
-// drawsCopilot is whether p is a GitHub Copilot account, whose image models
-// (its /models entries that make images) draw at {api}/images/generations
-// and /images/edits, as Copilot CLI's image_generation tool does.
-func drawsCopilot(p provider.Provider) bool {
-	return p.Account != nil && p.Account.Agent == "copilot"
-}
-
-// museDrawer is Meta's image model (Muse Image), which the Muse Code
-// subscription's plans include and which draws on the Responses API, as
-// Meta's image generation page shows: model muse-image-1.0, the picture in
-// the answer's image_generation_call.
-const museDrawer = "muse-image-1.0"
-
-// drawsMuse is whether p is a Muse (Meta) subscription, a plugin's. The
-// plugin signs POST /responses only, so it draws on that, not on the
-// images endpoints.
-func drawsMuse(p provider.Provider) bool {
-	return p.Account != nil && p.PluginProvider() == "muse" && p.Base(provider.Responses) != ""
-}
 
 // drawsCodex is whether p is a ChatGPT account, which draws at its Codex
 // backend's images API.
@@ -350,8 +285,8 @@ func drawsCodex(p provider.Provider) bool {
 // Drawers are the models a provider can draw with: its catalogs' models
 // that make images, those its own model list names that do, those of its
 // own picks named for images, and those the user said draw (#1399), less
-// those they said make videos; a ChatGPT account's GPT Image, a Grok
-// subscription's Grok Imagine, a WorkBuddy plan's those its config lists.
+// those they said make videos. ChatGPT accounts offer GPT Image, and
+// plugins offer the image models supported by their declared APIs.
 func Drawers(p provider.Provider) []catalog.Model { return DrawersOf(p, p.Available) }
 
 // DrawersOf is Drawers with p's model list from avail, called only when
@@ -359,41 +294,10 @@ func Drawers(p provider.Provider) []catalog.Model { return DrawersOf(p, p.Availa
 // reading it again for each was 15 MB of what twenty window polls
 // allocated. What avail gives is only read.
 func DrawersOf(p provider.Provider, avail func() []catalog.Model) []catalog.Model {
-	if drawsWorkBuddy(p) {
-		return wbDrawers(p)
-	}
-	if drawsMuse(p) {
-		return []catalog.Model{{ID: museDrawer, Name: "Muse Image", Provider: p.ID}}
-	}
-	if drawsCodex(p) || drawsGrok(p) {
+	if drawsCodex(p) {
 		out := slices.Clone(codexDrawers)
-		if drawsGrok(p) {
-			out = slices.Clone(grokDrawers)
-		}
 		for i := range out {
 			out[i].Provider = p.ID
-		}
-		return out
-	}
-	if drawsCopilot(p) {
-		// the image models the account's /models lists (Copilot CLI's GPT
-		// Image 2.5 Flare), drawn at its /images API
-		var out []catalog.Model
-		for _, m := range catalog.LiveDrawers(p.ID) {
-			m.Provider = p.ID
-			out = append(out, m)
-		}
-		return out
-	}
-	if googleAccount(p) {
-		// the image models a Google sign-in lists (Antigravity's
-		// gemini-3.1-flash-image), which draw on Code Assist (#757)
-		var out []catalog.Model
-		for _, m := range avail() {
-			if catalog.DrawsID(m.ID) {
-				m.Provider = p.ID
-				out = append(out, m)
-			}
 		}
 		return out
 	}
@@ -425,29 +329,17 @@ func DrawersOf(p provider.Provider, avail func() []catalog.Model) []catalog.Mode
 	// draws nothing magpie can ask for yet. A Responses-only relay (a Codex
 	// backend such as sub2api) has no chat base but serves the images API
 	// under the same root as its Responses endpoint, so it draws all the same.
-	if p.Account != nil || (p.Base(provider.Chat) == "" && p.Base(provider.Responses) == "" && !p.IsVertex()) {
+	if p.Account != nil || (p.Base(provider.Chat) == "" && p.Base(provider.Responses) == "" && p.Base(provider.Gemini) == "") {
 		return nil
-	}
-	if p.VertexExpress() {
-		// an express-mode key is served Gemini alone, so its Gemini image
-		// models alone draw (#7263)
-		return slices.DeleteFunc(drawersOf(p), func(m catalog.Model) bool { return !vertexDrawsGemini(p, m.ID) })
 	}
 	return drawersOf(p)
 }
 
-// drawersOf is DrawersOf for a provider of keys (or Vertex AI): its plan's,
+// drawersOf is DrawersOf for a provider of keys: its plan's,
 // its catalogs', the live lists', and the image models the user named.
 func drawersOf(p provider.Provider) []catalog.Model {
-	out := p.PlanDrawers()
-	if filmsMiniMax(p) {
-		// a MiniMax key's image-01 models, which no list names
-		out = append(out, minimaxDrawers(p)...)
-	}
-	have := make(map[string]bool, len(out))
-	for _, m := range out {
-		have[m.ID] = true
-	}
+	var out []catalog.Model
+	have := map[string]bool{}
 	for _, c := range p.Catalogs() {
 		for _, m := range catalog.Drawers(c) {
 			if !have[m.ID] {
@@ -538,9 +430,7 @@ func AutoDrawer() string {
 	newest, newestPriced := gptImageGen{}, gptImageGen{}
 	familyCost, haveFamilyCost := 0.0, false
 	for _, p := range provider.All() {
-		if !p.On() || p.DecideOnly() || drawsWorkBuddy(p) {
-			// WorkBuddy's images cost the plan's credits: it draws only
-			// with its model picked or named
+		if !p.On() || p.DecideOnly() {
 			continue
 		}
 		// one unticked in its editor isn't Automatic's choice
@@ -552,8 +442,8 @@ func AutoDrawer() string {
 			}
 			c := cand{ref: p.ID + "/" + m.ID, released: m.Released, cost: 1e9}
 			switch {
-			case drawsCodex(p), drawsGrok(p), drawsMuse(p):
-				c.cost, c.priced = 0, true // a ChatGPT, Grok or Muse plan's images come with it
+			case drawsCodex(p):
+				c.cost, c.priced = 0, true
 			case m.Price != nil:
 				c.cost, c.priced = m.Price.Input+m.Price.Output, true
 			}
@@ -1207,72 +1097,54 @@ func (v drawVia) String() string {
 	return [...]string{"images API", "chat completions", "generateContent"}[v]
 }
 
-func isGoogle(p provider.Provider) bool {
-	return provider.HostOf(p.Base(provider.Chat)) == "generativelanguage.googleapis.com"
-}
-
-// vertexGeminiDrawer is model as Vertex AI's generateContent names it,
-// when p is Vertex AI and model is a Gemini model that draws there
-// (gemini-3.1-flash-image, gemini-nano-banana-2.1): with no google/ or
-// models/ before it, which a user who wrote the id as a relay names it
-// put there (#7263). Such a model draws on
-// …/publishers/google/models/<model>:generateContent at the project, or
-// at the global endpoint for an express-mode key, never on the
-// OpenAI-compatible chat completions Vertex AI serves its partner models
-// on, which answers with no picture magpie can read. A partner model
-// (publisher/model), Claude and an Imagen, which draws on :predict, are
-// not such models; "" and false for every provider but Vertex AI.
-func vertexGeminiDrawer(p provider.Provider, model string) (string, bool) {
-	if !p.IsVertex() {
-		return "", false
-	}
-	bare := strings.TrimPrefix(strings.TrimPrefix(model, "google/"), "models/")
-	if bare == "" || provider.VertexPartner(bare) || provider.VertexClaude(bare) || catalog.ImagesAPI(bare) || !strings.Contains(strings.ToLower(bare), "gemini") {
-		return "", false
-	}
-	return bare, true
-}
-
-// vertexDrawsGemini is whether model draws on Vertex AI's generateContent
-// at p (vertexGeminiDrawer).
-func vertexDrawsGemini(p provider.Provider, model string) bool {
-	_, ok := vertexGeminiDrawer(p, model)
-	return ok
-}
-
-func isOpenRouter(p provider.Provider) bool {
-	return provider.HostOf(p.Base(provider.Chat)) == "openrouter.ai"
-}
-
 // viaFor is where model is best asked to draw at p.
 func viaFor(p provider.Provider, model string) drawVia {
-	switch {
-	case p.IsRemoteMagpie():
+	if p.IsRemoteMagpie() {
 		// another magpie's images API asks the model's vendor the way
 		// that model draws there
 		return viaImages
-	case drawsMiniMax(p, model):
-		// MiniMax's image_generation, which drawImages asks (rocbomb123 on X)
-		return viaImages
-	case isGoogle(p) && strings.Contains(strings.ToLower(model), "gemini"):
-		return viaGemini
-	case vertexDrawsGemini(p, model):
-		return viaGemini
+	}
+	if base := p.Base(provider.Gemini); base != "" {
+		if api, picked := p.ModelAPI(model); picked {
+			switch api {
+			case provider.Chat:
+				return viaChat
+			case provider.Gemini:
+				return viaGemini
+			}
+		} else if slices.Equal(p.Speaks(), []provider.Protocol{provider.Gemini}) || listedGeminiDrawer(p, model, base) {
+			return viaGemini
+		}
+	}
+	switch {
 	case p.ModelKind(model) == provider.KindImage:
 		// one the user said is an image model is asked at the images API
 		// first, as the editor's Makes: Image model says (a relay's
 		// jimeng-4.0 isn't named for one); a provider without that API
 		// (404, 405) has it drawn on chat completions, as draw falls back
 		return viaImages
-	case isOpenRouter(p):
-		if catalog.ImagesAPI(model) || answersInImages(p, model) {
-			return viaImages
-		}
-		return viaChat
 	case catalog.ImagesAPI(model), p.IsPlugin() && pluginImagesOnly(p, model):
 		return viaImages
 	}
 	return viaChat
+}
+
+// listedGeminiDrawer checks protocol metadata in the whole model list,
+// which includes image-only models. A Gemini list may identify its models
+// by source endpoint alone.
+func listedGeminiDrawer(p provider.Provider, model, base string) bool {
+	if p.ListsOff() {
+		return false
+	}
+	sides, models, _ := catalog.LiveSplit(p.ID)
+	model = p.OwnModelID(model)
+	for _, m := range models {
+		if m.ID == model && len(m.APIs) != 0 {
+			return slices.Contains(m.APIs, string(provider.Gemini))
+		}
+	}
+	model = strings.TrimPrefix(model, "models/") // the Gemini list drops the prefix
+	return slices.ContainsFunc(sides[base], func(m catalog.Model) bool { return m.ID == model })
 }
 
 // imagesOnly is whether a model's output modalities are images and no text.
@@ -1284,20 +1156,6 @@ func imagesOnly(out []string) bool {
 // alone: it draws at the images API, as one named for it does.
 func pluginImagesOnly(p provider.Provider, model string) bool {
 	return slices.ContainsFunc(p.Available(), func(m catalog.Model) bool { return m.ID == model && imagesOnly(m.OutputModalities) })
-}
-
-// answersInImages is whether p's fetched list says model answers with images
-// and no text: OpenRouter's Recraft, Riverflow, Krea and MAI Image, whose ids
-// name no images API, draw at its /images as FLUX and Seedream do, and only
-// its chat image models (Nano Banana, GPT-5 Image) answer in chat.
-func answersInImages(p provider.Provider, model string) bool {
-	// a drawing request's look, once, through the image models alone
-	for _, m := range catalog.LiveDrawers(p.ID) {
-		if m.ID == model && slices.Contains(m.OutputModalities, "image") && !slices.Contains(m.OutputModalities, "text") {
-			return true
-		}
-	}
-	return false
 }
 
 // drawOnAccounts is draw on a subscription's accounts in the order its
@@ -1326,7 +1184,7 @@ func (s *Server) drawOnAccounts(ctx context.Context, r *http.Request, p provider
 	// an account whose list lacks the image model is put aside for text
 	// when another's list is unknown; for drawing it is asked last
 	_, _, left, barred := perKeyBarred(q, model, provider.Chat)
-	if listsCantName(q) {
+	if drawsCodex(q) {
 		// its accounts' own lists of models are picked from its chat
 		// models, which its image models are never among: a list keeps
 		// an account from no drawing, as it couldn't name one
@@ -1486,32 +1344,18 @@ func (s *Server) draw(ctx context.Context, p provider.Provider, model string, d 
 func (s *Server) drawAsked(ctx context.Context, p provider.Provider, model string, d drawing) (drawn, int, error) {
 	// the headers the user gave the image model
 	ctx = provider.WithModel(ctx, p.ID, model)
-	if drawsWorkBuddy(p) {
-		return s.drawWorkBuddy(ctx, p, model, d)
-	}
-	if drawsMuse(p) {
-		return s.drawMuse(ctx, p, model, d)
-	}
-	if drawsCodex(p) || drawsGrok(p) {
+	if drawsCodex(p) {
 		return s.drawImages(ctx, p, model, d)
 	}
-	if drawsCopilot(p) {
-		return s.drawImages(ctx, p, model, d)
-	}
-	if googleAccount(p) || pluginDrawsGemini(p, model) {
+	if pluginDrawsGemini(p, model) {
 		return s.drawCodeAssist(ctx, p, model, d)
 	}
-	if vertexDrawsGemini(p, model) {
-		// on generateContent, which an express-mode key, with no chat
-		// completions at all, is served too (#7263)
-		return s.drawGemini(ctx, p, model, d)
-	}
-	if p.Base(provider.Chat) == "" && p.Base(provider.Responses) == "" {
-		return drawn{}, 400, fmt.Errorf("%s can't draw: magpie draws only through an OpenAI-compatible API, and %s has none", p.Name, p.Name)
-	}
 	via := viaFor(p, model)
+	if via != viaGemini && p.Base(provider.Chat) == "" && p.Base(provider.Responses) == "" {
+		return drawn{}, 400, fmt.Errorf("%s has no endpoint that can draw with %s", p.Name, model)
+	}
 	out, code, err := s.drawOn(ctx, p, model, d, via)
-	if err != nil && via != viaGemini && (((code == 404 || code == 405) && !(isOpenRouter(p) && via == viaImages)) || pointsAway(via, code, err)) {
+	if err != nil && via != viaGemini && (code == 404 || code == 405 || pointsAway(via, code, err)) {
 		other := viaChat
 		if via == viaChat {
 			other = viaImages
@@ -1558,11 +1402,6 @@ func (s *Server) send(ctx context.Context, p provider.Provider, url, contentType
 
 // sendAs is send with the method: a video's progress is asked with a GET.
 func (s *Server) sendAs(ctx context.Context, p provider.Provider, method, url, contentType string, body []byte, sign bool) ([]byte, int, error) {
-	return s.sendWith(ctx, p, method, url, contentType, body, sign, nil)
-}
-
-// sendWith is sendAs with headers of the vendor's own besides.
-func (s *Server) sendWith(ctx context.Context, p provider.Provider, method, url, contentType string, body []byte, sign bool, extra http.Header) ([]byte, int, error) {
 	ctx = s.metered(p.Via(ctx), p, "") // counted against its MaxRPM (rpm.go)
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
@@ -1595,9 +1434,6 @@ func (s *Server) sendWith(ctx context.Context, p provider.Provider, method, url,
 		for k, v := range p.SentHeaders(ctx) {
 			catalog.PutUserHeader(req.Header, k, v)
 		}
-	}
-	for k, v := range extra {
-		req.Header[k] = v
 	}
 	asked := time.Now()
 	res, err := p.Do(s.client, req) // a plugin's through the plugin
@@ -1678,15 +1514,9 @@ func sizeOf(n int) string {
 // vendorMessage is the message of a vendor's error, or its body.
 func vendorMessage(b []byte) string {
 	var e struct {
-		Error  json.RawMessage `json:"error"`
-		Errors struct {
-			Message string `json:"message"`
-		} `json:"errors"` // ModelScope's
-		Code json.RawMessage `json:"code"` // WorkBuddy's {code, msg}
-		Msg  string          `json:"msg"`
-	}
-	if json.Unmarshal(b, &e) == nil && e.Errors.Message != "" {
-		return e.Errors.Message
+		Error json.RawMessage `json:"error"`
+		Code  json.RawMessage `json:"code"` // WorkBuddy's {code, msg}
+		Msg   string          `json:"msg"`
 	}
 	if json.Unmarshal(b, &e) == nil && len(e.Error) == 0 && e.Msg != "" {
 		if code := strings.Trim(string(e.Code), `"`); code != "" && code != "0" && code != "null" {
@@ -1725,55 +1555,23 @@ func errorSaid(b []byte) string {
 // drawImages asks an images API: generations, or edits with the images
 // sent along.
 func (s *Server) drawImages(ctx context.Context, p provider.Provider, model string, d drawing) (drawn, int, error) {
-	if isOpenRouter(p) {
-		return s.drawOpenRouterImages(ctx, p, model, d)
-	}
-	if isModelScope(p) {
-		return s.drawModelScope(ctx, p, model, d)
-	}
-	if isArk(p) {
-		return s.drawArk(ctx, p, model, d)
-	}
-	if dashScopeDraws(p, model) {
-		return s.drawDashScope(ctx, p, model, d)
-	}
-	if drawsMiniMax(p, model) {
-		return s.drawMiniMax(ctx, p, model, d)
-	}
 	base := strings.TrimRight(p.Base(provider.Chat), "/")
 	if base == "" {
 		// a Responses-only relay serves the images API under the same root
 		// as its Responses endpoint
 		base = strings.TrimRight(p.Base(provider.Responses), "/")
 	}
-	if drawsCodex(p) || drawsGrok(p) {
+	if drawsCodex(p) {
 		base = strings.TrimRight(p.Base(provider.Responses), "/")
 	}
 	var body []byte
 	var ct, url string
 	m := strings.ToLower(model)
 	size := imagesAPISize(p, model, d)
-	if drawsGrok(p) {
-		// Grok's Imagine API takes an aspect ratio, not a size or a quality
-		req := grokImagesReq(model, d)
-		if len(d.Images) > 0 {
-			var imgs []map[string]string
-			for _, pic := range d.Images {
-				imgs = append(imgs, map[string]string{"url": pic.dataURL(), "type": "image_url"})
-			}
-			req["images"] = imgs
-			ct, url = "application/json", base+"/images/edits"
-		} else {
-			ct, url = "application/json", base+"/images/generations"
-		}
-		body, _ = json.Marshal(req)
-	} else if len(d.Images) == 0 {
+	if len(d.Images) == 0 {
 		req := map[string]any{"model": model, "prompt": d.Prompt, "n": d.N}
 		fields := map[string]string{"size": size, "quality": d.Quality, "background": d.Background, "output_format": d.Format}
-		if drawsCopilot(p) {
-			// Copilot CLI sends model, prompt, size and quality
-			fields = map[string]string{"size": size, "quality": d.Quality}
-		} else if !drawsCodex(p) {
+		if !drawsCodex(p) {
 			fields["complexity"] = d.Complexity
 		}
 		if p.IsRemoteMagpie() {
@@ -1877,76 +1675,6 @@ func (s *Server) drawImages(ctx context.Context, p provider.Provider, model stri
 // (lileo0668 on Discord).
 func senseNovaDrawer(model string) bool {
 	return strings.Contains(strings.ToLower(model), "sensenova-u1")
-}
-
-// drawOpenRouterImages asks OpenRouter's dedicated Images API, which accepts
-// reference images as input_references rather than OpenAI's edits multipart.
-func (s *Server) drawOpenRouterImages(ctx context.Context, p provider.Provider, model string, d drawing) (drawn, int, error) {
-	if d.Mask != nil {
-		return drawn{}, http.StatusBadRequest, errors.New("OpenRouter's images API does not support mask edits")
-	}
-	if d.Markup != nil {
-		return drawn{}, http.StatusBadRequest, errors.New("OpenRouter's images API does not support a markup layer")
-	}
-	body, _ := json.Marshal(openRouterImagesReq(model, d))
-	url := strings.TrimRight(p.Base(provider.Chat), "/") + "/images"
-	b, code, err := s.send(ctx, p, url, "application/json", body, true)
-	if err != nil {
-		return drawn{}, code, err
-	}
-	return readImagesAnswer(p, url, b, code)
-}
-
-// openRouterImagesReq is d as OpenRouter's Image API takes it.
-func openRouterImagesReq(model string, d drawing) map[string]any {
-	req := map[string]any{"model": model, "prompt": d.Prompt, "n": d.N}
-	for k, v := range map[string]string{"quality": d.Quality, "background": d.Background, "output_format": d.Format} {
-		if v != "" {
-			req[k] = v
-		}
-	}
-	openRouterSize(req, model, d.shape())
-	if d.Tier != "" && takesImageSize(model) {
-		// OpenRouter's own field for it (512 to 4K); a model that draws at
-		// 1K alone is asked at its own
-		req["resolution"] = d.Tier
-	}
-	if len(d.Images) > 0 {
-		refs := make([]map[string]any, 0, len(d.Images))
-		for _, pic := range d.Images {
-			refs = append(refs, map[string]any{"type": "image_url", "image_url": map[string]string{"url": pic.dataURL()}})
-		}
-		req["input_references"] = refs
-	}
-	return req
-}
-
-// openRouterSize puts an images API size into req as OpenRouter's Image API
-// takes it. Pixels ("1536x1024") go as aspect_ratio, and as resolution
-// when they ask for more than 1K: no endpoint of its /images/models lists
-// size among what it takes, and Sourceful's Riverflow V2 and xAI's answer
-// a pixel size with 400 "does not support explicit pixel sizes. Use
-// resolution and aspect_ratio instead." A ratio ("16:9") is an
-// aspect_ratio, and a tier ("2K", "auto") goes as the size it is. A
-// model that draws at 1K alone (takesImageSize) is sent no resolution.
-func openRouterSize(req map[string]any, model, size string) {
-	size = strings.TrimSpace(size)
-	if size == "" {
-		return
-	}
-	if strings.Contains(size, ":") {
-		req["aspect_ratio"] = size
-		return
-	}
-	r := aspectAmong(size, []string{"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"})
-	if r == "" {
-		req["size"] = size
-		return
-	}
-	req["aspect_ratio"] = r
-	if t := imageSizeOf(size); t != "" && takesImageSize(model) {
-		req["resolution"] = t
-	}
 }
 
 // readImagesAnswer reads an images API's answer to url: its images, as bytes
@@ -2122,7 +1850,6 @@ func extOf(mimeType string) string {
 		// a browser recording
 		return ".mp4"
 	case "image/svg+xml":
-		// Recraft's vector models at OpenRouter
 		return ".svg"
 	}
 	return ".png"
@@ -2234,8 +1961,7 @@ func (s *Server) drawChat(ctx context.Context, p provider.Provider, model string
 	})
 }
 
-// drawGemini asks Gemini at Google on its own API, which answers with
-// images where its OpenAI-compatible one doesn't.
+// drawGemini requests images on the configured generateContent endpoint.
 func (s *Server) drawGemini(ctx context.Context, p provider.Provider, model string, d drawing) (drawn, int, error) {
 	parts := []map[string]any{{"text": drawPrompt(d)}}
 	for _, pic := range d.Images {
@@ -2253,17 +1979,9 @@ func (s *Server) drawGemini(ctx context.Context, p provider.Provider, model stri
 		cfg["imageConfig"] = c
 	}
 	body, _ := json.Marshal(map[string]any{"contents": []map[string]any{{"role": "user", "parts": parts}}, "generationConfig": cfg})
-	base := strings.TrimSuffix(strings.TrimRight(p.Base(provider.Chat), "/"), "/openai")
-	url := base + "/models/" + provider.GeminiModelPath(model) + ":generateContent"
-	sign := false // AI Studio's key, in x-goog-api-key
-	if bare, ok := vertexGeminiDrawer(p, model); ok {
-		// Vertex AI's project (or express mode's global endpoint), signed
-		// as its chat is: a Google token, or the express key in
-		// x-goog-api-key (#7263)
-		url, sign = p.Base(provider.Gemini)+provider.VertexWholePath(bare), true
-	}
+	url := p.Base(provider.Gemini) + provider.GeminiPath(model, false)
 	return s.eachDrawing(d.N, func() (drawn, int, error) {
-		b, code, err := s.send(ctx, p, url, "application/json", body, sign)
+		b, code, err := s.send(ctx, p, url, "application/json", body, false) // AI Studio uses x-goog-api-key
 		if err != nil {
 			return drawn{}, code, err
 		}
@@ -2491,9 +2209,6 @@ func takesImageSize(model string) bool {
 	}
 	return true
 }
-
-// grokAspects are the aspect ratios Grok's Imagine API takes.
-var grokAspects = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2", "19.5:9", "9:19.5", "20:9", "9:20"}
 
 // aspectAmong is size as the nearest of the aspect ratios in ratios: a
 // ratio given as one passes through, WIDTHxHEIGHT is matched to the closest.

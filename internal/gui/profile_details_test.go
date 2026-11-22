@@ -14,7 +14,8 @@ import (
 func TestStateProfileDetails(t *testing.T) {
 	sandboxHome(t)
 	if err := profile.Save("work", profile.Profile{Fields: map[string]string{
-		"codex.model": "gpt-5", "codex.effort": "high", "codex.token": "abc",
+		"pi.model": "gpt-5", "pi.effort": "high", "pi.token": "abc",
+		"codex.model": "old-model",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -37,19 +38,29 @@ func TestStateProfileDetails(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Profiles) != 1 || len(s.Profiles[0].Agents) != 1 {
+	if len(s.Profiles) != 1 || len(s.Profiles[0].Agents) != 2 {
 		t.Fatalf("profiles %s", b)
 	}
-	a := s.Profiles[0].Agents[0]
-	got := map[string]string{}
-	for _, f := range a.Fields {
-		got[f.Key] = f.Label + "=" + f.Value
-		if f.Key == "token" && !f.Hidden {
-			t.Errorf("token must be hidden: %+v", f)
+	for _, a := range s.Profiles[0].Agents {
+		got := map[string]string{}
+		for _, f := range a.Fields {
+			got[f.Key] = f.Label + "=" + f.Value
+			if f.Key == "token" && !f.Hidden {
+				t.Errorf("token must be hidden: %+v", f)
+			}
 		}
-	}
-	if a.ID != "codex" || a.Name != "Codex" || got["model"] != "model=gpt-5" || got["effort"] != "effort=high" || got["token"] != "token=" {
-		t.Errorf("codex %+v", a)
+		switch a.ID {
+		case "pi":
+			if a.Name != "Pi" || got["model"] != "model=gpt-5" || got["effort"] != "thinking=high" || got["token"] != "token=" {
+				t.Errorf("Pi details %+v", a)
+			}
+		case "codex":
+			if a.Name != "codex" || got["model"] != "model=old-model" {
+				t.Errorf("unknown agent details %+v", a)
+			}
+		default:
+			t.Errorf("unexpected profile agent %+v", a)
+		}
 	}
 	if strings.Contains(string(b), `"abc"`) {
 		t.Errorf("state carries the token: %s", b)

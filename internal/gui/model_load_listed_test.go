@@ -29,7 +29,7 @@ func TestModelLoadListedAsAnotherID(t *testing.T) {
 	plugin.NoteLoadsForTest("inhouse", map[string]float64{"big": 87.4, "grok-4.7": 60, "small": 12}, time.Now())
 	p := provider.PluginForTest("inhouse-plugin", "inhouse")
 	ms := []catalog.Model{{ID: "fast"}, {ID: "grok"}, {ID: "small"}, {ID: "quiet"}}
-	info := providerInfoWith(p, provider.Listing{Available: ms, Exposed: ms}, nil, nil)
+	info := providerInfoWith(p, provider.Listing{Available: ms, Exposed: ms}, nil)
 	want := map[string]float64{"fast": 87.4, "grok": 60, "small": 12}
 	seen := 0
 	for _, m := range info.Models {

@@ -35,9 +35,8 @@ import (
 // core/package-manager.js: installAndPersist installs it under
 // <agent dir>/npm and adds its source to settings.json; removeAndPersist
 // uninstalls it and takes out every entry of the same identity). A Pi
-// whose command magpie can't run here, one in WSL or one without its CLI
-// found, is given the entry alone, which Pi installs when it next starts
-// (resolve → installMissing), as a copy from another Pi is.
+// whose CLI isn't available gets the entry in settings.json. Pi installs
+// it the next time it starts (resolve → installMissing).
 
 // PiMarketPackage is one package the market offers.
 type PiMarketPackage struct {
@@ -285,14 +284,8 @@ type PiInstalled struct {
 	Pending bool `json:"pending,omitempty"`
 }
 
-// piBin is the pi command magpie runs for p, "" when it can't run one: a
-// Pi in WSL, or one whose CLI isn't found; a var for tests.
-var piBin = func(p piPlace) string {
-	if p.a.WSL != "" {
-		return ""
-	}
-	return p.a.BinPath()
-}
+// piBin finds the Pi CLI for this installation. A test can replace it.
+var piBin = func(p piPlace) string { return p.a.BinPath() }
 
 // piRun runs `pi <args>` for the Pi whose agent folder is dir, with
 // nothing to answer it; a var for tests.

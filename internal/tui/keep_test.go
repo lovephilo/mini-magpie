@@ -8,9 +8,8 @@ import (
 	"github.com/yetone/magpie/internal/daemon"
 )
 
-// zaidu259434 on X: magpie in WSL, its agents failed once magpie tui was
-// closed, nothing serving the gateway. The terminal quitting with an agent
-// connected hands the gateway to magpie's service, installing it where
+// The terminal quitting with a connected agent hands the gateway to
+// magpie's service, installing it where
 // systemd runs it and the user never removed it, starting it where it is
 // installed, else to a magpie serve in the background. Off Linux, with
 // nothing connected, or where the app opens at login, it only says the
@@ -44,7 +43,7 @@ func TestKeepGatewayAsTheTerminalQuits(t *testing.T) {
 		t.Errorf("installed: %+v %q", *d, msg)
 	}
 	d = setup("linux", false, false, true, nil)
-	if msg := keepGateway(true); d.installed || !d.bg || !strings.Contains(msg, "pid 42") {
+	if msg := keepGateway(true); d.installed || !d.bg || !strings.Contains(msg, "pid 42") || !strings.Contains(msg, "magpie daemon install") {
 		t.Errorf("removed by the user: %+v %q", *d, msg)
 	}
 	d = setup("linux", false, false, false, errors.New("this system has no systemd"))
@@ -64,8 +63,7 @@ func TestKeepGatewayAsTheTerminalQuits(t *testing.T) {
 		}
 	}
 	// magpie opens at login: the gateway is left to the app, and the
-	// note says how to have it handed on where no desktop logs in, as
-	// with a package's entry on NixOS-WSL (#3756)
+	// note tells the reader how to have it handed on for a headless server.
 	d = setup("linux", true, false, false, nil)
 	if msg := keepGateway(true); d.installed || d.bg || d.started || !strings.HasPrefix(msg, gone) || !strings.Contains(msg, "magpie autostart off") {
 		t.Errorf("app at login: %+v %q", *d, msg)

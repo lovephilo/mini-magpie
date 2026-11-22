@@ -1,5 +1,5 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// FakeshadowzZ on X: the Library's Claude plugins tab. A Claude Code plugin
+// FakeshadowzZ on X: the Library's Library plugins tab. A Claude Code plugin
 // is one row: its parts (skills, MCP servers, hooks, subagents), the agents
 // it is given to, a switch that turns it on or off as a whole, and a dialog
 // with what it holds, what magpie doesn't carry, Update and Remove (which
@@ -17,15 +17,6 @@ const { strings } = require("./strings.cjs");
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/chuan";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, ...more });
-const WSL = "claude@wsl:Ubuntu";
-const SUB_AGENTS = [
-  { id: "claude", dir: `${HOME}/.claude/agents`, skills: true, mcp: true },
-  { id: "codex", dir: `${HOME}/.codex/agents`, model: true },
-  { id: "cursor", dir: `${HOME}/.cursor/agents` },
-  { id: "droid", dir: `${HOME}/.factory/droids`, mcp: true },
-  { id: "opencode", dir: `${HOME}/.config/opencode/agents` },
-  { id: WSL, wsl: true, no: "magpie gives no subagents to an agent in WSL yet" },
-];
 const MODELS = [{ id: "openai/gpt-6-sol", name: "GPT-6 Sol", note: "OpenAI" }, { id: "group/review", name: "review", group: true }];
 const LONG = "Reviews code a change touched and reports only real bugs: logic errors, edge cases, races and leaks, never style, and never refactors that have nothing to do with the change.";
 const PLUGIN = { name: "code-kit", version: "1.2.0", description: LONG, agents: ["claude", "codex"], skills: ["code-kit-tdd"], mcp: ["code-kit-docs"], hooks: ["code-kit-lint"], subagents: ["code-kit-reviewer"], left: [{ what: "commands/ship.md", why: "slash commands aren't carried" }], source: "/Users/chuan/code-kit", installed: "2026-11-11" };
@@ -109,7 +100,7 @@ const sideways = (page) => page.evaluate(() => {
 });
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": the Library's Claude plugins tab", async (t) => {
+  test(engine + ": the Library's Library plugins tab", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     I18N = strings().I18N;
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
@@ -163,7 +154,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const row = (name) => v.locator(".lib-plugin").filter({ has: page.locator(".name", { hasText: name }) });
         // the tab, counted, and the row's parts
         const tabs = (await v.locator(".lib-tabs button").allTextContents()).map((x) => x.trim());
-        assert(tabs.includes(w("Claude plugins") + " · 2"), tabs.join("|"));
+        assert(tabs.includes(w("Library plugins") + " · 2"), tabs.join("|"));
         assert.equal((await row("code-kit").locator(".lib-plparts").textContent()).trim(),
           [w("Skills") + " 1", w("MCP servers") + " 1", w("Hooks") + " 1", w("Subagents") + " 1"].join(" · "));
         assert.equal((await row("acme-pi-guard").locator(".lib-plparts").textContent()).trim(), w("Pi extensions") + " 1");

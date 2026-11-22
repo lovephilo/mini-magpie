@@ -56,9 +56,7 @@ func bareRef(ref string) bool {
 
 // servesKind says whether a provider serves a model of kind's under that
 // id: its fetched list says so (catalog.LiveServing; Videomakers for
-// videos), its chat list has an id that says so (another magpie's list,
-// which keeps them as it lists them), or, for embeddings and rerank, its
-// preset names it (PlanRetrieval).
+// videos), or its chat list contains an id of that kind.
 func servesKind(kind string) func(p provider.Provider, model string) bool {
 	is := func(m catalog.Model, model string) bool { return m.ID == model }
 	if kind == kindDecision {
@@ -73,26 +71,14 @@ func servesKind(kind string) func(p provider.Provider, model string) bool {
 		if slices.ContainsFunc(catalog.LiveServing(p.ID, kind), func(m catalog.Model) bool { return is(m, model) }) {
 			return true
 		}
-		if catalog.ServesOf(model) == kind && slices.ContainsFunc(provider.KeptListing(p).Available, func(m catalog.Model) bool { return is(m, model) }) {
-			return true
-		}
-		return slices.ContainsFunc(p.PlanRetrieval(kind), func(m catalog.Model) bool { return is(m, model) })
+		return catalog.ServesOf(model) == kind && slices.ContainsFunc(provider.KeptListing(p).Available, func(m catalog.Model) bool { return is(m, model) })
 	}
 }
 
-// RetrievalModels are the embedding or rerank models, kind's, p serves
-// on /v1/embeddings or /v1/rerank by their own ids: those its fetched
-// list says are of that API (catalog.LiveServing), then those its preset
-// names (PlanRetrieval), each id once. They need no pick: the routes take
-// them as listed.
+// RetrievalModels returns the embedding or rerank models in p's fetched
+// list. Both routes accept the models by their listed ids.
 func RetrievalModels(p provider.Provider, kind string) []catalog.Model {
-	ms := slices.Clone(catalog.LiveServing(p.ID, kind))
-	for _, m := range p.PlanRetrieval(kind) {
-		if !slices.ContainsFunc(ms, func(x catalog.Model) bool { return x.ID == m.ID }) {
-			ms = append(ms, m)
-		}
-	}
-	return ms
+	return slices.Clone(catalog.LiveServing(p.ID, kind))
 }
 
 // retrievalKind is the kind of model an operation of serveRetrieval's is

@@ -50,7 +50,7 @@ func TestRenewalAsksAVendorTimedRestOnce(t *testing.T) {
 	provider.KeyBalances(context.Background()) // its five hours read: used up
 	s := &Server{}
 	refusal := []byte(fmt.Sprintf(`{"error":{"message":"Usage limit reached. Your usage will reset at %s UTC+8, upgrade for more","type":"rate_limit_exceeded"}}`,
-		reset.In(zhipuZone).Format("2006-01-02 15:04:05")))
+		reset.In(time.FixedZone("UTC+8", 8*3600)).Format("2006-01-02 15:04:05")))
 	refuse := func() {
 		t.Helper()
 		if r := s.restAfter(c, 429, http.Header{}, refusal); r.Why != failQuota || r.By != "resets" {

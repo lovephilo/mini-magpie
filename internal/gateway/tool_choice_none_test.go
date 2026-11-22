@@ -1,10 +1,8 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,53 +25,8 @@ var noneReply = sse(
 	`data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"m1","delta":"OK"}`,
 	`data: {"type":"response.completed","response":{"id":"resp_n","status":"completed","output":[]}}`)
 
-// #3110: a Chat, Anthropic or Gemini request that turned tools off, with
-// no tools, reaches a provider plugin on Responses still saying "none",
-// so a plugin adding a server-side tool (Grok's x_search) can tell it
-// from no choice. The plugin drops it before Grok (0.1.18).
-func TestToolsOffWithoutToolsReachesPlugin(t *testing.T) {
-	var mu sync.Mutex
-	var sent []map[string]any
-	pid := besideFake(t, "grok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		var q map[string]any
-		json.Unmarshal(b, &q)
-		mu.Lock()
-		sent = append(sent, q)
-		mu.Unlock()
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, noneReply)
-	}))
-	for _, c := range toolsOffNoTools {
-		t.Run(c.name, func(t *testing.T) {
-			mu.Lock()
-			sent = nil
-			mu.Unlock()
-			path := strings.Replace(c.path, "fake/m1", pid+"/fake-resp", 1)
-			body := strings.Replace(c.body, "fake/m1", pid+"/fake-resp", 1)
-			rec := httptest.NewRecorder()
-			New().Handler().ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
-			if rec.Code != 200 {
-				t.Fatalf("%d %s", rec.Code, rec.Body)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if len(sent) != 1 {
-				t.Fatalf("asked %d times", len(sent))
-			}
-			if sent[0]["tool_choice"] != "none" {
-				t.Errorf("tool_choice = %v, want \"none\"; the plugin got %v", sent[0]["tool_choice"], sent[0])
-			}
-			if tools, _ := sent[0]["tools"].([]any); len(tools) > 0 {
-				t.Errorf("tools added: %v", sent[0])
-			}
-		})
-	}
-}
-
-// Any other provider plugin on Responses is sent no lone tool_choice: its
-// vendor hasn't been tried with one, and a 400 there would be a regression.
-func TestToolsOffWithoutToolsNotSentToOtherPlugins(t *testing.T) {
+// Provider plugins on Responses receive no lone tool_choice.
+func TestToolsOffWithoutToolsNotSentToPlugins(t *testing.T) {
 	var mu sync.Mutex
 	var sent [][]byte
 	pid := besideFake(t, "factory", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,44 +70,7 @@ func TestToolsOffWithoutToolsNotSentToVendor(t *testing.T) {
 	}
 }
 
-// xAI turns away a tool_choice with no tools beside it (#378), so the
-// "none" #3110 keeps is left out there even past the vendor rule above.
-func TestToolsOffWithoutToolsLeftOutForXAI(t *testing.T) {
-	for _, c := range toolsOffNoTools {
-		t.Run(c.name, func(t *testing.T) {
-			f := &fake{t: t, reply: noneReply}
-			f.refuse = func(body []byte) (int, string) {
-				var q map[string]any
-				json.Unmarshal(body, &q)
-				if tools, _ := q["tools"].([]any); len(tools) == 0 && q["tool_choice"] != nil {
-					return 400, `{"code":"Client specified an invalid argument","error":"Invalid request content: A tool_choice was set on the request but no tools were specified."}`
-				}
-				return 0, ""
-			}
-			setup(t, provider.Responses, f)
-			if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"m1"}, Responses: "http://api.x.ai/v1"}); err != nil {
-				t.Fatal(err)
-			}
-			up := httptest.NewServer(f)
-			t.Cleanup(up.Close)
-			s := New()
-			addr := strings.TrimPrefix(up.URL, "http://")
-			s.client = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, addr)
-			}}}
-			rec := httptest.NewRecorder()
-			s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", c.path, strings.NewReader(c.body)))
-			if rec.Code != 200 || strings.Contains(string(f.got), `"tool_choice"`) {
-				t.Errorf("%d %s\nxAI got %s", rec.Code, rec.Body.String(), f.got)
-			}
-		})
-	}
-}
-
-// Each builder, given tools off and none declared: Responses says "none";
-// Chat (OpenAI: "'tool_choice' is only allowed when 'tools' are
-// specified"), Anthropic, Gemini and Code Assist send no tool choice at
-// all, as before #3110.
+// When no tools are declared, each builder leaves out tool choice.
 func TestToolsOffWithoutToolsPerBuilder(t *testing.T) {
 	r := &Request{Model: "m", ToolChoice: "none", Messages: []Message{{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}}}}
 	gem, err := buildGemini(r, "upstream")
@@ -166,11 +82,11 @@ func TestToolsOffWithoutToolsPerBuilder(t *testing.T) {
 		body []byte
 		want any
 	}{
-		{"responses", buildResponses(r, "upstream", "api.openai.com", false), "none"},
+		{"responses", buildResponses(r, "upstream", "api.openai.com", false), nil},
 		{"chat", buildChat(r, "upstream", "api.openai.com", false), nil},
 		{"anthropic", buildAnthropic(r, "upstream"), nil},
 		{"gemini", gem, nil},
-		{"codeassist", buildCodeAssist(r, "upstream", "gemini"), nil},
+		{"codeassist", buildCodeAssistSent(r, "upstream"), nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var q map[string]any
@@ -191,12 +107,11 @@ func TestToolsOffWithoutToolsPerBuilder(t *testing.T) {
 	}
 }
 
-// #3153: the Grok plugin must see the client's allowed list before it
-// decides whether to add its own server-side search tool.
-func TestAllowedToolsReachesGrokPlugin(t *testing.T) {
+// A native Responses request forwards its allowed tools to the plugin.
+func TestAllowedToolsReachesPlugin(t *testing.T) {
 	var mu sync.Mutex
 	var sent []byte
-	pid := besideFake(t, "grok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	pid := besideFake(t, "factory", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		sent = b

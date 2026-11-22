@@ -350,13 +350,12 @@ func TestGatewayKeyModelsHoldCountTokensAndSystemOne(t *testing.T) {
 // key may use alone, as it is of chat models; a key free of models, and
 // this computer, are told of every one.
 func TestGatewayKeyModelsHoldTheImageAndVideoLists(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
-	keys, secrets := newCaller(t, "Elsewhere", "Grok", "Free")
+	newMediaUpstream(t)
+	keys, secrets := newCaller(t, "Elsewhere", "Video", "Free")
 	if _, err := access.Update("models-key", access.Change{Key: keys[0].ID, Models: []string{"elsewhere/*"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := access.Update("models-key", access.Change{Key: keys[1].ID, Models: []string{"grok/grok-imagine-video"}}); err != nil {
+	if _, err := access.Update("models-key", access.Change{Key: keys[1].ID, Models: []string{mediaVideoRef}}); err != nil {
 		t.Fatal(err)
 	}
 	h := New().Handler()
@@ -383,16 +382,16 @@ func TestGatewayKeyModelsHoldTheImageAndVideoLists(t *testing.T) {
 		}
 		return image, video
 	}
-	if image, video := listed(""); !slices.Contains(image, "grok/grok-imagine-image") || !slices.Contains(video, "grok/grok-imagine-video") {
+	if image, video := listed(""); !slices.Contains(image, mediaImageRef) || !slices.Contains(video, mediaVideoRef) {
 		t.Fatalf("this computer is told of image %v, video %v", image, video)
 	}
-	if image, video := listed(secrets[2]); !slices.Contains(image, "grok/grok-imagine-image") || !slices.Contains(video, "grok/grok-imagine-video") {
+	if image, video := listed(secrets[2]); !slices.Contains(image, mediaImageRef) || !slices.Contains(video, mediaVideoRef) {
 		t.Fatalf("a free key is told of image %v, video %v", image, video)
 	}
 	if image, video := listed(secrets[0]); len(image) != 0 || len(video) != 0 {
 		t.Fatalf("a key held elsewhere is told of image %v, video %v", image, video)
 	}
-	if image, video := listed(secrets[1]); len(image) != 0 || !slices.Equal(video, []string{"grok/grok-imagine-video"}) {
+	if image, video := listed(secrets[1]); len(image) != 0 || !slices.Equal(video, []string{mediaVideoRef}) {
 		t.Fatalf("a key held to one video model is told of image %v, video %v", image, video)
 	}
 }
@@ -402,24 +401,22 @@ func TestGatewayKeyModelsHoldTheImageAndVideoLists(t *testing.T) {
 // chat catalog already applies accountServes; drawerObjects and
 // videomakerObjects used to list them from modelAllowed alone.
 func TestGatewayKeyAccountsHoldTheImageAndVideoLists(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
-	// the plugin's one account, which grokSignedIn signs in, held to a
-	// chat model of its own
-	p, err := provider.Find("grok")
+	newMediaUpstream(t)
+	// hold the plugin's one account to its chat model
+	p, err := provider.Find(mediaPluginID)
 	if err != nil || len(p.AccountRefs()) != 1 {
-		t.Fatalf("Grok's accounts: %v, %v", p.AccountRefs(), err)
+		t.Fatalf("media plugin accounts: %v, %v", p.AccountRefs(), err)
 	}
 	ref := p.AccountRefs()[0]
 	keys, secrets := newCaller(t, "Held", "Free")
-	if _, err := access.Update("accounts-key", access.Change{Key: keys[0].ID, Accounts: []string{"grok/" + ref}}); err != nil {
+	if _, err := access.Update("accounts-key", access.Change{Key: keys[0].ID, Accounts: []string{mediaPluginID + "/" + ref}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.SetAccountModels("grok", ref, []string{"fake-1"}); err != nil {
+	if err := provider.SetAccountModels(mediaPluginID, ref, []string{"fake-1"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = provider.SetAccountModels("grok", ref, nil)
+		_ = provider.SetAccountModels(mediaPluginID, ref, nil)
 	})
 	h := New().Handler()
 	listed := func(secret string) (image, video []string) {
@@ -445,10 +442,10 @@ func TestGatewayKeyAccountsHoldTheImageAndVideoLists(t *testing.T) {
 		}
 		return image, video
 	}
-	if image, video := listed(""); !slices.Contains(image, "grok/grok-imagine-image") || !slices.Contains(video, "grok/grok-imagine-video") {
+	if image, video := listed(""); !slices.Contains(image, mediaImageRef) || !slices.Contains(video, mediaVideoRef) {
 		t.Fatalf("this computer is told of image %v, video %v", image, video)
 	}
-	if image, video := listed(secrets[1]); !slices.Contains(image, "grok/grok-imagine-image") || !slices.Contains(video, "grok/grok-imagine-video") {
+	if image, video := listed(secrets[1]); !slices.Contains(image, mediaImageRef) || !slices.Contains(video, mediaVideoRef) {
 		t.Fatalf("a free key is told of image %v, video %v", image, video)
 	}
 	if image, video := listed(secrets[0]); len(image) != 0 || len(video) != 0 {

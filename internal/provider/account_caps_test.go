@@ -439,9 +439,8 @@ func TestAsideWindowKeepsItsOwnCap(t *testing.T) {
 	}
 }
 
-// wanggenjidev on X: an OpenCode Go key takes the usage cap an account does,
-// by the key's id; another vendor's key, whose windows aren't read, doesn't.
-// The cap goes with the key when its value is replaced.
+// A key with usage windows can have a cap by key id. The cap follows
+// the key when its value is replaced.
 func TestKeyTakesUsageCap(t *testing.T) {
 	isolate(t)
 	home := t.TempDir()
@@ -449,7 +448,8 @@ func TestKeyTakesUsageCap(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	if err := Save(Provider{ID: "go", Name: "OpenCode Go", Chat: "https://opencode.ai/zen/go/v1", Key: "go-a", KeyName: "A", Keys: []KeyAccount{{Name: "B", Key: "go-b"}}}); err != nil {
+	if err := Save(Provider{ID: "plan", Name: "Plan", Chat: "https://relay.example/v1", Key: "sk-plan-a", KeyName: "A",
+		BalanceURL: "https://relay.example" + sub2APIKeyUsage, Keys: []KeyAccount{{Name: "B", Key: "sk-plan-b"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := Save(Provider{ID: "plain", Name: "Plain", Chat: "https://plain.example/v1", Key: "pk"}); err != nil {
@@ -458,34 +458,34 @@ func TestKeyTakesUsageCap(t *testing.T) {
 	if err := SetAccountCap("plain", "pk", 90); err == nil {
 		t.Fatal("a cap on a key with no windows read")
 	}
-	if err := SetAccountCap("go", "A", 99); err != nil {
+	if err := SetAccountCap("plan", "A", 99); err != nil {
 		t.Fatal(err)
 	}
-	a := keyID("go-a")
-	if c := AccountCapsOf("go", a); c.All != 99 {
+	a := keyID("sk-plan-a")
+	if c := AccountCapsOf("plan", a); c.All != 99 {
 		t.Fatalf("A's cap: %+v", c)
 	}
-	if c := AccountCapsOf("go", keyID("go-b")); c.Holds() {
+	if c := AccountCapsOf("plan", keyID("sk-plan-b")); c.Holds() {
 		t.Fatalf("B follows no cap: %+v", c)
 	}
-	if err := SetWindowCap("go", "A", "5 hours", 50); err != nil {
+	if err := SetWindowCap("plan", "A", "5 hours", 50); err != nil {
 		t.Fatal(err)
 	}
-	if c := AccountCapsOf("go", a); c.Windows["5 hours"] != 50 {
+	if c := AccountCapsOf("plan", a); c.Windows["5 hours"] != 50 {
 		t.Fatalf("A's window cap: %+v", c)
 	}
 	// the new value keeps the caps
-	if _, now, err := ReplaceKey("go", a, "go-a2"); err != nil {
+	if _, now, err := ReplaceKey("plan", a, "sk-plan-a2"); err != nil {
 		t.Fatal(err)
-	} else if c := AccountCapsOf("go", now); c.All != 99 || c.Windows["5 hours"] != 50 {
+	} else if c := AccountCapsOf("plan", now); c.All != 99 || c.Windows["5 hours"] != 50 {
 		t.Fatalf("A's caps after its key was replaced: %+v", c)
 	}
 	// 0 lifts it
-	p, _ := Find("go")
-	if err := SetAccountCap("go", "A", 0); err != nil {
+	p, _ := Find("plan")
+	if err := SetAccountCap("plan", "A", 0); err != nil {
 		t.Fatal(err)
 	}
-	if c := AccountCapsOf("go", keyID("go-a2")); c.All != 0 {
+	if c := AccountCapsOf("plan", keyID("sk-plan-a2")); c.All != 0 {
 		t.Fatalf("lifted: %+v", c)
 	}
 	// held by the windows read, and not by none
@@ -495,8 +495,8 @@ func TestKeyTakesUsageCap(t *testing.T) {
 			return Allowance{{Name: "5 hours", Used: used, Resets: now.Add(time.Hour), Span: 5 * time.Hour}}, known
 		}
 	}
-	p, _ = Find("go")
-	k, ok := p.KeyAccountOf(keyID("go-a2"))
+	p, _ = Find("plan")
+	k, ok := p.KeyAccountOf(keyID("sk-plan-a2"))
 	if !ok {
 		t.Fatal("no such key")
 	}

@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -108,47 +107,5 @@ func TestCodexRefreshFlushesAuthJSONBeforeReplacingIt(t *testing.T) {
 	}
 	if fi, err := os.Stat(path); err != nil || (os.PathSeparator == '/' && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("auth.json's mode: %v, %v", fi, err)
-	}
-}
-
-// The same for Claude Code's own .credentials.json, written when magpie
-// switches the sign-in Claude Code is on: a write whose flush failed is
-// an error and leaves the file as it was.
-func TestClaudeCredentialFlushesBeforeReplacing(t *testing.T) {
-	isolate(t)
-	defer func() { steady.Sync = (*os.File).Sync }()
-	path := filepath.Join(t.TempDir(), ".claude", ".credentials.json")
-	writeFile(t, path, map[string]any{"claudeAiOauth": map[string]any{"accessToken": "sk-ant-oat01-old", "refreshToken": "sk-ant-ort01-old"}})
-	was, _ := os.ReadFile(path)
-	c, ok := parseClaudeCredentials([]byte(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-new","refreshToken":"sk-ant-ort01-new","expiresAt":1999999999000}}`))
-	if !ok {
-		t.Fatal("credentials don't parse")
-	}
-	loc := claudeCredentialLocation{path: path}
-
-	steady.Sync = func(*os.File) error { return errors.New("the disk went away") }
-	if err := writeClaudeCredential(loc, c); err == nil {
-		t.Error("a write whose flush failed reported as saved")
-	}
-	if b, _ := os.ReadFile(path); string(b) != string(was) {
-		t.Fatalf("a flush that failed left the credentials %q, want them as they were", b)
-	}
-
-	flushed := false
-	steady.Sync = func(f *os.File) error {
-		if b, _ := os.ReadFile(path); string(b) != string(was) {
-			t.Errorf("the credentials were changed before the new ones were flushed: %q", b)
-		}
-		flushed = true
-		return f.Sync()
-	}
-	if err := writeClaudeCredential(loc, c); err != nil {
-		t.Fatal(err)
-	}
-	if !flushed {
-		t.Fatal("the credentials file was written without the new sign-in being flushed to the disk first")
-	}
-	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "sk-ant-ort01-new") {
-		t.Fatalf("written: %q", b)
 	}
 }

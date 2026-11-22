@@ -32,7 +32,7 @@ clone a working tree or synchronize arbitrary files.
   the remote bundle, first keeping the local setup for Undo.
 - [`backup.go`](../../internal/gui/backup.go), the Settings form in
   [`app.js`](../../internal/gui/assets/app.js) and
-  [`webdav_cli.go`](../../webdav_cli.go) reach the same sync operations.
+  [`webdav_cli.go`](../../internal/cli/webdav_cli.go) reach the same sync operations.
 
 ## What stays on each computer
 
@@ -44,9 +44,9 @@ changing one is no change to push. They are: the window's size, whether it
 was maximised and whether it is kept on top (`OnTop`), the fonts, the proxy, the gateway's port, sharing on the local
 network (`LAN`) and the addresses let in to it (`AllowIPs`), the private
 hosts magpie may download from (`FetchPrivate`), the Dock, gateway
-mode, keeping awake, lightweight windows, WSL lookups, account discovery, when
-allowances are read, recording gateway conversations, the Mac terminal a
-session resumes in (`SessionTerminal`) and what the menu bar shows. Launch at
+mode, keeping awake, lightweight windows, account discovery, when allowances
+are read, recording gateway conversations, the terminal used to resume a
+session (`SessionTerminal`) and what the menu bar shows. Launch at
 login is the system's own setting (`internal/autostart`) and the listen
 address is `MAGPIE_ADDR`, so neither is in a bundle.
 
@@ -74,11 +74,10 @@ backup or sync carries, and `KeepSelf` is kept by `Mirror` and `Restore`
 (false for a provider new here) and blanked by `hashes`
 (`TestMirrorKeepsKeepSelf`, `TestKeepSelfIsNoChange`).
 
-The agents part keeps a computer's own pick the same way, field by field
-(hayden4608 on Discord: two computers on one GitHub sync, each wanting its own
-Codex model, set each other's on every sync). Each field a sync changes here
-is recorded in sync-state.json (`Brought`), with the value it wrote over when
-that value was picked here, not brought by an earlier sync (`Replaced`). A
+The agents part keeps a computer's own pick the same way, field by field.
+Two computers on one sync can keep different Pi model picks. Each field a
+sync changes here is recorded in sync-state.json (`Brought`), with the value
+it replaced if the user had picked that value on this computer (`Replaced`). A
 field the user then sets back to that value is this computer's own (`Own`,
 [`noticeOwn`](../../internal/davsync/own.go)). Setting a new value is a pick
 like any other: it goes up, so a change made on either computer still reaches
@@ -351,9 +350,9 @@ moves magpie's own files and cache to another disk, and back.
 [`internal/appdir/move.go`](../../internal/appdir/move.go) does it:
 
 - **What moves:** `appdir.Config()` and `appdir.Cache()` only, into
-  `<picked>/magpie/config` and `<picked>/magpie/cache`. The agents' own
-  folders (`~/.claude`, `~/.codex`…) and their session histories stay where
-  each agent reads them. A link is left at each old path (a symlink, or a
+  `<picked>/magpie/config` and `<picked>/magpie/cache`. Pi's own folder
+  (`~/.pi/agent` by default) and its session history stay where Pi reads
+  them. A link is left at each old magpie path (a symlink, or a
   junction on Windows when symlinks need a privilege, as in #973), so every
   path magpie and the agents were given still works. A portable magpie is
   never moved.
@@ -564,80 +563,27 @@ given to no agent here and carried on unchanged, so neither computer's sync
 removes or replaces the other's (`TestLocalServerThroughSync`, two computers
 through the fake S3; `TestRestoreKeepsLocalServer` for a backup file).
 
-The library part carries the library's subagents (`library.Bundle.Subagents`,
-see [library](library.md)), by sync and backup file alike: the receiving
-computer writes them into its agents when it puts the library, and records
-what it wrote there itself, so `Applied` never travels and a file the user
-edited stays theirs. A bundle from a magpie before subagents were carried
-has no list and keeps this computer's; an empty list takes them out. A
-library with none hashes as it did before, so upgrading syncs nothing
-(`TestSyncSubagents`, `TestNoSubagentsHashAsBefore`,
-`TestBackupFileCarriesSubagents`).
+The library part carries saved subagent, hook and rule definitions and
+assignment IDs (`library.Bundle.Subagents`, `Hooks` and `Rules`). Restore
+puts the definitions into the receiving Library. `Applied` and subagent
+file locations stay local to each computer. An older bundle that omits a
+list keeps the corresponding local definitions. An explicit empty list
+clears them. Empty lists hash the same as omitted lists for sync. Local
+subagent Markdown files follow the restored definitions under the usual
+file ownership rules.
+[Library](library.md) · [carry.go](../../internal/library/carry.go) · [davsync.go](../../internal/davsync/davsync.go)
 
-The hooks go the same way (`library.Bundle.Hooks`): each computer writes
-them into its agents beside the user's own hooks and records its own
-entries, an older bundle with no list keeps this computer's, and a library
-with none hashes as before (`TestSyncHooks`, `TestNoHooksHashAsBefore`,
-`TestBackupFileCarriesHooks`).
-
-billion-context's own config, `billion-context.json` (`library.Bundle.Bili`,
-see [library](library.md)), goes in the library part by sync and backup file
-alike: the text as written, comments kept, with magpie's summary recipe at
-the canonical gateway address, put back at this computer's gateway when it
-is written, so two computers on different ports don't trade it back and
-forth. A file bili can't read, or one over 1 MiB, is not carried, so it
-never arrives as empty; a bundle without it leaves this computer's alone.
-Before a carried file replaces a different one here, this computer's is
-kept with the backups. Its credential store, `<config>.summary-credentials.json`,
-is never carried: the computer that writes magpie's recipe saves its own
-gateway key there. A file naming a DSN is left out of a keyless backup
-file (`WithoutSecrets`). A library with no such file hashes as before, and
-running bilis are asked to reload after one is written
-(`TestBiliFileCarried`, `TestBiliFileNotCarriedUnreadable`,
-`TestBiliFileDSNNotInKeylessBackup`, `TestBiliFileInLibraryPart`). A sync's preview names it as
-the file `billion-context.json`, added, changed or removed
-(`TestBiliFileInPreview`).
-
-Claude Code's own plugins, the ones installed through its `/plugin`
-marketplaces (`library.Bundle.ClaudePlugins`,
-[`claude_plugins.go`](../../internal/library/claude_plugins.go)), go in the
-library part too. What goes is each marketplace's source (from
-`plugins/known_marketplaces.json` and settings.json's
-`extraKnownMarketplaces`, with only `source` and `autoUpdate` kept) and the
-plugin ids settings.json's `enabledPlugins` has on, under
-`CLAUDE_CONFIG_DIR` when it is set. `installLocation`, `installPath` and the
-downloaded code in `plugins/marketplaces` and `plugins/cache` stay: they are
-this computer's, and Claude Code fetches them again from the sources. A
-marketplace from a local folder or file, or one whose source has a user or
-token in a URL or request headers, is not carried, and neither are its
-plugins. Claude Code adds `claude-plugins-official` itself, so only its
-plugins go. On the other computer they are added to settings.json's
-`extraKnownMarketplaces` and `enabledPlugins`, the setup Claude Code
-installs from at its next interactive start (tried with 2.1.319 in a
-sandbox; `claude -p` does not install). Claude Code's own
-`known_marketplaces.json` and `installed_plugins.json` are never written.
-The file is patched in place (comments and other keys kept) and renamed in
-from a temporary file, and the one it replaces is kept with the backups.
-It only adds: a marketplace known here under that name, and a plugin with
-any value here (turned off too), stay as they are, so a plugin removed on
-one computer is not removed on the others. A settings.json either side
-can't read is neither carried as none nor written over. A computer with no
-such plugins carries none and hashes as before (`TestClaudePluginsCollected`,
-`TestClaudePluginsNoneOrUnknown`, `TestClaudePluginsPut`,
-`TestClaudePluginsInLibraryPart`). The preview names each marketplace and
-plugin (`TestClaudePluginsInPreview`).
-
-The Library's own Claude plugins (`library.Bundle.Plugins`,
-[`plugin_carry.go`](../../internal/library/plugin_carry.go), #6685) go in
-the library part as one record each, never as their parts: a plugin from a
-GitHub or git link as its source, which the other computer installs from
-itself, and one from a folder (or a link holding a sign-in) with its files.
+Imported Library plugins (`library.Bundle.Plugins`, #6685) go in the
+library part as one record each. A GitHub or git source travels as a link
+for the other computer to install from. A plugin from a folder or from a
+link holding a sign-in travels with its files.
 The other computer makes the parts again, each naming its own plugin
 folder, removes a plugin the bundle lacks, and keeps one it can't fetch yet
 as pending, with a problem. An empty list hashes as a bundle from before
 plugins were carried, and a bundle without the list leaves this computer's
 plugins alone. The preview names each plugin, its files as one digest
 (`TestSyncLibraryPlugins`, `TestNoPluginsHashAsBefore`).
+[plugin_carry.go](../../internal/library/plugin_carry.go)
 
 A library skill from GitHub or a git repository goes in the library part as
 its source too (#5715, [`skill_carry.go`](../../internal/library/skill_carry.go)),

@@ -9,13 +9,8 @@ import (
 	"github.com/yetone/magpie/internal/library"
 )
 
-// projectPluginCmd is magpie library project plugin …: the project card's
-// Plugins tab from a terminal (jinpwng on X), through the two calls the
-// page's chips make. A library plugin goes to its agents
-// (library.ProjectPlugin, "projects/plugin"); a plugin Claude Code has
-// installed itself, named name@marketplace, is turned on in the project's
-// .claude/settings.local.json (library.ProjectClaudePlugin,
-// "projects/claude-plugin").
+// projectPluginCmd lists and assigns Library plugins in a project through
+// the same setter as the project card.
 func projectPluginCmd(rest []string, usage func() error) error {
 	if len(rest) == 0 {
 		return usage()
@@ -72,36 +67,27 @@ func projectPluginCmd(rest []string, usage func() error) error {
 	if len(typed) == 0 {
 		return usage()
 	}
-	type pick struct {
-		name   string
-		claude bool // Claude Code's own, name@marketplace
-	}
-	var picks []pick
+	var picks []string
 	for _, n := range typed {
-		name, claude, err := resolveProjectPlugin(v, p, n, on)
+		name, err := resolveProjectPlugin(v, p, n, on)
 		if err != nil {
 			return err
 		}
-		if claude && given && !slices.Equal(agents, []string{"claude"}) {
-			return fmt.Errorf("%s is Claude Code's own plugin: only Claude Code reads a project's enabledPlugins (agents=claude)", name)
-		}
-		picks = append(picks, pick{name, claude})
+		picks = append(picks, name)
 	}
 	if on && !given {
 		agents = defaultPluginAgents(v, p)
 	}
-	if on && slices.ContainsFunc(picks, func(k pick) bool { return !k.claude }) && len(agents) == 0 {
+	if on && len(agents) == 0 {
 		return fmt.Errorf("no agent here reads a project's skills, servers, subagents or hooks: name them with agents=a,b…")
 	}
 	var bad []string
-	for _, k := range picks {
+	for _, name := range picks {
 		var res *library.Result
-		if k.claude {
-			res, err = library.ProjectClaudePlugin(dir, k.name, on)
-		} else if on {
-			res, err = library.ProjectPlugin(dir, k.name, agents)
+		if on {
+			res, err = library.ProjectPlugin(dir, name, agents)
 		} else {
-			res, err = library.ProjectPlugin(dir, k.name, nil)
+			res, err = library.ProjectPlugin(dir, name, nil)
 		}
 		if err != nil {
 			return err
@@ -112,18 +98,15 @@ func projectPluginCmd(rest []string, usage func() error) error {
 		if p = projectView(v, dir); p == nil {
 			return fmt.Errorf("%s isn't a project", dir)
 		}
-		if why := projectPluginProblem(v, p, k.name, k.claude); why != "" {
-			bad = append(bad, k.name)
-			fmt.Println(amber.Render("!"), k.name, muted.Render("not written:"), why)
+		if why := projectPluginProblem(v, p, name); why != "" {
+			bad = append(bad, name)
+			fmt.Println(amber.Render("!"), name, muted.Render("not written:"), why)
 			continue
 		}
-		switch {
-		case !on:
-			fmt.Println(green.Render("✓"), k.name, "taken out of", dir)
-		case k.claude:
-			fmt.Println(green.Render("✓"), k.name, "→ claude", muted.Render(".claude/settings.local.json"))
-		default:
-			fmt.Println(green.Render("✓"), k.name, "→", strings.Join(p.Plugins[k.name], ", "))
+		if !on {
+			fmt.Println(green.Render("✓"), name, "taken out of", dir)
+		} else {
+			fmt.Println(green.Render("✓"), name, "→", strings.Join(p.Plugins[name], ", "))
 		}
 	}
 	if why := p.Problems[""]; why != "" {
@@ -135,50 +118,28 @@ func projectPluginCmd(rest []string, usage func() error) error {
 	return nil
 }
 
-// resolveProjectPlugin is the plugin a name stands for: a library plugin
-// by its name, else a plugin Claude Code has installed, by its
-// name@marketplace or, when only one is called so, its name alone. Off
-// takes only one the project has.
-func resolveProjectPlugin(v *library.View, p *library.ProjectView, n string, on bool) (string, bool, error) {
+// resolveProjectPlugin is the library plugin a name stands for. Off takes only
+// one the project has.
+func resolveProjectPlugin(v *library.View, p *library.ProjectView, n string, on bool) (string, error) {
 	if !strings.Contains(n, "@") {
 		for _, b := range v.Plugins {
 			if b.Name == n {
 				if !on {
 					if _, ok := p.Plugins[n]; !ok {
-						return "", false, fmt.Errorf("%s has no plugin %s", p.Dir, n)
+						return "", fmt.Errorf("%s has no plugin %s", p.Dir, n)
 					}
 				}
-				return n, false, nil
+				return n, nil
 			}
-		}
-	}
-	var ids []string
-	for _, c := range v.ClaudeInstalled {
-		if c.ID == n || !strings.Contains(n, "@") && strings.HasPrefix(c.ID, n+"@") {
-			ids = append(ids, c.ID)
 		}
 	}
 	if !on {
-		// one Claude Code has uninstalled since can still be turned off
-		if slices.Contains(p.ClaudePlugins, n) {
-			return n, true, nil
+		if _, ok := p.Plugins[n]; ok {
+			return n, nil // a library plugin taken out of the library since
 		}
-		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(p.ClaudePlugins, id) })
-		if len(ids) == 0 {
-			_, ok := p.Plugins[n]
-			if ok {
-				return n, false, nil // a library plugin taken out of the library since
-			}
-			return "", false, fmt.Errorf("%s has no plugin %s on", p.Dir, n)
-		}
+		return "", fmt.Errorf("%s has no plugin %s on", p.Dir, n)
 	}
-	switch len(ids) {
-	case 0:
-		return "", false, fmt.Errorf("no plugin called %s: neither the library nor Claude Code has it (magpie library project plugin %s lists them)", n, quoteArg(p.Dir))
-	case 1:
-		return ids[0], true, nil
-	}
-	return "", false, fmt.Errorf("%s is more than one of Claude Code's plugins (%s): name one with its @marketplace", n, strings.Join(ids, ", "))
+	return "", fmt.Errorf("no plugin called %s in the library (magpie library project plugin %s lists them)", n, quoteArg(p.Dir))
 }
 
 // projectPluginAgents is a comma list of agents, refused when magpie knows
@@ -194,7 +155,7 @@ func projectPluginAgents(v *library.View, s string) ([]string, error) {
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("magpie knows of nowhere %s reads a project's skills, servers, subagents or hooks from", a)
+			return nil, fmt.Errorf("magpie knows of nowhere %s reads a project's skills or servers from", a)
 		}
 	}
 	if len(out) == 0 {
@@ -204,7 +165,7 @@ func projectPluginAgents(v *library.View, s string) ([]string, error) {
 }
 
 func pluginReader(a library.AgentView) bool {
-	return a.ProjectSkills != "" || a.ProjectMCP != "" || a.ProjectSubagents != "" || a.ProjectHooks != ""
+	return a.ProjectSkills != "" || a.ProjectMCP != ""
 }
 
 // defaultPluginAgents is who a library plugin turned on with no agents= is
@@ -213,7 +174,7 @@ func pluginReader(a library.AgentView) bool {
 func defaultPluginAgents(v *library.View, p *library.ProjectView) []string {
 	var all []string
 	for _, a := range v.Agents {
-		if pluginReader(a) && !a.Gone && !a.Unseen && a.Asleep == "" {
+		if pluginReader(a) && !a.Gone {
 			all = append(all, a.ID)
 		}
 	}
@@ -233,11 +194,8 @@ func defaultPluginAgents(v *library.View, p *library.ProjectView) []string {
 }
 
 // projectPluginProblem is why a plugin's row says "Not written" on the
-// page: the first problem of one of its parts, or of Claude Code's key.
-func projectPluginProblem(v *library.View, p *library.ProjectView, name string, claude bool) string {
-	if claude {
-		return p.Problems["claude-plugin:"+name]
-	}
+// page: the first problem of one of its parts.
+func projectPluginProblem(v *library.View, p *library.ProjectView, name string) string {
 	for _, b := range v.Plugins {
 		if b.Name != name {
 			continue
@@ -246,12 +204,6 @@ func projectPluginProblem(v *library.View, p *library.ProjectView, name string, 
 		keys = append(keys, b.Skills...)
 		for _, x := range b.MCP {
 			keys = append(keys, "mcp:"+x)
-		}
-		for _, x := range b.Hooks {
-			keys = append(keys, "hook:"+x)
-		}
-		for _, x := range b.Subagents {
-			keys = append(keys, "subagent:"+x)
 		}
 		for _, k := range keys {
 			if why := p.Problems[k]; why != "" {
@@ -277,7 +229,7 @@ func listProjectPlugins(typed string, asJSON bool) error {
 	}
 	type item struct {
 		Name   string   `json:"name"`
-		Source string   `json:"source"` // "magpie" for the library's, "claude" for Claude Code's own
+		Source string   `json:"source"` // "magpie" for Library plugins
 		On     bool     `json:"on"`
 		Agents []string `json:"agents"`
 	}
@@ -294,41 +246,19 @@ func listProjectPlugins(typed string, asJSON bool) error {
 		}
 		items = append(items, item{n, "magpie", len(ids) > 0, ids})
 	}
-	listed := map[string]bool{}
-	for _, c := range v.ClaudeInstalled {
-		listed[c.ID] = true
-		on := slices.Contains(p.ClaudePlugins, c.ID)
-		items = append(items, item{c.ID, "claude", on, claudeOnly(on)})
-	}
-	for _, id := range p.ClaudePlugins {
-		if !listed[id] {
-			items = append(items, item{id, "claude", true, claudeOnly(true)})
-		}
-	}
 	if asJSON {
 		return printJSON(map[string]any{"dir": p.Dir, "name": p.Name, "items": items})
 	}
 	fmt.Println(bold.Render(p.Name) + " " + muted.Render(p.Dir) + " " + muted.Render("plugins"))
 	if len(items) == 0 {
-		fmt.Println(" ", muted.Render("no plugins in the library or Claude Code"))
+		fmt.Println(" ", muted.Render("no plugins in the library"))
 	}
 	for _, it := range items {
 		who := muted.Render("off")
 		if it.On {
 			who = "→ " + strings.Join(it.Agents, ", ")
 		}
-		from := ""
-		if it.Source == "claude" {
-			from = muted.Render(" (Claude Code's)")
-		}
-		fmt.Printf("  %s%s %s\n", bold.Render(it.Name), from, who)
+		fmt.Printf("  %s %s\n", bold.Render(it.Name), who)
 	}
 	return nil
-}
-
-func claudeOnly(on bool) []string {
-	if on {
-		return []string{"claude"}
-	}
-	return []string{}
 }

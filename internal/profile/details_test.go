@@ -9,35 +9,26 @@ import (
 	"github.com/yetone/magpie/internal/library"
 )
 
-// A profile's details are its fields by agent, in the order magpie lists the
-// agents and their fields, under the agents' names and the fields' labels,
-// with what the library gives each; an empty quiet field is left out, but
-// Claude Code's four tiers are all there, an empty one following the main
-// model (#480: opus and fable, following it, were missing); an
-// agent magpie no longer knows comes last by id, and nothing that reads as a
-// key or a token is in them (#467).
+// A profile's details list a known agent before saved agents missing here.
+// Library assignments and legacy selections stay visible, with keys hidden.
 func TestDetails(t *testing.T) {
 	sandbox(t)
 	p := Profile{
 		Fields: map[string]string{
-			"codex.effort":  "high",
-			"codex.model":   "gpt-5",
-			"codex.login":   "", // quiet: follows the model
+			"pi.effort":     "high",
+			"pi.model":      "magpie/acme/m1",
 			"claude.model":  "opus",
-			"claude.haiku":  "",
-			"claude.opus":   "",
 			"claude.sonnet": "magpie/a/s",
-			"claude.fable":  "",
 			"gone.model":    "m",
 			"gone.apiKey":   "plain-looking",
-			"codex.extra":   "sk-live-abcdef",
+			"pi.extra":      "sk-live-abcdef",
 			"claude.custom": strings.Repeat("a1B2", 10),
 		},
 		Library: &library.Setup{
-			MCP:    map[string][]string{"github": {"claude", "codex"}, "off": {}},
+			MCP:    map[string][]string{"github": {"claude", "pi"}, "off": {}},
 			Skills: map[string][]string{"review": {"claude"}},
 			Instructions: library.SetupInstructions{
-				Shared: "be brief", Agents: []string{"codex"},
+				Shared: "be brief", Agents: []string{"pi"},
 			},
 		},
 	}
@@ -46,13 +37,12 @@ func TestDetails(t *testing.T) {
 	for _, g := range gs {
 		ids = append(ids, g.ID)
 	}
-	ci, xi := slices.Index(ids, "claude"), slices.Index(ids, "codex")
-	if ci < 0 || xi < 0 || ids[len(ids)-1] != "gone" || len(ids) != 3 {
-		t.Fatalf("groups %v, want claude and codex in magpie's order, then gone", ids)
+	if !slices.Equal(ids, []string{"pi", "claude", "gone"}) {
+		t.Fatalf("groups %v, want Pi followed by legacy agents in ID order", ids)
 	}
-	claude, codex, gone := gs[ci], gs[xi], gs[2]
-	if claude.Name != "Claude Code" || codex.Name != "Codex" || gone.Name != "gone" {
-		t.Errorf("names %q %q %q", claude.Name, codex.Name, gone.Name)
+	pi, claude, gone := gs[0], gs[1], gs[2]
+	if pi.Name != "Pi" || claude.Name != "claude" || gone.Name != "gone" {
+		t.Errorf("names %q %q %q", pi.Name, claude.Name, gone.Name)
 	}
 
 	item := func(g Group, key string) (Item, bool) {
@@ -63,36 +53,19 @@ func TestDetails(t *testing.T) {
 		}
 		return Item{}, false
 	}
-	if it, _ := item(codex, "model"); it.Value != "gpt-5" || it.Label != "model" {
-		t.Errorf("codex model %+v", it)
+	if it, _ := item(pi, "model"); it.Value != "magpie/acme/m1" || it.Label != "model" {
+		t.Errorf("Pi model %+v", it)
 	}
-	if codex.Fields[0].Key != "model" {
-		t.Errorf("codex's fields in its order, model first: %+v", codex.Fields)
+	if it, _ := item(pi, "effort"); it.Value != "high" || it.Label != "thinking" || pi.Fields[0].Key != "model" {
+		t.Errorf("Pi fields: %+v", pi.Fields)
 	}
-	if _, ok := item(codex, "login"); ok {
-		t.Error("an empty quiet field is left out")
-	}
-	var tiers []string
-	for _, it := range claude.Fields {
-		switch it.Key {
-		case "opus", "sonnet", "haiku", "fable":
-			tiers = append(tiers, it.Key)
-			want := Item{Key: it.Key, Label: it.Key, Follows: "model"}
-			if it.Key == "sonnet" {
-				want = Item{Key: "sonnet", Label: "sonnet", Value: "magpie/a/s"}
-			}
-			if it != want {
-				t.Errorf("tier %+v, want %+v", it, want)
-			}
-		}
-	}
-	if !slices.Equal(tiers, []string{"opus", "sonnet", "haiku", "fable"}) {
-		t.Errorf("tiers %v, want all four in Claude Code's order, an empty one following the model", tiers)
+	if it, _ := item(claude, "sonnet"); it.Value != "magpie/a/s" {
+		t.Errorf("legacy Sonnet selection: %+v", it)
 	}
 	for _, c := range []struct {
 		g   Group
 		key string
-	}{{codex, "extra"}, {claude, "custom"}, {gone, "apiKey"}} {
+	}{{pi, "extra"}, {claude, "custom"}, {gone, "apiKey"}} {
 		it, ok := item(c.g, c.key)
 		if !ok || !it.Hidden || it.Value != "" {
 			t.Errorf("%s.%s must be there, hidden and empty: %+v", c.g.ID, c.key, it)
@@ -102,8 +75,8 @@ func TestDetails(t *testing.T) {
 	if !slices.Equal(claude.Servers, []string{"github"}) || !slices.Equal(claude.Skills, []string{"review"}) || claude.Instructions {
 		t.Errorf("claude's library %+v", claude)
 	}
-	if !slices.Equal(codex.Servers, []string{"github"}) || len(codex.Skills) != 0 || !codex.Instructions {
-		t.Errorf("codex's library %+v", codex)
+	if !slices.Equal(pi.Servers, []string{"github"}) || len(pi.Skills) != 0 || !pi.Instructions {
+		t.Errorf("pi's library %+v", pi)
 	}
 
 	b, _ := json.Marshal(gs)

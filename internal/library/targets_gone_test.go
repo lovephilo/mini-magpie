@@ -8,37 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/testenv"
 )
-
-// An agent uninstalled outside magpie leaves its folder behind (#2177,
-// #2173): the Agents page calls it gone (CLIMissing) and offers none of
-// its settings, since nothing reads them. The Library kept it as a place
-// to give skills, MCP servers and instructions to, and sync carried on
-// writing there.
-func TestTargetsLeaveGoneAgentsOut(t *testing.T) {
-	sandbox(t)
-	// Hermes by its config.yaml alone (the reporter's 37 bytes): its
-	// folder is kept by nothing here — no hermes on the sandbox's PATH,
-	// no hermes-agent checkout beside the config. Where Hermes reads it:
-	// ~/.hermes, but %LOCALAPPDATA%\hermes on Windows, where a fixture
-	// in ~/.hermes left hermes undetected and Takes refused nothing
-	// (#2254, ggbdpq; #2275)
-	write(t, filepath.Join(appdir.HermesHome(), "config.yaml"), "custom_providers: []\nmcp_servers: {}\n")
-	if a, err := agent.Find("hermes"); err != nil || !a.Detected() {
-		t.Fatalf("hermes isn't there by its config.yaml: %v", err)
-	}
-	if got := ids(Targets()); slices.Contains(got, "hermes") {
-		t.Fatalf("hermes is a target with its CLI gone: %v", got)
-	}
-	// named for one (magpie library mcp add … agents=hermes), it is
-	// refused, not recorded and then given nothing
-	if _, err := Takes("hermes", "mcp"); err == nil || !strings.Contains(err.Error(), "isn't installed") {
-		t.Fatalf("Takes(hermes, mcp) with its CLI gone: %v", err)
-	}
-}
 
 // An agent that goes keeps what magpie and the user wrote into its folder:
 // a later change writes nothing there and takes nothing away, and its
@@ -85,24 +56,24 @@ func TestRTKLeavesGoneAgentsOut(t *testing.T) {
 	h := sandbox(t)
 	bin := filepath.Join(h, "bin")
 	testenv.Program(t, filepath.Join(bin, "rtk"), fakeRTK)
-	for _, f := range []string{"codex", "codex.exe"} {
+	for _, f := range []string{"pi", "pi.exe"} {
 		if err := os.Remove(filepath.Join(bin, f)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	listed := func() bool {
-		return slices.ContainsFunc(ReadRTK().Agents, func(a RTKAgent) bool { return a.ID == "codex" })
+		return slices.ContainsFunc(ReadRTK().Agents, func(a RTKAgent) bool { return a.ID == "pi" })
 	}
 	if listed() {
-		t.Fatal("codex is offered rtk with its CLI gone")
+		t.Fatal("Pi is offered rtk with its CLI gone")
 	}
-	if _, err := SetRTK("codex", true); err == nil {
-		t.Fatal("rtk was given to codex with its CLI gone")
+	if _, err := SetRTK("pi", true); err == nil {
+		t.Fatal("rtk was given to Pi with its CLI gone")
 	}
-	hooks := filepath.Join(h, ".codex", "hooks.json")
-	write(t, hooks, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}]}}`)
+	ext := filepath.Join(h, ".pi/agent/extensions/rtk.ts")
+	write(t, ext, "export default function() {}")
 	if !listed() {
-		t.Fatal("codex, left with rtk's hook, isn't shown to take it out")
+		t.Fatal("Pi, left with rtk's hook, isn't shown to take it out")
 	}
 	ok := func(v *RTKView, err error) {
 		t.Helper()
@@ -110,8 +81,8 @@ func TestRTKLeavesGoneAgentsOut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ok(SetRTK("codex", false))
-	if strings.Contains(read(t, hooks), "rtk hook codex") {
-		t.Fatalf("rtk's hook is still in codex:\n%s", read(t, hooks))
+	ok(SetRTK("pi", false))
+	if _, err := os.Stat(ext); !os.IsNotExist(err) {
+		t.Fatalf("rtk's extension is still in Pi: %v", err)
 	}
 }

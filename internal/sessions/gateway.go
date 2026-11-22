@@ -6,6 +6,7 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,6 +26,16 @@ import (
 )
 
 const GatewayRetention = 7 * 24 * time.Hour
+
+// GatewayKeys are the gateway session keys ("agent|id") a local session matches.
+func GatewayKeys(s Session) []string {
+	k := []string{s.Agent + "|" + s.ID}
+	for _, id := range s.Subs {
+		k = append(k, s.Agent+"|"+id)
+	}
+	return k
+}
+
 const gatewayTurnMax = 1 << 20
 const gatewayReadMax = 128
 const gatewayStoreMax = 256 << 20
@@ -32,6 +43,13 @@ const gatewaySessionMax = gatewayStoreMax
 
 var gatewayMu sync.Mutex
 var gatewayGeneration uint64 = 1
+
+// GatewaySource identifies a recording and excludes turns at or before After.
+// A zero After reads the source without a deletion cutoff.
+type GatewaySource struct {
+	Agent string
+	After time.Time
+}
 
 // GatewayTurn is one captured client-facing exchange. Input may include replayed
 // history; Output is only this request's reply. It is not a native session.
@@ -52,6 +70,19 @@ func gatewayIdentity(agent, id string) string {
 	b, _ := json.Marshal([]string{agent, id})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+// gatewayAgents keeps distinct, nonempty identities without changing their spelling.
+func gatewayAgents(agents []string) []string {
+	var unique []string
+	seen := make(map[string]bool, len(agents))
+	for _, agent := range agents {
+		if agent != "" && !seen[agent] {
+			seen[agent] = true
+			unique = append(unique, agent)
+		}
+	}
+	return unique
 }
 
 // SaveGatewayTurn keeps a bounded, scrubbed exchange. Recording is checked again
@@ -210,7 +241,7 @@ func SetGatewayRecording(on, clear bool) error {
 // delete. A folder that can't be read counts as holding some: the reader can
 // still ask to clear it.
 func HasGatewayConversations() bool {
-	if paths, _ := gatewayTrashFiles(); len(paths) > 0 {
+	if paths, err := gatewayTrashFiles(); err != nil || len(paths) > 0 {
 		return true
 	}
 	errFound := errors.New("found")
@@ -237,9 +268,6 @@ func PruneGatewayConversations(now time.Time) error {
 		return err == nil && !date.Add(24*time.Hour).After(now.Add(-GatewayRetention))
 	})
 	gatewayMu.Unlock()
-	if trashErr != nil {
-		return trashErr
-	}
 	type saved struct {
 		path    string
 		info    os.FileInfo
@@ -276,7 +304,7 @@ func PruneGatewayConversations(now time.Time) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return errors.Join(trashErr, err)
 	}
 	sort.Slice(files, func(i, j int) bool {
 		if files[i].expired != files[j].expired {
@@ -291,7 +319,7 @@ func PruneGatewayConversations(now time.Time) error {
 		gatewayMu.Lock()
 		if generation != gatewayGeneration || root != gatewayDir() {
 			gatewayMu.Unlock()
-			return nil
+			return trashErr
 		}
 		current, err := os.Stat(f.path)
 		if err == nil && os.SameFile(current, f.info) && current.Size() == f.info.Size() && current.ModTime().Equal(f.info.ModTime()) {
@@ -304,41 +332,92 @@ func PruneGatewayConversations(now time.Time) error {
 		}
 		gatewayMu.Unlock()
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return errors.Join(trashErr, err)
 		}
 	}
-	return nil
+	return trashErr
 }
 
-// GatewayTranscript reads recent captured exchanges. Only a full matching
-// previous history prefix is removed, never equal text found elsewhere in a chat.
+// GatewayTranscript reads recent captured exchanges for one agent.
 func GatewayTranscript(agent, id string) (Transcript, error) {
+	return GatewayTranscriptOf([]string{agent}, id)
+}
+
+// GatewayTranscriptOf merges recent exchanges recorded under the exact agent
+// identities given. Only a full matching previous history prefix is removed.
+func GatewayTranscriptOf(agents []string, id string) (Transcript, error) {
+	return gatewayTranscriptSources(context.Background(), gatewaySources(agents), id)
+}
+
+// GatewayTranscriptSources reads each original recording after its cutoff.
+func GatewayTranscriptSources(sources []GatewaySource, id string) (Transcript, error) {
+	return gatewayTranscriptSources(context.Background(), sources, id)
+}
+
+func gatewaySources(agents []string) []GatewaySource {
+	sources := make([]GatewaySource, 0, len(agents))
+	for _, agent := range agents {
+		sources = append(sources, GatewaySource{Agent: agent})
+	}
+	return sources
+}
+
+func distinctGatewaySources(sources []GatewaySource) []GatewaySource {
+	out := make([]GatewaySource, 0, len(sources))
+	indices := make(map[string]int, len(sources))
+	for _, source := range sources {
+		if source.Agent == "" {
+			continue
+		}
+		if i, ok := indices[source.Agent]; ok {
+			if source.After.After(out[i].After) {
+				out[i].After = source.After
+			}
+			continue
+		}
+		indices[source.Agent] = len(out)
+		out = append(out, source)
+	}
+	return out
+}
+
+func gatewayTranscriptSources(ctx context.Context, sources []GatewaySource, id string) (Transcript, error) {
 	out := Transcript{Parts: []Part{}, Source: "gateway"}
-	if agent == "" || id == "" {
+	sources = distinctGatewaySources(sources)
+	if len(sources) == 0 || id == "" {
 		return out, errors.New("no such session")
 	}
 	gatewayMu.Lock()
 	defer gatewayMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	now := time.Now()
-	var paths []string
+	type recording struct {
+		path   string
+		source GatewaySource
+	}
+	var paths []recording
 	for d := 0; d <= 7; d++ {
-		dir := filepath.Join(gatewayDir(), now.UTC().AddDate(0, 0, -d).Format(time.DateOnly), gatewayIdentity(agent, id))
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return out, err
-		}
-		for _, e := range entries {
-			if e.Type().IsRegular() && (strings.HasSuffix(e.Name(), ".json") || e.Name() == "turns.jsonl") {
-				paths = append(paths, filepath.Join(dir, e.Name()))
+		for _, source := range sources {
+			dir := filepath.Join(gatewayDir(), now.UTC().AddDate(0, 0, -d).Format(time.DateOnly), gatewayIdentity(source.Agent, id))
+			entries, err := os.ReadDir(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return out, err
+			}
+			for _, e := range entries {
+				if e.Type().IsRegular() && (strings.HasSuffix(e.Name(), ".json") || e.Name() == "turns.jsonl") {
+					paths = append(paths, recording{filepath.Join(dir, e.Name()), source})
+				}
 			}
 		}
 	}
 	var turns []GatewayTurn
-	keep := func(turn GatewayTurn) {
-		if turn.Agent != agent || turn.Session != id || turn.Time.Before(now.Add(-GatewayRetention)) {
+	keep := func(turn GatewayTurn, source GatewaySource) {
+		if turn.Agent != source.Agent || turn.Session != id || turn.Time.Before(now.Add(-GatewayRetention)) || !source.After.IsZero() && !turn.Time.After(source.After) {
 			return
 		}
 		turns = append(turns, turn)
@@ -348,7 +427,11 @@ func GatewayTranscript(agent, id string) (Transcript, error) {
 			out.Cut = true
 		}
 	}
-	for _, path := range paths {
+	for _, recording := range paths {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		path := recording.path
 		f, err := os.Open(path)
 		if err != nil {
 			return out, err
@@ -374,12 +457,16 @@ func GatewayTranscript(agent, id string) (Transcript, error) {
 			scan := bufio.NewScanner(io.LimitReader(f, end))
 			scan.Buffer(make([]byte, 64<<10), gatewayTurnMax+1)
 			for scan.Scan() {
+				if err := ctx.Err(); err != nil {
+					f.Close()
+					return out, err
+				}
 				var turn GatewayTurn
 				if json.Unmarshal(scan.Bytes(), &turn) != nil {
 					f.Close()
 					return out, errors.New("unreadable gateway conversation")
 				}
-				keep(turn)
+				keep(turn, recording.source)
 			}
 			err = scan.Err()
 		} else {
@@ -391,7 +478,7 @@ func GatewayTranscript(agent, id string) (Transcript, error) {
 				err = errors.New("unreadable gateway conversation")
 			}
 			if err == nil {
-				keep(turn)
+				keep(turn, recording.source)
 			}
 		}
 		f.Close()
@@ -406,6 +493,9 @@ func GatewayTranscript(agent, id string) (Transcript, error) {
 	}
 	var previous, system []Part
 	for _, turn := range turns {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
 		out.Captured++
 		out.Cut = out.Cut || turn.Cut
 		// Context is kept independently because it is repeated before every

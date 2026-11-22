@@ -1,9 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// Library's sidebar list draws its One agent tabs with the agent's own
-// logo, the one its row on Agents has (icon()), not a glyph: Claude
-// plugins with Claude Code's colour mark, Pi packages with Pi's. Each sits
-// in the glyphs' 14px column, level with its name; Claude's keeps its
-// colours, and Pi's, a mask, rests in --muted and takes the torch
+// The Library sidebar shows a plugin glyph and Pi's package logo.
+// Both sit in the 14px column, level with their name. Pi's mask
+// rests in --muted and takes the torch
 // (navlamp.js) as a glyph does. Both engines, light and dark, English and
 // Chinese. No backend: the API is faked here.
 const assert = require("node:assert/strict");
@@ -14,10 +12,9 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/aimer";
-const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 const lib = {
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("claude", "Claude Code"), agent("pi", "Pi")],
+  agents: [{ id: "pi", name: "Pi", icon: "pi", skills: `${HOME}/.pi/agent/skills`, mcp: `${HOME}/.pi/agent/mcp.json` }],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 };
 
@@ -56,7 +53,7 @@ const settle = async (read, ok) => {
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(`${engine}: Library's One agent rows show Claude Code's and Pi's own logos`, async (t) => {
+  test(`${engine}: Library plugins and Pi packages show their icons`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());
     for (const lang of ["en", "zh"]) for (const theme of ["light", "dark"]) await t.test(`${lang} ${theme}`, async () => {
@@ -84,15 +81,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             img: !!ic?.querySelector("img"), mask: !!ic?.querySelector(".mask"), left: b?.left, w: b?.width, h: b?.height, mid: b && b.top + b.height / 2, nmid: nb.top + nb.height / 2 };
         }) };
       });
-      const claude = rows.rows.find((r) => r.text === rows.plugins), pi = rows.rows.find((r) => r.text === rows.pi);
-      assert.ok(claude && pi, `both rows are listed: ${JSON.stringify(rows)}`);
-      assert.equal(claude.logo, "claudecode-color", "Claude plugins shows Claude Code's logo");
-      assert.ok(claude.img && !claude.glyph, "Claude Code's logo is its colour picture");
+      const plugins = rows.rows.find((r) => r.text === rows.plugins), pi = rows.rows.find((r) => r.text === rows.pi);
+      assert.ok(plugins && pi, `both rows are listed: ${JSON.stringify(rows)}`);
+      assert.ok(plugins.glyph && !plugins.img, "Library plugins shows a glyph");
       assert.equal(pi.logo, "pi", "Pi packages shows Pi's logo");
       assert.ok(pi.mask && !pi.glyph, "Pi's logo is its mask");
       const glyphs = rows.rows.filter((r) => r.glyph);
       assert.ok(glyphs.length >= 8, "the other rows keep their glyphs");
-      for (const r of [claude, pi]) {
+      for (const r of [plugins, pi]) {
         assert.equal(Math.round(r.w), 14, `${r.text}'s logo is 14px wide`);
         assert.equal(Math.round(r.h), 14, `${r.text}'s logo is 14px high`);
         assert.ok(Math.abs(r.left - glyphs[0].left) < 0.5, `${r.text}'s logo stands in the glyphs' column`);
@@ -112,12 +108,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const on = await settle(() => rgbOf(page, `${piIc} .mask`, "backgroundColor"), (c) => far(c.v, c.muted) > 30);
       assert.ok(far(on.v, on.muted) > 30, `Pi's logo is lit under the pointer: ${JSON.stringify(on)}`);
 
-      // chosen, Claude's row keeps its picture whole
-      await page.locator(`.nav-sub[data-view="library"] .nav-s:has(> .nav-s-ic > .ic[data-icon="claudecode-color"])`).click();
-      await page.waitForSelector(`.nav-sub[data-view="library"] .nav-s.cur > .nav-s-ic > .ic[data-icon="claudecode-color"] img`);
-      const cur = await settle(() => page.$eval(`.nav-s.cur > .nav-s-ic img`, (i) => ({ w: i.getBoundingClientRect().width, o: getComputedStyle(i).opacity, ok: i.naturalWidth > 0 })),
-        (c) => c.ok && c.o === "1" && Math.round(c.w) === 14);
-      assert.ok(cur.ok && cur.o === "1" && Math.round(cur.w) === 14, `the chosen row's logo is whole: ${JSON.stringify(cur)}`);
+      const pluginRow = page.locator(`.nav-sub[data-view="library"] .nav-s`).filter({ hasText: rows.plugins });
+      await pluginRow.click();
+      await pluginRow.locator(":scope.cur > svg").waitFor();
       assert.deepEqual(errors, []);
     });
   });

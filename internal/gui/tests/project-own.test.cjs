@@ -13,36 +13,21 @@ const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/emo";
 const DIR = HOME + "/code/app";
 const agent = (id, name, more = {}) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json`, ...more });
-const plugin = (name, more) => ({ name, version: "1.0.0", description: "", agents: [], skills: [], mcp: [], hooks: [], subagents: [], ...more });
-const lib = (given) => ({
+const lib = () => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [
-    agent("claude", "Claude Code", { projectSkills: ".claude/skills", projectMCP: ".mcp.json", projectSubagents: ".claude/agents", projectHooks: ".claude/settings.local.json" }),
-    agent("codex", "Codex", { projectMCP: ".codex/config.toml", projectSubagents: ".codex/agents", projectHooks: ".codex/hooks.json" }),
-    agent("pi", "Pi", { projectSkills: ".agents/skills", projectMCP: ".pi/mcp.json" }),
-    agent("goose", "Goose"),
-  ],
-  instructions: { agents: [] }, servers: [], subagents: [], skills: [], foundServers: [], foundSkills: [],
-  hooks: [{ name: "bark", event: "turn-end", command: "say bark", agents: [] }], hookAgents: [{ id: "claude", file: `${HOME}/.claude/settings.json`, events: ["Stop"] }, { id: "codex", file: `${HOME}/.codex/hooks.json`, events: ["Stop"] }], plugins: [], claudeInstalled: [{ id: "fmt@acme", on: false }, { id: "lint@acme", on: true }],
-  projects: [{ dir: DIR, name: "app", copy: false, skills: {}, placed: [], servers: {}, subagents: {}, plugins: {}, hooks: given, wrote: {}, own: { hooks: [{ name: "echo mine", path: ".claude/settings.json", agent: "claude", event: "Stop" }] } }],
+  agents: [agent("pi", "Pi", { projectMCP: ".pi/mcp.json" })],
+  instructions: { agents: [] }, servers: [], skills: [], foundServers: [], foundSkills: [],
+  projects: [{ dir: DIR, name: "app", copy: false, skills: {}, placed: [], servers: {}, wrote: {}, own: { servers: [{ name: "mine", path: ".pi/mcp.json", agent: "pi", transport: "stdio" }] } }],
 });
 
 function server(lang, posts) {
-  let given = {};
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return route.fulfill({ json: { agents: [], profiles: [], settings: { lang, theme: "light" } } });
-    if (url.pathname === "/api/library") return route.fulfill({ json: lib(given) });
-    if (url.pathname === "/api/library/projects/hooks") {
-      const b = req.postDataJSON();
-      posts.push(b);
-      if (posts.hold) await posts.hold;
-      given = { ...given, [b.name]: b.agents };
-      if (!b.agents.length) delete given[b.name];
-      return route.fulfill({ json: { ...lib(given), result: { changed: [], problems: [] } } });
-    }
+    if (url.pathname === "/api/library") return route.fulfill({ json: lib() });
+    if (req.method() === "POST" && url.pathname.startsWith("/api/library/projects/")) posts.push(req.postDataJSON());
     if (url.pathname === "/api/library/native") return route.fulfill({ json: [] });
     if (url.pathname === "/api/plugins") return route.fulfill({ json: { plugins: [] } });
     if (url.pathname === "/api/usage/quotas") return route.fulfill({ json: [] });
@@ -55,33 +40,12 @@ function server(lang, posts) {
   };
 }
 
-const scrolled = (page) => page.evaluate(() => [window.scrollX, window.scrollY, ...[...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => `${e.className}:${e.scrollTop},${e.scrollLeft}`)].join(" "));
 // a click where the element is, as the reader's: Playwright's own click
 // first scrolls it into view
 const press = async (page, loc) => {
   const b = await loc.boundingBox();
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
 };
-// a chip: the chips fan out under the pointer first, as a reader's hand
-// does, and the chip is pressed where it is then
-// (a render after the last write may replace it under the pointer, so it
-// is found again until it stays)
-const box = async (loc) => {
-  for (;;) {
-    await loc.waitFor({ state: "visible" });
-    const b = await loc.boundingBox();
-    if (b) return b;
-  }
-};
-const chip = async (page, loc) => {
-  const a = await box(loc);
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-  await page.waitForTimeout(350);
-  const b = await box(loc);
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-};
-
-
 const words = { en: "Project's own", zh: "项目自带" };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -96,7 +60,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await t.test(lang, async () => {
         const posts = [];
         const ctx = await browser.newContext({ viewport: { width: 860, height: 700 } });
-        await ctx.addInitScript(() => { try { localStorage.setItem("magpie.libTab", "hooks"); } catch {} });
+        await ctx.addInitScript(() => { try { localStorage.setItem("magpie.libTab", "mcp"); } catch {} });
         const page = await ctx.newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
@@ -111,8 +75,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const own = card.locator(".lib-projownrow");
         await own.waitFor();
         assert.equal((await card.locator(".lib-projownhead").textContent()).trim(), words[lang]);
-        assert.match(await own.textContent(), /echo mine/);
-        assert.match(await own.textContent(), /Stop · \.claude\/settings\.json/);
+        assert.match(await own.textContent(), /mine/);
+        assert.match(await own.textContent(), /stdio · \.pi\/mcp\.json/);
         assert.equal(await own.locator(".lib-ag, button").count(), 0, "a read-only row has no chips");
         await press(page, own);
         assert.deepEqual(posts, []);

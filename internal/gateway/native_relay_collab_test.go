@@ -174,7 +174,7 @@ func TestNativeRelayLeavesOtherCallsBe(t *testing.T) {
 	}
 }
 
-// OpenAI's own API, Azure's and a ChatGPT account answer the seal
+// OpenAI's own API and a ChatGPT account answer the seal
 // themselves: their replies are not given the empty list a relay's are,
 // and a third-party relay's are (#3183).
 func TestSealsItsOwnIsOpenAIOnly(t *testing.T) {
@@ -184,7 +184,6 @@ func TestSealsItsOwnIsOpenAIOnly(t *testing.T) {
 		own  bool
 	}{
 		{"OpenAI's API", provider.Provider{ID: "openai", Responses: "https://api.openai.com/v1"}, true},
-		{"Azure", provider.Provider{ID: "az", Responses: "https://x.openai.azure.com/openai/v1"}, true},
 		{"a ChatGPT account", provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex"}}, true},
 		{"a relay", provider.Provider{ID: "ucloud", Responses: "https://api.modelverse.cn/v1"}, false},
 		{"a Grok account", provider.Provider{ID: "grok", Account: &provider.Account{Agent: "grok"}, Responses: "https://api.x.ai/v1"}, false},

@@ -52,16 +52,13 @@ package agent
 // each look, which would start a stopped distro (#3896).
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
 
-	toml "github.com/pelletier/go-toml/v2"
 	"github.com/tidwall/jsonc"
-	"gopkg.in/yaml.v3"
 
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
@@ -116,7 +113,6 @@ type telemetryFile struct {
 }
 
 func isFalse(v any) bool { return v == false }
-func isTrue(v any) bool  { return v == true }
 
 // anyValue: an environment variable that is set, to anything but empty
 func anyValue(v any) bool {
@@ -286,147 +282,10 @@ func jsonTelemetryFile(path string) telemetryFile {
 	}
 }
 
-// topTelemetryFile is a file whose keys sit at the top level, TOML or
-// YAML (the Kimi and Goose switches): parse reads it strictly, so a file
-// that doesn't parse is unknown and nothing is written to it.
-func topTelemetryFile(path, tag string, parse func([]byte, *map[string]any) error,
-	set func(path string, k telemetryKey) error, del func(path, name string) error) telemetryFile {
-	return telemetryFile{
-		path: path,
-		get: func(k telemetryKey) (any, bool, error) {
-			m, err := filememo.ReadNow(tag, path, func(raw []byte) (map[string]any, error) {
-				m := map[string]any{}
-				if len(bytes.TrimSpace(edit.TrimBOM(raw))) == 0 {
-					return m, nil
-				}
-				if err := parse(edit.TrimBOM(raw), &m); err != nil {
-					return nil, err
-				}
-				return m, nil
-			})
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil, false, nil
-			}
-			if err != nil {
-				return nil, false, fmt.Errorf("%s: %w", path, err)
-			}
-			v, has := m[k.name]
-			return v, has, nil
-		},
-		set: func(k telemetryKey) error { return set(path, k) },
-		del: func(k telemetryKey) error { return del(path, k.name) },
-	}
-}
-
-// tomlTopTelemetryFile is a TOML config's top-level keys.
-func tomlTopTelemetryFile(path string) telemetryFile {
-	return topTelemetryFile(path, "telemetry toml",
-		func(b []byte, m *map[string]any) error { return toml.Unmarshal(b, m) },
-		func(path string, k telemetryKey) error {
-			return edit.SetTOMLTop(path, edit.KV{Path: k.name, Value: k.value})
-		},
-		func(path, name string) error { return edit.DelTOMLTop(path, name) })
-}
-
-// yamlTopTelemetryFile is a YAML config's top-level keys.
-func yamlTopTelemetryFile(path string) telemetryFile {
-	return topTelemetryFile(path, "telemetry yaml",
-		func(b []byte, m *map[string]any) error { return yaml.Unmarshal(b, m) },
-		func(path string, k telemetryKey) error {
-			return edit.SetYAMLTop(path, edit.KV{Path: k.name, Value: k.value})
-		},
-		func(path, name string) error { return edit.DelYAMLTop(path, name) })
-}
-
-// codexTelemetry is Codex's: [analytics] enabled = false in config.toml.
-func codexTelemetry(at place, path string) *Telemetry {
-	f := telemetryFile{
-		path: path,
-		get: func(k telemetryKey) (any, bool, error) {
-			doc, err := codexTopOf(path)
-			if err != nil {
-				return nil, false, fmt.Errorf("%s: %w", path, err)
-			}
-			table, key, _ := strings.Cut(k.name, ".")
-			var m map[string]any
-			switch table {
-			case "analytics":
-				if doc.Analytics == nil {
-					return nil, false, nil
-				}
-				var ok bool
-				if m, ok = doc.Analytics.(map[string]any); !ok {
-					return nil, false, fmt.Errorf("%s: analytics is not a table", path)
-				}
-			}
-			v, has := m[key]
-			return v, has, nil
-		},
-		set: func(k telemetryKey) error {
-			table, key, _ := strings.Cut(k.name, ".")
-			// written inline or as dotted keys, the table is the user's
-			// spelling, where a [analytics] of magpie's would define it
-			// twice
-			if doc, err := codexTopOf(path); err != nil {
-				return fmt.Errorf("%s: %w", path, err)
-			} else if t, err := edit.GetTOMLTable(path, table); err != nil {
-				return err
-			} else if t == nil && doc.Analytics != nil {
-				return fmt.Errorf("%s has %s written in a way magpie doesn't add to; set %s there", at.native(path), table, k.name)
-			}
-			return edit.SetTOMLKey(path, table, key, k.value)
-		},
-		del: func(k telemetryKey) error {
-			table, key, _ := strings.Cut(k.name, ".")
-			return edit.DelTOMLKey(path, table, key)
-		},
-	}
-	return telemetrySwitch(at, f, at.key("codex.telemetry"), telemetryKey{name: "analytics.enabled", value: false, off: isFalse})
-}
-
-// claudeTelemetry is Claude Code's: its telemetry and error reports off in
-// settings.json's env.
-func claudeTelemetry(at place, path string) *Telemetry {
-	return telemetrySwitch(at, jsonTelemetryFile(path), at.key("claude.telemetry"),
-		telemetryKey{name: "env.DISABLE_TELEMETRY", value: "1", off: anyValue},
-		telemetryKey{name: "env.DISABLE_ERROR_REPORTING", value: "1", off: anyValue})
-}
-
-// usageStatsTelemetry is Gemini CLI's and Qwen Code's: their usage
-// statistics off in settings.json.
-func usageStatsTelemetry(at place, path, id string) *Telemetry {
-	return telemetrySwitch(at, jsonTelemetryFile(path), at.key(id+".telemetry"),
-		telemetryKey{name: "privacy.usageStatisticsEnabled", value: false, off: isFalse})
-}
-
-// crushTelemetry is Crush's: options.disable_metrics in crush.json.
-func crushTelemetry(at place, path string) *Telemetry {
-	return telemetrySwitch(at, jsonTelemetryFile(path), at.key("crush.telemetry"),
-		telemetryKey{name: "options.disable_metrics", value: true, off: isTrue})
-}
-
-// kimiTelemetry is Kimi Code's: telemetry in config.toml.
-func kimiTelemetry(at place, path string) *Telemetry {
-	return telemetrySwitch(at, tomlTopTelemetryFile(path), at.key("kimi.telemetry"),
-		telemetryKey{name: "telemetry", value: false, off: isFalse})
-}
-
-// gooseTelemetry is Goose's: GOOSE_TELEMETRY_ENABLED in config.yaml.
-func gooseTelemetry(at place, path string) *Telemetry {
-	return telemetrySwitch(at, yamlTopTelemetryFile(path), at.key("goose.telemetry"),
-		telemetryKey{name: "GOOSE_TELEMETRY_ENABLED", value: false, off: isFalse})
-}
-
 // piTelemetry is Pi's: its install and update reporting in settings.json.
 func piTelemetry(at place, path string) *Telemetry {
 	return telemetrySwitch(at, jsonTelemetryFile(path), at.key("pi.telemetry"),
 		telemetryKey{name: "enableInstallTelemetry", value: false, off: isFalse})
-}
-
-// clineTelemetry is Cline CLI's: telemetryOptOut in its global settings.
-func clineTelemetry(at place, path string) *Telemetry {
-	return telemetrySwitch(at, jsonTelemetryFile(path), at.key("cline.telemetry"),
-		telemetryKey{name: "telemetryOptOut", value: true, off: isTrue})
 }
 
 // ErrNoTelemetry: the agent has no telemetry switch magpie knows.

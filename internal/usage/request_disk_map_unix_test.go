@@ -29,9 +29,8 @@ func TestRequestDiskChunksMapped(t *testing.T) {
 	count := func() { unmapped.Add(1) }
 	diskUnmapped.Store(&count)
 	t.Cleanup(func() { diskUnmapped.Store(nil) })
-	dir := filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30")
 	for i := range 4 {
-		writeCodexCall(t, filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T10-00-0%d-s%d.jsonl", i, i)), fmt.Sprintf("s%d", i), fmt.Sprintf("native-%d", i), `"cli"`, fmt.Sprintf("resp-%d", i), "m", "high", now.Add(-time.Duration(i+1)*time.Hour), 10*(i+1), i)
+		writePiCall(t, piSessionPath(fmt.Sprintf("2026-09-30T10-00-0%d_s%d", i, i)), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i+1)*time.Hour), 10*(i+1), i)
 	}
 	forget := func() {
 		requestDiskSaves.Wait()
@@ -86,9 +85,8 @@ func TestRequestDiskBuiltChunksMapped(t *testing.T) {
 	least := requestDiskLeast
 	requestDiskLeast = 2
 	t.Cleanup(func() { requestDiskLeast = least })
-	dir := filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30")
 	for i := range 4 {
-		writeCodexCall(t, filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T10-00-0%d-s%d.jsonl", i, i)), fmt.Sprintf("s%d", i), fmt.Sprintf("native-%d", i), `"cli"`, fmt.Sprintf("resp-%d", i), "m", "high", now.Add(-time.Duration(i+1)*time.Hour), 10*(i+1), i)
+		writePiCall(t, piSessionPath(fmt.Sprintf("2026-09-30T10-00-0%d_s%d", i, i)), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i+1)*time.Hour), 10*(i+1), i)
 	}
 	// the write waits while another page copies the chunks with a use of
 	// its own, and a third has copied them before the write and keeps
@@ -173,9 +171,8 @@ func TestRequestDiskBuildSpills(t *testing.T) {
 	least := requestDiskLeast
 	requestDiskLeast = 2
 	t.Cleanup(func() { requestDiskLeast = least })
-	dir := filepath.Join(sessions.CodexDir(), "sessions", "2026", "09", "30")
 	for i := range 4 {
-		writeCodexCall(t, filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T10-00-0%d-s%d.jsonl", i, i)), fmt.Sprintf("s%d", i), fmt.Sprintf("native-%d", i), `"cli"`, fmt.Sprintf("resp-%d", i), "m", "high", now.Add(-time.Duration(i+1)*time.Hour), 10*(i+1), i)
+		writePiCall(t, piSessionPath(fmt.Sprintf("2026-09-30T10-00-0%d_s%d", i, i)), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i+1)*time.Hour), 10*(i+1), i)
 	}
 	release := make(chan struct{})
 	savingDisk = func() { <-release }

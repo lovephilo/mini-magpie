@@ -158,19 +158,19 @@ func TestWindowHoldsNeedsTheWholeWindowLogged(t *testing.T) {
 		}
 	}
 	priceOf := func(Record) *catalog.Price { return nil }
-	if got := windowHolds(qs, now, now.Add(-2*24*time.Hour), priceOf, provider.Renames{}, nil, nil, read); got[0].Windows[0].Holds != nil || got[0].Windows[0].HoldsWhy != provider.HoldsBeforeLog {
+	if got := windowHolds(qs, now, now.Add(-2*24*time.Hour), priceOf, provider.Renames{}, nil, read); got[0].Windows[0].Holds != nil || got[0].Windows[0].HoldsWhy != provider.HoldsBeforeLog {
 		t.Fatalf("the log began 2 days into the week, and the week was reckoned: %+v, why %q", got[0].Windows[0].Holds, got[0].Windows[0].HoldsWhy)
 	}
-	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, nil, read)
+	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, read)
 	if h := got[0].Windows[0].Holds; h == nil || h.Tokens != 500 || h.Priced {
 		t.Fatalf("logged since before the week: %+v, want 500 tokens, unpriced", h)
 	}
-	if got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, nil, func(func(Record)) {}); got[0].Windows[0].Holds != nil || got[0].Windows[0].HoldsWhy != provider.HoldsNoneRouted {
+	if got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, func(func(Record)) {}); got[0].Windows[0].Holds != nil || got[0].Windows[0].HoldsWhy != provider.HoldsNoneRouted {
 		t.Fatalf("nothing routed, and the week was reckoned: %+v, why %q", got[0].Windows[0].Holds, got[0].Windows[0].HoldsWhy)
 	}
 	// a provider since renamed: its calls under the old id are the account's
 	recs[0].Provider = "claude-old"
-	if got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.RenamesOf(map[string]string{"claude-old": "claude"}), nil, nil, read); got[0].Windows[0].Holds == nil {
+	if got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.RenamesOf(map[string]string{"claude-old": "claude"}), nil, read); got[0].Windows[0].Holds == nil {
 		t.Fatal("a call under the provider's old id wasn't counted")
 	}
 }
@@ -207,7 +207,7 @@ func TestWindowHoldsReckonsAPlanKeysWindowByItsName(t *testing.T) {
 			fn(r)
 		}
 	}
-	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, nil, nil, read)
+	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, nil, read)
 	newHolds, oldFive, oldWeek := got[0].Windows[0], got[1].Windows[0], got[1].Windows[1]
 	if h := newHolds.Holds; h == nil || h.Routed.Tokens != 2500 || h.Tokens != 2874 {
 		t.Fatalf("new's 5 hours: %+v (why %q), want 2500 routed, whole 2874", newHolds.Holds, newHolds.HoldsWhy)
@@ -273,7 +273,7 @@ func TestWindowHoldsLeavesOutCallsPaidOtherwise(t *testing.T) {
 	}
 	var whys [2]string
 	holds := func(qs []provider.SubscriptionQuota, h []provider.QuotaHistory, recs ...Record) (five, week *provider.WindowHolds) {
-		got := windowHolds(qs, now, first, priceOf, provider.Renames{}, nil, dryRuns(qs, h, now), reads(recs...))
+		got := windowHolds(qs, now, first, priceOf, provider.Renames{}, dryRuns(qs, h, now), reads(recs...))
 		whys = [2]string{got[0].Windows[0].HoldsWhy, got[0].Windows[1].HoldsWhy}
 		return got[0].Windows[0].Holds, got[0].Windows[1].Holds
 	}
@@ -338,7 +338,7 @@ func TestWindowHoldsResetBeforeRefillReading(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					call := Record{Time: tc.at, Provider: providerID, ProviderAccount: "sample@example.com", Model: "m", Input: 1000, Status: 200}
-					got := windowHolds(qs, now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, nil, dryRuns(qs, hist, now), func(fn func(Record)) { fn(call) })
+					got := windowHolds(qs, now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, dryRuns(qs, hist, now), func(fn func(Record)) { fn(call) })
 					h := got[0].Windows[1].Holds
 					if (h != nil) != tc.want {
 						t.Fatalf("week holds = %+v, want present %v", h, tc.want)
@@ -379,7 +379,7 @@ func TestWindowHoldsDryAgainAfterReset(t *testing.T) {
 		{Time: now.Add(-3 * 24 * time.Hour), Input: 1000, Status: 200},
 		{Time: r1.Add(time.Hour), Input: 1000, Status: 200}, // after the reset, before the next dry reading
 	}
-	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, nil, dryRuns(qs, hist, now), func(fn func(Record)) {
+	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, dryRuns(qs, hist, now), func(fn func(Record)) {
 		for _, c := range calls {
 			c.Provider, c.ProviderAccount, c.Model = "codex", "u", "m"
 			fn(c)
@@ -565,7 +565,7 @@ func TestWindowHoldsLeavesAWalletOut(t *testing.T) {
 		}
 	}
 	priceOf := func(Record) *catalog.Price { return nil }
-	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, nil, read)
+	got := windowHolds(qs, now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, read)
 	if w := got[0].Windows[0]; w.Holds != nil || w.HoldsWhy != "" {
 		t.Fatalf("a wallet reckoned a whole: %+v, why %q", w.Holds, w.HoldsWhy)
 	}
@@ -599,7 +599,7 @@ func TestWindowHoldsBaseCostLeavesOutLongContextPremiums(t *testing.T) {
 	smallBase := (10000*5 + 2000*30 + 100000*0.5) / 1e6
 	largeAPI, largeBase := (50000*10+4000*45+250000*1.0)/1e6, (50000*5+4000*30+250000*0.5)/1e6
 
-	h := windowHolds(week(), now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, nil, reads(small, large))[0].Windows[0].Holds
+	h := windowHolds(week(), now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, reads(small, large))[0].Windows[0].Holds
 	if h == nil || !h.Priced {
 		t.Fatalf("not reckoned: %+v", h)
 	}
@@ -610,12 +610,12 @@ func TestWindowHoldsBaseCostLeavesOutLongContextPremiums(t *testing.T) {
 		t.Errorf("base figure %v (routed %v), want %v", h.BaseCost, h.Routed.BaseCost, (smallBase+largeBase)*10)
 	}
 	// no call over 272K: one figure, told once
-	h = windowHolds(week(), now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, nil, reads(small))[0].Windows[0].Holds
+	h = windowHolds(week(), now, now.Add(-30*24*time.Hour), priceOf, provider.Renames{}, nil, reads(small))[0].Windows[0].Holds
 	if h == nil || !near(h.Cost, smallBase*10) || h.BaseCost != 0 || h.Routed.BaseCost != 0 {
 		t.Errorf("no premium paid, and a base figure told apart: %+v", h)
 	}
 	// a model with no API price: neither figure
-	h = windowHolds(week(), now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, nil, nil, reads(large))[0].Windows[0].Holds
+	h = windowHolds(week(), now, now.Add(-30*24*time.Hour), func(Record) *catalog.Price { return nil }, provider.Renames{}, nil, reads(large))[0].Windows[0].Holds
 	if h == nil || h.Priced || h.Cost != 0 || h.BaseCost != 0 {
 		t.Errorf("unpriced, and a figure told: %+v", h)
 	}

@@ -16,11 +16,11 @@ import (
 // A decision model the user set to go unmasked gets it whole.
 func TestSystemOneMasked(t *testing.T) {
 	secret := "sk-ant-api03-" + strings.Repeat("Ab3x", 20)
-	systemOne := `{"model":"qwen-decision/decision-model-preview","state":{"message":"my key is ` + secret + `"},` +
+	systemOne := `{"model":"parcel/parcel-preview","state":{"message":"my key is ` + secret + `"},` +
 		`"questions":{"leak":{"type":"noul","instructions":"Is ` + secret + ` a key?"}}}`
-	decisions := `{"model":"qwen-decision/decision-model-preview","input":"my key is ` + secret + `",` +
+	decisions := `{"model":"parcel/parcel-preview","input":"my key is ` + secret + `",` +
 		`"questions":[{"type":"predicate","name":"leak","instructions":"Is ` + secret + ` a key?"}]}`
-	reply := `{"model":"decision-model-preview","answers":{"leak":{"type":"noul","noul":0.9}},"usage":{"input_tokens":40,"output_tokens":1}}`
+	reply := `{"model":"parcel-preview","answers":{"leak":{"type":"noul","noul":0.9}},"usage":{"input_tokens":40,"output_tokens":1}}`
 	for _, tc := range []struct {
 		name, path, body  string
 		unredacted, whole bool
@@ -33,9 +33,9 @@ func TestSystemOneMasked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fresh(t)
 			up := &systemOneUp{reply: reply}
-			qwenDecision(t, up)
+			saveSystemOne(t, up)
 			if tc.unredacted {
-				p, err := provider.Find("qwen-decision")
+				p, err := provider.Find("parcel")
 				if err != nil {
 					t.Fatal(err)
 				}

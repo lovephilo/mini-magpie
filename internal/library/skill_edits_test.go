@@ -15,7 +15,7 @@ import (
 // instead; the library's own change wins when it is newer, and an edit that
 // loses is kept with the backups.
 func TestSkillCopyEditReachesTheOthers(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	write(t, filepath.Join(src, "pdf/forms.md"), "forms")

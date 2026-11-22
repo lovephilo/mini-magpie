@@ -1,12 +1,12 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// times_ang on X: "magpie 可以调整自动签到的时间吗". Under a daily check-in
-// that is on, the one Check-in time for every vendor: Day start (as each
-// vendor's day starts) or Set time at 09:00, a time typed then saved as settings.checkinAt through
-// POST /api/settings, and Off again saves ""; a plugin's check-in group
-// has the same row, a check-in turned off none. An account not checked in
-// yet says the time on its Usage card. Chromium and WebKit, the window at
-// 1100 and 420, in English, Chinese, Traditional Chinese, Japanese and
-// German; the API is faked here.
+// times_ang on X: "magpie 可以调整自动签到的时间吗". Each plugin with
+// daily check-in on has the same shared time: Day start or Set time at
+// 09:00, then a typed time, saved as settings.checkinAt through POST
+// /api/settings. Another plugin sees the same time and can restore Day start;
+// a plugin with check-in off has no time row. Usage cards for accounts not
+// checked in yet show the time only while their plugin's check-in is on.
+// Chromium and WebKit, at 1100 and 420, in English, Chinese, Traditional
+// Chinese, Japanese and German; the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -17,21 +17,32 @@ const { watchSettingsReads, settingsDrawn, provPrefsProviders, openProvPrefs, in
 const assets = path.resolve(__dirname, "../assets");
 const yesterday = new Date(Date.now() + 8 * 3600e3 - 86400e3).toISOString().slice(0, 10);
 
-function serve(lang, saved, at) {
-  const settings = { theme: "light", lang, quotaLeft: false, currency: "usd", workbuddy: true, workbuddyCheckin: true, checkinAt: at,
-    trae: true, traeCheckin: false,
-    checkinPlugins: [{ id: "autoclaw", name: "AutoClaw", on: true, checkins: [] }],
-    checkinAccounts: [{ key: "workbuddy|u1", by: "", user: "Ann", on: true }] };
-  const quotas = () => [
-    { provider: "workbuddy", name: "WorkBuddy", plan: "Pro", user: "Ann", windows: [{ name: "Credits", used: 12 }], checkins: true,
-      checkin: { user: "Ann", day: yesterday, outcome: "claimed", credit: 50 } },
-  ];
+const vendors = [
+  { id: "fakeco", name: "FakeCo", user: "Ann", on: true },
+  { id: "otherco", name: "OtherCo", user: "Bob", on: true },
+  { id: "offco", name: "OffCo", user: "Cara", on: false },
+];
+
+function serve(lang, saved, at, quotaVendors = vendors) {
+  const result = (v) => ({ user: v.user, by: `plugin:${v.id}`, vendor: v.name, day: yesterday, outcome: "claimed", credit: 50 });
+  const settings = { theme: "light", lang, quotaLeft: false, currency: "usd", web: true, checkinAt: at,
+    pluginCheckins: Object.fromEntries(vendors.map((v) => [v.id, v.on])),
+    checkinPlugins: vendors.map((v) => ({ id: v.id, name: v.name, on: v.on, checkins: [result(v)] })),
+    checkinAccounts: vendors.map((v) => ({ key: `${v.id}|${v.id}`, by: `plugin:${v.id}`, user: v.user, on: true })) };
+  const quotas = () => quotaVendors.map((v) => ({
+    provider: v.id, name: v.name, plan: "Pro", user: v.user, windows: [{ name: "Credits", used: 12 }],
+    checkins: true, checkinBy: `plugin:${v.id}`, checkinKey: `${v.id}|${v.id}`, checkin: result(v),
+  }));
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
+    if (url.pathname === "/api/state") {
+      // The derived lists are only included in /api/settings.
+      const { checkinPlugins, checkinAccounts, ...savedSettings } = settings;
+      return json({ agents: [], profiles: [], settings: savedSettings });
+    }
     if (url.pathname === "/api/settings") {
       if (route.request().method() === "POST") {
         const b = route.request().postDataJSON();
@@ -40,7 +51,7 @@ function serve(lang, saved, at) {
       }
       return json(settings);
     }
-    if (url.pathname === "/api/providers") return json(provPrefsProviders(["workbuddy", "autoclaw"], { workbuddy: "WorkBuddy", autoclaw: "AutoClaw" }));
+    if (url.pathname === "/api/providers") return json(provPrefsProviders(vendors.map((v) => v.id), Object.fromEntries(vendors.map((v) => [v.id, v.name]))));
     if (url.pathname === "/api/usage/quotas") return json(quotas());
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
@@ -77,37 +88,62 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         page.on("pageerror", (e) => { if (engine === "webkit" && /due to access control checks/.test(e.message)) return; errors.push(e.message); });
         await page.route("**/*", serve(lang, saved, ""));
         await watchSettingsReads(page);
-        await openProvPrefs(page, "workbuddy");
+        await openProvPrefs(page, "fakeco");
         await settingsDrawn(page);
-        const row = page.locator(".editor .prov-prefs #wbList .ci-at-row");
+        const group = page.locator('.editor .prov-prefs .ci-plugin[data-provider="fakeco"]');
+        const row = group.locator(".ci-at-row");
         await row.waitFor();
+        await group.locator('.ci-now-row[data-by="plugin:fakeco"]').waitFor();
+        assert.equal(await page.locator('.editor .ci-plugin[data-provider="otherco"]').count(), 0, "only this provider's check-in is in its editor");
         assert.equal((await row.locator(".name").innerText()).trim(), w.name);
         assert.equal((await row.locator(".sub").innerText()).trim(), w.off);
-        assert.equal(await row.locator("input.at").count(), 0, "no time while Off");
-        // one time for every vendor, not an On/Off of this vendor's check-in
+        assert.equal(await row.locator("input.at").count(), 0, "no time at Day start");
         assert.deepEqual((await row.locator(".segs .opt").allInnerTexts()).map((x) => x.trim()), w.segs);
-        assert.equal(await page.locator("#traeList .ci-at-row").count(), 0, "a check-in turned off has none");
-        assert.equal(await page.locator('.ci-plugin[data-provider="autoclaw"] .ci-at-row').count(), 1, "a plugin's check-in has one");
 
         const on = row.locator(".segs .opt").nth(1);
         await inEditor(page, on);
         await on.click();
-        await page.waitForFunction(() => document.querySelector(".editor #wbList .ci-at-row input.at")?.value === "09:00");
+        await page.waitForFunction(() => document.querySelector('.editor .ci-plugin[data-provider="fakeco"] .ci-at-row input.at')?.value === "09:00");
         assert.deepEqual(saved, ["09:00"]);
-        const time = page.locator(".editor #wbList .ci-at-row input.at");
+        const time = row.locator("input.at");
+        await inEditor(page, time);
         await time.fill("21:30");
         await time.press("Enter");
-        await page.waitForFunction((want) => document.querySelector(".editor #wbList .ci-at-row .sub")?.textContent.trim() === want, w.on);
+        await page.waitForFunction((want) => document.querySelector('.editor .ci-plugin[data-provider="fakeco"] .ci-at-row .sub')?.textContent.trim() === want, w.on);
         assert.deepEqual(saved, ["09:00", "21:30"]);
-        for (const box of [await page.locator(".editor #wbList .ci-at-row").boundingBox(), await time.boundingBox()]) {
+        for (const box of [await row.boundingBox(), await time.boundingBox()]) {
           assert(box.width > 0 && box.x + box.width <= width, "the row fits");
         }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
-        if (process.env.ARTIFACT_DIR) await page.locator(".editor #wbList").screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-at-${engine}-${width}-${lang}.png`) });
+        if (process.env.ARTIFACT_DIR) await group.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-at-${engine}-${width}-${lang}.png`) });
 
-        await page.locator(".editor #wbList .ci-at-row .segs .opt").nth(0).click();
-        await page.waitForFunction((want) => document.querySelector(".editor #wbList .ci-at-row .sub")?.textContent.trim() === want, w.off);
+        await openProvPrefs(page, "otherco");
+        await settingsDrawn(page);
+        const other = page.locator('.editor .prov-prefs .ci-plugin[data-provider="otherco"]');
+        const otherRow = other.locator(".ci-at-row");
+        await otherRow.waitFor();
+        assert.equal(await page.locator('.editor .ci-plugin[data-provider="fakeco"]').count(), 0, "each provider has its own editor");
+        assert.equal((await otherRow.locator(".sub").innerText()).trim(), w.on, "the other plugin sees the shared time");
+        assert.equal(await otherRow.locator("input.at").inputValue(), "21:30");
+        const dayStart = otherRow.locator(".segs .opt").nth(0);
+        await inEditor(page, dayStart);
+        await dayStart.click();
+        await page.waitForFunction((want) => document.querySelector('.editor .ci-plugin[data-provider="otherco"] .ci-at-row .sub')?.textContent.trim() === want, w.off);
         assert.deepEqual(saved, ["09:00", "21:30", ""]);
+        assert.equal(await otherRow.locator("input.at").count(), 0);
+
+        await openProvPrefs(page, "fakeco");
+        await settingsDrawn(page);
+        await row.waitFor();
+        assert.equal((await row.locator(".sub").innerText()).trim(), w.off, "the reset is shared too");
+        assert.equal(await row.locator("input.at").count(), 0);
+
+        await openProvPrefs(page, "offco");
+        await settingsDrawn(page);
+        const off = page.locator('.editor .prov-prefs .ci-plugin[data-provider="offco"]');
+        await off.waitFor();
+        await off.locator('.ci-now-row[data-by="plugin:offco"]').waitFor();
+        assert.equal(await off.locator(".ci-at-row").count(), 0, "a plugin with check-in off has no time row");
         assert.equal(await page.locator("select").count(), 0);
         assert.deepEqual(errors, []);
       });
@@ -120,13 +156,44 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         page.setDefaultNavigationTimeout(60000);
         const errors = [];
         page.on("pageerror", (e) => { if (engine === "webkit" && /due to access control checks/.test(e.message)) return; errors.push(e.message); });
-        await page.route("**/*", serve(lang, [], "21:30"));
+        const quotaVendors = vendors;
+        await page.route("**/*", serve(lang, [], "21:30", quotaVendors));
         await watchSettingsReads(page);
         await page.goto("http://magpie.test/?view=usage");
         await settingsDrawn(page);
-        const say = page.locator(".subscription-card", { hasText: "WorkBuddy" }).locator(".wb-checkin .ci-say");
-        await say.first().waitFor();
-        assert.equal((await say.first().innerText()).trim().split(" · ").slice(0, 2).join(" · "), w.card);
+        for (const v of quotaVendors.filter((v) => v.on)) {
+          const card = page.locator(`.subscription-card[data-provider="${v.id}"]`);
+          const say = card.locator(".wb-checkin .ci-say");
+          await say.waitFor();
+          assert.equal(await card.locator(".ci-auto").getAttribute("aria-pressed"), "true");
+          assert.equal((await say.innerText()).trim().split(" · ").slice(0, 2).join(" · "), w.card, `${v.name} shows the shared time`);
+          const text = say.locator("span");
+          const box = await text.boundingBox();
+          assert.ok(box && box.width > 0 && box.height > 0, `${v.name}'s check-in text is visible`);
+          assert.ok(await text.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${v.name}'s check-in text is not clipped`);
+          const cardBox = await card.boundingBox();
+          assert.ok(cardBox, `${v.name}'s card is visible`);
+          for (const button of await card.locator(".wb-checkin .text").all()) {
+            const buttonBox = await button.boundingBox();
+            assert.ok(buttonBox && buttonBox.width > 0 && buttonBox.x >= cardBox.x - 1 && buttonBox.x + buttonBox.width <= cardBox.x + cardBox.width + 1,
+              `${v.name}'s check-in button fits in its card`);
+          }
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
+        if (process.env.ARTIFACT_DIR) await page.locator("#subscriptionUsage").screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-at-cards-${engine}-${width}-${lang}.png`) });
+
+        // The third provider is signed in while its check-in is off.
+        await page.reload();
+        await settingsDrawn(page);
+        const off = page.locator('.subscription-card[data-provider="offco"]');
+        const say = off.locator(".wb-checkin .ci-say");
+        await say.waitFor();
+        assert.equal(await off.locator(".ci-auto").getAttribute("aria-pressed"), "false");
+        assert.equal((await say.innerText()).includes("21:30"), false, "a plugin with check-in off shows no scheduled time");
+        const offText = say.locator("span");
+        const offBox = await offText.boundingBox();
+        assert.ok(offBox && offBox.width > 0 && offBox.height > 0 && await offText.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+          "the disabled check-in message is visible and not clipped");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
         assert.deepEqual(errors, []);
       });

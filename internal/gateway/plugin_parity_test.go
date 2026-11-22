@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,8 +16,7 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// movedFake is the fake plugin signed in as the built-in id it was moved
-// onto, its requests going to up.
+// movedFake is the fake plugin signed in as id, its requests going to up.
 func movedFake(t *testing.T, id string, up http.Handler) {
 	t.Helper()
 	bun := testenv.Bun(t)
@@ -27,17 +25,6 @@ func movedFake(t *testing.T, id string, up http.Handler) {
 	t.Setenv("FAKE_ID", id)
 	t.Cleanup(plugin.Settle)
 	testenv.FakeVendor(t, up)
-	dir := filepath.Dir(provider.Path())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(map[string]any{id: map[string]any{"state": provider.MovePlugin}})
-	if err := os.WriteFile(filepath.Join(dir, "migrations.json"), b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !provider.Moved(id) {
-		t.Fatalf("%s isn't marked moved", id)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	abs, _ := filepath.Abs("../plugin/testdata/fake/index.js")
@@ -107,25 +94,21 @@ func TestCursorPluginFast(t *testing.T) {
 	if m := chatBody(t, "cursor"); m["service_tier"] != "priority" {
 		t.Errorf("Cursor's plugin wasn't told fast: %v", m["service_tier"])
 	}
-	for _, host := range []string{"api.openai.com", "openrouter.ai", "zed", "api.deepseek.com", provider.CommandCodePlanID} {
+	for _, host := range []string{"api.openai.com", "openrouter.ai", "zed", "api.deepseek.com"} {
 		if m := chatBody(t, host); m["service_tier"] != nil {
 			t.Errorf("%s was told a service tier", host)
 		}
 	}
 }
 
-// A Command Code Go conversation moved onto its plugin keeps its
-// reasoning, as the built-in replayed it to /alpha/generate: its plugin
-// reads reasoning_content. DeepSeek and Qoder's plugin, which sends it on
-// as Qoder's client does, get it too; others don't.
-func TestCommandCodePluginReasoning(t *testing.T) {
+// DeepSeek's Chat upstream gets a turn's reasoning back in
+// reasoning_content; others don't.
+func TestChatReasoningReplay(t *testing.T) {
 	reasoning := func(host string) any {
 		return chatBody(t, host)["messages"].([]any)[1].(map[string]any)["reasoning_content"]
 	}
-	for _, host := range []string{provider.CommandCodePlanID, "api.deepseek.com", "qoder", "qoder-cn"} {
-		if got := reasoning(host); got != "pondered" {
-			t.Errorf("%s got reasoning %v", host, got)
-		}
+	if got := reasoning("api.deepseek.com"); got != "pondered" {
+		t.Errorf("api.deepseek.com got reasoning %v", got)
 	}
 	for _, host := range []string{"api.openai.com", "cursor", "zed"} {
 		if got := reasoning(host); got != nil {
@@ -166,31 +149,28 @@ func TestPluginToolFailureSaid(t *testing.T) {
 		t.Fatalf("%s: no tool message in %v", host, m.Messages)
 		return nil
 	}
-	for _, host := range []string{"devin", "qoder", "qoder-cn"} {
-		if got := tool(host); got["content"] != "Error: exit status 1" || got["is_error"] != nil {
-			t.Errorf("%s: %v", host, got)
-		}
+	if got := tool("devin"); got["content"] != "Error: exit status 1" || got["is_error"] != nil {
+		t.Errorf("devin: %v", got)
 	}
 	if got := tool("cursor"); got["content"] != "exit status 1" || got["is_error"] != true {
 		t.Errorf("cursor: %v", got)
 	}
-	for _, host := range []string{"api.openai.com", "api.deepseek.com", "zed", provider.CommandCodePlanID} {
+	for _, host := range []string{"api.openai.com", "api.deepseek.com", "zed"} {
 		if got := tool(host); got["content"] != "exit status 1" || got["is_error"] != nil {
 			t.Errorf("%s: %v", host, got)
 		}
 	}
 }
 
-// A moved Command Code account's chat is built for its plugin, not for the
-// built-in's API host it shows, so a Go conversation keeps its reasoning
-// (chatReplaysReasoning) as one added on the plugin does.
+// Cursor's and Devin's plugin chat requests are built for their plugin id,
+// not for their underlying API host.
 func TestMovedBuildHostIsPlugin(t *testing.T) {
-	movedFake(t, provider.CommandCodePlanID, http.NotFoundHandler())
-	p, err := provider.Find(provider.CommandCodePlanID)
+	movedFake(t, "cursor", http.NotFoundHandler())
+	p, err := provider.Find("cursor")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := buildHost(*p); got != provider.CommandCodePlanID {
+	if got := buildHost(*p); got != "cursor" {
 		t.Fatalf("buildHost = %q, Host = %q", got, p.Host())
 	}
 }

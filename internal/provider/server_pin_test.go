@@ -30,7 +30,7 @@ import (
 // before, both fail on the certificate. A pin of another certificate is
 // refused at the handshake, and another server at the same pin too.
 func TestServerPinRemoteMagpie(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	srv := selfSignedVendor(t)
 	other := freshVendor(t)
@@ -106,7 +106,7 @@ func TestServerPinRemoteMagpie(t *testing.T) {
 // What Save refuses: a pin that isn't a SHA-256, and one on a preset's
 // provider that takes no certificate of its own.
 func TestServerPinSaveChecks(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	good := strings.Repeat("ab", 32)
 	for name, c := range map[string]struct {
 		p  Provider
@@ -116,8 +116,8 @@ func TestServerPinSaveChecks(t *testing.T) {
 		"colons":           {Provider{ID: "home2", Name: "Home2", Chat: "https://home2.example/v1", Key: "k", Models: []string{"m"}, ServerPin: "SHA256:" + netproxy.ColonHex(good)}, true},
 		"short":            {Provider{ID: "home3", Name: "Home3", Chat: "https://home3.example/v1", Key: "k", Models: []string{"m"}, ServerPin: "abcd"}, false},
 		"not hex":          {Provider{ID: "home4", Name: "Home4", Chat: "https://home4.example/v1", Key: "k", Models: []string{"m"}, ServerPin: strings.Repeat("zz", 32)}, false},
-		"a preset's":       {Provider{ID: "openrouter", Preset: "openrouter", Key: "k", ServerPin: good}, false},
-		"a preset at home": {Provider{ID: "lmstudio", Preset: "lmstudio", Chat: "https://box.lan:1234/v1", ServerPin: good}, true},
+		"vendor endpoint":  {Provider{ID: "openrouter", Preset: "openrouter", Chat: "https://openrouter.ai/api/v1", Key: "k", ServerPin: good}, false},
+		"a preset at home": {Provider{ID: "lmstudio", Preset: "lmstudio", Chat: "https://box.local:1234/v1", ServerPin: good}, true},
 	} {
 		err := Save(c.p)
 		if (err == nil) != c.ok {
@@ -136,7 +136,7 @@ func TestServerPinSaveChecks(t *testing.T) {
 // (Zhangzhangi on X: 建议对别的自签名域名也生效), with no client
 // certificate sent there.
 func TestServerPinPresetAtOwnServer(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	srv := selfSignedVendor(t)
 	ctx := context.Background()
@@ -172,7 +172,7 @@ func TestServerPinPresetAtOwnServer(t *testing.T) {
 // Every preset at the vendor's own addresses, its regions' too, takes no
 // pin: a vendor's host is never trusted by a fingerprint.
 func TestServerPinNoVendorHost(t *testing.T) {
-	for _, pr := range Presets() {
+	for _, pr := range presets {
 		ps := []Provider{{Preset: pr.ID, Chat: pr.Chat, Responses: pr.Responses, Anthropic: pr.Anthropic, Decide: pr.Decide}}
 		for _, r := range pr.Regions {
 			ps = append(ps, Provider{Preset: pr.ID, Chat: r.Chat, Responses: r.Responses, Anthropic: r.Anthropic})
@@ -197,7 +197,7 @@ func TestServerPinNoVendorHost(t *testing.T) {
 // A server signed by the provider's own Server CA checks already, so the
 // peek offers nothing to pin.
 func TestServerPinPeekTakesItsCA(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	dialsOut(t)
 	srv := selfSignedVendor(t)
 	ca := filepath.Join(t.TempDir(), "ca.pem")

@@ -42,7 +42,7 @@ type pluginCheckinAcct struct {
 	// pluginCheckinLegacyKey
 	legacy string
 	card   string
-	do     func(context.Context) WorkBuddyCheckin
+	do     func(context.Context) CheckinResult
 }
 
 // pluginCheckinKey is a plugin sign-in's entry in plugin-checkin.json and
@@ -76,7 +76,7 @@ type pluginCheckinProvider struct {
 var pluginCheckinProviders = func() []pluginCheckinProvider {
 	var out []pluginCheckinProvider
 	for _, pp := range heldPlugins() {
-		if !pp.Checkin || movingNow(pp.ID) {
+		if !pp.Checkin {
 			continue
 		}
 		p := pluginCheckinProvider{ID: pp.ID, Name: pp.Name}
@@ -85,14 +85,12 @@ var pluginCheckinProviders = func() []pluginCheckinProvider {
 			acct := l.acct.Key
 			id := pp.ID
 			p.accounts = append(p.accounts, pluginCheckinAcct{User: l.User, On: l.On, key: pluginCheckinKey(id, acct), legacy: pluginCheckinLegacyKey(id, l.acct), card: card,
-				do: func(ctx context.Context) WorkBuddyCheckin {
+				do: func(ctx context.Context) CheckinResult {
 					c, err := plugin.AccountCheckin(ctx, id, acct)
 					if err != nil {
-						return wbCheckinFailed(err)
+						return checkinFailed(err)
 					}
-					r := WorkBuddyCheckin{Outcome: c.Outcome, Credit: c.Credit, Streak: c.Streak, Msg: c.Message}
-					// the vendor's own day turns then (Qoder's 10:00
-					// UTC+8); a time that doesn't parse is not told
+					r := CheckinResult{Outcome: c.Outcome, Credit: c.Credit, Streak: c.Streak, Msg: c.Message}
 					if t, err := time.Parse(time.RFC3339, c.Until); err == nil {
 						r.ValidUntil = t
 					}
@@ -240,41 +238,14 @@ func adoptLegacyCheckinOff(heirs map[string][]string) bool {
 	return true
 }
 
-// pluginChecksIn says whether pp's plugin presses the check-in itself:
-// magpie's own check-in through its fetch leaves its accounts to it.
-func pluginChecksIn(pp plugin.Provider) bool { return pp.Checkin }
-
 // PluginCheckinOn says whether a plugin provider's accounts are checked in
-// each day: as the user set it for the provider, else as the built-in
-// check-in of its vendor is set, which the plugin took over.
+// each day: as the user set it for the provider, else off.
 func PluginCheckinOn(s settings.Settings, id string) bool {
-	if on, ok := s.PluginCheckins[id]; ok {
-		return on
-	}
-	switch id {
-	case wbCN.id:
-		return s.WorkBuddyCheckin
-	case TraeCNID:
-		return s.TraeCheckin
-	case MiniMaxCodeID, MiniMaxCodeGlobalID:
-		return s.MiniMaxCheckin
-	case "qoder", QoderCNID:
-		return s.QoderCheckin
-	}
-	return false
+	return s.PluginCheckins[id]
 }
 
-// pluginRechecks says whether a plugin provider's check-in is asked again
-// within the Beijing day, as magpie's own Qoder check-in is (recheck):
-// a campaign can open mid-day (Qoder CN's ran 10:00 to 09:59 the next
-// day), so a done or inactive read before then said nothing about the
-// day's own and was kept all day, a press too (#2696). ZCode's gift
-// plans open as campaigns too, some for under a day (plugins#503). Every
-// other plugin is settled for the day.
-func pluginRechecks(id string) bool { return id == "qoder" || id == QoderCNID || id == "zcode" }
-
 func (p pluginCheckinProvider) checkiner(now func() time.Time) checkiner {
-	return checkiner{path: pluginCheckinPath(), now: now, mu: &pluginCheckinMu, by: pluginCheckinBy(p.ID), label: p.ID, recheck: pluginRechecks(p.ID), accounts: func() []checkinAcct {
+	return checkiner{path: pluginCheckinPath(), now: now, mu: &pluginCheckinMu, by: pluginCheckinBy(p.ID), label: p.ID, accounts: func() []checkinAcct {
 		var out []checkinAcct
 		for _, a := range p.accounts {
 			out = append(out, checkinAcct{User: a.User, On: a.On, key: a.key, provider: a.card, do: a.do})
@@ -292,11 +263,11 @@ type pluginCheckiner struct {
 
 func (c pluginCheckiner) clock() time.Time { return c.now() }
 
-func (c pluginCheckiner) checkinNow(ctx context.Context, soon bool) []WorkBuddyCheckin {
+func (c pluginCheckiner) checkinNow(ctx context.Context, soon bool) []CheckinResult {
 	if discoveryOff() {
 		return nil
 	}
-	var out []WorkBuddyCheckin
+	var out []CheckinResult
 	for _, p := range pluginCheckinProviders() {
 		if c.only != nil && !c.only(p.ID) {
 			continue
@@ -312,7 +283,7 @@ func (c pluginCheckiner) checkinNow(ctx context.Context, soon bool) []WorkBuddyC
 // CheckInPlugins checks the accounts of each plugin that checks in in for
 // today now, those not in yet; with ids, only those providers'. It says
 // how each stands.
-func CheckInPlugins(ctx context.Context, ids ...string) []WorkBuddyCheckin {
+func CheckInPlugins(ctx context.Context, ids ...string) []CheckinResult {
 	c := pluginCheckiner{now: time.Now}
 	if len(ids) > 0 {
 		c.only = func(id string) bool {
@@ -330,10 +301,10 @@ func CheckInPlugins(ctx context.Context, ids ...string) []WorkBuddyCheckin {
 // PluginCheckin is a plugin's provider that checks in, for Settings: its
 // switch and how each account's last check-in went.
 type PluginCheckin struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	On       bool               `json:"on"`
-	Checkins []WorkBuddyCheckin `json:"checkins,omitempty"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	On       bool            `json:"on"`
+	Checkins []CheckinResult `json:"checkins,omitempty"`
 }
 
 // PluginCheckins are the plugins' providers that check in, each with its

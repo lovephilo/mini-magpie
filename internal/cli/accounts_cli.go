@@ -2,12 +2,10 @@ package cli
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,60 +18,33 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// accountsCmd: `magpie accounts [agent] [--json]`, `magpie accounts add <agent>`,
-// `magpie accounts switch|forget <agent> <email>`, `magpie accounts switch <claude|codex> next`,
-// `magpie accounts project <gemini|antigravity> <email> <project>`,
-// `magpie accounts alias <agent> <email> [<name>|--clear]`
-// `magpie accounts switch-only <codex|claude> [on|off]`
-// — the subscriptions magpie remembers, how much of each one's allowance is
-// used, and switching the agent between them.
+// accountsCmd manages ChatGPT sign-ins and the accounts installed plugins provide.
 func accountsCmd(args []string) error {
 	if len(args) > 1 && args[1] == "discovery" {
 		return accountsDiscoveryCmd(args[2:])
 	}
-	const usage = "usage: magpie accounts [claude|codex|grok|copilot|gemini|antigravity|zed|factory|mimo|<plugin>] [--json] | magpie accounts add <claude|codex|gemini|antigravity|zed|factory|mimo|<plugin>> | magpie accounts add copilot [--host <name>.ghe.com] | magpie accounts import <codex|claude|antigravity|factory|<plugin>> <file>... [--yes] | magpie accounts import codex <file>... --access-only [--yes] | magpie accounts access-only codex <email> [on|off] | magpie accounts refresh [--json] | magpie accounts checkin [--json] | magpie accounts switch|forget <claude|codex|gemini|antigravity|zed|factory|mimo|<plugin>> <email> | magpie accounts switch <claude|codex> next | magpie accounts switch|forget copilot <login>[@<name>.ghe.com] [--host <name>.ghe.com] | magpie accounts project <gemini|antigravity> <email> <gcp-project-id> | magpie accounts alias <agent|<plugin>> <email> [<name>|--clear] | magpie accounts switch-only <codex|claude> [on|off]"
-	agentID := func(s string) (string, error) {
-		switch strings.ToLower(s) {
-		case "claude", "cc":
-			return "claude", nil
-		case "codex":
-			return "codex", nil
-		case "gemini", "gemini-cli":
-			return "gemini", nil
-		case "antigravity", "ag":
-			return "antigravity", nil
-		case "zed":
-			return "zed", nil
-		case "factory", "droid":
-			return "factory", nil
-		case "mimo", "mimo-app", "xiaomi-mimo":
-			return provider.MiMoID, nil
-		case "copilot":
-			return "copilot", nil
+	const usage = `usage:
+  magpie accounts [codex|<plugin>] [--json]
+  magpie accounts add codex | magpie plugin login <provider>
+  magpie accounts import <codex|plugin> <file>... [--yes]
+  magpie accounts export codex [<email>...] [--format sub2api|cliproxyapi] [--to <folder>] [--yes]
+  magpie accounts access-only codex <email> [on|off]
+  magpie accounts switch|forget <codex|plugin> <email|name>
+  magpie accounts switch codex next
+  magpie accounts alias <codex|plugin> <email> [<name>|--clear]
+  magpie accounts refresh|checkin [--json]`
+	agentID := func(name string) (string, error) {
+		id := strings.ToLower(name)
+		if id == "chatgpt" {
+			id = "codex"
 		}
-		// a plugin's subscription, by its provider's id or name, as a built-in's
-		if pp, err := pluginProvider(context.Background(), s); err == nil {
+		if provider.BuiltinSubscription(id) {
+			return id, nil
+		}
+		if pp, err := pluginProvider(context.Background(), name); err == nil {
 			return provider.PluginID(pp.ID), nil
 		}
-		return "", fmt.Errorf("%q: only Claude Code, Codex, Copilot, Gemini CLI, Antigravity, Zed, Factory, Xiaomi MiMo and plugins' accounts can be added and switched\n%s", s, usage)
-	}
-	if len(args) > 1 && args[1] == "project" {
-		if len(args) != 5 {
-			return fmt.Errorf("%s", usage)
-		}
-		id, err := agentID(args[2])
-		if err != nil {
-			return err
-		}
-		if err := provider.SetGoogleProject(id, args[3], args[4]); err != nil {
-			return err
-		}
-		if strings.TrimSpace(args[4]) == "" {
-			fmt.Println(green.Render("✓"), args[3], "no longer names a Google Cloud project")
-		} else {
-			fmt.Println(green.Render("✓"), args[3], "now uses Google Cloud project", args[4])
-		}
-		return nil
+		return "", fmt.Errorf("%q is not ChatGPT or an installed plugin's provider\n%s", name, usage)
 	}
 	if len(args) > 1 && args[1] == "alias" {
 		// a name of the user's own for an account (#1515): magpie's,
@@ -97,8 +68,6 @@ func accountsCmd(args []string) error {
 			// no name: say what it is
 			if a := provider.AccountNameOf(id, user); a != "" {
 				fmt.Println(a)
-			} else if s := provider.SeatNameOf(id, user); s != "" {
-				fmt.Println(s, muted.Render("· the key plan this account stands in for; name it: magpie accounts alias "+args[2]+" "+args[3]+" <name>"))
 			} else {
 				fmt.Println(muted.Render(user + " has no name of its own · name it: magpie accounts alias " + args[2] + " " + args[3] + " <name>"))
 			}
@@ -114,9 +83,6 @@ func accountsCmd(args []string) error {
 		}
 		return nil
 	}
-	if len(args) > 1 && args[1] == "switch-only" {
-		return switchOnlyCmd(args[2:])
-	}
 	if len(args) > 1 && args[1] == "import" {
 		return importAccounts(args[2:])
 	}
@@ -130,30 +96,9 @@ func accountsCmd(args []string) error {
 		return refreshAccounts(len(args) > 2 && args[2] == "--json")
 	}
 	if len(args) > 1 && args[1] == "checkin" {
-		return checkinWorkBuddy(len(args) > 2 && args[2] == "--json")
+		return checkinPluginAccounts(len(args) > 2 && args[2] == "--json")
 	}
 	if len(args) > 1 && args[1] == "add" {
-		// a Copilot account by GitHub's device code, on github.com or an
-		// enterprise's <name>.ghe.com (#723)
-		if len(args) >= 3 && strings.EqualFold(args[2], "copilot") {
-			var host string
-			switch {
-			case len(args) == 5 && args[3] == "--host":
-				host = args[4]
-			case len(args) == 4 && strings.HasPrefix(args[3], "--host="):
-				host = strings.TrimPrefix(args[3], "--host=")
-			case len(args) != 3:
-				return fmt.Errorf("usage: magpie accounts add copilot [--host <name>.ghe.com]")
-			}
-			h, err := provider.CopilotHost(host)
-			if err != nil {
-				return err
-			}
-			if h != "" {
-				return addAccount("copilot:" + h)
-			}
-			return addAccount("copilot")
-		}
 		if len(args) != 3 {
 			return fmt.Errorf("%s", usage)
 		}
@@ -164,37 +109,12 @@ func accountsCmd(args []string) error {
 		return addAccount(id)
 	}
 	if len(args) > 1 && (args[1] == "switch" || args[1] == "forget") {
-		// a Copilot account's host, for a login on more than one (#1220)
-		host, hasHost := "", false
-		for i := 2; i < len(args); i++ {
-			if v, ok := strings.CutPrefix(args[i], "--host="); ok {
-				host, hasHost = v, true
-				args = slices.Delete(slices.Clone(args), i, i+1)
-				break
-			}
-			if args[i] == "--host" && i+1 < len(args) {
-				host, hasHost = args[i+1], true
-				args = slices.Delete(slices.Clone(args), i, i+2)
-				break
-			}
-		}
 		if len(args) != 4 {
 			return fmt.Errorf("%s", usage)
 		}
 		id, err := agentID(args[2])
 		if err != nil {
 			return err
-		}
-		if hasHost {
-			if id != "copilot" {
-				return fmt.Errorf("--host names a Copilot account's host\n%s", usage)
-			}
-			h, err := provider.CopilotHost(host)
-			if err != nil {
-				return err
-			}
-			login, _, _ := strings.Cut(args[3], "@")
-			args[3] = provider.CopilotAccountName(login, h)
 		}
 		over := false
 		if args[1] == "switch" && strings.EqualFold(args[3], "next") {
@@ -222,26 +142,7 @@ func accountsCmd(args []string) error {
 			return err
 		}
 		provider.NoteReordered(id)
-		if _, plug := provider.PluginOf(id); plug || id == "gemini" || id == "antigravity" || id == "copilot" {
-			fmt.Println(green.Render("✓"), "magpie now uses", args[3], "for", id)
-			return nil
-		}
-		if id == "codex" && provider.CodexNoAccount != nil && provider.CodexNoAccount() {
-			// Codex's provider takes no ChatGPT account: nothing running
-			// goes by it, and nothing needs a restart
-			fmt.Println(green.Render("✓"), id, "is now signed in as", args[3], muted.Render("· Codex's provider takes no ChatGPT account, so nothing needs restarting"))
-			return nil
-		}
-		fmt.Println(green.Render("✓"), id, "is now signed in as", args[3], muted.Render("· sessions already running keep their account until restarted"))
-		if id == "codex" {
-			if was := provider.CodexDaemonStale(); was != "" {
-				fmt.Println(" ", "Codex's background service is still signed in as", was+"; restart it to use", args[3]+":", provider.CodexDaemonRestart)
-				fmt.Println(" ", muted.Render("running Codex sessions will be interrupted"))
-			}
-			if was := provider.CodexAppStale(); was != "" {
-				fmt.Println(" ", "The Codex app is still signed in as", was+", and shows its limits; quit it and open it again to use", args[3])
-			}
-		}
+		fmt.Println(green.Render("✓"), "magpie now uses", args[3], "for", id)
 		return nil
 	}
 	which, asJSON := "", false
@@ -249,8 +150,6 @@ func accountsCmd(args []string) error {
 		switch strings.ToLower(a) {
 		case "--json":
 			asJSON = true
-		case "grok", "copilot":
-			which = strings.ToLower(a)
 		default:
 			id, err := agentID(a)
 			if err != nil {
@@ -267,7 +166,7 @@ func accountsCmd(args []string) error {
 		return nil
 	}
 	if len(ls) == 0 {
-		fmt.Println(muted.Render("no accounts yet ·"), "add one: magpie accounts add <claude|codex|gemini|antigravity>")
+		fmt.Println(muted.Render("no accounts yet ·"), "magpie accounts add codex or magpie plugin login <provider>")
 		return nil
 	}
 	// an account named by the user, or for the key plan it stands in
@@ -334,10 +233,7 @@ type accountRow struct {
 	// Balance is what the account holds beside its windows, a ChatGPT
 	// account's credits, when the vendor tells it.
 	Balance string `json:"balance,omitempty"`
-	// Alias is the account's name of the user's own, else Seat: the name
-	// of the key plan whose card this account's stands in for (#1515).
-	Alias string `json:"alias,omitempty"`
-	Seat  string `json:"seat,omitempty"`
+	Alias   string `json:"alias,omitempty"`
 }
 
 type quotaSpan = provider.QuotaSpan
@@ -350,7 +246,6 @@ func accountRows(ls []provider.Login, now time.Time) []accountRow {
 	defer cancel()
 	usage := map[string]map[string]provider.SubscriptionQuota{}
 	seen := map[string]bool{}
-	provider.AskClaudeUsage()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, l := range ls {
@@ -371,8 +266,7 @@ func accountRows(ls []provider.Login, now time.Time) []accountRow {
 	rows := []accountRow{}
 	for _, l := range ls {
 		r := accountRow{Agent: l.Agent, User: l.User, Plan: l.Plan, Active: l.Active, On: l.On, Windows: []quotaSpan{}, Lapsed: l.Lapsed}
-		r.Seat = provider.SeatNameOf(l.Agent, l.User)
-		r.Alias = cmp.Or(provider.AccountLabelOf(l.Agent, l.User), r.Seat)
+		r.Alias = provider.AccountLabelOf(l.Agent, l.User)
 		for user, q := range usage[l.Agent] {
 			if !strings.EqualFold(user, l.User) {
 				continue
@@ -427,8 +321,7 @@ func quotaCell(w quotaSpan, now time.Time) string {
 
 // quotaReadingCell says when a line was read: "as of … (cached)" for a
 // reading kept in place of one that failed, "read 12m ago" for one a
-// cache handed back (a Claude account's waits for Claude Code to tell it
-// again), nothing for one just read.
+// cache handed back, and nothing for one just read.
 func quotaReadingCell(at, readAt *time.Time, ws []quotaSpan) string {
 	if at == nil {
 		if readAt != nil && time.Since(*readAt) >= 2*time.Minute {
@@ -459,27 +352,8 @@ func untilShort(d time.Duration) string {
 // addAccount signs in to one more subscription in the browser, the way the
 // window's "Add account" does.
 func addAccount(agentID string) error {
-	if risk := map[string]string{"antigravity": provider.AntigravityRisk, "claude": provider.ClaudeRisk,
-		"workbuddy": provider.WorkBuddyRisk, "workbuddy-ai": provider.WorkBuddyRisk}[agentID]; risk != "" {
-		fmt.Println(bold.Render("!"), risk)
-		fmt.Print("Sign in anyway? [y/N] ")
-		var yes string
-		fmt.Scanln(&yes)
-		if !strings.EqualFold(strings.TrimSpace(yes), "y") && !strings.EqualFold(strings.TrimSpace(yes), "yes") {
-			return fmt.Errorf("sign-in canceled")
-		}
-	}
-	if _, plug := provider.PluginOf(agentID); plug || provider.PluginServes(agentID) {
+	if _, plug := provider.PluginOf(agentID); plug {
 		return pluginLogin(context.Background(), agentID, "")
-	}
-	if p, _ := claudeCode.downloaded(); agentID == "claude" && runtime.GOOS != "windows" && claudeCode.own() == "" && p == "" {
-		// a server or container: the sign-in runs Claude Code, which it
-		// has none of; downloading it is offered, and asked (Jorben).
-		// Not on Windows, where one in WSL may be the one signed in with.
-		fmt.Println(amber.Render("!"), "Claude Code isn't installed here: magpie signs in to Claude, and answers its requests, through it")
-		if err := installClaudeCode(false); err != nil {
-			return err
-		}
 	}
 	st, err := provider.StartSignIn(agentID)
 	if err != nil {
@@ -517,7 +391,7 @@ func addAccount(agentID string) error {
 			fmt.Println("Paste the code the page shows here and press Enter:")
 		case st.CallbackBlocked == "reserved":
 			// the port ChatGPT comes back to can't be had (#1782)
-			fmt.Println(amber.Render("!"), fmt.Sprintf("Windows keeps port %d, where the sign-in comes back, for Hyper-V, WSL or Docker, so the page the browser ends on won't load. Paste its whole address here and press Enter:", st.CallbackPort))
+			fmt.Println(amber.Render("!"), fmt.Sprintf("The system reserved sign-in callback port %d. The final browser page may not load. Paste its whole address here and press Enter:", st.CallbackPort))
 		case st.CallbackBlocked != "":
 			fmt.Println(amber.Render("!"), fmt.Sprintf("Another program has port %d, where the sign-in comes back, so the page the browser ends on won't finish it. Paste its whole address here and press Enter:", st.CallbackPort))
 		default:
@@ -549,8 +423,6 @@ func addAccount(agentID string) error {
 			fmt.Println(green.Render("✓"), st.User, "is already listed — its sign-in was renewed")
 		} else if st.Using {
 			fmt.Println(green.Render("✓"), agentID, "is signed in as", st.User)
-		} else if strings.HasPrefix(agentID, "copilot") {
-			fmt.Println(green.Render("✓"), "added", st.User, muted.Render("· with the other Copilot accounts in magpie's window"))
 		} else {
 			fmt.Println(green.Render("✓"), "added", st.User, muted.Render("· use it: magpie accounts switch "+agentID+" "+st.User))
 		}
@@ -562,18 +434,10 @@ func addAccount(agentID string) error {
 }
 
 // importUsage is how `magpie accounts import` is run.
-const importUsage = "usage: magpie accounts import <codex|claude|antigravity|factory|<plugin>> <file>... [--yes] | magpie accounts import codex <file>... --access-only [--yes]"
+const importUsage = "usage: magpie accounts import <codex|plugin> <file>... [--yes] | magpie accounts import codex <file>... --access-only [--yes]"
 
-// importAccounts: `magpie accounts import <agent> <file>... [--yes]` brings
-// in accounts from other tools' files, as the window's "Import accounts from
-// a file…" does (#1453): Codex's auth.json, codexbar's config.json, and
-// Cockpit Tools', CLIProxyAPI's and Sub2API's exports for ChatGPT; Claude
-// Code's .credentials.json, claude-swap's export (cswap --export) and
-// CLIProxyAPI's for Claude; Antigravity Cockpit's, Antigravity Manager's
-// and CLIProxyAPI's for Antigravity (Factory's API keys go to its plugin,
-// with accounts add factory). The files are only
-// read. What importing does to the tool the file came from is said first,
-// and nothing is imported until that is agreed to (--yes agrees).
+// importAccounts reads ChatGPT exports or files supported by an installed
+// provider plugin. The source files are only read.
 func importAccounts(args []string) error {
 	yes, accessOnly := false, false
 	var rest []string
@@ -594,12 +458,6 @@ func importAccounts(args []string) error {
 	switch strings.ToLower(rest[0]) {
 	case "codex", "chatgpt":
 		id = "codex"
-	case "claude", "cc":
-		id = "claude"
-	case "antigravity", "ag":
-		id = "antigravity"
-	case "factory", "droid":
-		return fmt.Errorf("Factory runs on its plugin now: add the key with magpie accounts add factory")
 	default:
 		// a plugin's subscription whose plugin reads such files itself
 		// (auth.import): WorkBuddy's sign-in file (marchen_cc on X)
@@ -607,7 +465,7 @@ func importAccounts(args []string) error {
 			id = rest[0]
 			break
 		}
-		return fmt.Errorf("%q: accounts can be imported for codex, claude, antigravity, factory and plugins that take a file\n%s", rest[0], importUsage)
+		return fmt.Errorf("%q does not support account file import\n%s", rest[0], importUsage)
 	}
 	if accessOnly && id != "codex" {
 		return fmt.Errorf("only ChatGPT accounts can be kept access token only\n%s", importUsage)
@@ -640,12 +498,6 @@ func importAccounts(args []string) error {
 		say = []string{"Each account's sign-in is refreshed with ChatGPT before it is added, as signing in does.",
 			"That spends the file's sign-in: the tool it came from (Codex CLI on another computer, codexbar, Cockpit Tools, CLIProxyAPI) is signed out of that account and has to sign in again. From then on the account is magpie's.",
 			"The files are only read, never changed. An account magpie holds already is left as it is."}
-	case id == "claude":
-		say = []string{provider.ClaudeRisk,
-			"Each account is kept as the file has it. Claude Code renews its sign-in the first time it uses it, and the file's copy then stops working: the tool it came from has to sign in again.",
-			"The files are only read, never changed."}
-	case id == "antigravity":
-		say = []string{provider.AntigravityRisk, "Each account's sign-in is refreshed with Google before it is added."}
 	default:
 		if pp, ok := provider.PluginOf(id); ok && pp.ImportFrom != "" {
 			say = []string{pp.ImportFrom}
@@ -669,14 +521,12 @@ func importAccounts(args []string) error {
 	var res []provider.ImportedAccount
 	var err error
 	switch id {
-	case "codex", "claude":
+	case "codex":
 		if accessOnly {
 			res, err = provider.ImportCodexAccessOnly(ctx, files)
 			break
 		}
 		res, err = provider.ImportLogins(ctx, id, files)
-	case "antigravity":
-		res, err = provider.ImportGoogleAccounts(ctx, id, files)
 	default:
 		res, err = provider.ImportPluginFiles(ctx, id, files)
 	}
@@ -722,7 +572,7 @@ func importAccounts(args []string) error {
 }
 
 // exportUsage is how `magpie accounts export` is run.
-const exportUsage = "usage: magpie accounts export <codex|claude> [<email>...] [--format sub2api|cliproxyapi] [--to <folder>] [--yes]"
+const exportUsage = "usage: magpie accounts export codex [<email>...] [--format sub2api|cliproxyapi] [--to <folder>] [--yes]"
 
 // exportAccounts: `magpie accounts export`, the accounts as a file magpie,
 // Sub2API or CLIProxyAPI imports. The file is written 0600 into a folder
@@ -766,10 +616,8 @@ func exportAccounts(args []string) error {
 	switch strings.ToLower(rest[0]) {
 	case "codex", "chatgpt":
 		id = "codex"
-	case "claude", "cc":
-		id = "claude"
 	default:
-		return fmt.Errorf("%q: accounts can be exported for codex and claude\n%s", rest[0], exportUsage)
+		return fmt.Errorf("%q does not support account export\n%s", rest[0], exportUsage)
 	}
 	if format != provider.ExportSub2API && format != provider.ExportCLIProxy {
 		return fmt.Errorf("%q: the format is sub2api or cliproxyapi\n%s", format, exportUsage)
@@ -825,12 +673,7 @@ func openURLInBrowser(url string) {
 	}
 }
 
-// refreshAccounts: `magpie accounts refresh` renews the sign-in of every
-// saved ChatGPT account, and every saved Claude account, on or off (Claude
-// Code's /usage run in its own directory), the agent isn't signed in to
-// now — what the gateway does every eight days, for a magpie that isn't
-// left running (cron, launchd). A sign-in the vendor refuses is marked as
-// needing a new one.
+// refreshAccounts renews saved ChatGPT sign-ins.
 func refreshAccounts(asJSON bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -855,14 +698,12 @@ func refreshAccounts(asJSON bool) error {
 		}
 	}
 	if !asJSON && len(rs) == 0 {
-		fmt.Println(muted.Render("no saved Claude or ChatGPT accounts besides the ones the agents are signed in to"))
+		fmt.Println(muted.Render("no saved ChatGPT accounts to renew"))
 	}
 	if !asJSON {
-		for _, a := range []string{"claude", "codex"} {
-			for _, l := range provider.Logins(a) {
-				if l.Active {
-					fmt.Println(muted.Render("·"), a, l.User, muted.Render("signed in now · "+a+" renews it itself"))
-				}
+		for _, l := range provider.Logins("codex") {
+			if l.Active {
+				fmt.Println(muted.Render("·"), l.Agent, l.User, muted.Render("active sign-in"))
 			}
 		}
 	}
@@ -872,19 +713,13 @@ func refreshAccounts(asJSON bool) error {
 	return nil
 }
 
-// checkinWorkBuddy: `magpie accounts checkin` — WorkBuddy's daily check-in
-// (签到) for each WorkBuddy (China) account not in yet today, and Trae CN's
-// (每日签到) for each Trae CN account, and MiniMax Code's for each MiniMax
-// Code account, and Qoder's daily credits for each Qoder account, and each
-// plugin's own check-in (auth.checkin) for its accounts, now, and how each
-// stands. The
-// settings do it on their own once a day.
-func checkinWorkBuddy(asJSON bool) error {
+// checkinPluginAccounts runs the daily check-ins that installed plugins provide.
+func checkinPluginAccounts(asJSON bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	rs := checkinAll(ctx)
 	if rs == nil {
-		rs = []provider.WorkBuddyCheckin{}
+		rs = []provider.CheckinResult{}
 	}
 	if asJSON {
 		b, _ := json.MarshalIndent(rs, "", "  ")
@@ -898,17 +733,8 @@ func checkinWorkBuddy(asJSON bool) error {
 		if asJSON {
 			continue
 		}
-		switch r.By {
-		case "trae":
-			r.User = "Trae CN " + r.User
-		case "minimax":
-			r.User = "MiniMax Code " + r.User
-		case "qoder":
-			r.User = "Qoder " + r.User
-		default:
-			if r.Vendor != "" {
-				r.User = strings.TrimSpace(r.Vendor + " " + r.User)
-			}
+		if r.Vendor != "" {
+			r.User = strings.TrimSpace(r.Vendor + " " + r.User)
 		}
 		// an answer that may be the vendor's day before: asked again
 		// later (#3326)
@@ -942,15 +768,9 @@ func checkinWorkBuddy(asJSON bool) error {
 		case provider.CheckinCaptcha:
 			fmt.Println(muted.Render("·"), r.User, muted.Render(strings.TrimSpace("asks for a captcha: check in in its own app "+r.Msg)))
 		case provider.CheckinOwnApp:
-			// Trae CN's 9074 (#808): Trae CN refused the claim (#1920);
-			// WorkBuddy's check-in answered 401 while the sign-in works
-			if r.By == "trae" {
-				fmt.Println(muted.Render("·"), r.User, muted.Render(provider.TraeRefusedWords))
-				break
-			}
 			name := r.Vendor
-			if r.By == "" {
-				name = "WorkBuddy"
+			if name == "" {
+				name = "the vendor"
 			}
 			fmt.Println(muted.Render("·"), r.User, muted.Render(name+" only gives check-in credits to its own app; check in in the "+name+" app"))
 		default:
@@ -958,7 +778,7 @@ func checkinWorkBuddy(asJSON bool) error {
 		}
 	}
 	if !asJSON && len(rs) == 0 {
-		fmt.Println(muted.Render("no WorkBuddy (China), Trae CN, MiniMax Code or Qoder account is signed in"))
+		fmt.Println(muted.Render("no check-in plugin account is signed in"))
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d accounts couldn't check in", failed, len(rs))
@@ -966,13 +786,9 @@ func checkinWorkBuddy(asJSON bool) error {
 	return nil
 }
 
-// checkinAll checks in every account that has a daily check-in: the
-// built-ins' and each plugin's; a test's seam.
-var checkinAll = func(ctx context.Context) []provider.WorkBuddyCheckin {
-	rs := append(provider.CheckInWorkBuddy(ctx), provider.CheckInTrae(ctx)...)
-	rs = append(rs, provider.CheckInMiniMax(ctx)...)
-	rs = append(rs, provider.CheckInQoder(ctx)...)
-	return append(rs, provider.CheckInPlugins(ctx)...)
+// checkinAll is replaced by tests.
+var checkinAll = func(ctx context.Context) []provider.CheckinResult {
+	return provider.CheckInPlugins(ctx)
 }
 
 // checkinWhy is why a check-in had nothing to claim, in the vendor's or
@@ -990,14 +806,6 @@ func checkinWhy(msg string) string {
 // is one account's and no other's email (provider.AccountByName).
 func accountNamed(agent, user string) (string, error) {
 	user = strings.TrimSpace(user)
-	if agent == "copilot" {
-		// "mona@github.com" is github.com's mona, named "mona"
-		if login, host, ok := strings.Cut(user, "@"); ok {
-			if h, err := provider.CopilotHost(host); err == nil {
-				user = provider.CopilotAccountName(login, h)
-			}
-		}
-	}
 	ls := provider.Logins(agent)
 	users := make([]string, 0, len(ls))
 	for _, l := range ls {
@@ -1014,17 +822,11 @@ func accountNamed(agent, user string) (string, error) {
 		names = append(names, l.User)
 		if email, _, _ := strings.Cut(l.User, " · "); strings.EqualFold(strings.TrimSpace(email), user) {
 			same = append(same, l.User)
-		} else if login, _, _ := strings.Cut(l.User, "@"); agent == "copilot" && strings.EqualFold(login, user) {
-			// a Copilot login alone names its one account on an
-			// enterprise's host (#1220)
-			same = append(same, l.User)
 		}
 	}
 	switch {
 	case len(same) == 1:
 		return same[0], nil
-	case len(same) > 1 && agent == "copilot":
-		return "", fmt.Errorf("copilot has %d accounts of %s: %q — name one in full (<login>@<name>.ghe.com) or add --host <name>.ghe.com", len(same), user, same)
 	case len(same) > 1:
 		return "", fmt.Errorf("%s has %d accounts of %s: %q — name one in full", agent, len(same), user, same)
 	case len(names) == 0:
@@ -1074,61 +876,6 @@ func accessOnlyCmd(args []string) error {
 		fmt.Println(green.Render("✓"), user, "is kept access token only: magpie never renews its sign-in, and stops using it once its access token runs out")
 	} else {
 		fmt.Println(green.Render("✓"), "magpie renews", user+"'s sign-in again; the place it came from is signed out of it at the next renewal")
-	}
-	return nil
-}
-
-// switchOnlyCmd is `magpie accounts switch-only <codex|claude> [on|off]`:
-// magpie only switches the agent's own sign-in to the next account with
-// room. Codex's requests are then never sent through the gateway for
-// account failover (#1907); Claude's accounts serve no request through the
-// gateway (provider.KeptToAgent, myduso on Discord). With no on or off it
-// says which it is.
-func switchOnlyCmd(args []string) error {
-	const usage = "usage: magpie accounts switch-only <codex|claude> [on|off]"
-	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("%s", usage)
-	}
-	id := strings.ToLower(args[0])
-	if id != "codex" && id != "claude" {
-		return fmt.Errorf("%s", usage)
-	}
-	if len(args) == 1 {
-		on := provider.SwitchOnly(id)
-		switch {
-		case id == "codex" && on:
-			fmt.Println("on · magpie only switches Codex's sign-in; its requests go straight to OpenAI")
-		case id == "codex":
-			fmt.Println("off · while Codex is connected, its requests go through magpie to fail over between its accounts")
-		case on:
-			fmt.Println("on · magpie only switches Claude Code's sign-in; it serves no requests on the Claude accounts")
-		default:
-			fmt.Println("off · magpie serves requests on the Claude accounts that are on")
-		}
-		return nil
-	}
-	var on bool
-	switch strings.ToLower(args[1]) {
-	case "on":
-		on = true
-	case "off":
-	default:
-		return fmt.Errorf("%s", usage)
-	}
-	if err := provider.SetSwitchOnly(id, on); err != nil {
-		return err
-	}
-	// the agents' configs and model lists follow now, not at the next start
-	agent.SyncCatalog()
-	switch {
-	case id == "codex" && on:
-		fmt.Println(green.Render("✓"), "magpie only switches Codex's sign-in to an account with room; its requests go straight to OpenAI. A Codex app or session already open stays on its account until it is opened again.")
-	case id == "codex":
-		fmt.Println(green.Render("✓"), "while Codex is connected, its requests go through magpie to fail over between its accounts again")
-	case on:
-		fmt.Println(green.Render("✓"), "magpie only switches Claude Code's sign-in to an account with room; it serves no requests on the Claude accounts. A Claude Code session already open stays on its account until it is started again.")
-	default:
-		fmt.Println(green.Render("✓"), "magpie serves requests on the Claude accounts that are on again")
 	}
 	return nil
 }

@@ -22,10 +22,10 @@ import (
 // Rename gives a provider another id, the one its models are picked by
 // (<id>/<model>). What magpie keeps that names it by id follows: the
 // routing groups it is in and their rules and classifiers, the other
-// providers' fallbacks, which agents are shown it, and its StepFun and
-// Qwen AI platform sign-ins. The old id stays with it (Was), so an agent still running on a config that names it the
-// old way reaches it, and its usage so far is counted with it; the agents'
-// own files are the agent package's to rewrite (agent.RenameProvider).
+// providers' fallbacks and which agents are shown it. The old id stays
+// with it (Was), so agents using the old id can still reach it and its past
+// usage is counted with it. The agent package rewrites the agents' own files
+// (agent.RenameProvider).
 // A signed-in account keeps the id of its agent.
 func Rename(from, to string) error {
 	from = strings.ToLower(strings.TrimSpace(from))
@@ -97,19 +97,7 @@ func Rename(from, to string) error {
 	}
 	// the vendor's list last fetched goes with it
 	os.Rename(catalog.LivePath(from), catalog.LivePath(to))
-	os.Rename(catalog.LivePath(decisionsID(from)), catalog.LivePath(decisionsID(to)))
 	if err := store(f); err != nil {
-		return err
-	}
-	// so are its StepFun, Qwen AI platform and Baidu Cloud console
-	// sign-ins, kept by provider id
-	if err := renameStepFun(from, to); err != nil {
-		return err
-	}
-	if err := renameQianwen(from, to); err != nil {
-		return err
-	}
-	if err := renameQianfan(from, to); err != nil {
 		return err
 	}
 	s := settings.Load()
@@ -583,10 +571,9 @@ func OnAccountIDs() []string {
 // FreeID is id, or id-2, id-3… whichever no provider or subscription has.
 func FreeID(id string) string { return freeID(id) }
 
-// hasEndpoint: a provider of the user's, not a subscription's model picks.
-// Vertex AI's has none of the four: it is asked at its project's address.
+// hasEndpoint reports whether p configures an API address.
 func hasEndpoint(p Provider) bool {
-	return p.Chat != "" || p.Responses != "" || p.Anthropic != "" || p.Gemini != "" || p.Decide != "" || p.IsVertex()
+	return p.Chat != "" || p.Responses != "" || p.Anthropic != "" || p.Gemini != "" || p.Decide != ""
 }
 
 // deletedAt is the index in f.Deleted of the deleted provider whose calls

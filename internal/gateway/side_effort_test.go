@@ -303,10 +303,10 @@ func TestSideEffortChecked(t *testing.T) {
 	}
 }
 
-// The reporter's searcher, Gemini 3 Flash on Antigravity, is asked the
+// A Gemini 3 Flash searcher is asked the
 // level picked as its thinkingLevel; at the default it is sent none.
 func TestSearcherEffortOnGemini(t *testing.T) {
-	ag := provider.Provider{ID: "antigravity", Account: &provider.Account{Agent: "antigravity", User: "u"}}
+	ag := provider.Provider{ID: "gemini", Key: "k", Gemini: provider.AIStudioGemini}
 	level := func(effort string) string {
 		t.Helper()
 		b, _ := json.Marshal(searchBody(ag, "gemini-3-flash", "latest go", effort))
@@ -314,7 +314,7 @@ func TestSearcherEffortOnGemini(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return gjson.GetBytes(buildCodeAssist(r, "gemini-3-flash", "antigravity"), "request.generationConfig.thinkingConfig.thinkingLevel").String()
+		return gjson.GetBytes(buildCodeAssistSent(r, "gemini-3-flash"), "request.generationConfig.thinkingConfig.thinkingLevel").String()
 	}
 	for effort, want := range map[string]string{"": "", "low": "low", "medium": "medium", "high": "high"} {
 		if got := level(effort); got != want {

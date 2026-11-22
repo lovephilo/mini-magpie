@@ -23,7 +23,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/source"
 	"gopkg.in/yaml.v3"
@@ -295,10 +294,8 @@ const marker = ".magpie-library"
 // ours reports whether the entry at p is magpie's link (or copy) of the
 // library's skill by that name.
 func ours(p, name string) bool {
-	// a link in a WSL distro is read there (linkTarget), Windows can't;
-	// one to magpie's copy in the distro is magpie's (wsl_skills.go)
 	if to, ok := linkTarget(p); ok {
-		return filepath.Clean(to) == filepath.Clean(skillDir(name)) || inWSLStore(to, name)
+		return filepath.Clean(to) == filepath.Clean(skillDir(name))
 	}
 	fi, err := os.Lstat(p)
 	if err != nil || linkEntry(fi) {
@@ -497,15 +494,7 @@ func unlink(p string) error {
 		return nil
 	}
 	if linkEntry(fi) {
-		err := os.Remove(p)
-		// a link a WSL distro has can't be removed from Windows: the
-		// distro removes it
-		if err != nil {
-			if _, ok := wslReadlink(p); ok {
-				return agent.WSLRemoveLink(p)
-			}
-		}
-		return err
+		return os.Remove(p)
 	}
 	return os.RemoveAll(p)
 }
@@ -716,15 +705,10 @@ func within(p, dir string) bool {
 }
 
 func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
-	if res.unreached(t) {
-		return
-	}
 	if t.Skills == "" {
 		return
 	}
 	id := t.Agent.ID
-	// LiveAgent uses a skill in its folder only once it is picked there
-	defer l.syncLiveAgentPicks(t, res)
 	a := l.applied(id)
 	// another agent may read the very same folder (one linked to the other):
 	// what that agent is to have stays
@@ -842,20 +826,6 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 		if routed[s.Name] {
 			continue
 		}
-		// in a WSL distro, magpie's one copy there is what the agent's
-		// link leads to (wsl_skills.go): made, or made again, first
-		if t.Store != "" && !cp {
-			if made, err := l.storeSkill(t, s.Name); err != nil {
-				res.fail(id, "skill:"+s.Name, err)
-				if ours(p, s.Name) && !slices.Contains(mine, s.Name) {
-					mine = append(mine, s.Name)
-				}
-				continue
-			} else if made && ours(p, s.Name) && linked(p) {
-				// what its link leads to is new
-				res.changed(id)
-			}
-		}
 		// kept in ~/.agents/skills under another name (sharedEntry): the
 		// agent whose folder that is has it there already, and a link by
 		// this name too would be the skill twice for every reader of it
@@ -895,11 +865,7 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 			// (#896), unless no link can be made here (Windows without the
 			// right to), where the copy stays
 			if ours(p, s.Name) && !cp && !linked(p) {
-				rl := relink
-				if t.Store != "" {
-					rl = l.wslRelink(t)
-				}
-				if ok, err := rl(id, p, s.Name); err != nil {
+				if ok, err := relink(id, p, s.Name); err != nil {
 					res.fail(id, "skill:"+s.Name, err)
 					continue
 				} else if ok {
@@ -946,8 +912,6 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 		put := link
 		if cp {
 			put = copyIn
-		} else if t.Store != "" {
-			put = func(p, name string) error { return agent.WSLSymlink(t.Agent, filepath.Join(t.Store, name), p) }
 		}
 		if err := put(p, s.Name); err != nil {
 			res.fail(id, "skill:"+s.Name, err)
@@ -2003,9 +1967,6 @@ func updatable(s *Skill) bool {
 	if s.Source.remote() {
 		return true
 	}
-	if _, ok := ccSwitchOrigin(s); ok {
-		return true
-	}
 	_, ok := lockOrigin(s)
 	return ok
 }
@@ -2081,14 +2042,9 @@ func (f *fetcher) prepare(s *Skill) (*skillUpdate, error) {
 	name := s.Name
 	src, adopt := s.Source, false
 	if !src.remote() {
-		// one CC Switch installed from GitHub becomes the library's own,
-		// fetched from there, leaving CC Switch's folder as it is
-		o, ok := ccSwitchOrigin(s)
-		if !ok {
-			// one the skills CLI installed does too, fetched from where
-			// its lock says it came (#4645)
-			o, ok = lockOrigin(s)
-		}
+		// one the skills CLI installed becomes the library's own, fetched
+		// from where its lock says it came (#4645)
+		o, ok := lockOrigin(s)
 		if !ok {
 			return nil, fmt.Errorf("%s isn't from GitHub or a git repository; it's kept as it is", name)
 		}
@@ -2375,19 +2331,13 @@ func UseLibrarySkill(name, agentID string) (*Result, error) {
 }
 
 // UseLibrarySkills is UseLibrarySkill for several of one agent's skills at
-// once, as the Library's warning settles them together (#1896). Claude
-// Desktop's own skills (Anthropic's built in, or made there) aren't put
-// aside: they are listed in its manifest, not only a folder, so only
-// KeepAgentSkills settles those.
+// once, as the Library's warning settles them together (#1896).
 func UseLibrarySkills(names []string, agentID string) (*Result, error) {
 	return change(func(l *Library) error {
 		for _, name := range names {
 			s, t, err := ownSkill(l, name, agentID)
 			if err != nil {
 				return err
-			}
-			if len(t.Desktop) > 0 {
-				return fmt.Errorf("Claude Desktop keeps its own %s: it can't be put aside for the library's, only kept", name)
 			}
 			p := filepath.Join(t.Skills, name)
 			if _, err := os.Lstat(p); err == nil && !ours(p, name) && realDir(p) != realDir(skillDir(name)) {
@@ -2503,9 +2453,7 @@ func foundSkills(l *Library) []FoundSkill {
 	}
 	places := []place{{dir: skillsDir(), lib: true}, {dir: sharedSkillsDir()}}
 	for _, t := range Targets() {
-		// Claude Desktop's are its own, built in or made there, kept in its
-		// manifest: one brought in would leave it a link it can't read from
-		if t.Skills != "" && t.Desktop == nil {
+		if t.Skills != "" {
 			places = append(places, place{dir: t.Skills, agent: t.Agent.ID})
 		}
 	}
@@ -2516,10 +2464,6 @@ func foundSkills(l *Library) []FoundSkill {
 		es, _ := os.ReadDir(pl.dir)
 		for _, e := range es {
 			name := e.Name()
-			// LiveAgent's own, which it makes again in its folder
-			if pl.agent == "liveagent" && slices.Contains(liveAgentBuiltins, name) {
-				continue
-			}
 			p := filepath.Join(pl.dir, name)
 			f := byName[name]
 			// magpie's link to the library's folder is an agent having the

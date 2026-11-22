@@ -95,7 +95,7 @@ func (f *fakePeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func remoteQuotaHome(t *testing.T, peer http.Handler) {
 	t.Helper()
-	azureHome(t)
+	providerTestHome(t)
 	srv := httptest.NewServer(peer)
 	t.Cleanup(srv.Close)
 	if err := Save(Provider{ID: "office", Name: "Office", Preset: RemoteMagpiePreset, Key: "sk-magpie-office", Chat: srv.URL}); err != nil {
@@ -249,7 +249,7 @@ func TestRemoteMagpieUnreachable(t *testing.T) {
 // The cards told to another magpie are this one's as last read: nothing
 // is read for it, however old they are.
 func TestCachedCardsAskNobody(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	c := &subscriptionUsageCache
 	c.Lock()
 	keep, keepAt := c.data, c.at
@@ -279,7 +279,7 @@ func TestCachedCardsAskNobody(t *testing.T) {
 // The status line's report (#1997) is the cards as last read, as Quota:
 // nothing is read for it, however old they are.
 func TestKeptQuotaReportAsksNobody(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	c := &subscriptionUsageCache
 	c.Lock()
 	keep, keepAt := c.data, c.at

@@ -117,11 +117,8 @@ func syncSteps(all, gone []*Target, b *backups, res *Result) []func(*Library) {
 		steps = append(steps, func(l *Library) {
 			l.syncInstructions(t, all, b, res, true)
 			l.syncMCP(t, b, res)
-			l.syncHooks(t, b, res)
 			l.syncEnv(t, b, res)
-			l.syncSubagents(t, b, res)
 			l.syncCommands(t, b, res)
-			l.syncRules(t, b, res)
 		})
 	}
 	// an edit made in an agent's copy of a skill goes to the library first,
@@ -131,7 +128,6 @@ func syncSteps(all, gone []*Target, b *backups, res *Result) []func(*Library) {
 	for _, t := range gone {
 		steps = append(steps, func(l *Library) {
 			l.syncMCP(t, b, res)
-			l.syncHooks(t, b, res)
 			l.syncEnv(t, b, res)
 			l.syncSkills(t, res, all)
 		})
@@ -143,18 +139,11 @@ func syncSteps(all, gone []*Target, b *backups, res *Result) []func(*Library) {
 	steps = append(steps, func(l *Library) { l.syncShared(all, res) })
 	for _, first := range []bool{true, false} {
 		for _, t := range all {
-			switch {
-			case t.Desktop != nil:
-				if !first {
-					steps = append(steps, func(l *Library) { l.syncDesktopSkills(t, res) })
-				}
-			case (t.Skills != "" && realDir(t.Skills) == shared) == first:
+			if (t.Skills != "" && realDir(t.Skills) == shared) == first {
 				steps = append(steps, func(l *Library) { l.syncSkills(t, res, all) })
 			}
 		}
 	}
-	// magpie's copies in a WSL distro no agent there is linked to any more
-	steps = append(steps, func(l *Library) { l.sweepWSLStores(append(slices.Clone(all), gone...), res) })
 	return append(steps, func(l *Library) { l.syncProjects(res) }, func(l *Library) { l.writeSubagentFiles() })
 }
 
@@ -218,9 +207,6 @@ func Sync() (*Result, error) {
 }
 
 func (l *Library) syncMCP(t *Target, b *backups, res *Result) {
-	if res.unreached(t) {
-		return
-	}
 	if t.MCP == nil {
 		return
 	}
@@ -238,11 +224,10 @@ func (l *Library) syncMCP(t *Target, b *backups, res *Result) {
 	a := l.applied(id)
 	// an agent given no server, with none of magpie's in it, isn't read:
 	// a file of its that can't be read is nothing the library did
-	if len(a.MCP) == 0 && len(a.ToolRules) == 0 && (t.Gone || !slices.ContainsFunc(l.MCP, func(s *Server) bool { return slices.Contains(s.Agents, id) })) {
+	if len(a.MCP) == 0 && (t.Gone || !slices.ContainsFunc(l.MCP, func(s *Server) bool { return slices.Contains(s.Agents, id) })) {
 		return
 	}
-	how := toolsOffOf(t)
-	toolsOff := map[string][]string{} // what magpie's in each entry's list now
+	toolsOff := map[string][]string{} // preserve older tool records for retained entries
 	startup := map[string]float64{}   // the startup timeout magpie's in each entry now
 	entries, err := t.MCP.entries()
 	if err != nil {
@@ -271,11 +256,11 @@ func (l *Library) syncMCP(t *Target, b *backups, res *Result) {
 		// nor is a gone agent given the hub anew
 		hub = nil
 		if l.MCPHub && slices.Contains(a.MCP, HubEntry) && l.server(HubEntry) == nil &&
-			slices.ContainsFunc(l.MCP, func(s *Server) bool { return slices.Contains(s.Agents, id) && inHub(s, id) }) {
+			slices.ContainsFunc(l.MCP, func(s *Server) bool { return slices.Contains(s.Agents, id) && inHub(s) }) {
 			hub = l.hubServerFor(t)
 		}
 	}
-	hubbed := func(s *Server) bool { return hub != nil && inHub(s, id) }
+	hubbed := func(s *Server) bool { return hub != nil && inHub(s) }
 	var mine []string
 	for _, name := range a.MCP {
 		if s := l.server(name); s != nil && slices.Contains(s.Agents, id) && t.MCP.supports(s) == nil && !hubbed(s) {
@@ -323,10 +308,7 @@ func (l *Library) syncMCP(t *Target, b *backups, res *Result) {
 			res.fail(id, "mcp:"+s.Name, err)
 			continue
 		}
-		s, _ = t.MCP.side(s)
-		if !t.MCP.WSL {
-			s = npxDirect(s)
-		}
+		s = npxDirect(s)
 		// a server the user keeps direct is started by Codex itself, in
 		// the thread's folder (#4382): magpie would start it from home
 		if run && s.Hub != HubDirect {
@@ -344,28 +326,18 @@ func (l *Library) syncMCP(t *Target, b *backups, res *Result) {
 			res.fail(id, "mcp:"+s.Name, err)
 			continue
 		}
-		// the tools turned off, in the list its entry has of them
-		var off *toolsEdit
 		prev := a.ToolsOff[s.Name]
-		offMine := prev
-		if how == toolsInEntry {
-			e, m, err := entryToolsEdit(t.MCP, old, prev, s.DisabledTools)
-			if err != nil {
-				res.fail(id, "mcp:"+s.Name, err)
-			}
-			off, offMine = e, m
-		}
-		if old != nil && off == nil {
+		if old != nil {
 			if cur, ok := t.MCP.current(s.Name, old, s); ok && cur.same(s) && t.MCP.has(s) && !t.MCP.behind(s, old) {
 				mine = append(mine, s.Name)
-				toolsOff[s.Name] = offMine
+				toolsOff[s.Name] = prev
 				startup[s.Name] = t.MCP.startupWritten(s, old)
 				continue
 			}
 		}
-		if write("mcp:"+s.Name, func() error { return t.MCP.putEntry(s, off.apply(t.MCP.merged(s, old))) }) {
+		if write("mcp:"+s.Name, func() error { return t.MCP.put(s, old) }) {
 			mine = append(mine, s.Name)
-			toolsOff[s.Name] = offMine
+			toolsOff[s.Name] = prev
 			startup[s.Name] = t.MCP.startupWritten(s, old)
 		} else if old != nil {
 			toolsOff[s.Name] = prev // the entry is as it was
@@ -391,9 +363,6 @@ func (l *Library) syncMCP(t *Target, b *backups, res *Result) {
 	if len(a.ToolsOff) == 0 {
 		a.ToolsOff = nil
 	}
-	if how == toolsClaudeDeny || how == toolsOpenCode {
-		l.syncToolRules(t, how, mine, b, res)
-	}
 }
 
 // ---- the page -------------------------------------------------------------
@@ -410,39 +379,24 @@ type AgentView struct {
 	ProjectSkills string `json:"projectSkills,omitempty"`
 	// ProjectMCP is the file, in a project, it reads MCP servers from
 	ProjectMCP string `json:"projectMCP,omitempty"`
-	// ProjectSubagents is the folder in a project it reads subagents from
-	ProjectSubagents string `json:"projectSubagents,omitempty"`
-	// ProjectHooks is the file in a project it reads hooks from, which a
-	// project's plugins' hooks are written into (project_plugins.go)
-	ProjectHooks string `json:"projectHooks,omitempty"`
 	// ProjectInstructions is the file in a project it reads the
 	// project's instructions from, when there is none yet
 	ProjectInstructions string `json:"projectInstructions,omitempty"`
 	// ProjectNoSSE: its project file can't take a server over SSE
-	ProjectNoSSE bool `json:"projectNoSSE,omitempty"`
-	// ProjectOff and ProjectSkillOff: a server, or a skill, it has from
-	// the Library can be turned off for it in one project (project_scope.go)
-	ProjectOff      bool     `json:"projectOff,omitempty"`
-	ProjectSkillOff bool     `json:"projectSkillOff,omitempty"`
-	SkillsAlso      []string `json:"skillsAlso,omitempty"`
-	Note            string   `json:"note,omitempty"`
-	NoSSE           bool     `json:"noSSE,omitempty"`
-	NoRemote        bool     `json:"noRemote,omitempty"`
+	ProjectNoSSE bool     `json:"projectNoSSE,omitempty"`
+	SkillsAlso   []string `json:"skillsAlso,omitempty"`
+	NoSSE        bool     `json:"noSSE,omitempty"`
 	// NoEnvRefs: it reads no ${NAME} from its MCP config, so a server
 	// whose headers or environment have one isn't given to it (envref.go)
 	NoEnvRefs bool `json:"noEnvRefs,omitempty"`
-	// ToolsOff: it can be told to leave out single tools of a server
-	// (mcp_tools_off.go); the page names those that can't
-	ToolsOff bool `json:"toolsOff,omitempty"`
 	// Startup: it is given a server's startup timeout (Codex's
 	// startup_timeout_sec)
 	Startup bool   `json:"startup,omitempty"`
 	MCPVia  string `json:"mcpVia,omitempty"`
 	// Hub, with the MCP hub on, is "on" for an agent given magpie's one
-	// entry in place of its servers, or why it keeps theirs: no-remote
-	// (it reaches no server over HTTP), taken (a library server is called
-	// magpie) or own (it has an entry called magpie of its own); "" for one
-	// given none of the hub's servers
+	// entry in place of its servers, or why it keeps theirs: taken (a
+	// library server is called magpie) or own (the agent has one already).
+	// Empty for an agent given none of the hub's servers.
 	Hub string `json:"hub,omitempty"`
 	// SkillRouter, with the skill router on, is "on" for an agent whose
 	// skills folder is given magpie-skills, or why it keeps each skill's
@@ -450,11 +404,9 @@ type AgentView struct {
 	// "none" for an agent whose folder takes it and has no skill to list
 	SkillRouter string `json:"skillRouter,omitempty"`
 	// How is the way it is given its skills, link or copy, and HowOwn its
-	// own over the library's; MustCopy is one that can only take copies
-	// (in WSL, Claude Desktop, LiveAgent). CopyWhy is why it gets copies
-	// without asking for them (copyWhy): desktop, liveagent, wsl,
-	// junction, or shared with CopyWith, the agents given copies that read
-	// the very same folder
+	// own over the library's. MustCopy is set for agents that require
+	// copies. CopyWhy explains that requirement or names, through CopyWith,
+	// the other agents given copies in the same folder.
 	How      string   `json:"how,omitempty"`
 	HowOwn   bool     `json:"howOwn,omitempty"`
 	MustCopy bool     `json:"mustCopy,omitempty"`
@@ -463,13 +415,6 @@ type AgentView struct {
 	// Gone: not installed here any more, and listed only for what magpie
 	// gave it to be taken out (held); it is given nothing new
 	Gone bool `json:"gone,omitempty"`
-	// Asleep is the WSL distro, not running now, the agent is in: it is
-	// listed by what magpie last knew of it (wsl_asleep.go), and a change
-	// for it is written there when the distro next runs. Unseen: magpie
-	// never saw where it keeps its MCP servers or skills, so its ticks
-	// can't be shown or changed until the distro runs
-	Asleep string `json:"asleep,omitempty"`
-	Unseen bool   `json:"unseen,omitempty"`
 }
 
 // ServerView is a library server, and what each agent it's on made of it.
@@ -560,7 +505,6 @@ type View struct {
 	FoundServers []Found         `json:"foundServers"`
 	// FoundHooks are the hooks the agents run that magpie didn't give
 	// them (hooks_found.go)
-	FoundHooks []FoundHook `json:"foundHooks"`
 	// Plugins are the plugins kept as one item each (plugin.go)
 	Plugins     []PluginView `json:"plugins"`
 	Skills      []SkillView  `json:"skills"`
@@ -571,16 +515,13 @@ type View struct {
 	NewSkills []NewSkill `json:"newSkills"`
 	// CheckFolders is whether a check looks in folders the user added
 	// skills from, which the page then offers with no remote skill
-	CheckFolders bool          `json:"checkFolders,omitempty"`
-	Projects     []ProjectView `json:"projects"`
-	// ClaudeInstalled are the plugins Claude Code has installed itself,
-	// which a project can turn on for its folder (project_claude_plugins.go)
-	ClaudeInstalled []ClaudePluginView `json:"claudeInstalled"`
-	Instructions    *InstructionsView  `json:"instructions"`
-	Dir             string             `json:"dir"`
-	Backups         string             `json:"backups"`
-	SkillGroups     []SkillGroup       `json:"skillGroups"`
-	CopySkills      bool               `json:"copySkills"` // the library gives skills as copies (#896)
+	CheckFolders bool              `json:"checkFolders,omitempty"`
+	Projects     []ProjectView     `json:"projects"`
+	Instructions *InstructionsView `json:"instructions"`
+	Dir          string            `json:"dir"`
+	Backups      string            `json:"backups"`
+	SkillGroups  []SkillGroup      `json:"skillGroups"`
+	CopySkills   bool              `json:"copySkills"` // the library gives skills as copies (#896)
 	// SharedSkills: every skill on here is in ~/.agents/skills too
 	// (skills_shared.go), at SharedDir
 	SharedSkills bool   `json:"sharedSkills"`
@@ -697,10 +638,9 @@ func readView(problems []Problem, glance bool) (*View, error) {
 			}
 		}()
 	}
-	// the agents are found once for the whole read: finding them looks
-	// through every agent's folders, in WSL too (#1624)
-	targets, asleep := targetsAsleep(false)
-	v := &View{Agents: []AgentView{}, Servers: []ServerView{}, Skills: []SkillView{}, FoundSkills: []FoundSkill{}, Instructions: l.instructionsView(targets, asleep), Dir: Dir(), Backups: BackupDir(), CopySkills: l.CopySkills, SharedSkills: l.SharedSkills, SharedDir: sharedSkillsDir(), AutoUpdateSkills: l.AutoUpdateSkills, MCPHub: l.MCPHub, SkillRouter: l.SkillRouter, HubPath: gateway.HubMCPPath, HubNote: settings.Shared().RouterNote, HubName: gateway.HostName(), HubAllTools: settings.Shared().RouterAllTools, HubCode: !settings.Shared().RouterNoCode, HubFindsItself: hubFindsItself(), HubOnDemandOver: gateway.HubOnDemandOver, HubOnDemandQuery: gateway.HubOnDemandQuery, Partial: glance}
+	// Reuse the detected targets across all tabs (#1624).
+	targets := Targets()
+	v := &View{Agents: []AgentView{}, Servers: []ServerView{}, Skills: []SkillView{}, FoundSkills: []FoundSkill{}, Instructions: l.instructionsView(targets), Dir: Dir(), Backups: BackupDir(), CopySkills: l.CopySkills, SharedSkills: l.SharedSkills, SharedDir: sharedSkillsDir(), AutoUpdateSkills: l.AutoUpdateSkills, MCPHub: l.MCPHub, SkillRouter: l.SkillRouter, HubPath: gateway.HubMCPPath, HubNote: settings.Shared().RouterNote, HubName: gateway.HostName(), HubAllTools: settings.Shared().RouterAllTools, HubCode: !settings.Shared().RouterNoCode, HubFindsItself: hubFindsItself(), HubOnDemandOver: gateway.HubOnDemandOver, HubOnDemandQuery: gateway.HubOnDemandQuery, Partial: glance}
 	// each agent's skills folder as it really is, links followed: the
 	// agents reading the same one get copies together (copyWhy)
 	skillsAt := map[*Target]string{}
@@ -711,13 +651,12 @@ func readView(problems []Problem, glance bool) (*View, error) {
 	}
 	for _, t := range targets {
 		av := AgentView{ID: t.Agent.ID, Name: t.Agent.Name, Icon: t.Agent.Icon, Instructions: t.Instructions, Skills: t.Skills,
-			SkillsAlso: t.SkillsAlso, Note: t.Note, MCPVia: t.MCPVia, ProjectSkills: ProjectSkillsDir(t.Agent.ID), ProjectMCP: ProjectMCPFile(t.Agent.ID), ProjectSubagents: ProjectSubagentsDir(t.Agent.ID), ProjectHooks: ProjectHooksFile(t.Agent.ID),
+			SkillsAlso: t.SkillsAlso, MCPVia: t.MCPVia, ProjectSkills: ProjectSkillsDir(t.Agent.ID), ProjectMCP: ProjectMCPFile(t.Agent.ID),
 			ProjectInstructions: ProjectInstrFile(t.Agent.ID),
-			ProjectOff:          slices.Contains(projectOffAgents, t.Agent.ID), ProjectSkillOff: slices.Contains(projectSkillOffAgents, t.Agent.ID),
-			ProjectNoSSE: ProjectNoSSE(t.Agent.ID)}
+			ProjectNoSSE:        ProjectNoSSE(t.Agent.ID)}
 		if t.Skills != "" {
 			_, av.HowOwn = l.SkillHow[t.Agent.ID]
-			av.How, av.MustCopy = l.howOf(t.Agent.ID), t.Copy || t.Desktop != nil
+			av.How, av.MustCopy = l.howOf(t.Agent.ID), t.Copy
 			var sharers []*Target
 			for _, o := range targets {
 				if o != t && o.Skills != "" && skillsAt[o] == skillsAt[t] {
@@ -742,9 +681,7 @@ func readView(problems []Problem, glance bool) (*View, error) {
 		if t.MCP != nil {
 			av.MCP = t.MCP.Path
 			av.NoSSE = t.MCP.supports(&Server{Transport: "sse"}) != nil
-			av.NoRemote = t.MCP.supports(&Server{Transport: "http"}) != nil
 			av.NoEnvRefs = t.MCP.refsOf() == envSyntax{}
-			av.ToolsOff = toolsOffOf(t) != toolsNone
 			av.Startup = t.MCP.Format == fmtCodex
 			if l.MCPHub {
 				a := l.Applied[t.Agent.ID]
@@ -770,13 +707,6 @@ func readView(problems []Problem, glance bool) (*View, error) {
 			av.MCP = t.MCP.Path
 		}
 		v.Agents = append(v.Agents, av)
-	}
-	// a stopped WSL distro's agents, by what magpie last knew of them:
-	// nothing of theirs is opened, which would start the distro (#3896)
-	for _, a := range asleep {
-		if av, ok := l.asleepView(a); ok {
-			v.Agents = append(v.Agents, av)
-		}
 	}
 	of := func(what string) map[string]string {
 		m := map[string]string{}
@@ -814,11 +744,11 @@ func readView(problems []Problem, glance bool) (*View, error) {
 		}
 		v.Servers = append(v.Servers, sv)
 	}
-	v.Hooks, v.HookAgents = l.hooksView(append(slices.Clone(targets), gone...), asleep, of)
+	v.Hooks, v.HookAgents = l.hooksView(of)
 	v.Env, v.EnvAgents = l.envView(append(slices.Clone(targets), gone...), of)
-	v.Subagents, v.SubagentAgents = l.subagentsView(targets, asleep, of)
-	v.Commands, v.CommandAgents = l.commandsView(targets, asleep, of)
-	v.Rules, v.RuleAgents = l.rulesView(targets, asleep, of)
+	v.Subagents, v.SubagentAgents = l.subagentsView(of)
+	v.Commands, v.CommandAgents = l.commandsView(targets, of)
+	v.Rules, v.RuleAgents = l.rulesView(of)
 	v.Plugins = l.pluginsView()
 	tr := &tracer{}
 	for _, s := range l.Skills {
@@ -857,10 +787,7 @@ func readView(problems []Problem, glance bool) (*View, error) {
 				}
 			}
 		}
-		if o, ok := ccSwitchOrigin(s); ok {
-			o.Path = ""
-			sv.Origin = o.String()
-		} else if o, ok := lockOrigin(s); ok {
+		if o, ok := lockOrigin(s); ok {
 			// one the skills CLI installed: the row says where its lock
 			// says it came from (#4645)
 			sv.Origin = o.String()
@@ -879,13 +806,9 @@ func readView(problems []Problem, glance bool) (*View, error) {
 	for i := range v.FoundServers {
 		v.FoundServers[i].Icon = serverIcon(l, v.FoundServers[i].Server)
 	}
-	v.FoundHooks = foundHooksOf(l, targets)
 	v.NewSkills = newSkills(l)
 	v.CheckFolders = l.addedFromFolders()
 	v.Projects = projectViews(l, problems)
-	if v.ClaudeInstalled = ReadClaudeInstalled(); v.ClaudeInstalled == nil {
-		v.ClaudeInstalled = []ClaudePluginView{}
-	}
 	v.SkillGroups = l.skillGroups()
 	v.CheckDue = checkDue(l)
 	if glance {
@@ -1032,34 +955,25 @@ func serversAgents(names, agents []string, on bool) (*Result, error) {
 	})
 }
 
-// reach is which agents a server can be given: those whose MCP file
-// supports it, and a stopped distro's by what magpie last knew of them.
+// reach is which agents a server can be given to through their MCP files.
 type reach struct {
-	mcp    map[string]*mcpFile
-	shapes map[string]*shape
-	order  []string // every agent it knows, as found
+	mcp   map[string]*mcpFile
+	order []string // MCP-capable agents, as found
 }
 
 func reachNow() reach {
-	r := reach{mcp: map[string]*mcpFile{}, shapes: map[string]*shape{}}
-	ts, asleep := targetsAsleep(false)
-	for _, t := range ts {
+	r := reach{mcp: map[string]*mcpFile{}}
+	for _, t := range Targets() {
 		if t.MCP != nil {
 			r.mcp[t.Agent.ID] = t.MCP
 			r.order = append(r.order, t.Agent.ID)
-		}
-	}
-	for _, a := range asleep {
-		if sh := shapeOf(a); sh != nil {
-			r.shapes[a.ID] = sh
-			r.order = append(r.order, a.ID)
 		}
 	}
 	return r
 }
 
 func (r reach) takes(a string, s *Server) bool {
-	return r.mcp[a] != nil && r.mcp[a].supports(s) == nil || r.shapes[a] != nil && r.shapes[a].reaches(s)
+	return r.mcp[a] != nil && r.mcp[a].supports(s) == nil
 }
 
 // RemoveServer takes a server out of the library and out of every agent

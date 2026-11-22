@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -13,5 +14,5 @@ import (
 // the gateway's loops an earlier test left running, which read time.Local.
 func TestMain(m *testing.M) {
 	time.Local = time.UTC
-	testenv.Main(m)
+	os.Exit(testenv.RunIn(m, func(string) { testenv.Offline() }))
 }

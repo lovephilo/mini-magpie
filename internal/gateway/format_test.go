@@ -265,7 +265,7 @@ func TestStructuredOutputOnGemini(t *testing.T) {
 			GenerationConfig map[string]json.RawMessage `json:"generationConfig"`
 		} `json:"request"`
 	}
-	json.Unmarshal(buildCodeAssist(r, "gemini-3-flash", "gemini"), &built)
+	json.Unmarshal(buildCodeAssistSent(r, "gemini-3-flash"), &built)
 	gc := built.Request.GenerationConfig
 	if string(gc["responseMimeType"]) != `"application/json"` || !sameFormat(t, string(gc["responseJsonSchema"]), calendarSchema) {
 		t.Fatalf("generationConfig = %v", gc)

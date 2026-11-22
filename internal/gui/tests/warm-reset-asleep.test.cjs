@@ -57,14 +57,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await watchSettingsReads(page);
       await page.goto("http://magpie.test/?view=settings&tab=usage");
       await settingsDrawn(page);
-      for (const id of ["#warmSub", "#claudeWarmSub"]) {
-        const sub = page.locator(id);
-        // the language's own, once the page has put its words in
-        await page.waitForFunction(([id, want]) => document.querySelector(id)?.title === want, [id, ASLEEP[lang]]).catch(() => {});
-        const [shown, title] = await sub.evaluate((e) => [e.textContent, e.title]);
-        assert.equal(title, ASLEEP[lang], `${id}: what a sleeping computer does`);
-        assert.ok(shown && !shown.includes(title), `${id}: the line keeps its purpose, the fine print in the title (${shown})`);
-      }
+      const id = "#warmSub";
+      const sub = page.locator(id);
+      await page.waitForFunction(([selector, want]) => document.querySelector(selector)?.title === want, [id, ASLEEP[lang]]);
+      const [shown, title] = await sub.evaluate(e => [e.textContent, e.title]);
+      assert.equal(title, ASLEEP[lang], "what a sleeping computer does");
+      assert.ok(shown && !shown.includes(title), "the line puts the detail in the title");
       assert.deepEqual(errors, []);
     });
   }

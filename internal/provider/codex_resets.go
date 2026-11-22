@@ -28,12 +28,11 @@ type ResetCredits struct {
 	Count int        `json:"count"`
 	Until *time.Time `json:"until,omitempty"`
 	// ByWindow: each reset is for one window, FiveHour of the five hours'
-	// and Weekly of the week's, and is spent on the vendor's own page (a
-	// GLM Coding team plan's, zcode_team.go), not from magpie
+	// and Weekly of the week's. These are spent on the provider's site.
 	ByWindow bool `json:"byWindow,omitempty"`
 	FiveHour int  `json:"fiveHour,omitempty"`
 	Weekly   int  `json:"weekly,omitempty"`
-	// Team: the resets are a GLM Coding team plan's, not the person's own
+	// Team reports whether the resets belong to a team plan.
 	Team bool `json:"team,omitempty"`
 	// Each is every reset still to be used and when it runs out, the
 	// soonest first, one that never does last (#960: the card's tooltip

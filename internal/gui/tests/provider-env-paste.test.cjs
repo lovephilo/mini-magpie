@@ -45,8 +45,8 @@ function serve(lang, posts) {
 }
 
 const words = {
-  en: { add: "Add", find: "Find a vendor, or paste a URL and key…", note: "Filled in from the pasted text: Base URL (Anthropic compatible) · API key.", noURL: "no web address" },
-  zh: { add: "添加", find: "查找供应商，或粘贴地址和密钥…", note: "已从粘贴的文本填入：API 地址 (Anthropic 兼容) · API 密钥。", noURL: "没有网址" },
+  en: { add: "Add", find: "Find a provider", note: "Filled in from the pasted text: Base URL (Anthropic compatible) · API key.", noURL: "no web address" },
+  zh: { add: "添加", find: "查找供应商", note: "已从粘贴的文本填入：API 地址 (Anthropic 兼容) · API 密钥。", noURL: "没有网址" },
 };
 const launch = (engine) => engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" });
 

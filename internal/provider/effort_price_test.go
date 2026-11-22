@@ -16,7 +16,6 @@ import (
 // part of a model's own name (-max, mistral-medium) is not taken for an
 // effort of another model.
 func TestEffortIDPricedAsItsModel(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -60,9 +59,6 @@ func TestEffortIDPricedAsItsModel(t *testing.T) {
 		for name, price := range map[string]func(string) (catalog.Price, bool){
 			"MakerPrice": MakerPrice, "antigravity ListPrice": ag.ListPrice, "relay ListPrice": other.ListPrice} {
 			w := want[base]
-			if _, orig := antigravityOriginal[base]; name == "antigravity ListPrice" && orig {
-				w = antigravityOriginal[base] // Antigravity counts Carbon and Argon at the original price
-			}
 			pr, ok := price(id)
 			if !ok || pr.Input != w.Input || pr.Output != w.Output || pr.CacheRead != w.CacheRead || pr.CacheWrite != w.CacheWrite {
 				t.Errorf("%s(%q) = %+v, %v; want %s's %+v", name, id, pr, ok, base, w)
@@ -112,7 +108,7 @@ func TestGeminiTrialIDPricedAsItsModel(t *testing.T) {
 	catalog.Reset()
 	t.Cleanup(catalog.Reset)
 
-	ag := Provider{ID: "antigravity", Name: "Antigravity"}
+	p := Provider{ID: "google-relay", Name: "Google Relay"}
 	for id, base := range map[string]string{
 		"gemini-4-argon-trial":        "gemini-4-argon",
 		"Gemini-4-Argon-Trial":        "gemini-4-argon",
@@ -122,12 +118,9 @@ func TestGeminiTrialIDPricedAsItsModel(t *testing.T) {
 		"gemini-4-argon-high-trial":   "gemini-4-argon",
 	} {
 		for name, price := range map[string]func(string) (catalog.Price, bool){
-			"MakerPrice": MakerPrice, "antigravity ListPrice": ag.ListPrice} {
+			"MakerPrice": MakerPrice, "ListPrice": p.ListPrice} {
 			pr, ok := price(id)
 			in, out, cr := 2.0, 10.0, 0.1
-			if name == "antigravity ListPrice" { // Antigravity counts Carbon and Argon at the original price
-				in, out, cr = 4, 20, 0.2
-			}
 			if !ok || pr.Input != in || pr.Output != out || pr.CacheRead != cr {
 				t.Errorf("%s(%q) = %+v, %v; want %s's $%v/$%v", name, id, pr, ok, base, in, out)
 			}

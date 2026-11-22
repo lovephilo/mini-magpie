@@ -18,8 +18,7 @@ import (
 // Remote media uses the remote's images and videos APIs, including edits,
 // polls and content downloads, with local video ids surviving every poll.
 func TestRemoteMagpieMedia(t *testing.T) {
-	grokSignedIn(t)
-	up := newGrokMedia(t)
+	up := newMediaUpstream(t)
 	remote := httptest.NewServer(New().Handler())
 	t.Cleanup(remote.Close)
 	if err := provider.Save(provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Chat: remote.URL, Key: "remote-key"}); err != nil {
@@ -33,13 +32,13 @@ func TestRemoteMagpieMedia(t *testing.T) {
 		t.Fatal("remote image or video models weren't discovered")
 	}
 	s := New()
-	code, _, raw, _ := request(t, s, "POST", "/v1/images/generations", "application/json", `{"model":"office/grok/grok-imagine-image","prompt":"a kite"}`)
+	code, _, raw, _ := request(t, s, "POST", "/v1/images/generations", "application/json", `{"model":"office/`+mediaImageRef+`","prompt":"a kite"}`)
 	if code != 200 || !bytes.Contains(raw, []byte(`"b64_json"`)) {
 		t.Fatalf("image: %d %s", code, raw)
 	}
 	var edit bytes.Buffer
 	form := multipart.NewWriter(&edit)
-	form.WriteField("model", "office/grok/grok-imagine-image")
+	form.WriteField("model", "office/"+mediaImageRef)
 	form.WriteField("prompt", "add a kite")
 	part, err := form.CreateFormFile("image", "input.png")
 	if err != nil {
@@ -54,14 +53,14 @@ func TestRemoteMagpieMedia(t *testing.T) {
 	if b := up.body("/v1/images/edits", 0); !strings.Contains(b, "data:image/png;base64,") || !strings.Contains(b, "add a kite") {
 		t.Fatalf("edit lost image or prompt: %s", b)
 	}
-	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"office/grok/grok-imagine-video","prompt":"a kite sways","seconds":"6","size":"1280x720"}`)
+	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"office/`+mediaVideoRef+`","prompt":"a kite sways","seconds":"6","size":"1280x720"}`)
 	id, _ := obj["id"].(string)
-	if code != 200 || id == "" || obj["model"] != "office/grok/grok-imagine-video" || obj["status"] != "queued" {
+	if code != 200 || id == "" || obj["model"] != "office/"+mediaVideoRef || obj["status"] != "queued" {
 		t.Fatalf("video: %d %s", code, raw)
 	}
 	for i, want := range []string{"queued", "in_progress", "completed"} {
 		code, obj, raw, _ = request(t, s, "GET", "/v1/videos/"+id, "", "")
-		if code != 200 || obj["id"] != id || obj["status"] != want || obj["model"] != "office/grok/grok-imagine-video" {
+		if code != 200 || obj["id"] != id || obj["status"] != want || obj["model"] != "office/"+mediaVideoRef {
 			t.Fatalf("poll %d: %d %s", i, code, raw)
 		}
 	}
@@ -70,8 +69,8 @@ func TestRemoteMagpieMedia(t *testing.T) {
 		t.Fatalf("content: %d %s %v", code, raw, headers)
 	}
 	var sent map[string]any
-	json.Unmarshal([]byte(up.body("/v1/videos/generations", 0)), &sent)
-	if sent["model"] != "grok-imagine-video" || sent["duration"] != float64(6) || sent["aspect_ratio"] != "16:9" || sent["resolution"] != "720p" {
+	json.Unmarshal([]byte(up.body("/v1/videos", 0)), &sent)
+	if sent["model"] != mediaVideoID || sent["seconds"] != "6" || sent["size"] != "1280x720" {
 		t.Errorf("video options: %v", sent)
 	}
 	// Caller metadata is accepted by the remote for every media path.

@@ -37,7 +37,7 @@ function server(lang, asked) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/providers") {
-      return json({ providers: [{ id: "qoder", name: "Qoder", icon: "qoder", models: [], agents: [], key: {}, account: { agent: "qoder", agentName: "Qoder", agentIcon: "qoder", user: "a@q", logins: [{ user: "a@q", active: true, on: true }] } }],
+      return json({ providers: [{ id: "qoder", name: "Qoder", icon: "qoder", models: [], agents: [], key: {}, account: { agent: "qoder", plugin: true, agentName: "Qoder", agentIcon: "qoder", user: "a@q", logins: [{ user: "a@q", active: true, on: true }] } }],
         presets: [], excluded: [], gateway: { running: true, window: true }, plugins: subs });
     }
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
@@ -54,8 +54,8 @@ function server(lang, asked) {
 }
 
 const L = {
-  en: { installed: "Installed", signIn: "Sign in", cn: "Qoder CN", other: "Sign in to Qoder CN", signedIn: "Signed in", tip: /Qoder CN is a subscription of its own; Qoder \(international\) works without it/ },
-  zh: { installed: "已安装", signIn: "登录", cn: "Qoder 中国版 (qoder.cn)", other: "登录 Qoder 中国版 (qoder.cn)", signedIn: "已登录", tip: /Qoder 中国版 \(qoder\.cn\) 是独立订阅，Qoder 国际版 \(qoder\.com\) 无需它也能使用/ },
+  en: { installed: "Installed", signIn: "Sign in", cn: "Qoder CN", other: "Sign in to Qoder CN", signedIn: "Signed in", tip: /Qoder CN is a subscription of its own; Qoder works without it/ },
+  zh: { installed: "已安装", signIn: "登录", cn: "Qoder CN", other: "登录 Qoder CN", signedIn: "已登录", tip: /Qoder CN 是独立订阅，Qoder 无需它也能使用/ },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {

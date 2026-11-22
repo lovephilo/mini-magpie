@@ -133,7 +133,7 @@ var builtOffered stampedLists[string]
 func piOfferedNow(agentID, ref string) []string {
 	for _, m := range sharedModels(agentID) {
 		if m.ID == ref {
-			return piSupported(piModelJSON(piAsked(agentID, m), "", true))
+			return piSupported(piModelJSON(piAsked(m), "", true))
 		}
 	}
 	return nil

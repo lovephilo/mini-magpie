@@ -85,7 +85,7 @@ func TestAutoReviewFreeOnChatGPTSignIn(t *testing.T) {
 		t.Errorf("codex gpt-5.6-luna %+v", pr)
 	}
 	// the same model through anything else is OpenAI's list price
-	for _, prov := range []string{"openai", ChatGPTAPIID, "relay"} {
+	for _, prov := range []string{"openai", oldChatGPTAPIID, "relay"} {
 		if pr := price(prov, "codex-auto-review"); pr.Input != 3 || pr.Output != 7 {
 			t.Errorf("%s auto-review %+v", prov, pr)
 		}

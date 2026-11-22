@@ -19,7 +19,7 @@ func TestRemovedImportGoesBackToTheAgents(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("links need Developer Mode on Windows")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex", "gemini")
 	claude := filepath.Join(h, ".claude/skills/notes")
 	skill(t, claude, "notes", "Mine")
 	codex := filepath.Join(h, ".codex/skills/notes")
@@ -78,7 +78,7 @@ func TestRemovedLinkedImportGoesBack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("links need Developer Mode on Windows")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	dev := filepath.Join(h, "src/dev")
 	skill(t, dev, "dev", "Work in progress")
 	entry := filepath.Join(h, ".claude/skills/dev")
@@ -109,7 +109,7 @@ func TestRemovedLinkedImportGoesBack(t *testing.T) {
 // it: it stays as it is, and the skill is removed as one that came from
 // anywhere else is, its folder kept with the backups.
 func TestPutBackLeavesTheUsersNewFolder(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	claude := filepath.Join(h, ".claude/skills/notes")
 	skill(t, claude, "notes", "Mine")
 	ok(t)(ImportSkill("notes"))

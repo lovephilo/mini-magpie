@@ -12,7 +12,7 @@ package library
 // has a server of its own, as it had: what a server keeps for its client
 // (a browser, a page) is still kept per thread.
 //
-// Codex not on magpie, in WSL, or reaching the gateway with a key of its
+// Codex off magpie or reaching the gateway with a key of its
 // own (another machine), a server with a variable magpie hasn't, and one
 // the user keeps direct (Server.Hub), are given the command as before: a
 // direct one reads its project from the folder it starts in, which Codex
@@ -64,7 +64,7 @@ func specOf(s *Server) (runSpec, bool) {
 	if s.Remote() || s.Command == "" {
 		return runSpec{}, false
 	}
-	cmd, args, own := launchCmd(s, "")
+	cmd, args, own := launchCmd(s)
 	env, unset := expandAll(own)
 	if len(unset) > 0 {
 		return runSpec{}, false
@@ -89,8 +89,8 @@ var runs struct {
 // base: Codex on this machine, on magpie, reaching the gateway as this
 // machine does.
 func runsFor(t *Target, base string) bool {
-	return runOn && t.MCP != nil && t.MCP.Format == fmtCodex && !t.MCP.WSL && t.Agent != nil &&
-		t.Agent.WSL == "" && agent.KeyAt(base) == gateway.Token && runWired(t.Agent)
+	return runOn && t.MCP != nil && t.MCP.Format == fmtCodex && t.Agent != nil &&
+		agent.KeyAt(base) == gateway.Token && runWired(t.Agent)
 }
 
 // runWired says the agent is on magpie, which it is given servers through
@@ -411,7 +411,7 @@ const runInitID = `"magpie-run-init"`
 func runStart(s *runSession, spec runSpec, init json.RawMessage) (*runChild, json.RawMessage, error) {
 	prog, found := stdioProgram(spec.Command)
 	cmd := proc.Command(prog, spec.Args...)
-	// as checkStdioAt starts it: from home, in magpie's environment with
+	// as startServer starts it: from home, in magpie's environment with
 	// the server's own variables over it
 	cmd.Env = os.Environ()
 	if d := home(); d != "" {

@@ -53,7 +53,7 @@ func TestSelfServerIsGivenTimeToMakeAVideo(t *testing.T) {
 // tool_timeout_sec in Codex, the 300 every server had in Goose. Syncing after
 // an upgrade gives those entries the timeout; one the user chose stays.
 func TestSyncGivesAnInstalledSelfServerItsTimeout(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex", "goose")
 	codex, goose := filepath.Join(h, ".codex", "config.toml"), filepath.Join(h, ".config", "goose", "config.yaml")
 	s := Server{Name: selfServerName, Transport: "stdio", Command: "/opt/magpie", Args: []string{"mcp", "image"}, Agents: []string{"codex", "goose"}}
 	ok(t)(SaveServer("", s))

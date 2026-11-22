@@ -73,8 +73,10 @@ func TestEveryNoticeIsTranslated(t *testing.T) {
 		t.Fatalf("read %d language tables from i18n.js", len(tables))
 	}
 	ns := Notices()
-	if len(ns) < 60 {
-		t.Fatalf("only %d notices listed", len(ns))
+	for _, n := range []notice{noticeLaunch, noticeLaunchTyped} {
+		if !slices.Contains(ns, n.String()) {
+			t.Fatalf("plugin notice %q is missing from the registry", n)
+		}
 	}
 	slots := regexp.MustCompile(`\{\w+\}`)
 	marks := func(s string) []string {
@@ -111,7 +113,7 @@ func TestNoticesAreTemplates(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
 	prose := regexp.MustCompile(`[A-Za-z']+ [A-Za-z']+ [A-Za-z']+`)
 	fset := token.NewFileSet()
-	checked := 0
+	var checkedPlugin bool
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") || name == "notice.go" {
 			continue
@@ -121,7 +123,7 @@ func TestNoticesAreTemplates(t *testing.T) {
 			t.Fatal(err)
 		}
 		check := func(n ast.Node) {
-			checked++
+			checkedPlugin = checkedPlugin || name == "plugged.go"
 			ast.Inspect(n, func(n ast.Node) bool {
 				// newNotice is where a template is written
 				if c, ok := n.(*ast.CallExpr); ok {
@@ -149,14 +151,14 @@ func TestNoticesAreTemplates(t *testing.T) {
 				}
 			case *ast.FuncDecl:
 				// the helpers a Notice says through
-				if strings.Contains(strings.ToLower(n.Name.Name), "notice") || n.Name.Name == "notMirrored" {
+				if strings.Contains(strings.ToLower(n.Name.Name), "notice") {
 					check(n)
 				}
 			}
 			return true
 		})
 	}
-	if checked < 40 {
-		t.Fatalf("checked only %d notices", checked)
+	if !checkedPlugin {
+		t.Fatal("no plugin notices were checked")
 	}
 }

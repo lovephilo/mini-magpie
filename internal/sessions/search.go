@@ -14,9 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +38,6 @@ const (
 	hitBefore = 36  // runes kept before a match
 	hitAfter  = 120 // and after it
 )
-
-// errFound stops a read at the first match a reader would want.
-var errFound = errors.New("found")
 
 // fold is a text lowered rune by rune, so a rune's index in it is its index
 // in the text itself.
@@ -147,7 +144,7 @@ func rawNeedle(needle string) string {
 // mayHold says whether a file can hold needle at all, read as bytes in
 // lowered chunks; a packed file or one not read says yes.
 func mayHold(ctx context.Context, path, needle string) bool {
-	if needle == "" || packed(path) {
+	if needle == "" {
 		return true
 	}
 	f, err := os.Open(path)
@@ -230,7 +227,7 @@ func SearchSession(ctx context.Context, s Session, needle string) (Hit, bool, er
 		return Hit{}, false, ErrNoTranscript
 	}
 	raw := rawNeedle(needle)
-	if linesFile(s) && !mayHold(ctx, s.Path, raw) {
+	if !mayHold(ctx, s.Path, raw) {
 		return Hit{}, false, nil
 	}
 	var keep func([]byte) bool
@@ -260,34 +257,34 @@ func SearchSession(ctx context.Context, s Session, needle string) (Hit, bool, er
 	return m.hit, m.found, err
 }
 
-// linesFile says whether s.Path is the file its conversation is written in,
-// so that one without the needle's bytes can be passed over unread. An
-// OpenCode session's is its info (the messages are elsewhere) or a database,
-// and a Cursor chat's a database too, whose newest pages are in its -wal.
-// An Antigravity app conversation's is its database, the transcript beside
-// it.
-func linesFile(s Session) bool {
-	switch s.Agent {
-	case "opencode", "antigravity":
-		return false
-	case "cursor":
-		return strings.HasSuffix(s.Path, ".jsonl")
-	}
-	return true
-}
-
 // SearchGateway finds needle in what magpie recorded of a gateway session,
 // the parts as its transcript shows them.
 func SearchGateway(ctx context.Context, agent, id, needle string) (Hit, bool, error) {
+	return SearchGatewayOf(ctx, []string{agent}, id, needle)
+}
+
+// SearchGatewayOf searches the merged transcript of the exact agent identities.
+func SearchGatewayOf(ctx context.Context, agents []string, id, needle string) (Hit, bool, error) {
+	return SearchGatewaySources(ctx, gatewaySources(agents), id, needle)
+}
+
+// SearchGatewaySources searches each source after its deletion cutoff.
+func SearchGatewaySources(ctx context.Context, sources []GatewaySource, id, needle string) (Hit, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Hit{}, false, err
 	}
-	t, err := GatewayTranscript(agent, id)
+	t, err := gatewayTranscriptSources(ctx, sources, id)
 	if err != nil {
+		return Hit{}, false, err
+	}
+	if err := ctx.Err(); err != nil {
 		return Hit{}, false, err
 	}
 	m := matcher{needle: needle}
 	for _, p := range t.Parts {
+		if err := ctx.Err(); err != nil {
+			return Hit{}, false, err
+		}
 		if !m.add(p) {
 			break
 		}
@@ -297,108 +294,153 @@ func SearchGateway(ctx context.Context, agent, id, needle string) (Hit, bool, er
 
 // ---- a gateway session's title ----------------------------------------------
 
-// gatewayTitles keeps a recorded session's title by the file it was read
-// from: its first line is written once and never again.
-var gatewayTitles sync.Map // path -> string
+// gatewayTitles keeps the earliest title and the portion already read of each
+// file. An append is scanned from the old end; a replaced file is read anew.
+var gatewayTitles sync.Map // path -> gatewayTitleFile
 
-const gatewayTitleLines = 8
-
-// GatewayTitle is what a gateway session was first asked, made one short
-// line, from the first turns magpie recorded of it; "" when it recorded
-// none or nothing the user wrote.
-func GatewayTitle(agent, id string) string { return GatewayTitler()(agent, id) }
-
-// GatewayTitler is GatewayTitle for a listing's many sessions: whether
-// magpie recorded anything at all is asked once, not once a session. A
-// Stat and the folder's name for each of ~5000 gateway sessions on each
-// poll were ~80 MB of 90 s of polls (#2278).
-func GatewayTitler() func(agent, id string) string {
-	root := gatewayDir()
-	if _, err := os.Stat(root); err != nil {
-		// nothing recorded at all, as for most
-		return func(string, string) string { return "" }
-	}
-	return func(agent, id string) string { return gatewayTitleIn(root, agent, id) }
+type gatewayTitleFile struct {
+	info   os.FileInfo
+	end    int64
+	title  string
+	at     time.Time
+	cutoff time.Time
 }
 
-func gatewayTitleIn(root, agent, id string) string {
-	if agent == "" || id == "" {
+// GatewayTitle is what a gateway session was first asked, made one short
+// line; "" when nothing the user wrote was recorded.
+func GatewayTitle(agent, id string) string { return GatewayTitler()(agent, id) }
+
+// GatewayTitler is GatewayTitle for a listing's many sessions.
+func GatewayTitler() func(agent, id string) string {
+	if _, err := os.Stat(gatewayDir()); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("read gateway titles: %v", err)
+		}
+		return func(string, string) string { return "" }
+	}
+	title := GatewayTitlerFor()
+	return func(agent, id string) string { return title([]string{agent}, id) }
+}
+
+// GatewayTitlerFor finds the earliest recorded title among the exact agent
+// identities. It checks once whether any recording exists for the listing.
+func GatewayTitlerFor() func([]string, string) string {
+	title := GatewayTitlerSources()
+	return func(agents []string, id string) string { return title(gatewaySources(agents), id) }
+}
+
+// GatewayTitlerSources finds the earliest title after each source's cutoff.
+func GatewayTitlerSources() func([]GatewaySource, string) string {
+	root := gatewayDir()
+	if _, err := os.Stat(root); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("read gateway titles: %v", err)
+		}
+		return func([]GatewaySource, string) string { return "" }
+	}
+	return func(sources []GatewaySource, id string) string { return gatewayTitleIn(root, sources, id) }
+}
+
+func gatewayTitleIn(root string, sources []GatewaySource, id string) string {
+	sources = distinctGatewaySources(sources)
+	if len(sources) == 0 || id == "" {
 		return ""
 	}
 	gatewayMu.Lock()
 	defer gatewayMu.Unlock()
 	now := time.Now().UTC()
+	cutoff := now.Add(-GatewayRetention)
+	var best gatewayTitleFile
 	for d := 7; d >= 0; d-- {
-		dir := filepath.Join(root, now.AddDate(0, 0, -d).Format(time.DateOnly), gatewayIdentity(agent, id))
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		var names []string
-		for _, e := range entries {
-			if e.Type().IsRegular() && (strings.HasSuffix(e.Name(), ".json") || e.Name() == "turns.jsonl") {
-				names = append(names, e.Name())
-			}
-		}
-		// the per-turn files of before are older than a day's turns.jsonl
-		sort.Slice(names, func(i, j int) bool {
-			if (names[i] == "turns.jsonl") != (names[j] == "turns.jsonl") {
-				return names[j] == "turns.jsonl"
-			}
-			return names[i] < names[j]
-		})
-		for _, name := range names {
-			path := filepath.Join(dir, name)
-			if t, ok := gatewayTitles.Load(path); ok {
-				if t != "" {
-					return t.(string)
-				}
+		for _, source := range sources {
+			dir := filepath.Join(root, now.AddDate(0, 0, -d).Format(time.DateOnly), gatewayIdentity(source.Agent, id))
+			entries, err := os.ReadDir(dir)
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			t, whole := gatewayFileTitle(path, agent, id)
-			if t != "" || whole {
-				gatewayTitles.Store(path, t)
+			if err != nil {
+				log.Printf("read gateway titles: %v", err)
+				return ""
 			}
-			if t != "" {
-				return t
+			for _, entry := range entries {
+				name := entry.Name()
+				if !entry.Type().IsRegular() || (!strings.HasSuffix(name, ".json") && name != "turns.jsonl") {
+					continue
+				}
+				after := cutoff
+				if !source.After.IsZero() && !source.After.Before(after) {
+					after = source.After.Add(time.Nanosecond)
+				}
+				t, err := gatewayFileTitle(filepath.Join(dir, name), source.Agent, id, after)
+				if err != nil {
+					log.Printf("read gateway titles: %v", err)
+					return ""
+				}
+				if t.title != "" && (best.title == "" || t.at.Before(best.at)) {
+					best = t
+				}
 			}
 		}
 	}
-	return ""
+	return best.title
 }
 
-// gatewayFileTitle reads a recorded file's first turns for the user's first
-// words; whole says the answer won't change as the file grows.
-func gatewayFileTitle(path, agent, id string) (title string, whole bool) {
+// gatewayFileTitle finds the oldest retained prompt, including in legacy JSON
+// files, and updates its cache only after the complete portion was read.
+func gatewayFileTitle(path, agent, id string, cutoff time.Time) (gatewayTitleFile, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return gatewayTitleFile{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return "", false
+		return gatewayTitleFile{}, err
 	}
-	end, err := gatewayCompleteSize(f, info.Size())
-	if err != nil {
-		return "", false
+	if info.Size() > gatewaySessionMax {
+		return gatewayTitleFile{}, errors.New("gateway session exceeds storage limit")
 	}
-	scan := bufio.NewScanner(io.LimitReader(f, end))
+	end := info.Size()
+	jsonl := strings.HasSuffix(path, ".jsonl")
+	if jsonl {
+		end, err = gatewayCompleteSize(f, end)
+		if err != nil {
+			return gatewayTitleFile{}, err
+		}
+	}
+	var result gatewayTitleFile
+	if cached, ok := gatewayTitles.Load(path); ok {
+		old := cached.(gatewayTitleFile)
+		unchanged := os.SameFile(old.info, info) && old.end <= end && !cutoff.Before(old.cutoff) &&
+			(old.title == "" || !old.at.Before(cutoff))
+		if unchanged && ((jsonl && info.Size() > old.info.Size()) ||
+			(info.Size() == old.info.Size() && info.ModTime().Equal(old.info.ModTime()))) {
+			result = old
+		}
+	}
+	if _, err := f.Seek(result.end, io.SeekStart); err != nil {
+		return gatewayTitleFile{}, err
+	}
+	scan := bufio.NewScanner(io.LimitReader(f, end-result.end))
 	scan.Buffer(make([]byte, 64<<10), gatewayTurnMax+1)
-	lines := 0
 	for scan.Scan() {
-		lines++
 		var turn GatewayTurn
-		if json.Unmarshal(scan.Bytes(), &turn) == nil && turn.Agent == agent && turn.Session == id {
-			if t := firstAsked(turn.Input); t != "" {
-				return t, true
-			}
+		if json.Unmarshal(scan.Bytes(), &turn) != nil {
+			return gatewayTitleFile{}, errors.New("unreadable gateway conversation")
 		}
-		if lines >= gatewayTitleLines {
-			return "", true
+		if turn.Agent != agent || turn.Session != id || turn.Time.Before(cutoff) {
+			continue
+		}
+		if title := firstAsked(turn.Input); title != "" && (result.title == "" || turn.Time.Before(result.at)) {
+			result.title, result.at = title, turn.Time
 		}
 	}
-	return "", !strings.HasSuffix(path, ".jsonl")
+	if err := scan.Err(); err != nil {
+		return gatewayTitleFile{}, err
+	}
+	result.info, result.end, result.cutoff = info, end, cutoff
+	gatewayTitles.Store(path, result)
+	return result, nil
 }
 
 // firstAsked is the first thing the user wrote in a request: not a tag an

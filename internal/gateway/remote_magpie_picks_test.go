@@ -13,33 +13,33 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// A magpie added as a Remote magpie lists here what its user picked there,
-// and no more (GokoShiki on Discord: 24 picked on the remote, 51 here, the
-// extra ones OpenRouter's). The remote's list for another magpie carried
-// every OpenRouter decision model, picked or not, so each one came here as
-// a model of its own. A model a plugin serves there (the Grok
-// subscription's) and an API provider's (DeepSeek's) come here as picked.
+// A Remote magpie lists the chat and decision models picked on the
+// server. Plugin models and a custom endpoint's picks are included.
 func TestRemoteMagpieListsThePicks(t *testing.T) {
 	// the remote magpie, under its own HOME
-	besideFake(t, "grok", http.NotFoundHandler())
-	var chat, decide []catalog.Model
+	pluginID := besideFake(t, "test-relay", http.NotFoundHandler())
+	var models []catalog.Model
 	for i := range 40 {
-		chat = append(chat, catalog.Model{ID: fmt.Sprintf("vendor/chat-%d", i)})
+		models = append(models, catalog.Model{ID: fmt.Sprintf("vendor/chat-%d", i)})
 	}
 	for i := range 27 {
-		decide = append(decide, catalog.Model{ID: fmt.Sprintf("vendor/dec-%d", i)})
+		models = append(models, catalog.Model{ID: fmt.Sprintf("vendor/dec-%d", i)})
 	}
-	const or = "https://openrouter.ai/api/v1"
+	const base = "http://127.0.0.1:2/v1"
 	for _, p := range []provider.Provider{
-		{ID: "openrouter", Name: "OpenRouter", Preset: "openrouter", Key: "k", Chat: or, Models: []string{"vendor/chat-1", "vendor/chat-2", "vendor/dec-3"}},
+		{ID: "relay", Name: "Relay", Key: "k", Chat: base, Decide: base, Models: []string{"vendor/chat-1", "vendor/chat-2", "vendor/dec-3"}},
 		{ID: "deepseek", Name: "DeepSeek", Key: "k", Chat: "http://127.0.0.1:1/v1", Anthropic: "http://127.0.0.1:1/anthropic", Models: []string{"deepseek-chat"}},
 	} {
 		if err := provider.Save(p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for id, ms := range map[string][]catalog.Model{"openrouter": chat, "openrouter.decisions": decide} {
-		if err := catalog.SaveLive(id, or, ms); err != nil {
+	if err := catalog.SaveLive("relay", base, models); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		ref := fmt.Sprintf("relay/vendor/dec-%d", i)
+		if err := provider.SetModelAPI(ref, string(provider.DecideAPI)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,7 +54,7 @@ func TestRemoteMagpieListsThePicks(t *testing.T) {
 		}
 	}
 	slices.Sort(picked)
-	for _, want := range []string{"deepseek/deepseek-chat", "grok/fake-1", "openrouter/vendor/dec-3"} {
+	for _, want := range []string{"deepseek/deepseek-chat", pluginID + "/fake-1", "relay/vendor/dec-3"} {
 		if !slices.Contains(picked, want) {
 			t.Fatalf("the remote's picks %v lack %s", picked, want)
 		}

@@ -14,8 +14,8 @@ import (
 
 const httpsUsage = `usage: magpie https [on|off|import <cert.pem> [<key.pem>…]|remove|ca [--out <folder>]]
   other computers reach this magpie's gateway, and magpie web's page, at https://
-  (zhangly1 on X: Claude on another computer on the LAN). This computer, and a WSL
-  distro's agent, may still call plain http://.
+  (zhangly1 on X: Claude on another computer on the LAN). This computer may
+  still call plain http://.
     magpie https              whether it is on, the certificate served and magpie's CA
     magpie https on|off       serve other computers over https://, or plain http:// again
     magpie https import <files>  serve your own certificate (its chain after it) and key,

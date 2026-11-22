@@ -2,68 +2,10 @@ package provider
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/settings"
 )
-
-// OpenCode Zen serves TypeSafe's Jev on System One alone, at
-// /zen/v1/systemone (its docs' model table, zen.mdx): Jev routes groups
-// there, as on TypeSafe's own API, and is never an agent's chat model —
-// a Zen provider saved before the preset said so included.
-func TestOpenCodeZenJevDecides(t *testing.T) {
-	detectHome(t)
-	pr, err := FromPreset("opencode-zen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pr.Decide != "https://opencode.ai/zen/v1" {
-		t.Fatalf("preset decide %q", pr.Decide)
-	}
-	old := pr
-	old.Decide = "" // saved before the preset had it
-	if err := Save(old); err != nil {
-		t.Fatal(err)
-	}
-	found, err := Find(old.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := *found
-	if p.Decide != pr.Decide || p.DecideOnly() {
-		t.Fatalf("saved Zen decide %q", p.Decide)
-	}
-	live := []catalog.Model{{ID: "deepseek-v4.1-flash"}, {ID: "jev-1.13"}, {ID: "jev-1.13-free"}, {ID: "mimo-v2.6-flash-free"}}
-	if err := catalog.SaveLive(p.ID, p.Chat, live); err != nil {
-		t.Fatal(err)
-	}
-	if !p.DecidesModel("jev-1.13-free") || p.DecidesModel("deepseek-v4.1-flash") {
-		t.Fatal("Jev isn't Zen's decision model")
-	}
-	var ids []string
-	for _, e := range providerEntries() {
-		if e.Provider.ID == p.ID {
-			ids = append(ids, e.Model)
-		}
-	}
-	if slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "jev") }) || !slices.Contains(ids, "deepseek-v4.1-flash") {
-		t.Fatalf("agents' models %v", ids)
-	}
-	// asked with no key of the user's, the free Jev; with one, Zen's first
-	if j := p.Jev(); j != "jev-1.13-free" {
-		t.Fatalf("keyless Jev %q", j)
-	}
-	if u, _ := p.DecideURL(t.Context()); u != "https://opencode.ai/zen/v1/systemone" {
-		t.Fatalf("asked at %q", u)
-	}
-	paid := p
-	paid.Key = "sk-own"
-	if j := paid.Jev(); j != "jev-1.13" {
-		t.Fatalf("keyed Jev %q", j)
-	}
-}
 
 // A preset's model (OpenCode Go's deepseek-v4.1-flash, which answers on
 // Responses as well as chat) and a subscription's can be asked on one API

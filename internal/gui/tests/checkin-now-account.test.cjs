@@ -18,33 +18,50 @@ const { watchSettingsReads, settingsDrawn, provPrefsProviders, openProvPrefs, in
 const assets = path.resolve(__dirname, "../assets");
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const WHY = "500 Internal Server Error: the check-in service is unavailable right now, try again later";
+const HTTP_WHY = "the check-in request was rejected";
 
 // answers is the reply to each press by account key, in order
-function serve(lang, asked, answers) {
-  const settings = { theme: "light", lang, quotaLeft: false, currency: "usd", workbuddy: true, workbuddyCheckin: true, trae: true, traeCheckin: false,
-    checkinAccounts: [
-      { key: "workbuddy|u1", by: "", user: "Ann", on: true },
-      { key: "workbuddy|u2", by: "", user: "Bob", on: false },
-      { key: "trae-cn|u9", by: "trae", user: "Cat", on: true },
-    ] };
+function serve(lang, asked, answers, accounts = [
+  { key: "fakeco|fakeco", by: "plugin:fakeco", user: "Ann", on: true },
+  { key: "fakeco|fakeco#bob", by: "plugin:fakeco", user: "Bob", on: false },
+  { key: "otherco|otherco", by: "plugin:otherco", user: "Cat", on: true },
+]) {
+  const settings = { theme: "light", lang, quotaLeft: false, currency: "usd", web: true,
+    pluginCheckins: { fakeco: true, otherco: false }, checkinOff: ["fakeco|fakeco#bob"],
+    checkinPlugins: accounts.length ? [
+      { id: "fakeco", name: "FakeCo", on: true, checkins: [] },
+      { id: "otherco", name: "OtherCo", on: false, checkins: [] },
+    ] : [],
+    checkinAccounts: accounts };
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data, status = 200) => route.fulfill({ status, json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
-    if (url.pathname.startsWith("/api/settings/")) {
-      asked.push(["write", url.pathname]);
-      return json(settings);
+    if (url.pathname === "/api/state") {
+      // The account and plugin lists are derived by /api/settings, not /api/state.
+      const { checkinAccounts, checkinPlugins, ...saved } = settings;
+      return json({ agents: [], profiles: [], settings: saved });
     }
-    if (url.pathname === "/api/settings") return json(settings);
+    if (url.pathname === "/api/settings" || url.pathname.startsWith("/api/settings/")) {
+      if (route.request().method() !== "GET") {
+        asked.push(["write", url.pathname]);
+        return json(settings);
+      }
+      return json(url.pathname === "/api/settings" ? settings : {});
+    }
     if (url.pathname === "/api/usage/checkin-account") {
       const b = route.request().postDataJSON();
-      asked.push([b.by, b.key]);
-      const a = answers[b.key].shift();
+      asked.push(["checkin", route.request().method(), b]);
+      const a = answers[b.key]?.shift();
+      if (!a) return json({ error: "Unexpected check-in for " + b.key }, 400);
       return a.error ? json(a, 400) : json(a);
     }
-    if (url.pathname === "/api/providers") return json(provPrefsProviders(["workbuddy", "trae-cn"], { workbuddy: "WorkBuddy", "trae-cn": "Trae CN" }));
+    if (url.pathname === "/api/providers") {
+      const providers = provPrefsProviders(["fakeco", "otherco"], { fakeco: "FakeCo", otherco: "OtherCo" });
+      if (!accounts.length) providers.providers = [];
+      return json(providers);
+    }
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
@@ -56,11 +73,11 @@ function serve(lang, asked, answers) {
 }
 
 const W = {
-  en: { name: "Check in now", go: "Check in", pick: "Check in…", head: "Check in which account", claimed: "Checked in Bob +50 · 3-day streak", already: "Bob was already checked in today", ineligible: "Ann is not eligible · new users only", failed: "Couldn't check in Ann: " + WHY, trae: "Checked in Cat +100" },
-  zh: { name: "立即签到", go: "签到", pick: "签到…", head: "给哪个账号签到", claimed: "Bob 已签到 +50 · 连续 3 天", already: "Bob 今天已经签过到了", ineligible: "Ann 不符合签到条件 · new users only", failed: "Ann 签到失败：" + WHY, trae: "Cat 已签到 +100" },
-  "zh-TW": { name: "立即簽到", go: "簽到", pick: "簽到…", head: "給哪個帳號簽到", claimed: "Bob 已簽到 +50 · 連續 3 天", already: "Bob 今天已經簽過到了", ineligible: "Ann 不符合簽到條件 · new users only", failed: "Ann 簽到失敗：" + WHY, trae: "Cat 已簽到 +100" },
-  ja: { name: "今すぐチェックイン", go: "チェックイン", pick: "チェックイン…", head: "チェックインするアカウント", claimed: "Bob をチェックインしました +50 · 3 日連続", already: "Bob は今日すでにチェックイン済みです", ineligible: "Ann は対象外です · new users only", failed: "Ann をチェックインできませんでした: " + WHY, trae: "Cat をチェックインしました +100" },
-  de: { name: "Jetzt einchecken", go: "Einchecken", pick: "Einchecken…", head: "Welches Konto einchecken", claimed: "Bob eingecheckt +50 · 3 Tage in Folge", already: "Bob war heute schon eingecheckt", ineligible: "Ann ist nicht berechtigt · new users only", failed: "Ann konnte nicht eingecheckt werden: " + WHY, trae: "Cat eingecheckt +100" },
+  en: { name: "Check in now", go: "Check in", pick: "Check in…", head: "Check in which account", claimed: "Checked in Bob +50 · 3-day streak", already: "Bob was already checked in today", ineligible: "Ann is not eligible · new users only", inactive: "Ann: no check-in event now · event ended", captcha: "Ann is asked for a captcha; check in in the app", failed: "Couldn't check in Ann: " + WHY, single: "Checked in Cat +100" },
+  zh: { name: "立即签到", go: "签到", pick: "签到…", head: "给哪个账号签到", claimed: "Bob 已签到 +50 · 连续 3 天", already: "Bob 今天已经签过到了", ineligible: "Ann 不符合签到条件 · new users only", inactive: "Ann：当前没有签到活动 · event ended", captcha: "Ann 需要验证码，请在 App 里签到", failed: "Ann 签到失败：" + WHY, single: "Cat 已签到 +100" },
+  "zh-TW": { name: "立即簽到", go: "簽到", pick: "簽到…", head: "給哪個帳號簽到", claimed: "Bob 已簽到 +50 · 連續 3 天", already: "Bob 今天已經簽過到了", ineligible: "Ann 不符合簽到條件 · new users only", inactive: "Ann：目前沒有簽到活動 · event ended", captcha: "Ann 需要驗證碼，請在 App 裡簽到", failed: "Ann 簽到失敗：" + WHY, single: "Cat 已簽到 +100" },
+  ja: { name: "今すぐチェックイン", go: "チェックイン", pick: "チェックイン…", head: "チェックインするアカウント", claimed: "Bob をチェックインしました +50 · 3 日連続", already: "Bob は今日すでにチェックイン済みです", ineligible: "Ann は対象外です · new users only", inactive: "Ann：現在チェックインイベントはありません · event ended", captcha: "Ann は CAPTCHA が必要です。アプリでチェックインしてください", failed: "Ann をチェックインできませんでした: " + WHY, single: "Cat をチェックインしました +100" },
+  de: { name: "Jetzt einchecken", go: "Einchecken", pick: "Einchecken…", head: "Welches Konto einchecken", claimed: "Bob eingecheckt +50 · 3 Tage in Folge", already: "Bob war heute schon eingecheckt", ineligible: "Ann ist nicht berechtigt · new users only", inactive: "Ann: derzeit keine Check-in-Aktion · event ended", captcha: "Ann soll ein Captcha lösen; in der App einchecken", failed: "Ann konnte nicht eingecheckt werden: " + WHY, single: "Cat eingecheckt +100" },
 };
 
 const at = (loc) => loc.evaluate((b) => Math.round(b.getBoundingClientRect().top));
@@ -102,24 +119,35 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const errors = [], asked = [];
         page.on("pageerror", (e) => { if (engine === "webkit" && /due to access control checks/.test(e.message)) return; errors.push(e.message); }); // a goto in WebKit can cut off a fetch (#1350)
         const answers = {
-          "workbuddy|u2": [
-            { user: "Bob", day: today, outcome: "claimed", credit: 50, streak: 3, asked: true },
-            { user: "Bob", day: today, outcome: "claimed", credit: 50, streak: 3 },
+          "fakeco|fakeco#bob": [
+            { user: "Bob", by: "plugin:fakeco", day: today, outcome: "claimed", credit: 50, streak: 3, asked: true },
+            { user: "Bob", by: "plugin:fakeco", day: today, outcome: "claimed", credit: 50, streak: 3 },
+            { user: "Bob", by: "plugin:fakeco", day: today, outcome: "done", asked: true },
           ],
-          "workbuddy|u1": [
-            { user: "Ann", day: today, outcome: "ineligible", msg: "new users only", asked: true },
-            { user: "Ann", day: today, outcome: "failed", msg: WHY, asked: true },
+          "fakeco|fakeco": [
+            { user: "Ann", by: "plugin:fakeco", day: today, outcome: "ineligible", msg: "new users only", asked: true },
+            { user: "Ann", by: "plugin:fakeco", day: today, outcome: "inactive", msg: "event ended", asked: true },
+            { user: "Ann", by: "plugin:fakeco", day: today, outcome: "captcha", asked: true },
+            { user: "Ann", by: "plugin:fakeco", day: today, outcome: "failed", msg: WHY, asked: true },
+            { error: HTTP_WHY },
           ],
-          "trae-cn|u9": [{ user: "Cat", by: "trae", day: today, outcome: "claimed", credit: 100, asked: true }],
+          "otherco|otherco": [{ user: "Cat", by: "plugin:otherco", day: today, outcome: "claimed", credit: 100, asked: true }],
         };
         await page.route("**/*", serve(lang, asked, answers));
         await watchSettingsReads(page);
-        await openProvPrefs(page, "workbuddy");
+        await openProvPrefs(page, "fakeco");
         await settingsDrawn(page);
-        const row = page.locator('.editor .prov-prefs #wbList .ci-now-row[data-by=""]');
+        const group = page.locator('.editor .prov-prefs .ci-plugin[data-provider="fakeco"]');
+        const row = group.locator('.ci-now-row[data-by="plugin:fakeco"]');
         await row.locator("button").waitFor();
         assert.equal((await row.locator(".name").innerText()).trim(), w.name);
-        assert.equal(await page.evaluate(() => document.querySelector("#wbList").lastElementChild.classList.contains("ci-now-row")), true, "last in the list, under each account's own row");
+        assert.equal(await group.evaluate((g) => g.lastElementChild.classList.contains("ci-now-row")), true, "last in the list, under each account's own row");
+        const switches = async () => Promise.all([
+          group.locator(":scope > .row.pref").first().locator(".segs .opt.on").getAttribute("data-seg"),
+          group.locator('.ci-acct[data-key="fakeco|fakeco"] .segs .opt.on').getAttribute("data-seg"),
+          group.locator('.ci-acct[data-key="fakeco|fakeco#bob"] .segs .opt.on').getAttribute("data-seg"),
+        ]);
+        assert.deepEqual(await switches(), ["on", "on", "off"]);
         const go = row.locator("button");
         assert.equal((await go.innerText()).trim(), w.pick);
         assert.equal(await go.getAttribute("aria-haspopup"), "menu");
@@ -140,49 +168,86 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await menu.locator(".pm-head").innerText()).trim(), w.head);
         assert.deepEqual((await menu.locator(".pm-name").allInnerTexts()).map((s) => s.trim()), ["Ann", "Bob"]);
         assert.deepEqual(asked, [], "the menu opening sent nothing");
-        await menu.locator(".pm-item").nth(1).click();
-        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf(""), w.claimed]);
-        assert.deepEqual(asked, [["", "workbuddy|u2"]], "that account alone, by its key");
-        assert.equal(await page.locator(subOf("") + ".err").count(), 0);
-        if (process.env.ARTIFACT_DIR) await page.locator("#wbList").screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-now-${engine}-${lang}-${width}-claimed.png`) });
-
-        // already in today
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+        assert.deepEqual(asked, [], "closing the menu without choosing sent nothing");
         await go.click();
         await menu.locator(".pm-item").nth(1).click();
-        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf(""), w.already]);
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:fakeco"), w.claimed]);
+        assert.deepEqual(asked, [["checkin", "POST", { by: "plugin:fakeco", key: "fakeco|fakeco#bob" }]], "that account alone, by its key");
+        assert.equal(await page.locator(subOf("plugin:fakeco") + ".err").count(), 0);
+        if (process.env.ARTIFACT_DIR) await group.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-now-${engine}-${lang}-${width}-claimed.png`) });
+
+        // already in today: a previous claim, rather than a fresh press
+        await go.click();
+        await menu.locator(".pm-item").nth(1).click();
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:fakeco"), w.already]);
 
         // not eligible, with the vendor's reason
         await go.click();
         await menu.locator(".pm-item").nth(0).click();
-        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf(""), w.ineligible]);
-        assert.equal(await page.locator(subOf("") + ".err").count(), 0);
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:fakeco"), w.ineligible]);
+        assert.equal(await page.locator(subOf("plugin:fakeco") + ".err").count(), 0);
+
+        // the plugin can also report that the account was already in
+        await go.click();
+        await menu.locator(".pm-item").nth(1).click();
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:fakeco"), w.already]);
+
+        // no event, with the vendor's reason
+        await go.click();
+        await menu.locator(".pm-item").nth(0).click();
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:fakeco"), w.inactive]);
+        assert.equal(await page.locator(subOf("plugin:fakeco") + ".err").count(), 0);
+
+        // captcha asks the user to check in in the app; it isn't a failure
+        await go.click();
+        await menu.locator(".pm-item").nth(0).click();
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:fakeco"), w.captcha]);
+        assert.equal(await page.locator(subOf("plugin:fakeco") + ".err").count(), 0);
 
         // failed: the reason, in red, on the line and in the status
         await go.click();
         await menu.locator(".pm-item").nth(0).click();
-        await page.waitForFunction((s) => document.querySelector(s + ".err"), subOf(""));
-        assert.equal((await page.locator(subOf("")).innerText()).trim(), w.failed);
+        await page.waitForFunction((s) => document.querySelector(s + ".err"), subOf("plugin:fakeco"));
+        assert.equal((await page.locator(subOf("plugin:fakeco")).innerText()).trim(), w.failed);
         assert.ok((await page.locator("#status").textContent()).includes("check-in service is unavailable"));
         assert.equal(await go.isDisabled(), false, "pressable again");
-        if (process.env.ARTIFACT_DIR) await page.locator("#wbList").screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-now-${engine}-${lang}-${width}-failed.png`) });
+        if (process.env.ARTIFACT_DIR) await group.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-now-${engine}-${lang}-${width}-failed.png`) });
         const settled = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
         await settled();
         assert.ok(Math.abs(await at(go) - y) <= 1, `a click moved the page: the button went from ${y} to ${await at(go)}`);
         assert.deepEqual(await sideways(page), []);
 
-        // Trae CN: one account, checked in at a press, its switch off and left off
-        await openProvPrefs(page, "trae-cn");
+        // an API error also leaves its reason on the line
+        await go.click();
+        await menu.locator(".pm-item").nth(0).click();
+        await page.waitForFunction(([s, want]) => document.querySelector(s + ".err")?.textContent === want, [subOf("plugin:fakeco"), w.failed.replace(WHY, HTTP_WHY)]);
+        assert.equal(await go.isDisabled(), false);
+        assert.deepEqual(await switches(), ["on", "on", "off"], "manual check-ins leave the plugin and account switches as they were");
+        await settled();
+        assert.ok(Math.abs(await at(go) - y) <= 1, `a click moved the page: the button went from ${y} to ${await at(go)}`);
+        assert.deepEqual(await sideways(page), []);
+
+        // A second plugin has one account: one press, its automatic switch left off.
+        await openProvPrefs(page, "otherco");
         await settingsDrawn(page);
-        const trow = page.locator('.editor .prov-prefs #traeList .ci-now-row[data-by="trae"]');
+        const other = page.locator('.editor .prov-prefs .ci-plugin[data-provider="otherco"]');
+        const trow = other.locator('.ci-now-row[data-by="plugin:otherco"]');
+        const auto = other.locator(":scope > .row.pref").first().locator(".segs .opt.on");
         await inEditor(page, trow.locator("button"));
+        assert.equal(await auto.getAttribute("data-seg"), "off");
         assert.equal((await trow.locator("button").innerText()).trim(), w.go);
         assert.equal(await trow.locator("button").getAttribute("aria-haspopup"), null);
         await trow.locator("button").click();
-        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("trae"), w.trae]);
-        if (process.env.ARTIFACT_DIR) await page.locator("#traeList").screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-now-${engine}-${lang}-${width}-trae.png`) });
+        await page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent === want, [subOf("plugin:otherco"), w.single]);
+        assert.equal(await auto.getAttribute("data-seg"), "off");
+        if (process.env.ARTIFACT_DIR) await other.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `checkin-now-${engine}-${lang}-${width}-single.png`) });
 
-        assert.deepEqual(asked.filter((a) => a[0] === "write"), [], "a press wrote a switch");
-        assert.equal(asked.length, 5);
+        const bob = ["checkin", "POST", { by: "plugin:fakeco", key: "fakeco|fakeco#bob" }];
+        const ann = ["checkin", "POST", { by: "plugin:fakeco", key: "fakeco|fakeco" }];
+        const cat = ["checkin", "POST", { by: "plugin:otherco", key: "otherco|otherco" }];
+        assert.deepEqual(asked, [bob, bob, ann, bob, ann, ann, ann, ann, cat], "each press checks only its chosen account and writes no switches");
         assert.deepEqual(await sideways(page), []);
         assert.equal(await page.locator("select").count(), 0);
         assert.deepEqual(errors, []);
@@ -198,14 +263,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on("pageerror", (e) => { if (engine === "webkit" && /due to access control checks/.test(e.message)) return; errors.push(e.message); }); // a goto in WebKit can cut off a fetch (#1350)
-    const route = serve("en", [], {});
-    await page.route("**/*", async (r) => {
-      if (new URL(r.request().url()).pathname === "/api/settings") return r.fulfill({ json: { theme: "light", lang: "en", workbuddy: true, workbuddyCheckin: true, checkinAccounts: [] } });
-      return route(r);
-    });
-    await openProvPrefs(page, "workbuddy");
-    await page.locator(".editor .prov-prefs #wbCheckinSegs .opt").first().waitFor();
+    const asked = [];
+    await page.route("**/*", serve("en", asked, {}, []));
+    await watchSettingsReads(page);
+    await page.goto("http://magpie.test/?view=providers");
+    await settingsDrawn(page);
+    await page.waitForFunction(() => providers && !document.querySelector("#view-providers").classList.contains("loading"));
+    assert.equal(await page.locator("#providers .provider").count(), 0);
+    assert.equal(await page.locator('.ci-plugin[data-provider="fakeco"]').count(), 0);
     assert.equal(await page.locator(".ci-now-row").count(), 0);
+    assert.deepEqual(asked, []);
     assert.deepEqual(errors, []);
   });
 }

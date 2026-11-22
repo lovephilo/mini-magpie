@@ -223,7 +223,7 @@ func piFake(t *testing.T) *[][]string {
 	runs := &[][]string{}
 	wasBin, wasRun := piBin, piRun
 	piBin = func(p piPlace) string {
-		if p.a.WSL != "" {
+		if p.a.ID == secondPiID {
 			return ""
 		}
 		return "/fake/pi"
@@ -253,15 +253,15 @@ func piFake(t *testing.T) *[][]string {
 }
 
 // This machine's Pi gets a package by `pi install npm:<name>` run for its
-// own agent folder, and loses it by `pi remove`; a Pi in WSL gets the
+// own agent folder, and loses it by `pi remove`; a Pi with no CLI gets the
 // settings.json entry, which Pi installs when it next starts, and loses
 // every entry of that package. One a Pi has already, or a source that
 // isn't an npm package's name, is refused before anything runs.
 func TestPiInstallAndRemove(t *testing.T) {
-	here, wsl := piTwo(t)
+	here, other := piTwo(t)
 	runs := piFake(t)
 	write(t, filepath.Join(here, "settings.json"), `{"theme": "dark", "packages": ["git:github.com/a/b"]}`)
-	write(t, filepath.Join(wsl, "settings.json"), `{"packages": [{"source": "npm:pi-foo@1.0.0", "skills": []}, "npm:keep"]}`)
+	write(t, filepath.Join(other, "settings.json"), `{"packages": [{"source": "npm:pi-foo@1.0.0", "skills": []}, "npm:keep"]}`)
 
 	v, err := InstallPiPackage("pi", "npm:@scope/pi-foo")
 	if err != nil {
@@ -290,17 +290,17 @@ func TestPiInstallAndRemove(t *testing.T) {
 		t.Errorf("pi ran for a refused install: %q", *runs)
 	}
 
-	v, err = InstallPiPackage("pi@wsl:Ubuntu", "npm:pi-bar")
+	v, err = InstallPiPackage(secondPiID, "npm:pi-bar")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !v.Pending || len(*runs) != 1 {
-		t.Errorf("WSL install: pending %v, runs %q", v.Pending, *runs)
+		t.Errorf("install without the CLI: pending %v, runs %q", v.Pending, *runs)
 	}
-	if got := piSettingsPackages(t, wsl); len(got) != 3 || got[2] != "npm:pi-bar" {
-		t.Errorf("WSL packages = %#v", got)
+	if got := piSettingsPackages(t, other); len(got) != 3 || got[2] != "npm:pi-bar" {
+		t.Errorf("packages without the CLI = %#v", got)
 	}
-	if _, err := InstallPiPackage("pi@wsl:Ubuntu", "npm:pi-foo"); err == nil {
+	if _, err := InstallPiPackage(secondPiID, "npm:pi-foo"); err == nil {
 		t.Error("a package the Pi has under another pin installed again")
 	}
 
@@ -313,15 +313,15 @@ func TestPiInstallAndRemove(t *testing.T) {
 	if got := piSettingsPackages(t, here); len(got) != 1 || got[0] != "git:github.com/a/b" {
 		t.Errorf("packages after remove = %#v", got)
 	}
-	v, err = RemovePiPackage("pi@wsl:Ubuntu", "npm:pi-foo")
+	v, err = RemovePiPackage(secondPiID, "npm:pi-foo")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !v.Pending {
-		t.Error("a WSL removal isn't said to wait for Pi")
+		t.Error("a removal without the CLI isn't said to wait for Pi")
 	}
-	if got := piSettingsPackages(t, wsl); len(got) != 2 || got[0] != "npm:keep" || got[1] != "npm:pi-bar" {
-		t.Errorf("WSL packages after remove = %#v", got)
+	if got := piSettingsPackages(t, other); len(got) != 2 || got[0] != "npm:keep" || got[1] != "npm:pi-bar" {
+		t.Errorf("packages without the CLI after remove = %#v", got)
 	}
 	if _, err := RemovePiPackage("pi", "npm:nothing"); err == nil {
 		t.Error("removed a package the Pi doesn't have")
@@ -599,26 +599,26 @@ func TestPiDirectAt(t *testing.T) {
 }
 
 // One the search named is installed as named: a git source by pi install
-// itself, the WSL Pi's by its settings.json entry.
+// itself, one without a CLI by its settings.json entry.
 func TestPiInstallNamedOutright(t *testing.T) {
-	here, wsl := piTwo(t)
+	here, other := piTwo(t)
 	runs := piFake(t)
 	write(t, filepath.Join(here, "settings.json"), `{}`)
-	write(t, filepath.Join(wsl, "settings.json"), `{}`)
+	write(t, filepath.Join(other, "settings.json"), `{}`)
 	for _, q := range []string{"https://github.com/ShaneLevs/pi-rename/tree/v1.2.0", "npm:@scope/pi-tools@2.0.0"} {
 		src, _ := piSourceFor(q)
 		if _, err := InstallPiPackage("pi", src); err != nil {
 			t.Fatalf("%s: %v", src, err)
 		}
-		if _, err := InstallPiPackage("pi@wsl:Ubuntu", src); err != nil {
-			t.Fatalf("WSL %s: %v", src, err)
+		if _, err := InstallPiPackage(secondPiID, src); err != nil {
+			t.Fatalf("install without the CLI %s: %v", src, err)
 		}
 	}
 	if len(*runs) != 2 || (*runs)[0][3] != "https://github.com/ShaneLevs/pi-rename@v1.2.0" || (*runs)[1][3] != "npm:@scope/pi-tools@2.0.0" {
 		t.Errorf("runs %q", *runs)
 	}
-	if got := piSettingsPackages(t, wsl); len(got) != 2 || got[0] != "https://github.com/ShaneLevs/pi-rename@v1.2.0" || got[1] != "npm:@scope/pi-tools@2.0.0" {
-		t.Errorf("WSL packages = %q", got)
+	if got := piSettingsPackages(t, other); len(got) != 2 || got[0] != "https://github.com/ShaneLevs/pi-rename@v1.2.0" || got[1] != "npm:@scope/pi-tools@2.0.0" {
+		t.Errorf("packages without the CLI = %q", got)
 	}
 	v := ReadPiExtensions()
 	if p := piOf(t, v, "pi"); len(p.Packages) != 2 || p.Packages[0].ID != "git:github.com/ShaneLevs/pi-rename" || p.Packages[1].ID != "npm:@scope/pi-tools" {

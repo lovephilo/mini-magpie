@@ -115,7 +115,7 @@ func TestShortDefaultAsksTheModelsOutput(t *testing.T) {
 		{"Codex's turn, relayed", "/v1/responses", `{"model":"deepseek/deepseek-flash","input":"hi"}`, "max_output_tokens", 393216},
 		{"Codex's turn, its own limit", "/v1/responses", `{"model":"deepseek/deepseek-flash","input":"hi","max_output_tokens":1000}`, "max_output_tokens", 1000},
 		{"a Chat client, relayed", "/v1/chat/completions", strings.Replace(chat, "%s", "deepseek/deepseek-flash", 1), "max_tokens", 393216},
-		{"a Chat client, its own limit", "/v1/chat/completions", `{"model":"deepseek/deepseek-flash","max_completion_tokens":2000,"messages":[{"role":"user","content":"hi"}]}`, "max_tokens", 2000},
+		{"a Chat client, its own limit", "/v1/chat/completions", `{"model":"deepseek/deepseek-flash","max_completion_tokens":2000,"messages":[{"role":"user","content":"hi"}]}`, "max_completion_tokens", 2000},
 		{"a Gemini client, translated", "/v1beta/models/deepseek/deepseek-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, "", 393216},
 		// another host's Responses and Chat, relayed: as they came
 		{"a relay's Responses", "/v1/responses", `{"model":"relay/deepseek-flash","input":"hi"}`, "max_output_tokens", 0},

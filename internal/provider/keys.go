@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,10 +31,7 @@ type KeyAccount struct {
 	// routing is Weighted (#841): one with 3 takes three for every one a
 	// key with 1 takes. None, or 0, counts as 1.
 	Weight int `json:"weight,omitempty"`
-	// Plan, on a preset whose plans are sold on keys of their own
-	// (PresetDef.KeyPlans), is the id of the Region the key is for: its
-	// requests go to that plan's endpoints, and it is asked only for that
-	// plan's models. Empty is the provider's own plan, as before.
+	// Plan preserves the region ID stored for this key by older versions.
 	Plan string `json:"plan,omitempty"`
 }
 
@@ -49,7 +45,6 @@ type KeyInfo struct {
 
 	Protocol Protocol `json:"protocol,omitempty"` // the only one it works with
 	Weight   int      `json:"weight,omitempty"`   // its share when routing is Weighted
-	Plan     string   `json:"plan,omitempty"`     // its plan's region id, "" for the provider's
 
 	// Rest is why the gateway passes it over now, after a failure, and
 	// until when; nil while it takes requests.
@@ -158,10 +153,10 @@ func KeyID(key string) string { return keyID(key) }
 func (p Provider) KeyList() []KeyInfo {
 	var out []KeyInfo
 	if p.Key != "" {
-		out = append(out, KeyInfo{ID: keyID(p.Key), Name: p.KeyName, Masked: Mask(p.Key), Active: true, On: true, Protocol: p.KeyProtocol, Weight: p.KeyWeight, Plan: p.KeyPlan})
+		out = append(out, KeyInfo{ID: keyID(p.Key), Name: p.KeyName, Masked: Mask(p.Key), Active: true, On: true, Protocol: p.KeyProtocol, Weight: p.KeyWeight})
 	}
 	for _, k := range p.Keys {
-		out = append(out, KeyInfo{ID: keyID(k.Key), Name: k.Name, Masked: Mask(k.Key), On: !k.Off, Protocol: k.Protocol, Weight: k.Weight, Plan: k.Plan})
+		out = append(out, KeyInfo{ID: keyID(k.Key), Name: k.Name, Masked: Mask(k.Key), On: !k.Off, Protocol: k.Protocol, Weight: k.Weight})
 	}
 	return out
 }
@@ -211,19 +206,10 @@ func AddKey(id, name, key string, proto Protocol) error {
 	if p.Account != nil {
 		return errors.New("a signed-in account has no keys")
 	}
-	// nothing pasted: the key the provider is asked with when the user has
-	// none (OpenCode Zen's public, #1795); for any other, nothing to add
-	anon := false
 	if key == "" {
-		if key = p.AnonymousKey(); key == "" {
-			return errors.New("paste the key to add")
-		}
-		anon = true
+		return errors.New("paste the key to add")
 	}
 	if p.HasKey(key) {
-		if anon {
-			return fmt.Errorf("%s already has %s, the key its free models answer with none of yours", p.Name, key)
-		}
 		return fmt.Errorf("%s already has this key", p.Name)
 	}
 	if p.Key == "" {
@@ -232,17 +218,6 @@ func AddKey(id, name, key string, proto Protocol) error {
 		p.Keys = append(p.Keys, KeyAccount{Name: name, Key: key, Protocol: proto})
 	}
 	return Save(*p)
-}
-
-// AnonymousKey is the key the provider is asked with when the user has
-// none of their own, "" when it has no such key: OpenCode Zen's public,
-// which its free models answer (normalize gives it to a Zen provider
-// saved with no key).
-func (p Provider) AnonymousKey() string {
-	if p.Preset == "opencode-zen" {
-		return OpenCodeAnonymousKey
-	}
-	return ""
 }
 
 // HasKey reports whether key is one of the provider's, on or off.
@@ -418,41 +393,6 @@ func SetKeyProtocol(id, keyRef string, proto Protocol) error {
 	return Save(*p)
 }
 
-// SetKeyPlan says which of the preset's plans (a Region's id) a key is
-// for; empty is the provider's own. Its requests then go to that plan's
-// endpoints, with that plan's models (WithKey).
-func SetKeyPlan(id, keyRef, plan string) error {
-	p, err := Find(id)
-	if err != nil {
-		return err
-	}
-	plan = strings.TrimSpace(plan)
-	if plan != "" {
-		pr := Preset(p.Preset)
-		if pr == nil || !pr.KeyPlans {
-			return fmt.Errorf("%s's keys are all on one plan", p.Name)
-		}
-		if !slices.ContainsFunc(pr.Regions, func(r Region) bool { return r.ID == plan }) {
-			return fmt.Errorf("%s has no plan %q", pr.Name, plan)
-		}
-		// the provider's own plan is kept as none: the key follows the
-		// provider when its plan is changed in the editor
-		if r := p.regionOf(pr); r != nil && r.ID == plan {
-			plan = ""
-		}
-	}
-	i, ok := findKey(p, keyRef)
-	if !ok {
-		return fmt.Errorf("%s has no such key", p.Name)
-	}
-	if i < 0 {
-		p.KeyPlan = plan
-	} else {
-		p.Keys[i].Plan = plan
-	}
-	return Save(*p)
-}
-
 // MaxKeyWeight is the most a key's weight can be.
 const MaxKeyWeight = 1000
 
@@ -484,14 +424,10 @@ func SetKeyWeight(id, keyRef string, weight int) error {
 // WeightOf is the key's weight as Weighted routing counts it: 1 when none.
 func (k KeyAccount) WeightOf() int { return max(k.Weight, 1) }
 
-// WithKey is p using key k: at k's plan's endpoints when k is for a plan
-// of its own (KeyAccount.Plan), and its endpoints narrowed to k's
-// protocol when k has one. It has none left when p doesn't serve that
-// protocol.
+// WithKey is p using key k, with its endpoints narrowed to k's protocol
+// when one is set.
 func (p Provider) WithKey(k KeyAccount) Provider {
 	p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = k.Key, k.Name, k.Protocol, k.Weight, k.Plan
-	p = p.atKeyPlan(k.Plan)
-	p.keyView = true
 	if k.Protocol != "" {
 		for _, pr := range Protocols {
 			if pr != k.Protocol {

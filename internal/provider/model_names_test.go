@@ -16,8 +16,7 @@ import (
 // Zhipu's catalog (zhipuai) doesn't list glm-5-turbo, so it kept its id as
 // its name. A model Zhipu's catalog doesn't list is now named as the other
 // providers serving it name it; the id sent upstream stays, a name the
-// user gave stays theirs, and an Azure deployment keeps the name its owner
-// gave it.
+// user gave stays theirs.
 func TestModelNamedAsElsewhere(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -75,19 +74,6 @@ func TestModelNamedAsElsewhere(t *testing.T) {
 		t.Errorf("named by the user: %+v", e)
 	}
 
-	if err := catalog.SaveLive("my-azure", "", []catalog.Model{{ID: "gpt-x", Name: "gpt-x"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := Save(Provider{ID: "my-azure", Name: "Azure", Preset: AzurePreset, Key: "test-key", Chat: "https://me.openai.azure.com/openai/v1", Models: []string{"gpt-x"}}); err != nil {
-		t.Fatal(err)
-	}
-	a, err := Find("my-azure")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ms := a.Exposed(); len(ms) != 1 || ms[0].Name != "gpt-x" {
-		t.Errorf("an Azure deployment was renamed: %+v", ms)
-	}
 }
 
 // Unlisted picks are named together, so each fallback sees its neighbors.
@@ -114,7 +100,6 @@ func TestPickedNamesAvoidCollisions(t *testing.T) {
 	}{
 		{"unlisted", "", nil, []string{"flash|flash", "fast|fast", "other|Other"}},
 		{"listed name", "", []catalog.Model{{ID: "flash", Name: "Flash"}}, []string{"flash|Flash", "fast|fast", "other|Other"}},
-		{"Azure", AzurePreset, nil, []string{"flash|flash", "fast|fast", "other|other"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := Provider{ID: "name-picks", Preset: c.preset, Models: []string{"flash", "fast", "other"}}
@@ -142,7 +127,6 @@ func TestPickedNamesAvoidCollisions(t *testing.T) {
 // Picking a subset must not refill names Available deliberately left as ids.
 // Unlisted picks still reserve all listed names and ids, even if not picked.
 func TestPickedNamesKeepListed(t *testing.T) {
-	t.Cleanup(AntigravityBuiltinForTest()) // the retired built-in route
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
@@ -164,7 +148,6 @@ func TestPickedNamesKeepListed(t *testing.T) {
 		picks, want               []string
 	}{
 		{"collision fallback", "picked-collision", "vendor", []catalog.Model{{ID: "flash", Name: "flash"}, {ID: "fast", Name: "fast", Context: 1000000}}, []string{"fast"}, []string{"fast|fast"}},
-		{"Antigravity", "antigravity", "", []catalog.Model{{ID: "fast", Context: 1000000}}, []string{"fast"}, []string{"fast|fast"}},
 		{"listed name", "picked-name", "", []catalog.Model{{ID: "flash", Name: "Flash"}}, []string{"flash", "fast"}, []string{"flash|Flash", "fast|fast"}},
 		{"unpicked name", "unpicked-name", "", []catalog.Model{{ID: "flash", Name: "Flash"}}, []string{"fast"}, []string{"fast|fast"}},
 		{"listed id", "picked-id", "", []catalog.Model{{ID: "listed-id", Name: "Listed custom"}}, []string{"listed-id", "alias"}, []string{"listed-id|Listed custom", "alias|alias"}},

@@ -34,11 +34,9 @@ func geminiPairingUpstream(t *testing.T) (*httptest.Server, func() []string) {
 		bodies = append(bodies, string(b))
 		mu.Unlock()
 		if geminiMixesResponseAndText(b) {
-			// Vertex AI's answer to a user turn mixing a functionResponse
-			// with text (#1533)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			io.WriteString(w, vertexModelLast)
+			io.WriteString(w, geminiModelLast)
 			return
 		}
 		if !geminiAnswersEveryCall(b) {
@@ -277,8 +275,7 @@ func TestGeminiAnsweredCallsUnchanged(t *testing.T) {
 // The synthetic answer goes in a turn of its own before what the user said
 // (a turn mixing a functionResponse with text is turned away, #1533), in
 // the turn of answers the client already sent, or, for a Claude model on
-// Antigravity, in the one tool_result turn; a call with no id answered by
-// name is left as it is.
+// A call with no id answered by name stays as it is.
 func TestPairFunctionTurnsShapes(t *testing.T) {
 	call := func(id, name string) map[string]any {
 		fc := map[string]any{"name": name}
@@ -317,19 +314,17 @@ func TestPairFunctionTurnsShapes(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	for _, c := range []struct {
-		name     string
-		in       []map[string]any
-		agClaude bool
-		want     string
+		name string
+		in   []map[string]any
+		want string
 	}{
-		{"before the user's words", []map[string]any{turn("user", text), turn("model", call("a", "A")), turn("user", text)}, false, "user:T model:C user:R user:T"},
-		{"beside the client's answers", []map[string]any{turn("user", text), turn("model", call("a", "A"), call("b", "B")), turn("user", resp("a", "A")), turn("user", text)}, false, "user:T model:CC user:RR user:T"},
-		{"one tool_result turn on Antigravity's Claude", []map[string]any{turn("user", text), turn("model", call("a", "A")), turn("user", text)}, true, "user:T model:C user:RT"},
-		{"last", []map[string]any{turn("user", text), turn("model", call("a", "A"))}, false, "user:T model:C user:R"},
-		{"no id, answered by name", []map[string]any{turn("user", text), turn("model", call("", "A")), turn("user", resp("", "A")), turn("user", text)}, false, "user:T model:C user:R user:T"},
+		{"before the user's words", []map[string]any{turn("user", text), turn("model", call("a", "A")), turn("user", text)}, "user:T model:C user:R user:T"},
+		{"beside the client's answers", []map[string]any{turn("user", text), turn("model", call("a", "A"), call("b", "B")), turn("user", resp("a", "A")), turn("user", text)}, "user:T model:CC user:RR user:T"},
+		{"last", []map[string]any{turn("user", text), turn("model", call("a", "A"))}, "user:T model:C user:R"},
+		{"no id, answered by name", []map[string]any{turn("user", text), turn("model", call("", "A")), turn("user", resp("", "A")), turn("user", text)}, "user:T model:C user:R user:T"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := shape(pairFunctionTurns(c.in, false, c.agClaude)); got != c.want {
+			if got := shape(pairFunctionTurns(c.in)); got != c.want {
 				t.Fatalf("got %s, want %s", got, c.want)
 			}
 		})
@@ -465,7 +460,7 @@ func TestSecondAnswerDroppedWithItsImages(t *testing.T) {
 		name string
 		body []byte
 	}{
-		{"gemini", buildCodeAssistSent(r, "gemini-2.5-pro", "")},
+		{"gemini", buildCodeAssistSent(r, "gemini-2.5-pro")},
 		{"responses", buildResponses(r, "gpt-5.4", "api.openai.com", false)},
 	} {
 		s := string(c.body)
@@ -493,7 +488,7 @@ func TestGeminiClientUnnamedCallsAnsweredInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := []byte(gjson.GetBytes(buildCodeAssistSent(r, "gemini-2.5-pro", ""), "request").Raw)
+	body := []byte(gjson.GetBytes(buildCodeAssistSent(r, "gemini-2.5-pro"), "request").Raw)
 	if !geminiCallTurnCountsMatch(body) {
 		t.Fatalf("call and response counts differ: %s", body)
 	}

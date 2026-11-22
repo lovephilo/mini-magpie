@@ -70,7 +70,7 @@ func TestAccountsOfAPlugin(t *testing.T) {
 	if rows := list(); len(rows) != 1 || rows[0].User != first || !rows[0].Active {
 		t.Fatalf("after forgetting %s: %+v", second, rows)
 	}
-	if _, err := said(t, func() error { return accountsCmd([]string{"accounts", "switch", "nosuch", "a"}) }); err == nil || !strings.Contains(err.Error(), "can be added and switched") {
+	if _, err := said(t, func() error { return accountsCmd([]string{"accounts", "switch", "nosuch", "a"}) }); err == nil || !strings.Contains(err.Error(), "is not ChatGPT or an installed plugin's provider") {
 		t.Fatalf("an unknown one: %v", err)
 	}
 }

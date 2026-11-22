@@ -157,7 +157,13 @@ func TestSetPortServesWhenTheOldOneWasTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	served.Store(nil)
-	t.Cleanup(func() { served.Store(nil) })
+	oldCtx, oldEnd := backendCtx, endBackend
+	backendCtx, endBackend = context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		stopServing()
+		served.Store(nil)
+		backendCtx, endBackend = oldCtx, oldEnd
+	})
 	if gateway.Running() {
 		t.Fatal("another program taken for magpie")
 	}

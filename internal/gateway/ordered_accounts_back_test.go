@@ -41,7 +41,6 @@ func TestOrderedAccountsGiveTheConversationToTheFirst(t *testing.T) {
 			}
 			save("k1", "k2")
 			s := New()
-			t.Cleanup(s.subscription.abortAll)
 			conv := `{"role":"user","content":"fix the bug"}`
 			var got []string
 			for i := range 4 {

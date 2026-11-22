@@ -41,73 +41,22 @@ func revokedReq(t *testing.T, token string) *http.Request {
 	return req
 }
 
-func sideLapsed(t *testing.T, agent, user string) string {
-	t.Helper()
-	for _, l := range sideLogins(agent, "", func(savedLogin) bool { return true }) {
-		if strings.EqualFold(l.User, user) {
-			return l.Lapsed
-		}
-	}
-	t.Fatalf("no %s account %s", agent, user)
-	return ""
-}
-
-// A side account (ZCode, Grok, ... signed in in magpie) whose sign-in its
-// vendor revoked is marked for that credential, kept across a restart,
-// shown on its row, and cleared by a request it serves or a sign-in anew.
-func TestRevokedSideLoginMarkedTillSignedInAgain(t *testing.T) {
+func TestRevokedSignInIgnoresRetiredAccounts(t *testing.T) {
 	signIn(t)
+	req := revokedReq(t, "retired-account-token")
+	saveLogins(t, savedLogin{
+		Agent: "zcode", User: "u@example.com", Auth: json.RawMessage(`{"token":"retired-account-token"}`),
+		Lapsed: "sign in again", Refused: revokedPrefix + credentialMark(req.Header),
+	})
 	resetRevoked()
 	t.Cleanup(resetRevoked)
-	if err := addSideLogin(savedLogin{Agent: "zcode", User: "u@example.com", Auth: json.RawMessage(`{"token":"a"}`)}, "", func(savedLogin) {}); err != nil {
-		t.Fatal(err)
-	}
-	a := &Account{Agent: "zcode", User: "u@example.com"}
-	if _, ok := RevokedSignIn(a, revokedReq(t, "a")); ok {
-		t.Fatal("marked before anything was refused")
-	}
-	NoteRevokedSignIn(context.Background(), a, revokedReq(t, "a"))
-	if why, ok := RevokedSignIn(a, revokedReq(t, "a")); !ok || !strings.Contains(why, "sign in again") {
-		t.Fatalf("not marked: %q %v", why, ok)
-	}
-	if _, ok := RevokedSignIn(a, revokedReq(t, "b")); ok {
-		t.Fatal("another credential of the account is held too")
-	}
-	if got := sideLapsed(t, "zcode", "u@example.com"); !strings.Contains(got, "sign in again") {
-		t.Fatalf("the row isn't said signed out: %q", got)
-	}
-	// a restart reads it from logins.json
-	resetRevoked()
-	if _, ok := RevokedSignIn(a, revokedReq(t, "a")); !ok {
-		t.Fatal("the mark is gone after a restart")
-	}
-
-	// served (its sign-in mended elsewhere): cleared, in logins.json too
-	ServedSignIn(a)
-	if _, ok := RevokedSignIn(a, revokedReq(t, "a")); ok {
-		t.Fatal("still held after a request was served")
-	}
-	resetRevoked()
-	if _, ok := RevokedSignIn(a, revokedReq(t, "a")); ok {
-		t.Fatal("held again after a restart")
-	}
-	if got := sideLapsed(t, "zcode", "u@example.com"); got != "" {
-		t.Fatalf("still said signed out: %q", got)
-	}
-
-	// marked again, then signed in anew in magpie: the row is clear
-	NoteRevokedSignIn(context.Background(), a, revokedReq(t, "a"))
-	if err := addSideLogin(savedLogin{Agent: "zcode", User: "u@example.com", Auth: json.RawMessage(`{"token":"c"}`)}, "", func(savedLogin) {}); err != nil {
-		t.Fatal(err)
-	}
-	if got := sideLapsed(t, "zcode", "u@example.com"); got != "" {
-		t.Fatalf("signed in again, still said signed out: %q", got)
+	if _, ok := RevokedSignIn(&Account{Agent: "codex", User: "me@example.com"}, req); ok {
+		t.Fatal("a retired account's saved revocation affected a ChatGPT request")
 	}
 }
 
-// Claude's, Copilot's and a plugin's accounts keep their own marks.
 func TestRevokedSignInLeavesOthersMarks(t *testing.T) {
-	for _, a := range []*Account{nil, {Agent: "claude", User: "x"}, {Agent: "copilot", User: "x"}, {Agent: "codex"}} {
+	for _, a := range []*Account{nil, {Agent: "claude", User: "x"}, {Agent: "copilot", User: "x"}, {Agent: "zcode", User: "x"}, {Agent: "codex"}} {
 		if RevokedAccount(a) {
 			t.Errorf("%+v marked here", a)
 		}

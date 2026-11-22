@@ -1,28 +1,67 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/testenv"
 )
 
-// onPath puts the agents' commands on PATH, which is how they are found
-// (Gemini CLI by its binary alone).
-func onPath(t *testing.T, names ...string) {
+func telemetryHome(t *testing.T, file, body string) (home, path string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("a #! stand-in isn't a command on Windows")
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("QWEN_HOME", "")
+	path = filepath.Join(home, file)
+	if body != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	bin := t.TempDir()
-	for _, n := range names {
-		testenv.Program(t, filepath.Join(bin, n), "#!/bin/sh\n")
+	return home, path
+}
+
+func jsonAt(t *testing.T, path, key string) (any, bool) {
+	t.Helper()
+	var doc any
+	if err := json.Unmarshal([]byte(readFile(path)), &doc); err != nil {
+		t.Fatalf("%v:\n%s", err, readFile(path))
 	}
-	t.Setenv("PATH", bin)
+	for _, part := range strings.Split(key, ".") {
+		m, ok := doc.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if doc, ok = m[part]; !ok {
+			return nil, false
+		}
+	}
+	return doc, true
+}
+
+func telemetryOf(t *testing.T, a *Agent) TelemetryState {
+	t.Helper()
+	if a.Telemetry == nil {
+		t.Fatalf("%s has no telemetry switch", a.ID)
+	}
+	st, err := a.Telemetry.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
 }
 
 // OipsAnthony on X: Settings › Privacy turns off every agent's telemetry,
@@ -30,105 +69,73 @@ func onPath(t *testing.T, names ...string) {
 // agent is back to its own row's choice, and a value of the user's own is
 // never written over.
 func TestTelemetryAllOff(t *testing.T) {
-	home, gpath := telemetryHome(t, ".gemini/settings.json", `{"ui": {"theme": "x"}}`)
-	onPath(t, "gemini", "qwen", "codex")
-	qpath := filepath.Join(home, ".qwen", "settings.json")
-	writeAt(t, qpath, `{}`)
-	// Codex: the user keeps analytics on themselves
-	const codexTheirs = "[analytics]\nenabled = true\n"
-	cpath := filepath.Join(home, ".codex", "config.toml")
-	writeAt(t, cpath, codexTheirs)
-	// Qwen Code off by its own row before
-	if err := qwen(home).SetTelemetry(true); err != nil {
+	_, path := telemetryHome(t, ".pi/agent/settings.json", `{"theme":"dark"}`)
+	a := mustFind(t, "pi")
+	if err := SetTelemetryAll(true); err != nil {
 		t.Fatal(err)
-	}
-
-	err := SetTelemetryAll(true)
-	if err == nil || !strings.Contains(err.Error(), "Codex") {
-		t.Fatalf("Codex's own on isn't named: %v", err)
 	}
 	if !settings.Load().AgentTelemetryOff {
-		t.Fatal("the switch wasn't saved")
+		t.Fatal("the privacy setting was not saved")
 	}
-	if readFile(cpath) != codexTheirs {
-		t.Fatalf("the user's Codex value was written over:\n%s", readFile(cpath))
+	if v, ok := jsonAt(t, path, "enableInstallTelemetry"); !ok || v != false {
+		t.Errorf("Pi telemetry was not turned off:\n%s", readFile(path))
 	}
-	if v, ok := jsonAt(t, gpath, "privacy.usageStatisticsEnabled"); !ok || v != false {
-		t.Fatalf("Gemini CLI not turned off:\n%s", readFile(gpath))
+	if err := a.SetTelemetry(false); !errors.Is(err, ErrTelemetryAllOff) {
+		t.Errorf("Pi's own control turned telemetry back on: %v", err)
 	}
-	// an agent's own row is held while it is on
-	if err := gemini(home).SetTelemetry(false); !errors.Is(err, ErrTelemetryAllOff) {
-		t.Fatalf("Gemini CLI's row turned on under the switch: %v", err)
-	}
-	if err := qwen(home).SetTelemetry(false); !errors.Is(err, ErrTelemetryAllOff) {
-		t.Fatalf("Qwen Code's row turned on under the switch: %v", err)
-	}
-
-	// Claude Code found later
-	cl := filepath.Join(home, ".claude", "settings.json")
-	writeAt(t, cl, `{"model": "opus"}`)
-	if err := KeepTelemetryOff(claude(home)); err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range []string{"env.DISABLE_TELEMETRY", "env.DISABLE_ERROR_REPORTING"} {
-		if v, ok := jsonAt(t, cl, k); !ok || v != "1" {
-			t.Fatalf("Claude Code found later kept %s:\n%s", k, readFile(cl))
-		}
-	}
-
 	if err := SetTelemetryAll(false); err != nil {
 		t.Fatal(err)
 	}
 	if settings.Load().AgentTelemetryOff {
-		t.Fatal("the switch is still on")
+		t.Error("the privacy setting is still on")
 	}
-	if _, ok := jsonAt(t, gpath, "privacy.usageStatisticsEnabled"); ok {
-		t.Fatalf("Gemini CLI not back on:\n%s", readFile(gpath))
+	if _, ok := jsonAt(t, path, "enableInstallTelemetry"); ok {
+		t.Errorf("the global setting left its value:\n%s", readFile(path))
 	}
-	if v, _ := jsonAt(t, gpath, "ui.theme"); v != "x" {
-		t.Fatalf("the user's Gemini CLI settings moved:\n%s", readFile(gpath))
+	if v, _ := jsonAt(t, path, "theme"); v != "dark" {
+		t.Errorf("Pi's theme changed:\n%s", readFile(path))
 	}
-	if _, ok := jsonAt(t, cl, "env.DISABLE_TELEMETRY"); ok {
-		t.Fatalf("Claude Code not back on:\n%s", readFile(cl))
-	}
-	// Qwen Code's own row said off: it stays off
-	if st := telemetryOf(t, qwen(home)); !st.Off {
-		t.Fatalf("Qwen Code's own off was undone: %+v", st)
-	}
-	if readFile(cpath) != codexTheirs {
-		t.Fatalf("Codex's file changed:\n%s", readFile(cpath))
-	}
-	// and the rows are the user's again
-	if err := qwen(home).SetTelemetry(false); err != nil {
-		t.Fatal(err)
+	if err := a.SetTelemetry(true); err != nil {
+		t.Errorf("Pi's own control remained held: %v", err)
 	}
 }
 
-// An agent the user turned off in its own config stays as they wrote it
-// when the switch goes off again.
-func TestTelemetryAllLeavesTheUsersOff(t *testing.T) {
-	const theirs = `{"privacy": {"usageStatisticsEnabled": false}}`
-	_, gpath := telemetryHome(t, ".gemini/settings.json", theirs)
-	onPath(t, "gemini")
-	if err := SetTelemetryAll(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := SetTelemetryAll(false); err != nil {
-		t.Fatal(err)
-	}
-	if readFile(gpath) != theirs {
-		t.Fatalf("the user's own off was changed:\n%s", readFile(gpath))
+// The global control preserves the user’s own choices in Pi’s settings.
+func TestTelemetryAllLeavesTheUsersChoice(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		refused    bool
+	}{
+		{"on", `{"enableInstallTelemetry": true}`, true},
+		{"off", `{"enableInstallTelemetry": false}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, path := telemetryHome(t, ".pi/agent/settings.json", c.body)
+			err := SetTelemetryAll(true)
+			if c.refused != (err != nil) || err != nil && !strings.Contains(err.Error(), "Pi") {
+				t.Fatalf("turning off telemetry: %v", err)
+			}
+			if !settings.Load().AgentTelemetryOff || readFile(path) != c.body {
+				t.Fatalf("switch on: Pi file = %s", readFile(path))
+			}
+			if err := SetTelemetryAll(false); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(path); got != c.body {
+				t.Errorf("switch off: Pi file = %s", got)
+			}
+		})
 	}
 }
 
 // An unreadable settings.json is unknown: nothing is turned off by it.
 func TestTelemetryAllUnreadableSettings(t *testing.T) {
-	home, gpath := telemetryHome(t, ".gemini/settings.json", `{}`)
+	home, gpath := telemetryHome(t, ".pi/agent/settings.json", `{}`)
 	writeAt(t, settings.Path(), `{"agentTelemetryOff": true`)
 	if TelemetryAllOff() {
 		t.Fatal("an unreadable settings.json read as on")
 	}
-	if err := KeepTelemetryOff(gemini(home)); err == nil {
+	if err := KeepTelemetryOff(pi(home)); err == nil {
 		t.Fatal("no error for an unreadable settings.json")
 	}
 	if readFile(gpath) != `{}` {

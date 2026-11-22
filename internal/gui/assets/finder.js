@@ -34,7 +34,7 @@ const CONCEPTS = [
   "backup export import restore 备份 导出 导入 恢复 備份 匯出 匯入 還原 バックアップ 復元 sicherung | sync and backup|backup",
   "redact desensitiz sensitive secret password pii 脱敏 隐私 敏感 密码 掩码 去敏 隱私 遮罩 密碼 マスク 秘密 パスワード maskier datenschutz | privacy|what to mask|masking",
   "lan remote phone mobile tailscale 局域网 远程 共享 手机 内网 區域網 遠端 共用 手機 リモート 共有 スマホ fernzugriff | sharing|local network|browser access|another magpie|network and sharing",
-  "cost money price spend billing 费用 花费 价格 账单 金额 花了多少 費用 價格 帳單 料金 価格 kosten preis | currency|menu bar cost|price rate|totals in|low balance alert",
+  "cost money price spend billing 费用 花费 价格 账单 金额 花了多少 費用 價格 帳單 料金 価格 kosten preis | currency|menu bar cost|price rate|low balance alert",
   "quota rate_limit 额度 配额 限额 余量 限流 額度 配額 クォータ 上限 kontingent | allowance|requests per minute|rate limited|concurrency",
   "tray menubar menu_bar status_bar 托盘 菜单栏 状态栏 系統匣 選單列 狀態列 メニューバー トレイ menüleiste | menu bar|tray|bar icon",
   "hotkey shortcut keybind keyboard 快捷键 热键 快捷鍵 熱鍵 ショートカット tastenkürzel | quick panel shortcut",
@@ -221,7 +221,7 @@ async function drawn(sel) {
   return null;
 }
 const LIB_TABS = [["instructions", "Instructions"], ["memory", "Memory"], ["mcp", "MCP servers", "mcp"], ["skills", "Skills"], ["hooks", "Hooks"],
-  ["env", "Environment variables", "env"], ["subagents", "Subagents"], ["plugins", "Claude plugins"]];
+  ["env", "Environment variables", "env"], ["subagents", "Subagents"], ["plugins", "Library plugins"]];
 const USE_TABS = [["usage", "Overview", "allowances quota"], ["requests", "Requests", "ledger"], ["sessions", "Sessions"], ["context", "Context"]];
 // what a provider's editor sets, and the words a reader may look for it by;
 // when says whether this provider's editor has it

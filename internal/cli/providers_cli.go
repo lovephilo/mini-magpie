@@ -9,7 +9,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,12 +30,12 @@ var amber = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B4530
 
 const providerUsage = `usage:
   magpie providers                        list providers, keys and who uses them
-  magpie presets                          list the vendors magpie knows out of the box
+  magpie presets                          list the Remote magpie preset
   magpie provider <id>                    show one provider and its models
-  magpie provider add <preset> <key>      add a preset vendor   e.g. magpie provider add deepseek sk-…
-                                          again, it adds another (deepseek-2); k=v pairs too: id, name, header.X-Foo
+  magpie provider add remote-magpie <key> url=<address>   use another computer's magpie
+  magpie plugin login <provider>          add an installed plugin's provider
+  magpie accounts add codex               sign in with a ChatGPT subscription
   magpie provider add <name> k=v…         add a custom vendor   k: url, anthropic, responses, gemini, decide, key, models, catalog, icon, header.X-Foo, balance, balance.path, balance.method, balance.token, models.url, list, search, user-agent,
-                                          access.key, access.secret (a Volcengine access key, or a Tencent Cloud SecretId and SecretKey, for its plan's windows)
   magpie provider set <id> k=v…           change a provider's settings, with the same k=v pairs as add;
                                           codex=as-sent sends Codex's Responses requests as Codex sent them
                                           (a relay that checks they are Codex's own), codex=default fits them;
@@ -48,9 +47,6 @@ const providerUsage = `usage:
                                           routing=smart|order|rotate|usage|pace|weight|free|fast|drain spreads requests
                                           over its keys or accounts (fast: the one that answered fastest lately first;
                                           drain: one until it is used up, then the next, never back to an earlier one);
-                                          prompt=as-written sends Antigravity the system prompt exactly as written;
-                                          prompt=default, the default, rewords the lines Google answers with a
-                                          false 429 (Codex's, Claude Code's, Hermes' old persona, oh-my-pi's)
                                           additional-tools=on sends a tool Claude Code's tool search loads to its
                                           Responses API where it was loaded (an additional_tools item, which
                                           keeps the cache); OpenAI's API and a ChatGPT (Codex) account do so by
@@ -154,7 +150,7 @@ const providerUsage = `usage:
                                           yes: kept on this computer; sync neither sends it out nor lets
                                           another computer's copy replace or remove it
   magpie provider off|on <id>             switch it off (kept, but no agent or request uses it), or on again
-  magpie provider test <id> [--as codex|claude-code] [model…]
+  magpie provider test <id> [--as codex] [model…]
                                           send a tiny request through each endpoint, or to each model;
                                           --as asks it as that agent does, for a relay that serves only it
   magpie provider rm <id>                 remove a provider
@@ -165,23 +161,9 @@ const providerUsage = `usage:
        magpie provider add remote-magpie sk-magpie-… url=http://192.168.1.20:3425 id=office
                                    (another computer's magpie, shared on its network: its models and routing
                                     groups as office/…, each request sent on in the API the agent spoke)
-       magpie provider add bailian-decision sk-… workspace=<workspace id>   (or region=ap-southeast-1, or region=token-plan with an sk-sp- key)
-       magpie provider add bailian-token-plan sk-sp-…   (Bailian's Token Plan: its chat models, and its decision model for routing groups;
-                                    qwen-token-plan is the Qwen AI platform's, qwen-decision its pay-as-you-go decision model)
-       magpie provider add qwencloud sk-ws-… region=us-east-1   (Qwen Cloud, Alibaba's international platform, pay as you go;
-                                    qwencloud-token-plan sk-sp-… is its Token Plan)
-       magpie provider add google-vertex project=my-project impersonate=vertex@my-project.iam.gserviceaccount.com
-                                   (Google Vertex AI in your Google Cloud project, with no key: signed with gcloud's
-                                    Application Default Credentials (gcloud auth application-default login) unless
-                                    credentials=<file> names another, a service account key too; impersonate= needs
-                                    roles/iam.serviceAccountTokenCreator on that account; location= global (the
-                                    default), us, eu or a region such as us-central1; set changes them, empty clears)
-       magpie provider add google-vertex AQ.Ab8R…   (Vertex AI express mode: an API key, no project or gcloud; Gemini
-                                    models only. project= beside it asks that project's address with the key;
-                                    url=https://my-proxy.example.com asks a gateway that answers as Vertex AI does)
        magpie provider add "My Decider" decide=https://decide.example.com/v1 key=sk-… models=my-decision-model
                                    (a System One API, POST …/systemone: it routes groups, its models are never an agent's)
-       magpie provider add anthropic sk-… id=anthropic-ws2 name="Anthropic WS2" header.anthropic-workspace-id=wrkspc_…
+       magpie provider add "Anthropic WS2" anthropic=https://api.anthropic.com key=sk-… header.anthropic-workspace-id=wrkspc_…
        magpie provider set my-relay models.url=https://relay.example.com/api/models catalog=
        magpie provider set volcengine list=off models=ep-20261108-abcde
                                    (its model list is never asked for: only the models given by id are served)
@@ -191,10 +173,10 @@ const providerUsage = `usage:
        magpie provider set my-relay search=yes
                                    (the relay answers Claude Code's WebSearch and Codex's web search itself, web_search
                                     and web.run's /alpha/search: those go to it as sent, not through magpie's search)
-       magpie provider add lmstudio address=http://192.168.1.5:1234
-       magpie provider set lmstudio address=192.168.1.5:1234
-                                   (Ollama, LM Studio, oMLX or MLX-Serve on another port or computer: each of its
-                                    URLs moves there, keeping its path; address= alone puts it back at the default)
+       magpie provider add "LM Studio" url=http://192.168.1.5:1234/v1
+       magpie provider set <id> address=192.168.1.5:1234
+                                   (moves each existing URL there, keeping its path; address= restores the
+                                    default address of an existing preset such as Ollama or LM Studio)
        magpie provider set ollama unmasked=yes
                                    (Settings' redaction leaves its requests as written, at any address: your call,
                                     so mind a relay that passes them on to a vendor; a subscription or a plugin's
@@ -243,20 +225,6 @@ func keyColumn(p provider.Provider) string {
 		return amber.Render("○ "+p.AccountShown(p.Account.User)+" is signed out") + muted.Render(" · sign in again")
 	case p.Account != nil:
 		return green.Render("●") + " " + muted.Render("signed in as "+p.AccountShown(p.Account.User))
-	case p.IsVertex() && !p.Ready():
-		// no project an address can be made of (providers.json edited
-		// by hand): nothing is asked, as the app's row says
-		return amber.Render("○ needs a project or an API key")
-	case p.IsVertex() && p.Key != "":
-		return green.Render("●") + " " + muted.Render(provider.Mask(p.Key))
-	case p.IsVertex():
-		// no key: a token minted from the user's Google credentials,
-		// traded for a service account's when it impersonates one
-		who := "Google credentials"
-		if p.Vertex != nil && p.Vertex.Impersonate != "" {
-			who += " as " + p.Vertex.Impersonate
-		}
-		return green.Render("●") + " " + muted.Render(who)
 	case p.Key != "":
 		return green.Render("●") + " " + muted.Render(provider.Mask(p.Key))
 	case p.Ready():
@@ -279,7 +247,7 @@ func providers() error {
 		if bad != nil {
 			return bad
 		}
-		fmt.Println(muted.Render("no providers yet ·"), "magpie provider add deepseek sk-…", muted.Render("· magpie presets lists the vendors"))
+		fmt.Println(muted.Render("no providers yet ·"), "magpie provider help")
 		return nil
 	}
 	uses := usesByProvider()
@@ -366,36 +334,12 @@ func presets() error {
 	for _, p := range provider.All() {
 		have[p.ID], have[p.Preset] = true, true
 	}
-	kind := provider.Kind("")
-	// partners first, as the app lists them: their heading says they pay
-	all := []provider.PresetDef{}
-	var shown []string
-	for _, pa := range provider.PartnersNow(3 * time.Second) {
-		all = append(all, pa.PresetDef)
-		shown = append(shown, pa.ID)
-	}
-	provider.CountPartner(provider.PartnerShown, shown...)
-	provider.NoticePartners(shown...)
-	for _, pr := range append(all, provider.Presets()...) {
-		if pr.Kind != kind {
-			kind = pr.Kind
-			fmt.Println(faint.Render("  " + map[provider.Kind]string{provider.KindPartner: "partners (sponsors)", provider.KindVendor: "vendors", provider.KindRelay: "relays", provider.KindLocal: "local", provider.KindRemote: "another computer's magpie"}[kind]))
-		}
-		name := bold.Render(pr.Name)
-		if pr.Sponsored && pr.Kind != provider.KindPartner {
-			name += " " + faint.Render("sponsored")
-		}
-		state := muted.Render("magpie provider add " + pr.ID + " <key>")
-		if pr.NoKey {
-			state = muted.Render("magpie provider add " + pr.ID)
-		}
-		if pr.ID == provider.VertexPreset {
-			state = muted.Render("magpie provider add " + pr.ID + " project=<project id>")
-		}
+	for _, pr := range provider.AddablePresets() {
+		state := muted.Render("magpie provider add " + pr.ID + " <key> url=<address>")
 		if have[pr.ID] {
 			state = green.Render("✓ added")
 		}
-		fmt.Printf("  %s  %s  %s\n", pad(name, 28), pad(muted.Render(pr.ID), 14), state)
+		fmt.Printf("  %s  %s  %s\n", pad(bold.Render(pr.Name), 28), pad(muted.Render(pr.ID), 14), state)
 	}
 	return nil
 }
@@ -427,7 +371,7 @@ func models(args []string) error {
 	} else if len(entries) == 0 && bad != nil {
 		return bad
 	} else if len(entries) == 0 {
-		fmt.Println(muted.Render("no models yet · add a provider first:"), "magpie provider add deepseek sk-…")
+		fmt.Println(muted.Render("no models yet · add a provider first:"), "magpie accounts add codex")
 		return nil
 	}
 	w := 0
@@ -638,7 +582,7 @@ func providerCmd(args []string) error {
 		return nil
 	case "test":
 		// with models named, a request to each of them; else one per endpoint
-		// --as codex|claude-code, anywhere after test: asked as that agent asks
+		// --as codex can appear anywhere after test.
 		as := ""
 		for i := 0; i < len(rest); i++ {
 			if v, ok := strings.CutPrefix(rest[i], "--as="); ok {
@@ -650,7 +594,7 @@ func providerCmd(args []string) error {
 			}
 		}
 		if len(rest) < 1 {
-			return fmt.Errorf("magpie provider test <id> [--as codex|claude-code] [model…]")
+			return fmt.Errorf("magpie provider test <id> [--as codex] [model…]")
 		}
 		p, err := provider.Find(rest[0])
 		if err != nil {
@@ -835,10 +779,10 @@ func providerCmd(args []string) error {
 	return showProvider(*p)
 }
 
-// addProvider: `magpie provider add <preset> [key]` or `magpie provider add <name> k=v…`
+// addProvider adds another computer's magpie or a provider with addresses the user supplies.
 func addProvider(rest []string) error {
 	if len(rest) == 0 {
-		return fmt.Errorf("magpie provider add <preset> <key>   or   magpie provider add <name> k=v…\n\n%s", providerUsage)
+		return fmt.Errorf("%s", providerUsage)
 	}
 	if len(rest) == 1 && slices.ContainsFunc(provider.Excluded(), func(x provider.Exclusion) bool { return x.Provider == strings.ToLower(rest[0]) }) {
 		// a signed-in account the user removed comes back with its picks
@@ -848,7 +792,7 @@ func addProvider(rest []string) error {
 		return announce(strings.ToLower(rest[0]))
 	}
 	var p provider.Provider
-	if pr, err := provider.FromPreset(strings.ToLower(rest[0])); err == nil {
+	if pr, err := provider.FromAddablePreset(strings.ToLower(rest[0])); err == nil {
 		p = pr
 		if len(rest) > 1 && !strings.Contains(rest[1], "=") {
 			p.Key = rest[1]
@@ -857,19 +801,16 @@ func addProvider(rest []string) error {
 			rest = rest[1:]
 		}
 	} else {
+		if len(rest) > 1 && !strings.Contains(rest[1], "=") {
+			return err
+		}
 		p = provider.Provider{Name: rest[0]}
 		rest = rest[1:]
 	}
 	if err := applyPairs(&p, rest); err != nil {
 		return err
 	}
-	// adding a preset that is already here adds another of it (deepseek-2),
-	// for another key or another header, rather than replacing the first
 	id, err := provider.Add(p)
-	if err != nil && p.IsVertex() && (p.Vertex == nil || strings.TrimSpace(p.Vertex.Project) == "") {
-		// the pair that gives the project, which Save's words don't name
-		return fmt.Errorf("%w · magpie provider add %s project=<your Google Cloud project's id>, or give an API key", err, p.Preset)
-	}
 	if err != nil {
 		return err
 	}
@@ -990,41 +931,8 @@ func showProviderAsking(p provider.Provider, ask bool) error {
 		from := p.Account.Agent + "'s own sign-in"
 		if p.IsPlugin() {
 			from = p.Name + "'s sign-in"
-			if provider.PluginServes(p.ID) {
-				from = p.ID + "'s own sign-in" // as the built-in said
-			}
 		}
 		kv("account", who+muted.Render("  from "+from))
-	case p.IsVertex():
-		// no key: where its requests go, and the Google credentials that
-		// sign them
-		v := provider.Vertex{}
-		if p.Vertex != nil {
-			v = *p.Vertex
-		}
-		project := v.Project
-		if !p.Ready() {
-			project = amber.Render(cmp.Or(project, "not set")) + muted.Render("  magpie provider set "+p.ID+" project=…")
-		}
-		if p.Key != "" {
-			// an API key: express mode, or the project's address
-			kv("key", muted.Render(provider.Mask(p.Key)))
-			if v.BaseURL != "" {
-				kv("url", v.BaseURL)
-			}
-			if p.VertexExpress() {
-				kv("mode", "express: Gemini models, no project")
-				break
-			}
-		}
-		kv("project", project)
-		kv("location", v.Location)
-		creds := v.Credentials
-		if creds == "" {
-			creds = "gcloud's Application Default Credentials" + muted.Render("  gcloud auth application-default login")
-		}
-		kv("signs with", creds)
-		kv("as", v.Impersonate)
 	case p.Key != "":
 		kv("key", muted.Render(provider.Mask(p.Key)))
 	case p.Ready():
@@ -1129,28 +1037,10 @@ func atAddress(p *provider.Provider, addr string) error {
 }
 
 func applyPairs(p *provider.Provider, pairs []string) error {
-	workspace := ""
 	for _, kv := range pairs {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
 			return fmt.Errorf("expected key=value, got %q\n\n%s", kv, providerUsage)
-		}
-		if p.IsVertex() && slices.Contains([]string{"url", "baseurl"}, strings.ToLower(k)) {
-			// an API key's gateway: Google's token never goes there, so
-			// it is kept only with a key (Save says so)
-			x := provider.Vertex{}
-			if p.Vertex != nil {
-				x = *p.Vertex
-			}
-			x.BaseURL = strings.TrimSpace(v)
-			p.Vertex = &x
-			continue
-		}
-		if p.IsVertex() && slices.Contains([]string{"chat", "openai", "responses", "anthropic", "decide", "address"}, strings.ToLower(k)) {
-			// asked only at the address its project and location make, so
-			// that its Google token goes nowhere else: one given here would
-			// be dropped without a word
-			return fmt.Errorf("%s is asked at its Google Cloud project's own address (project= and location= say where), or at url= with an API key", p.Name)
 		}
 		switch strings.ToLower(k) {
 		case "id":
@@ -1178,43 +1068,8 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 			// a System One root (…/systemone is asked under it): the
 			// provider routes groups, its models any name (#647)
 			p.Decide = v
-		case "workspace":
-			workspace = strings.TrimSpace(v)
-		case "project", "location", "credentials", "impersonate":
-			// Google Vertex AI's project and location, and the Google
-			// credentials that sign its requests in place of a key; empty
-			// clears one, and location= is global again
-			if !p.IsVertex() {
-				return fmt.Errorf("%s= is Google Vertex AI's, and %s isn't Vertex AI", strings.ToLower(k), p.Name)
-			}
-			x := provider.Vertex{}
-			if p.Vertex != nil {
-				x = *p.Vertex
-			}
-			switch v = strings.TrimSpace(v); strings.ToLower(k) {
-			case "project":
-				x.Project = v
-			case "location":
-				x.Location = v
-			case "credentials":
-				// a file named from where the command runs: the gateway,
-				// which runs nowhere in particular, needs its full path
-				if v != "" && !filepath.IsAbs(v) && !strings.HasPrefix(v, "~") {
-					if abs, err := filepath.Abs(v); err == nil {
-						v = abs
-					}
-				}
-				x.Credentials = v
-			default:
-				x.Impersonate = v
-			}
-			p.Vertex = &x
 		case "region", "plan":
 			pr := provider.Preset(p.Preset)
-			if p.IsVertex() {
-				// what Google Cloud calls a region is Vertex AI's location
-				return fmt.Errorf("%s has no regions or plans to pick: location= says where it is asked (global, us, eu or a region such as us-central1)", p.Name)
-			}
 			if pr == nil || len(pr.Regions) == 0 {
 				return fmt.Errorf("%s has no regions or plans to pick", p.Name)
 			}
@@ -1259,13 +1114,6 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 			}
 		case "balance.token":
 			p.BalanceToken = v
-		case "access.key":
-			// a Volcengine account's access key, which Ark tells its
-			// Coding or Agent Plan's windows to (#1427), or a Tencent Cloud
-			// SecretId, which TokenHub tells Token Plan 企业版's usage to (#1574)
-			p.AccessKeyID = v
-		case "access.secret":
-			p.SecretAccessKey = v
 		case "models.url":
 			p.ModelsURL = v
 		case "list":
@@ -1314,19 +1162,6 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 				p.UpstreamProviders = false
 			default:
 				return fmt.Errorf("upstream-providers=on|off, not %q", v)
-			}
-		case "prompt":
-			// as-written: Antigravity's subscription is sent the system
-			// prompt exactly as the agent wrote it, the lines Google turns
-			// away with a 429 included; default rewords those lines
-			// (Provider.PromptAsWritten)
-			switch strings.ToLower(v) {
-			case "as-written", "as-sent", "on", "yes":
-				p.PromptAsWritten = true
-			case "default", "no", "off":
-				p.PromptAsWritten = false
-			default:
-				return fmt.Errorf("prompt=as-written|default, not %q", v)
 			}
 		case "additional-tools":
 			// on: a tool an Anthropic client's tool search loads goes to
@@ -1574,14 +1409,7 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 		return fmt.Errorf("socket=%s: %s has no Responses API of its own to speak a WebSocket to; only a provider with responses= and a key can", p.Socket, p.Name)
 	}
 	if p.NativeCompaction && !p.CarriesCompaction() {
-		return fmt.Errorf("compaction=native: %s can't carry Codex's own compaction; only a provider with a Responses API (responses=), a ChatGPT account or GitHub Copilot can", p.Name)
-	}
-	if workspace != "" {
-		// Bailian's decision model is asked at the workspace's own host
-		if !strings.Contains(p.Decide, provider.WorkspaceID) {
-			return fmt.Errorf("workspace= fills in a Bailian workspace's host, and %s's decision API names none", p.Name)
-		}
-		p.Decide = strings.ReplaceAll(p.Decide, provider.WorkspaceID, workspace)
+		return fmt.Errorf("Codex native compaction for %s requires a Responses API (responses=)", p.Name)
 	}
 	return nil
 }
@@ -1746,10 +1574,6 @@ func serve() error {
 			time.Sleep(time.Minute)
 		}
 	}()
-	// Codex's background app-server, restarted when it has the list from
-	// before a change and no codex session is on it
-	go agent.KeepCodexDaemonCurrent(context.Background())
-	go agent.KeepCodexRolloutsPortable(context.Background())
 	// a launch agent an older magpie wrote, brought up to date (#2961)
 	daemon.Mend()
 	public := advertisedURL()
@@ -1768,7 +1592,7 @@ func serve() error {
 		fmt.Println(amber.Render("!"), err) // served without it, as no providers
 	}
 	if n == 0 {
-		fmt.Println(amber.Render("!"), "no models yet ·", "magpie provider add deepseek sk-…")
+		fmt.Println(amber.Render("!"), "no models yet ·", "magpie accounts add codex")
 	} else {
 		fmt.Printf("  %d models · %s\n", n, muted.Render("magpie models"))
 	}
@@ -2646,8 +2470,6 @@ func billingWord(b string) string {
 		return "plan"
 	case provider.BillingPAYG:
 		return "pay as you go"
-	case provider.BillingMixed:
-		return "plan and pay as you go"
 	}
 	return b
 }

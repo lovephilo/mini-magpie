@@ -3,162 +3,122 @@ package gateway
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// agyTurn sends one chat turn for an Antigravity model to s.
-func agyTurn(s *Server) (int, string) {
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"antigravity/gemini-3.8-flash","stream":false,"messages":[{"role":"user","content":"hi"}]}`)))
-	return rec.Code, rec.Body.String()
+// A suspended Google account's error is replayed while it rests, without
+// retrying the account or extending the rest. The test uses the agy-cli
+// plugin through its normal provider transport.
+func TestSuspendedPluginAccountKeepsItsRest(t *testing.T) {
+	const suspended = `{"error":{"code":403,"message":"This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.","status":"PERMISSION_DENIED"}}`
+	for _, affinity := range []string{"", provider.AffinityStrict} {
+		t.Run("affinity="+affinity, func(t *testing.T) {
+			var calls atomic.Int32
+			var blocked atomic.Bool
+			pid := besideFake(t, "agy-cli", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				calls.Add(1)
+				if blocked.Load() {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					io.WriteString(w, suspended)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, sse(`data: {"choices":[{"delta":{"content":"hello"}}]}`,
+					`data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`, `data: [DONE]`))
+			}))
+			p, err := provider.Find(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Affinity = affinity
+			if err := provider.Save(*p); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			const session = "held-account"
+			body := `{"model":"` + pid + `/fake-1","messages":[{"role":"user","content":"hi"}]}`
+			if code, reply := postAs(t, s, session, body); code != http.StatusOK || !strings.Contains(reply, "hello") {
+				t.Fatalf("first turn: %d %s", code, reply)
+			}
+			blocked.Store(true)
+			check := func() {
+				t.Helper()
+				code, reply := postAs(t, s, session, body)
+				if code != http.StatusForbidden || !strings.Contains(reply, "violation of Terms of Service") {
+					t.Fatalf("suspended turn: %d %s", code, reply)
+				}
+				tries := lastRoute(s).Tries
+				if len(tries) != 1 || tries[0].Fail != failRestricted {
+					t.Fatalf("tries %+v", tries)
+				}
+			}
+			check()
+			first := lastRoute(s).Tries[0]
+			if first.Rest == nil || first.Rest.Key == "" {
+				t.Fatalf("restriction wasn't saved: %+v", first)
+			}
+			id := first.Rest.Key
+			rest, ok := restOf(id)
+			if !ok || rest.Why != failRestricted {
+				t.Fatalf("rest %s: %+v, found %v", id, rest, ok)
+			}
+			for range 3 {
+				check()
+			}
+			if count := calls.Load(); count != 2 {
+				t.Fatalf("upstream received %d calls, want 2", count)
+			}
+			if held, ok := restOf(id); !ok || !held.Until.Equal(rest.Until) {
+				t.Fatalf("rest changed from %+v to %+v", rest, held)
+			}
+			if !s.Unrest(id) {
+				t.Fatal("could not lift the rest")
+			}
+			check()
+			if count := calls.Load(); count != 3 {
+				t.Fatalf("upstream received %d calls after lifting the rest, want 3", count)
+			}
+		})
+	}
 }
 
-// Every account Google suspended, resting as restricted, is not asked
-// again while it rests: the agent is given Google's refusal at once, and
-// the rest isn't taken anew, so it ends when it would. Before, restLast
-// and probeOne kept one resting account for each request, and every
-// request was sent to one of them and refused (leowang on Discord: two
-// suspended Antigravity accounts, 23 and 22 tries, none answered). Lifted
-// on the Routing page, the account is asked again.
-func TestSuspendedAccountsNotAskedWhileTheyRest(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	var asked []string
-	s, _ := antigravityGroupFor(t, []string{"u1@example.com", "u2@example.com"}, "gemini-3.8-flash", func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+// A plain 403 without account restriction moves on to the provider's next
+// account.
+func TestPlain403MovesToNextAccount(t *testing.T) {
+	codexSignedIn(t, "b@example.com")
+	if err := provider.SetRouting("codex", provider.Ordered); err != nil {
+		t.Fatal(err)
+	}
+	var tried []string
+	chatgptRefusing(t, &tried, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
-		io.WriteString(w, antigravitySuspended)
+		io.WriteString(w, `{"error":{"message":"Forbidden"}}`)
 	})
-	if code, out := agyTurn(s); code != 403 || !strings.Contains(out, "violation of Terms of Service") || !slices.Equal(asked, []string{"u1@example.com", "u2@example.com"}) {
-		t.Fatalf("first turn: %d %s, asked %v", code, out, asked)
-	}
-	r1, ok1 := restOf("antigravity@u1@example.com")
-	r2, ok2 := restOf("antigravity@u2@example.com")
-	if !ok1 || !ok2 || r1.Why != failRestricted || r2.Why != failRestricted {
-		t.Fatalf("rests %+v %v, %+v %v", r1, ok1, r2, ok2)
-	}
-	for n := 2; n <= 6; n++ {
-		asked = nil
-		code, out := agyTurn(s)
-		if code != 403 || !strings.Contains(out, "violation of Terms of Service") || len(asked) != 0 {
-			t.Fatalf("turn %d: %d %s, asked %v", n, code, out, asked)
-		}
-		if tr := lastRoute(s).Tries; len(tr) == 0 || tr[len(tr)-1].Fail != failRestricted {
-			t.Fatalf("turn %d's tries %+v", n, tr)
-		}
-	}
-	if r, _ := restOf("antigravity@u1@example.com"); !r.Until.Equal(r1.Until) {
-		t.Fatalf("u1's rest moved from %v to %v", r1.Until, r.Until)
-	}
-	if r, _ := restOf("antigravity@u2@example.com"); !r.Until.Equal(r2.Until) {
-		t.Fatalf("u2's rest moved from %v to %v", r2.Until, r.Until)
-	}
-	// an appeal went through for u1: it is asked again, and u2 still not
-	if !s.Unrest("antigravity@u1@example.com") {
-		t.Fatal("u1's rest not lifted")
-	}
-	asked = nil
-	if code, _ := agyTurn(s); code != 403 || !slices.Equal(asked, []string{"u1@example.com"}) {
-		t.Fatalf("after the lift: %d, asked %v", code, asked)
+	if code, body := postAs(t, New(), "", `{"model":"codex/gpt-5.5","messages":[{"role":"user","content":"hi"}]}`); code != 200 || strings.Join(tried, ",") != "acct-1,acct-2" {
+		t.Fatalf("%d %s; asked %v", code, body, tried)
 	}
 }
 
-// The same for any vendor's account restriction (here magpie's words for
-// ZCode's risk control, on a ChatGPT account): the lone account resting
-// as restricted is not asked by the next requests.
-func TestRestrictedLoneAccountNotAskedWhileItRests(t *testing.T) {
+// A request refused by the vendor's policy leaves the account available.
+func TestContentRefusalStillAsksTheAccount(t *testing.T) {
 	codexSignedIn(t)
 	var tried []string
-	chatgptRefusing(t, &tried, riskBlocked)
+	chatgptRefusing(t, &tried, refusing400)
 	s := New()
-	for n := 1; n <= 3; n++ {
-		code, body := postAs(t, s, "", `{"model":"codex/gpt-5.5","messages":[{"role":"user","content":"hi"}]}`)
-		if code != http.StatusForbidden || !strings.Contains(body, provider.ZCodeRestrictedHint) || strings.Join(tried, ",") != "acct-1" {
-			t.Fatalf("request %d: %d %s; asked %v", n, code, body, tried)
-		}
-	}
-}
-
-// A refusal of the request's content is not the account's: it rests
-// nobody, and the next request asks the same account again.
-func TestContentRefusalStillAsksTheAccount(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	n := 0
-	s, _ := antigravityGroupFor(t, []string{"u1@example.com"}, "gemini-3.8-flash", func(w http.ResponseWriter, r *http.Request) {
-		n++
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		io.WriteString(w, `{"error":{"code":400,"message":"`+highRiskRefusal+`","status":"INVALID_ARGUMENT"}}`)
-	})
 	for want := 1; want <= 3; want++ {
-		if code, out := agyTurn(s); code < 400 || n != want {
-			t.Fatalf("turn %d: %d %s, asked %d times", want, code, out, n)
+		code, body := postAs(t, s, "", `{"model":"codex/gpt-5.5","messages":[{"role":"user","content":"hi"}]}`)
+		if code != http.StatusBadRequest || !strings.Contains(body, "bio_policy") || len(tried) != want {
+			t.Fatalf("turn %d: %d %s, asked %v", want, code, body, tried)
 		}
 	}
-	if r, ok := restOf("antigravity@u1@example.com"); ok {
-		t.Fatalf("a content refusal rests the account: %+v", r)
-	}
-}
-
-// A conversation kept strictly on its account (Stays: Strict) whose
-// account Google suspended is given the refusal again without asking, and
-// the account's rest isn't taken anew by each such turn: it ends when it
-// would, rather than never while the conversation goes on.
-func TestSuspendedStrictConversationKeepsItsRest(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	var asked []string
-	suspended := false
-	s, _ := antigravityGroupFor(t, []string{"u1@example.com", "u2@example.com"}, "gemini-3.8-flash", func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if suspended {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			io.WriteString(w, antigravitySuspended)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, sse(`data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"answered"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3}}}`))
-	})
-	p, err := provider.Find("antigravity")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Affinity = provider.AffinityStrict
-	if err := provider.Save(*p); err != nil {
-		t.Fatal(err)
-	}
-	turn := func() (int, string) {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"antigravity/gemini-3.8-flash","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
-		req.Header.Set("x-session-id", "s1")
-		s.Handler().ServeHTTP(rec, req)
-		return rec.Code, rec.Body.String()
-	}
-	if code, out := turn(); code != 200 || len(asked) != 1 {
-		t.Fatalf("first turn: %d %s, asked %v", code, out, asked)
-	}
-	kept := asked[0]
-	suspended, asked = true, nil
-	if code, out := turn(); code != 403 || !slices.Equal(asked, []string{kept}) {
-		t.Fatalf("suspended turn: %d %s, asked %v", code, out, asked)
-	}
-	first, ok := restOf("antigravity@" + kept)
-	if !ok || first.Why != failRestricted {
-		t.Fatalf("%s rests %+v %v", kept, first, ok)
-	}
-	for n := 3; n <= 5; n++ {
-		asked = nil
-		code, out := turn()
-		if code != 403 || !strings.Contains(out, "violation of Terms of Service") || len(asked) != 0 {
-			t.Fatalf("turn %d: %d %s, asked %v", n, code, out, asked)
-		}
-		if r, _ := restOf("antigravity@" + kept); !r.Until.Equal(first.Until) {
-			t.Fatalf("turn %d moved the rest from %v to %v", n, first.Until, r.Until)
-		}
+	if rest, ok := restOf("codex@me@example.com"); ok {
+		t.Fatalf("a content refusal rests the account: %+v", rest)
 	}
 }

@@ -9,17 +9,15 @@ package agent
 // machine the function runs `magpie <id> run` (cli/agy_cli.go), which
 // starts the real one with the variables and the model while its file's
 // model is magpie's, and as it is otherwise; PowerShell's asks `magpie
-// <id> env` for them. A WSL distro has no magpie to ask, so its function
-// reads the model from the file itself (or holds it, where the file can't
-// be read so), with the variables written in.
+// <id> env` for them.
 
 import (
-	"os"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/yetone/magpie/internal/agentplug"
+	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/update"
 )
 
@@ -127,7 +125,7 @@ func (l *launchSpec) command(gw, key, model string, powershell bool) string {
 
 // posixHead opens the function in a POSIX shell's profile: "bin() {",
 // which dash takes too, an alias of its name taken out first on a line of
-// its own (agyPosixHead).
+// its own.
 func (l *launchSpec) posixHead() string {
 	return "unalias " + l.bin + " 2>/dev/null || true\n" + l.bin + "() {\n"
 }
@@ -183,177 +181,28 @@ func (l *launchSpec) function(kind, prog string) string {
 	return l.posixHead() + "  if [ -x " + q + " ]; then " + q + " " + l.id + ` run "$@"; else command ` + l.bin + ` "$@"; fi` + "\n}"
 }
 
-// distroFunction is the function in a WSL distro's shell of kind: while
-// read (a sed script over file, the config as the distro names it) prints
-// a model, or model is held ("" for read), the command started with vars
-// and the model after its flag (none when the user gives the flag); as it
-// is otherwise.
-func (l *launchSpec) distroFunction(kind string, vars []string, read, file, model string) string {
-	var cases []string
-	for _, f := range l.flags() {
-		cases = append(cases, f, f+"=*")
-	}
-	if kind == "fish" {
-		var b strings.Builder
-		b.WriteString("function " + l.bin + "\n")
-		if read != "" {
-			b.WriteString("    set -l m (sed -n " + fishQuote(read) + " " + fishQuote(file) + " 2>/dev/null | head -n 1)\n")
-		} else {
-			b.WriteString("    set -l m " + fishQuote(model) + "\n")
-		}
-		b.WriteString("    if test -z \"$m\"\n        command " + l.bin + " $argv\n        return\n    end\n")
-		if pc := l.plainCases(); len(pc) > 0 {
-			qs := make([]string, len(pc))
-			for i, c := range pc {
-				qs[i] = fishQuote(c)
-			}
-			b.WriteString("    for a in $argv\n        switch $a\n            case " + strings.Join(qs, " ") + "\n                command " + l.bin + " $argv\n                return\n        end\n    end\n")
-		}
-		if len(cases) > 0 {
-			qs := make([]string, len(cases))
-			for i, c := range cases {
-				qs[i] = fishQuote(c)
-			}
-			b.WriteString("    for a in $argv\n        switch $a\n            case " + strings.Join(qs, " ") + "\n                set m ''\n        end\n    end\n")
-			b.WriteString("    if test -n \"$m\"\n        set argv " + l.flag + " $m $argv\n    end\n")
-		}
-		if len(l.args) > 0 {
-			qs := make([]string, len(l.args))
-			for i, a := range l.args {
-				qs[i] = fishQuote(a)
-			}
-			b.WriteString("    set argv " + strings.Join(qs, " ") + " $argv\n")
-		}
-		b.WriteString("    env")
-		for _, kv := range vars {
-			k, v, _ := strings.Cut(kv, "=")
-			b.WriteString(" " + k + "=" + fishQuote(v))
-		}
-		b.WriteString(" " + l.bin + " $argv\nend")
-		return b.String()
-	}
-	var b strings.Builder
-	b.WriteString(l.posixHead())
-	b.WriteString("  local m a\n")
-	if read != "" {
-		b.WriteString("  m=$(sed -n " + posixQuote(read) + " " + posixQuote(file) + " 2>/dev/null | head -n 1)\n")
-	} else {
-		b.WriteString("  m=" + posixQuote(model) + "\n")
-	}
-	b.WriteString(`  if [ -z "$m" ]; then command ` + l.bin + ` "$@"; return; fi` + "\n")
-	if pc := l.plainCases(); len(pc) > 0 {
-		b.WriteString(`  for a in "$@"; do case "$a" in ` + strings.Join(pc, "|") + `) command ` + l.bin + ` "$@"; return;; esac; done` + "\n")
-	}
-	if len(cases) > 0 {
-		b.WriteString(`  for a in "$@"; do case "$a" in ` + strings.Join(cases, "|") + `) m=;; esac; done` + "\n")
-		b.WriteString(`  if [ -n "$m" ]; then set -- ` + l.flag + ` "$m" "$@"; fi` + "\n")
-	}
-	if len(l.args) > 0 {
-		qs := make([]string, len(l.args))
-		for i, a := range l.args {
-			qs[i] = posixQuote(a)
-		}
-		b.WriteString("  set -- " + strings.Join(qs, " ") + ` "$@"` + "\n")
-	}
-	b.WriteString(" ")
-	for _, kv := range vars {
-		k, v, _ := strings.Cut(kv, "=")
-		b.WriteString(" " + k + "=" + posixQuote(v))
-	}
-	b.WriteString(" command " + l.bin + ` "$@"` + "\n}")
-	return b.String()
-}
-
-// sedBRE is s as a literal in a sed basic regular expression delimited
-// by '|'.
-func sedBRE(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `.`, `\.`, `*`, `\*`, `[`, `\[`, `]`, `\]`, `^`, `\^`, `$`, `\$`, `|`, `\|`).Replace(s)
-}
-
-// modelSed is the sed script that prints the model of a file of format
-// at the top-level key while it starts with prefix (magpie's), for a
-// distro's function; "" where a script can't say (a key below another,
-// no prefix to tell magpie's by), and the function holds the model.
-// magpie writes the key on a line of its own; one on a single line is
-// found too, so long as nothing after it has the key's name.
-func modelSed(format, key, prefix string) string {
-	if prefix == "" || key == "" || strings.ContainsAny(key, `.\`) {
-		return ""
-	}
-	k, p := sedBRE(key), sedBRE(prefix)
-	switch format {
-	case "json":
-		return `s|^.*"` + k + `"[[:space:]]*:[[:space:]]*"\(` + p + `[^"]*\)".*$|\1|p`
-	case "yaml":
-		return `s|^` + k + `:[[:space:]]*["']\{0,1\}\(` + p + `[^"' #]*\).*$|\1|p`
-	case "env":
-		return `s|^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}` + k + `=["']\{0,1\}\(` + p + `[^"' #]*\).*$|\2|p`
-	}
-	return ""
-}
-
-// launchShell gives the shells at the place the function of l, or takes
-// it out of them: this machine's (as `magpie <id> run`), a distro's (vars
-// and the model written in, distroProfiles). What fails leaves the setting
-// as it is: the row's command still starts it.
+// launchShell manages the plugin's local shell function.
 type launchShell struct {
-	l      *launchSpec
-	at     place
-	distro bool
-	// fn is the function in a distro's shell of kind, as it is now
-	fn func(kind string) string
+	l    *launchSpec
+	home string
 }
 
 func (s launchShell) set(on bool) {
-	switch {
-	case !s.distro:
-		if here, _ := homes(); here != s.at.home {
-			return
-		}
-		if on {
-			update.ShellFunction(s.l.bin, s.l.function)
-		} else {
-			update.DropShellFunction(s.l.bin)
-		}
-	case on:
-		update.ShellFunctionAt(agyDistroProfiles(s.at), s.l.bin, s.fn)
-	default:
-		update.DropShellFunctionAt(agyDistroProfiles(s.at), s.l.bin)
+	if home, _ := homes(); home != s.home {
+		return
+	}
+	if on {
+		update.ShellFunction(s.l.bin, s.l.function)
+	} else {
+		update.DropShellFunction(s.l.bin)
 	}
 }
 
-// in are the profiles that have the function.
 func (s launchShell) in() []string {
-	if !s.distro {
-		if here, _ := homes(); here != s.at.home {
-			return nil
-		}
+	if home, _ := homes(); home == s.home {
 		return update.ShellFunctionIn(s.l.bin)
 	}
-	return update.ShellFunctionInAt(agyDistroProfiles(s.at), s.l.bin)
-}
-
-// stale says a distro's function names what is no longer so (the
-// gateway's address, which WSL's NAT changes on a restart): the profile
-// it is in, "" for none.
-func (s launchShell) stale() string {
-	if !s.distro {
-		return ""
-	}
-	for _, p := range s.in() {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		for _, k := range []string{"posix", "fish"} {
-			if strings.Contains(string(b), s.fn(k)) {
-				goto next
-			}
-		}
-		return p
-	next:
-	}
-	return ""
+	return nil
 }
 
 // what an agent a plugin adds that is started on magpie says after a
@@ -401,4 +250,39 @@ func (s Starting) Names() []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// effortField is the plugin agent's reasoning level for gateway requests.
+func effortField(id string, on func() bool) Field {
+	return Field{
+		Key: "effort", Label: "effort",
+		Get: func() string { return provider.AgentEffort(id) },
+		Set: func(v string) error { return provider.SetAgentEffort(id, v) },
+		Options: func(map[string]string) []Option {
+			if !on() {
+				return nil
+			}
+			return pickedEfforts(id)
+		},
+	}
+}
+
+// pickedEfforts lists the levels exposed by the agent's catalog.
+func pickedEfforts(agent string) []Option {
+	shown, _ := provider.CatalogFor(agent)
+	has, reasons := map[string]bool{}, false
+	for _, e := range shown {
+		reasons = reasons || e.Reasoning
+		for _, l := range e.Efforts {
+			has[l] = true
+		}
+	}
+	levels := slices.DeleteFunc(slices.Clone(provider.MemberEfforts), func(l string) bool { return !has[l] })
+	if len(levels) == 0 && reasons {
+		levels = []string{"low", "medium", "high"}
+	}
+	if len(levels) == 0 {
+		return nil
+	}
+	return append([]Option{{Value: ""}}, static(levels...)...)
 }

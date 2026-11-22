@@ -46,7 +46,7 @@ func pptx(t *testing.T, media int) []byte {
 // its pictures is more than that. A skill's template comes with it, bytes
 // and all, and the text of every skill still goes before what is big.
 func TestCarryTemplates(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	setUpLibrary(t, h)
 	deck := pptx(t, 6<<20)
 	write(t, filepath.Join(h, "src/pdf/templates/report.pptx"), string(deck))
@@ -65,7 +65,7 @@ func TestCarryTemplates(t *testing.T) {
 
 	// another computer, which hasn't the folder the skill came from
 	os.RemoveAll(filepath.Join(h, "src"))
-	h2 := sandbox(t)
+	h2 := sandbox(t, "claude")
 	var in Bundle
 	json.Unmarshal(raw, &in)
 	ok(t)(Put(&in))
@@ -116,7 +116,7 @@ func TestCarrySmallFirst(t *testing.T) {
 // computer has that file in the skill too, putting the skill keeps it
 // rather than setting the folder aside without it.
 func TestCarryKeepsWhatWasLeft(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude")
 	setUpLibrary(t, h)
 	write(t, filepath.Join(h, "src/pdf/huge.pptx"), strings.Repeat("x", maxCarried+1))
 	b, err := Collect()
@@ -131,7 +131,7 @@ func TestCarryKeepsWhatWasLeft(t *testing.T) {
 	b.Skills[0].Files["SKILL.md"] = append(b.Skills[0].Files["SKILL.md"], "\nEdited elsewhere.\n"...)
 	edited, _ := json.Marshal(b)
 	os.RemoveAll(filepath.Join(h, "src"))
-	h2 := sandbox(t)
+	h2 := sandbox(t, "claude")
 	var in Bundle
 	json.Unmarshal(raw, &in)
 	ok(t)(Put(&in))
@@ -156,20 +156,17 @@ func TestCarryKeepsWhatWasLeft(t *testing.T) {
 	}
 }
 
-// The same template on this computer: every agent gets it whole, the one
-// linked to the library, one given copies, and agents in a WSL distro,
-// which always get copies.
+// A skill's template reaches both a linked Pi and an agent given copies.
 func TestSkillTemplateReachesEveryAgent(t *testing.T) {
-	h := wslSandbox(t)
-	src := filepath.Join(home(), "src", "skills")
+	h := sandbox(t, "codex")
+	src := filepath.Join(h, "src", "skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	deck := pptx(t, 6<<20)
 	write(t, filepath.Join(src, "pdf/templates/report.pptx"), string(deck))
 	ok(t)(SetSkillHow("codex", HowCopy))
-	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"claude", "codex", wslCodex, wslClaude, wslPi}))
+	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"pi", "codex"}))
 	for _, p := range []string{
-		filepath.Join(home(), ".claude/skills/pdf"), filepath.Join(home(), ".codex/skills/pdf"),
-		filepath.Join(h, ".codex/skills/pdf"), filepath.Join(h, ".claude/skills/pdf"), filepath.Join(h, ".pi/agent/skills/pdf"),
+		filepath.Join(h, ".pi/agent/skills/pdf"), filepath.Join(h, ".codex/skills/pdf"),
 	} {
 		if got, err := os.ReadFile(filepath.Join(p, "templates/report.pptx")); err != nil || !bytes.Equal(got, deck) {
 			t.Errorf("%s: %d bytes of %d, %v", p, len(got), len(deck), err)

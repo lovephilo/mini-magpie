@@ -66,7 +66,7 @@ func TestSignInLinkOnlyOpensNothing(t *testing.T) {
 		name, path string
 		body       any
 	}{
-		{"built-in", "/api/signin", map[string]any{"agent": "gemini"}},
+		{"built-in", "/api/signin", map[string]any{"agent": "codex"}},
 		{"plugin", "/api/plugin-signin", map[string]any{"provider": "fakeco", "method": 1, "inputs": map[string]string{"where": "work", "team": "blue"}}},
 	}
 	for _, linkOnly := range []bool{true, false} {

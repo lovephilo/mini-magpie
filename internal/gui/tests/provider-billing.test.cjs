@@ -1,7 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // A provider on a plan and one paid as used are told apart (EV_John_Liu
-// on X): a quiet grey badge on its Providers row (Plan, Pay as you go, or
-// both for keys on each), none where magpie can't tell; the editor's
+// on X): a quiet grey badge on its Providers row for known billing. The editor's
 // Billing under Advanced sets it by the user's word, Auto handing it back;
 // and a routing group's card sums up its members' billing, each member's
 // on hover. In every language, in both engines, wide and narrow.
@@ -17,9 +16,8 @@ const base = {
   models: [{ id: "m", name: "M", on: true }], agents: [], fallback: [], headers: {},
   key: { set: true, masked: "sk-…1234" }, keyList: [], balanceToken: { takes: false, set: false }, proxy: "", searches: false, unredacted: false,
 };
-const glm = { ...base, id: "zhipu", name: "Zhipu GLM", preset: "zhipu", chat: "https://open.bigmodel.cn/api/coding/paas/v4", billingKind: "plan" };
+const glm = { ...base, id: "zhipu", name: "Zhipu GLM", preset: "zhipu", chat: "https://open.bigmodel.cn/api/coding/paas/v4", billingKind: "plan", billing: "plan" };
 const relay = { ...base, id: "relay", name: "Some Relay", chat: "https://relay.example.com/v1", billingKind: "payg", billing: "payg" };
-const volc = { ...base, id: "volc", name: "Volcengine", preset: "volcengine", chat: "https://ark.cn-beijing.volces.com/api/coding/v3", billingKind: "mixed" };
 const own = { ...base, id: "own", name: "Own Server", chat: "http://192.168.1.5:8000/v1" };
 
 const models = [
@@ -35,7 +33,7 @@ const groups = [
 ];
 
 function serve(lang, posts) {
-  const providers = { providers: [glm, relay, volc, own], presets: [], excluded: [], gateway: { running: true, window: true, url: "http://127.0.0.1:3999" } };
+  const providers = { providers: [glm, relay, own], presets: [], excluded: [], gateway: { running: true, window: true, url: "http://127.0.0.1:3999" } };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -105,7 +103,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator(".row.provider", { hasText: "Zhipu GLM" }).waitFor();
         assert.equal(await badge(page, "Zhipu GLM").textContent(), w["Plan"]);
         assert.equal(await badge(page, "Some Relay").textContent(), w["Pay as you go"]);
-        assert.equal(await badge(page, "Volcengine").textContent(), w["Plan + pay as you go"]);
         assert.equal(await badge(page, "Own Server").count(), 0, "no badge where magpie can't tell");
         // grey, not an accent: the muted colour on the pill
         const look = await badge(page, "Zhipu GLM").evaluate((b) => {

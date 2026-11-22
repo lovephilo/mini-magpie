@@ -16,12 +16,12 @@ const HOME = "/Users/aimer";
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 const lib = () => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("pi", "Pi"), agent("codex", "Codex")],
+  agents: [agent("pi", "Pi")],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
 const rtkView = (off) => ({
   path: `${HOME}/.local/bin/rtk`, version: "0.50.0", url: "https://www.rtk-ai.app",
-  agents: [{ id: "pi", name: "Pi", icon: "", on: true }, { id: "codex", name: "Codex", icon: "", on: false }],
+  agents: [{ id: "pi", name: "Pi", icon: "", on: true }],
   ...(off ? { offPath: true, pathDir: `${HOME}/bin`, pathLink: true } : { restart: ["pi"] }),
 });
 
@@ -51,8 +51,8 @@ function server(lang, calls) {
 }
 
 const words = {
-  en: { note: "RTK is in ~/.local/bin, which isn't on your PATH", how: "Put RTK on PATH links it into ~/bin.", tag: "Not on PATH", button: "Put RTK on PATH", done: "RTK is on your PATH — restart your agents, and the terminals they run in, to use it" },
-  zh: { note: "RTK 位于 ~/.local/bin，该目录不在 PATH 中", how: "“加到 PATH”会在 ~/bin 里建一个指向它的链接。", tag: "不在 PATH 中", button: "加到 PATH", done: "RTK 已在 PATH 中，重启 Agent 及其所在的终端后生效" },
+  en: { note: "RTK is in ~/.local/bin, which isn't on PATH", how: "Put RTK on PATH links it into ~/bin.", tag: "Not on PATH", button: "Put RTK on PATH", done: "RTK is on PATH. Restart Pi and its terminal to use it." },
+  zh: { note: "RTK 位于 ~/.local/bin，该目录不在 PATH 中", how: "“加到 PATH”会在 ~/bin 里建一个指向它的链接。", tag: "不在 PATH 中", button: "加到 PATH", done: "RTK 已在 PATH 中，重启 Pi 及其所在的终端后生效。" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -83,8 +83,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await v.locator(".lib-rtk-cmd").textContent(), w.how);
         const row = (name) => v.locator(".lib-row").filter({ has: page.locator(".name", { hasText: name }) });
         assert.deepEqual(await row("Pi").locator(".lib-tag").allTextContents(), [w.tag]);
-        // Codex hasn't got it: nothing to say there
-        assert.equal(await row("Codex").locator(".lib-tag").count(), 0);
 
         await v.getByRole("button", { name: w.button, exact: true }).click();
         await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.done).catch(() => {});

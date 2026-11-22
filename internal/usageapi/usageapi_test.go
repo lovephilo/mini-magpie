@@ -13,25 +13,20 @@ import (
 
 func TestMain(m *testing.M) { testenv.Main(m) }
 
-// A provider the usage log names but that isn't set up now is still named
-// as magpie knows it (@ByronVon1 on X): the Claude Code subscription,
-// signed out of since, showed as "claude" in the Requests page's Provider
-// filter, between providers named by their names. A preset's removed
-// since is named by the preset; a custom one magpie can't know stays its
-// id. Every place the page names a provider from the log says the same:
-// the filter, each row, the split-by legends, and the summary's models
-// and accounts.
+// Providers named in usage remain identifiable when they are no longer set
+// up: ChatGPT's built-in name, a preset's name, and an unknown or retired
+// provider's id are used consistently in the filter, rows, splits and summary.
 func TestProvidersNotSetUpAreNamed(t *testing.T) {
+	want := map[string]string{"codex": "Codex", "deepseek": "DeepSeek", "gone-custom": "gone-custom", "claude": "claude"}
 	for _, p := range provider.All() {
-		if p.ID == "claude" || p.ID == "deepseek" {
+		if _, ok := want[p.ID]; ok {
 			t.Fatalf("the test home has %s set up", p.ID)
 		}
 	}
 	now := time.Now()
-	for i, pid := range []string{"claude", "deepseek", "gone-custom"} {
-		usage.Append(usage.Record{Time: now.Add(-time.Duration(i+1) * time.Minute), Agent: "claude", Provider: pid, Model: "m-" + pid, Input: 10, Output: 2, ProviderAccount: "me@example.com"})
+	for i, pid := range []string{"codex", "deepseek", "gone-custom", "claude"} {
+		usage.Append(usage.Record{Time: now.Add(-time.Duration(i+1) * time.Minute), Agent: "pi", Provider: pid, Model: "m-" + pid, Input: 10, Output: 2, ProviderAccount: "me@example.com"})
 	}
-	want := map[string]string{"claude": "Claude Code", "deepseek": "DeepSeek", "gone-custom": "gone-custom"}
 
 	l := LedgerPage(usage.All, usage.Filter{}, 0, 100)
 	if len(l.Providers) != len(want) {
@@ -41,6 +36,9 @@ func TestProvidersNotSetUpAreNamed(t *testing.T) {
 		if p.Name != want[p.ID] {
 			t.Errorf("the Provider filter names %s %q, want %q", p.ID, p.Name, want[p.ID])
 		}
+	}
+	if len(l.Rows) != len(want) || len(l.By["provider"]) != len(want) || len(l.By["modelAt"]) != len(want) {
+		t.Fatalf("rows or splits missing: rows=%+v splits=%+v", l.Rows, l.By)
 	}
 	for _, r := range l.Rows {
 		if r.ProviderName != want[r.Provider] {
@@ -53,29 +51,32 @@ func TestProvidersNotSetUpAreNamed(t *testing.T) {
 		}
 	}
 	for _, s := range l.By["modelAt"] {
-		if s.Name == "m-claude · claude" {
-			t.Errorf("the split by model at provider names %q", s.Name)
+		pid, model, ok := strings.Cut(s.ID, "/")
+		if !ok || s.Name != model+" · "+want[pid] {
+			t.Errorf("the split by model at provider names %q %q", s.ID, s.Name)
 		}
 	}
-	if len(l.Accounts) != 1 || len(l.Accounts[0].Providers) != 3 {
-		t.Errorf("accounts: %+v", l.Accounts)
+	if len(l.Accounts) != 1 || len(l.Accounts[0].Providers) != len(want) {
+		t.Fatalf("accounts: %+v", l.Accounts)
 	}
-	for _, a := range l.Accounts {
-		for _, n := range a.Providers {
-			if n == "claude" || n == "deepseek" {
-				t.Errorf("the Account filter names a provider %q", n)
-			}
+	accountNames := map[string]bool{}
+	for _, name := range l.Accounts[0].Providers {
+		accountNames[name] = true
+	}
+	for _, name := range want {
+		if !accountNames[name] {
+			t.Errorf("the Account filter is missing provider %q: %+v", name, l.Accounts)
 		}
 	}
 
 	s := State(usage.All)
-	for _, g := range append(s.Models, s.Accounts...) {
-		if g.Sub == "claude" || g.Sub == "deepseek" {
-			t.Errorf("the summary names %q's provider %q", g.Name, g.Sub)
-		}
+	if len(s.Models) != len(want) || len(s.Accounts) != len(want) {
+		t.Fatalf("summary: models=%+v accounts=%+v", s.Models, s.Accounts)
 	}
-	if len(s.Models) != 3 {
-		t.Errorf("models: %+v", s.Models)
+	for _, g := range append(s.Models, s.Accounts...) {
+		if g.Sub != want[g.Provider] {
+			t.Errorf("the summary names %q's provider %q, want %q", g.Name, g.Sub, want[g.Provider])
+		}
 	}
 }
 

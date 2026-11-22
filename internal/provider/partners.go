@@ -493,7 +493,7 @@ func placeOf(r Region) string {
 // inMainlandChina says whether this computer's time zone is mainland
 // China's: 1 it is, -1 it isn't, 0 unknown (no zone could be read). A
 // var, so a test sets where it is.
-var inMainlandChina = func() int { return chinaZone(cmp.Or(LocalZone(), systemZoneName())) }
+var inMainlandChina = func() int { return chinaZone(LocalZone()) }
 
 // chinaZone reads a time zone's name: an IANA name, or Windows' own,
 // whose China Standard Time is Beijing's (Hong Kong's too, which Windows

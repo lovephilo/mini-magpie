@@ -14,19 +14,11 @@ import (
 // Any other word is refused, and writes nothing. "hub", its name before,
 // still works.
 func TestLibraryMCPHub(t *testing.T) {
-	h := t.TempDir()
-	for k, v := range map[string]string{"HOME": h, "USERPROFILE": h, "XDG_CONFIG_HOME": filepath.Join(h, ".config"), "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "APPDATA": "", "LOCALAPPDATA": ""} {
-		t.Setenv(k, v)
-	}
-	if err := os.MkdirAll(filepath.Join(h, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h, ".claude/settings.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	groupsHome(t)
+	writePiLibraryFixture(t)
 	names := func() []string {
 		t.Helper()
-		b, err := os.ReadFile(filepath.Join(h, ".claude.json"))
+		b, err := os.ReadFile(filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "mcp.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +35,7 @@ func TestLibraryMCPHub(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if err := libraryCmd([]string{"library", "mcp", "add", "fs", "npx", "-y", "fs", "agents=claude"}); err != nil {
+	if err := libraryCmd([]string{"library", "mcp", "add", "fs", "npx", "-y", "fs", "agents=pi"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(); !slices.Equal(got, []string{"fs"}) {

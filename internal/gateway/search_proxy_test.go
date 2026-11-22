@@ -160,14 +160,7 @@ func TestSearchFollowsTheSearchersProxy(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	// a Kimi Code plan's search service
-	kimi := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"search_results":[{"site_name":"Go","title":"Go downloads","url":"https://go.dev/dl/","snippet":"go1.27.1 from Kimi.","date":"2026-09-30"}]}`)
-	}))
-	t.Cleanup(kimi.Close)
 	where := map[string]string{
-		"kimi.test":   kimi.Listener.Addr().String(),
 		"turn.test":   turn.Listener.Addr().String(),
 		"search.test": searcherSrv.Listener.Addr().String(),
 		"api.test":    api.Listener.Addr().String(),
@@ -264,19 +257,21 @@ func TestSearchFollowsTheSearchersProxy(t *testing.T) {
 	t.Setenv("ALL_PROXY", proxy.URL())
 	ask("the searcher, Auto", "Go 1.27.1 is out.", []string{"search.test:443"})
 
-	// a searcher with a proxy of its own goes through it, though the
-	// global one is direct: a Kimi Code plan's search service too
+	// The searcher's own proxy takes precedence over a direct global setting.
 	st = settings.Load()
 	st.Proxy = "direct"
 	if err := settings.Save(st); err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.Save(provider.Provider{ID: "kimi", Name: "Kimi Code", Preset: "kimi-code-cn", Key: "sk-kimi",
-		Chat: "https://kimi.test/coding/v1", Models: []string{"kimi-for-coding"}, Proxy: proxy.URL()}); err != nil {
+	searcher, err := provider.Find("srch")
+	if err != nil {
 		t.Fatal(err)
 	}
-	setSearcher("kimi")
-	ask("Kimi Code's search, its own proxy", "go1.27.1 from Kimi.", []string{"kimi.test:443"})
+	searcher.Proxy = proxy.URL()
+	if err := provider.Save(*searcher); err != nil {
+		t.Fatal(err)
+	}
+	ask("the searcher's own proxy", "Go 1.27.1 is out.", []string{"search.test:443"})
 	st = settings.Load()
 	st.Proxy = ""
 	if err := settings.Save(st); err != nil {

@@ -89,8 +89,11 @@ type State struct {
 	// range: older sessions aren't read. Zero with All
 	Since time.Time `json:"since,omitzero"`
 	// Done is each read session's last turn when it was read, by
-	// agent/id
-	Done map[string]time.Time `json:"done,omitempty"`
+	// agent/id. Gateway source marks preserve progress across regrouping.
+	Done               map[string]time.Time             `json:"done,omitempty"`
+	GatewayInitialized bool                             `json:"gatewayInitialized,omitempty"`
+	GatewayGroups      map[string]GatewayGroupProgress  `json:"gatewayGroups,omitempty"`
+	GatewaySources     map[string]GatewaySourceProgress `json:"gatewaySources,omitempty"`
 	// the last run: when, with which model, how many sessions read, how
 	// many memories proposed, and what stopped it
 	Last      time.Time `json:"last,omitzero"`
@@ -113,13 +116,32 @@ type State struct {
 	Undone     bool            `json:"undone,omitempty"`
 }
 
+// GatewayGroupProgress records which sources were considered together, so
+// regrouping previously short conversations can make them eligible to read.
+type GatewayGroupProgress struct {
+	Last    time.Time `json:"last"`
+	Sources []string  `json:"sources"`
+	Pending bool      `json:"pending,omitempty"`
+}
+
+// GatewaySourceProgress records what was inspected and sent for one original
+// gateway recording identity. Assumed marks an old or newly joined source
+// whose past cannot be checked; Read is only set after a successful request.
+// Seen without either retains a short conversation to combine with others.
+type GatewaySourceProgress struct {
+	Seen    time.Time `json:"seen"`
+	Read    time.Time `json:"read,omitzero"`
+	Assumed time.Time `json:"assumed,omitzero"`
+	Sent    []string  `json:"sent,omitempty"`
+}
+
 // Path is distill.json; a variable for tests.
 var Path = func() string { return appdir.Join(appdir.Config(), "distill.json") }
 
 var (
 	now  = time.Now
 	list = listed
-	read = transcriptOf
+	read = sessions.TranscriptOf
 	// running is held through a run in this process, and the file lock
 	// across magpies
 	running sync.Mutex
@@ -339,6 +361,21 @@ func runUpTo(ctx context.Context, auto string, complete Complete, limit int) (Re
 		for k, at := range res.done {
 			s.Done[k] = at
 		}
+		if res.gatewayInitialized {
+			s.GatewayInitialized = true
+			s.GatewayGroups = res.gatewayGroups
+			s.GatewaySources = res.gatewaySources
+			for k, group := range s.GatewayGroups {
+				if forget(group.Last, s.Since, res.oldest) {
+					delete(s.GatewayGroups, k)
+				}
+			}
+			for k, progress := range s.GatewaySources {
+				if !res.gatewayPresent[k] && forgetGatewaySource(progress.Seen, res.oldest) {
+					delete(s.GatewaySources, k)
+				}
+			}
+		}
 		for k, at := range s.Done {
 			if forget(at, s.Since, res.oldest) {
 				delete(s.Done, k)
@@ -350,7 +387,11 @@ func runUpTo(ctx context.Context, auto string, complete Complete, limit int) (Re
 
 type ran struct {
 	Result
-	done map[string]time.Time
+	done               map[string]time.Time
+	gatewayInitialized bool
+	gatewayGroups      map[string]GatewayGroupProgress
+	gatewaySources     map[string]GatewaySourceProgress
+	gatewayPresent     map[string]bool
 	// oldest is the last turn of the oldest session listed, zero when
 	// none was
 	oldest time.Time
@@ -376,15 +417,6 @@ func listed() []sessions.Session {
 	return all[:min(len(all), Listed)]
 }
 
-// transcriptOf reads s where it is kept: a gateway-only session from what
-// the gateway recorded of it, any other from its agent's file.
-func transcriptOf(s sessions.Session) (sessions.Transcript, error) {
-	if s.Gateway {
-		return sessions.GatewayTranscript(s.Agent, s.ID)
-	}
-	return sessions.TranscriptOf(s)
-}
-
 // forget says a read session's mark, its last turn at, can go: the
 // session is older than since, so it is never read again, or older than
 // keepMarks and than every session listed (oldest), so it was deleted or
@@ -395,10 +427,23 @@ func forget(at, since, oldest time.Time) bool {
 	return at.Before(since) || now().Sub(at) > keepMarks && !oldest.IsZero() && at.Before(oldest)
 }
 
-// due are the sessions to read now, the latest first, and the last turn
-// of the oldest listed.
-func due(st State, t time.Time) ([]sessions.Session, time.Time) {
-	var out []sessions.Session
+// A source outside the selected range can rejoin a newer session without
+// changing its own timestamp. Keep recent source marks through range changes.
+func forgetGatewaySource(at, oldest time.Time) bool {
+	return now().Sub(at) > keepMarks && (oldest.IsZero() || at.Before(oldest))
+}
+
+type distillSession struct {
+	sessions.Session
+	gateway gatewaySelection
+}
+
+// due lists sessions to read, keeping their original source identities and
+// times so a later mapping change cannot alter this run's recordings.
+func due(st State, t time.Time, r *ran) ([]distillSession, time.Time) {
+	r.initializeGatewayProgress(st)
+	visibility := sessions.GatewayVisibilityNow()
+	var out []distillSession
 	var oldest time.Time
 	for _, s := range list() {
 		if oldest.IsZero() || s.Last.Before(oldest) {
@@ -406,16 +451,24 @@ func due(st State, t time.Time) ([]sessions.Session, time.Time) {
 		}
 		switch {
 		case s.Agent == Agent, !s.Transcript,
-			s.ParentSession != "",
-			t.Sub(s.Last) < Quiet, s.Last.Before(st.Since):
+			s.ParentSession != "", s.Last.Before(st.Since):
 			continue
 		}
-		if at, ok := st.Done[key(s)]; ok && !s.Last.After(at) {
+		item := distillSession{Session: s}
+		if s.Gateway {
+			item.gateway = r.gatewayCandidates(st, s, visibility)
+			if len(item.gateway.sources) == 0 {
+				continue
+			}
+		} else if at, ok := st.Done[key(s)]; ok && !s.Last.After(at) {
 			continue
 		}
-		out = append(out, s)
+		if t.Sub(s.Last) < Quiet {
+			continue
+		}
+		out = append(out, item)
 	}
-	slices.SortStableFunc(out, func(a, b sessions.Session) int { return b.Last.Compare(a.Last) })
+	slices.SortStableFunc(out, func(a, b distillSession) int { return b.Last.Compare(a.Last) })
 	return out, oldest
 }
 
@@ -423,7 +476,7 @@ func key(s sessions.Session) string { return s.Agent + "/" + s.ID }
 
 func run(ctx context.Context, st State, model, effort string, complete Complete, limit int) (ran, error) {
 	r := ran{done: map[string]time.Time{}}
-	ss, oldest := due(st, now())
+	ss, oldest := due(st, now(), &r)
 	r.oldest = oldest
 	r.left = len(ss)
 	of.Store(int64(len(ss)))
@@ -436,15 +489,28 @@ func run(ctx context.Context, st State, model, effort string, complete Complete,
 		}
 		r.left--
 		doing.Add(1)
-		tr, err := read(s)
+		var tr sessions.Transcript
+		var prior []string
+		var err error
+		if s.Gateway {
+			tr, prior, err = r.readGateway(s)
+		} else {
+			tr, err = read(s.Session)
+		}
 		if err != nil {
-			// one that can't be read now is tried again when it changes
-			r.done[key(s)] = s.Last
+			if s.Gateway {
+				r.left++ // no source was read; try again next time
+				return r, fmt.Errorf("read gateway session %s: %w", s.ID, err)
+			}
+			r.done[key(s.Session)] = s.Last
 			continue
 		}
-		text, turns := transcript(tr)
+		text, turns, sent := transcript(tr)
 		if turns < MinTurns {
-			r.done[key(s)] = s.Last
+			r.done[key(s.Session)] = s.Last
+			if s.Gateway {
+				r.markGatewaySources(key(s.Session), s.ID, s.gateway.sources, false, prior)
+			}
 			continue
 		}
 		proj := memory.ProjectOf(s.Cwd)
@@ -457,36 +523,57 @@ func run(ctx context.Context, st State, model, effort string, complete Complete,
 			return r, fmt.Errorf("%s: %w", model, err)
 		}
 		r.Read++
-		r.done[key(s)] = s.Last
-		r.Added += keep(parse(reply), s, proj, said(tr))
+		r.done[key(s.Session)] = s.Last
+		if s.Gateway {
+			r.markGatewaySources(key(s.Session), s.ID, s.gateway.sources, true, append(prior, sent...))
+		}
+		r.Added += keep(parse(reply), s.Session, proj, said(tr))
 	}
 	return r, nil
 }
 
 // transcript is what was said, user and assistant text alone (no tool
 // calls, results or thinking), each turn named, within budget: the start
-// and the end kept when it is longer. turns counts the user's.
-func transcript(t sessions.Transcript) (string, int) {
+// and the end kept when it is longer. turns counts the user's. The hashes
+// cover lines at least partly included in the text sent to the model.
+func transcript(t sessions.Transcript) (string, int, []string) {
 	var lines []string
 	turns := 0
 	for _, p := range t.Parts {
-		if p.Kind != "text" || p.Role != "user" && p.Role != "assistant" {
+		line, ok := transcriptLine(p)
+		if !ok {
 			continue
 		}
-		who, max := "User", 4000
-		if p.Role == "assistant" {
-			who, max = "Assistant", 1200
-		} else {
+		if p.Role == "user" {
 			turns++
 		}
-		lines = append(lines, who+": "+cut(p.Text, max))
+		lines = append(lines, line)
 	}
 	s := strings.Join(lines, "\n\n")
+	var hashes []string
+	offset := 0
+	for _, line := range lines {
+		end := offset + len(line)
+		if len(s) <= budget || offset < budget/3 || end > len(s)-(budget-budget/3) {
+			hashes = append(hashes, gatewayTextHash(line))
+		}
+		offset = end + 2
+	}
 	if len(s) > budget {
 		head, tail := budget/3, budget-budget/3
 		s = cutBytes(s[:head]) + "\n\n[…]\n\n" + strings.ToValidUTF8(s[len(s)-tail:], "")
 	}
-	return s, turns
+	return s, turns, hashes
+}
+
+func transcriptLine(p sessions.Part) (string, bool) {
+	if p.Kind != "text" || p.Role != "user" && p.Role != "assistant" {
+		return "", false
+	}
+	if p.Role == "assistant" {
+		return "Assistant: " + cut(p.Text, 1200), true
+	}
+	return "User: " + cut(p.Text, 4000), true
 }
 
 func cut(s string, max int) string {

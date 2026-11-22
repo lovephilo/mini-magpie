@@ -47,16 +47,12 @@ func trayGlyph(c color.NRGBA) []byte {
 
 // trayIconFor is the tray's icon on goos, and whether it is a template
 // image the system tints (the Mac's menu bar): the bird alone on the Mac
-// and Linux (linuxTrayIcon, light saying the desktop prefers a light
-// scheme), the app's coloured icon in Windows' tray, which shows apps' own.
+// and Linux (linuxTrayIcon, light saying the desktop prefers a light scheme).
 func trayIconFor(goos string, light bool) (icon []byte, template bool) {
-	switch goos {
-	case "darwin":
+	if goos == "darwin" {
 		return trayIcon, true
-	case "linux":
-		return linuxTrayIcon(light), false
 	}
-	return winTrayIcon, false
+	return linuxTrayIcon(light), false
 }
 
 // linuxTrayIcon is the glyph for a desktop whose colour scheme preference

@@ -3,9 +3,8 @@
 // One the library has turned off shows off (dimmed); a click flips that
 // switch at once, sends the tools turned off, opens no editor and scrolls
 // nothing; quick clicks go as one request once the first is answered. The
-// agents given the server that can't leave out a single tool (toolsOff
-// unset in their view) are named under the list, never shown as following
-// the switches. In every language, both engines, a wide and a narrow window.
+// agents that reach the server directly are named under the list.
+// In every language, both engines, a wide and a narrow window.
 // Opening the list leaves the row's chips and switch where they were
 // (the owner). No backend: the API is faked here.
 const assert = require("node:assert/strict");
@@ -18,17 +17,18 @@ const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/nf";
 const fixture = (off) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
+  mcpHub: true, hubPath: "/mcp/magpie/hub/",
   agents: [
-    { id: "claude", name: "Claude Code", icon: "claudecode-color", skills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json`, toolsOff: true },
+    { id: "pi", name: "Pi", icon: "pi", skills: `${HOME}/.pi/agent/skills`, mcp: `${HOME}/.pi/agent/mcp.json`, hub: "on" },
     { id: "cursor", name: "Cursor", icon: "cursor", skills: `${HOME}/.cursor/skills`, mcp: `${HOME}/.cursor/mcp.json` },
     { id: "goose", name: "Goose", icon: "goose", mcp: `${HOME}/.config/goose/config.yaml` },
-    { id: "codex", name: "Codex", icon: "codex-color", mcp: `${HOME}/.codex/config.toml`, toolsOff: true },
+    { id: "relay", name: "Relay", icon: "generic", mcp: `${HOME}/.relay/mcp.json`, hub: "on" },
   ],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [],
   servers: [
-    { name: "filesystem", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", HOME], agents: ["claude", "codex", "cursor", "goose"], ...(off.length ? { disabledTools: off } : {}) },
-    { name: "bare", transport: "stdio", command: "bare-mcp", agents: ["claude"] },
-    ...Array.from({ length: 6 }, (_, i) => ({ name: "more" + i, transport: "stdio", command: "more-mcp", agents: ["claude"] })),
+    { name: "filesystem", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", HOME], agents: ["pi", "relay", "cursor", "goose"], ...(off.length ? { disabledTools: off } : {}) },
+    { name: "bare", transport: "stdio", command: "bare-mcp", agents: ["pi"] },
+    ...Array.from({ length: 6 }, (_, i) => ({ name: "more" + i, transport: "stdio", command: "more-mcp", agents: ["pi"] })),
   ],
 });
 const tools = [
@@ -58,7 +58,7 @@ function server(lang, sends) {
       sends.push({ ...body, release });
       await held;
       off = body.names;
-      return route.fulfill({ json: { ...fixture(off), changed: ["claude", "codex"], problems: [] } });
+      return route.fulfill({ json: { ...fixture(off), changed: ["pi"], problems: [] } });
     }
     if (url.pathname === "/api/usage/quotas") return route.fulfill({ json: [] });
     if (url.pathname === "/api/groups") return route.fulfill({ json: { groups: [] } });

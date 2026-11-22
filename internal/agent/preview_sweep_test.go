@@ -32,11 +32,9 @@ func TestDisconnectPreviewSweepsStaleSandboxes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	home, _ := codexHome(t, "", "model = \"gpt-5.4\"\n")
-	a := codex(home)
-	if err := a.Apply("model", "fake/m1"); err != nil {
-		t.Fatal(err)
-	}
+	syncHome(t)
+	a := mustFind(t, "pi")
+	mustApply(t, a, "model", "magpie/relay/glm-4.6")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

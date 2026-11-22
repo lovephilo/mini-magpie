@@ -75,33 +75,11 @@ func TestFetchRelayGrokVideoIsNoDrawer(t *testing.T) {
 	}
 }
 
-// xAI's own list is the one whose grok-imagine-video is a video model:
-// api.x.ai makes it at its videos API.
-func TestXAIFilms(t *testing.T) {
-	for _, c := range []struct {
-		base, id string
-		want     bool
-	}{
-		{"https://api.x.ai/v1", "grok-imagine-video", true},
-		{"https://API.X.AI/v1/models", "grok-imagine-video-1.5", true},
-		{"https://api.x.ai/v1", "grok-imagine-image", false},
-		{"https://api.x.ai/v1", "grok-4.3", false},
-		{"https://relay.example/v1", "grok-imagine-video", false},
-		{"https://api.x.ai.evil.example/v1", "grok-imagine-video", false},
-	} {
-		if got := xaiFilms(c.base, c.id); got != c.want {
-			t.Errorf("xaiFilms(%q, %q) = %v", c.base, c.id, got)
-		}
-	}
-}
-
-// A list saved before the fix kept grok-imagine-video as an image model;
-// its first read gives it as xAI's video model, or a relay's model to talk
-// to, without a fetch.
+// A saved list can have an image flag inferred from a video model name.
 func TestSavedGrokVideoMended(t *testing.T) {
 	for _, c := range []struct {
 		base, want string
-	}{{"https://api.x.ai/v1", "video"}, {"https://relay.example/v1", "chat"}} {
+	}{{"https://api.x.ai/v1", "chat"}, {"https://relay.example/v1", "chat"}} {
 		p := "films-mend-" + c.want
 		if err := SaveLive(p, c.base, []Model{
 			{ID: "grok-4.3"},

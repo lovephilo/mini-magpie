@@ -15,10 +15,10 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +30,7 @@ import (
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/netproxy"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
 )
@@ -41,7 +42,7 @@ const (
 	Chat      Protocol = "chat"      // OpenAI Chat Completions
 	Responses Protocol = "responses" // OpenAI Responses
 	Anthropic Protocol = "anthropic" // Anthropic Messages
-	Gemini    Protocol = "gemini"    // Google Gemini's generateContent: served to clients; spoken upstream at a custom provider's Gemini URL, Vertex AI and Factory's generate route
+	Gemini    Protocol = "gemini"    // Google Gemini generateContent
 )
 
 // Protocols in the order magpie prefers them when it has to translate.
@@ -66,15 +67,7 @@ type Provider struct {
 	Preset   string `json:"preset,omitempty"` // preset this was created from, if any
 	Key      string `json:"key"`              // API key, as typed by the user
 
-	// AccessKeyID and SecretAccessKey are a Volcengine account's access
-	// key (TakesVolcAccessKey), what Ark tells its Coding or Agent Plan's
-	// windows to (volcengine_usage.go), or a Tencent Cloud account's API
-	// key, its SecretId and SecretKey (TakesTencentAccessKey), what TokenHub
-	// tells Token Plan 企业版's usage to (tencent_usage.go), or an Alibaba
-	// Cloud account's AccessKey ID and Secret (TakesAlibabaAccessKey), what
-	// its console tells a Token Plan's usage to (alibaba_usage.go); not the plan's
-	// inference key in Key. They are kept, backed up and synced as the keys are: the Secret
-	// is never sent to the GUI, and a backup without keys has neither.
+	// AccessKeyID and SecretAccessKey preserve saved plan credentials.
 	AccessKeyID     string `json:"accessKeyID,omitempty"`
 	SecretAccessKey string `json:"secretAccessKey,omitempty"`
 
@@ -88,7 +81,7 @@ type Provider struct {
 	KeyProtocol Protocol `json:"keyProtocol,omitempty"`
 	// KeyWeight is the first key's weight (see KeyAccount.Weight).
 	KeyWeight int `json:"keyWeight,omitempty"`
-	// KeyPlan is the first key's plan (see KeyAccount.Plan).
+	// KeyPlan preserves the first key's region ID from older versions.
 	KeyPlan string `json:"keyPlan,omitempty"`
 
 	// Base URLs, one per protocol the vendor serves natively. magpie appends
@@ -102,9 +95,7 @@ type Provider struct {
 	// under it, with the key in x-goog-api-key, and models under it lists
 	// them (#1346).
 	Gemini string `json:"gemini,omitempty"`
-	// GeminiFilled is that magpie filled Gemini in once, for a provider
-	// at AI Studio's OpenAI-compatible URL (aiStudioNative): a Gemini URL
-	// the user cleared after that stays empty.
+	// Keep the flag written by versions that filled in the Gemini URL automatically.
 	GeminiFilled bool `json:"geminiFilled,omitempty"`
 	// Decide is the base of a decision API (TypeSafe's System One, which
 	// Jev answers), for routing groups' choices of model and effort. The
@@ -171,7 +162,7 @@ type Provider struct {
 	// "turn", "off", "strict".
 	Affinity string `json:"affinity,omitempty"`
 
-	// KeepLogin, on Codex's or Claude Code's subscription, keeps the agent
+	// KeepLogin, on the ChatGPT subscription, keeps Codex
 	// signed in to the account the user made first: magpie doesn't sign it
 	// in to another when that one runs low or out (#524). The gateway still
 	// spreads its requests over the accounts that are on, as Routing says.
@@ -184,23 +175,8 @@ type Provider struct {
 	// SwitchOnly, on Codex's subscription, has magpie only move Codex's
 	// own sign-in (auth.json) to the next account with room and back:
 	// Codex's requests then go straight to OpenAI, never through the
-	// gateway for account failover, however many of its accounts are on
-	// (#1907). On Claude's subscription it keeps the accounts to Claude
-	// Code's own sign-in, which magpie still moves: the gateway serves no
-	// request on them (KeptToAgent; myduso on Discord).
+	// gateway for account failover (#1907).
 	SwitchOnly bool `json:"switchOnly,omitempty"`
-	// RestartApp, on Codex's subscription, has magpie restart the Codex
-	// app's own app-server for a change it makes by itself that the app
-	// works without: the switch back once the account it moved off has
-	// room (SwitchWhenSpent), and giving Codex its account back at the
-	// reset. The ChatGPT app shows an ended app-server as an error and
-	// relaunches (#4550), so it is off unless the user turns it on
-	// (atom0964 on Discord); the app then stays on its account until it
-	// is restarted, from the switch notice or by hand. A switch the user
-	// makes, a Connect or Disconnect, and whatever leaves the app on a
-	// used-up account (a switch off it, becoming its provider for it)
-	// restart it either way: the app greys Send there (8b0132b3d).
-	RestartApp bool `json:"restartApp,omitempty"`
 	// KeepSelf, on a Remote magpie that turned out to be this magpie
 	// (SelfAnswered), keeps it in routing anyway: left alone, such a
 	// provider is left out (SelfLeftOut). It is this computer's own, as
@@ -373,17 +349,6 @@ type Provider struct {
 	// does. The ids stay as they are: office/relaya/claude-sonnet-5.
 	UpstreamProviders bool `json:"upstreamProviders,omitempty"`
 
-	// PromptAsWritten, on Antigravity's subscription, has the system prompt
-	// go to Google exactly as the agent wrote it. By default the few lines
-	// Google answers with a 429 "Resource has been exhausted" whatever
-	// quota is left (Claude Code's billing line, the Claude Agent SDK's
-	// identity line, Codex's GPT-5 identity lines, Hermes Agent's earlier
-	// default persona, oh-my-pi's RFC 2119 line) go reworded with the same
-	// meaning, the billing line left out, which Google lets through and the
-	// model reads the same (gateway's antigravityCloak). Set with `magpie provider set antigravity
-	// prompt=as-written`; prompt=default turns it back.
-	PromptAsWritten bool `json:"promptAsWritten,omitempty"`
-
 	// AdditionalTools says the provider's Responses API takes an
 	// additional_tools input item, as OpenAI's does: a deferred tool an
 	// Anthropic client's tool search loaded goes to it in such an item
@@ -455,14 +420,7 @@ type Provider struct {
 	// is the default now, so a file that still says it reads the same.
 	MagpieUserAgent bool `json:"magpieUserAgent,omitempty"`
 
-	// PinUpstream, on the Cline API, has its DeepSeek models answered only
-	// by DeepSeek's own API (White Immortal on Discord) and its GLM models
-	// only by Z.ai's (sdytman on Discord): Cline routes a model through an
-	// AI gateway that may serve it from any host, and the maker's own
-	// keeps its prompt cache. Since 2026-11-06 Cline refuses the
-	// providerOptions field that pinned all but glm-5.3-flash, so only
-	// that model is pinned now (#5442); the saved value is kept as set.
-	// See ClinePin.
+	// PinUpstream preserves a saved Cline routing preference.
 	PinUpstream bool `json:"pinUpstream,omitempty"`
 
 	// AuthHeader is which header the key goes in on a third-party
@@ -470,8 +428,8 @@ type Provider struct {
 	// Bearer by default (AuthBoth). A vendor that refuses the two together
 	// (Aloha on Discord: "x-api-key 和 Authorization 不可以同时存在") is
 	// sent one, AuthXAPIKey or AuthBearer: picked in the editor, or
-	// learned from that refusal (RetryOneAuth). Anthropic's, Bedrock's and
-	// Azure's own APIs, which take x-api-key alone, ignore it.
+	// learned from that refusal (RetryOneAuth). Anthropic's own API
+	// always takes x-api-key.
 	AuthHeader string `json:"authHeader,omitempty"`
 
 	// Unredacted has requests to a provider go as the agent wrote them,
@@ -636,15 +594,8 @@ type Provider struct {
 	// BalanceURL (see TakesBalanceToken). It is asked with nothing else but
 	// the provider's headers, when the endpoint is one named.
 	BalanceToken string `json:"balanceToken,omitempty"`
-	// ZhipuTeam, for a Zhipu or Z.ai key on a team's GLM Coding Plan, is
-	// the team's organization and project, from the BigModel console: the
-	// team's windows are told to the key only with them (see
-	// zhipuKeyTeamWindows). nil for a key of the user's own plan.
+	// ZhipuTeam preserves the team and project saved with a provider.
 	ZhipuTeam *ZhipuTeam `json:"zhipuTeam,omitempty"`
-	// Vertex, for a Google Vertex AI provider, is the project and location
-	// its requests go to and the Google credentials that sign them, in
-	// place of a key (see vertex.go).
-	Vertex *Vertex `json:"vertex,omitempty"`
 
 	// ModelsURL, when set, is where the vendor lists its models, for one
 	// that lists them away from the base URL requests go to (Xiaomi MiMo's
@@ -769,10 +720,12 @@ type Provider struct {
 	// Account is set when the provider is an agent the user signed in to
 	// (see account.go); it is derived, never stored.
 	Account *Account `json:"-"`
+}
 
-	// keyView is set on p.WithKey(k): p as that one key is asked with,
-	// at its plan, whose keys no longer tell plans apart (plansMixed)
-	keyView bool
+// ZhipuTeam holds a saved provider's organization and project ids.
+type ZhipuTeam struct {
+	Org     string `json:"org,omitempty"`
+	Project string `json:"project,omitempty"`
 }
 
 type file struct {
@@ -1062,10 +1015,6 @@ func (p Provider) clone() Provider {
 		v := *p.ZhipuTeam
 		p.ZhipuTeam = &v
 	}
-	if p.Vertex != nil {
-		v := *p.Vertex
-		p.Vertex = &v
-	}
 	return p // Account, the sign-in's runtime, stays shared
 }
 
@@ -1087,12 +1036,6 @@ func allProviders() []Provider {
 			continue
 		}
 		a = withPicks(a, picks[a.ID])
-		if a.ID == "cursor" { // picked before its efforts were one model
-			a.Models = cursorPicks(a.Models)
-		}
-		if a.ID == "antigravity" { // picked before its levels were one model
-			a.Models = antigravityPicks(a.Models)
-		}
 		out = append(out, a)
 	}
 	return ordered(out, f.Order)
@@ -1134,10 +1077,9 @@ func withPicks(a, pk Provider) Provider {
 func accountSettings(a, pk Provider) Provider {
 	a.PickedFrom, a.Delisted, a.DelistedAt = pk.PickedFrom, pk.Delisted, pk.DelistedAt
 	a.Models, a.Unlisted, a.Off, a.Fallback, a.Routing, a.Affinity, a.KeepLogin, a.KeepLoginAs, a.Contexts, a.Family = pk.Models, pk.Unlisted, pk.Off, pk.Fallback, pk.Routing, pk.Affinity, pk.KeepLogin, pk.KeepLoginAs, pk.Contexts, pk.Family
-	a.SwitchOnly, a.RestartApp = pk.SwitchOnly, pk.RestartApp
+	a.SwitchOnly = pk.SwitchOnly
 	a.Sink, a.NoModels, a.BestInFamily = pk.Sink, pk.NoModels, pk.BestInFamily
 	a.NativeCompaction = pk.NativeCompaction
-	a.PromptAsWritten = pk.PromptAsWritten
 	// a deferred tool a tool search loaded goes where it was loaded, set
 	// with `magpie provider set <id> additional-tools=on` (#2660, #4738)
 	a.AdditionalTools, a.AdditionalToolsOff = pk.AdditionalTools, pk.AdditionalToolsOff
@@ -1277,15 +1219,6 @@ func Slug(name string) string {
 
 // Save adds or replaces a provider.
 func Save(p Provider) error {
-	// a key given a Vertex AI provider is refused here, before normalize
-	// drops it: it would never be sent
-	if p.IsVertex() && len(p.Keys) > 0 {
-		return errors.New("Google Vertex AI takes one API key")
-	}
-	// a base URL with no key is refused before normalize drops it
-	if p.IsVertex() && p.Vertex != nil && strings.TrimSpace(p.Vertex.BaseURL) != "" && strings.TrimSpace(p.Key) == "" {
-		return errors.New("a base URL is for an API key: Google credentials are sent only to Google's own address")
-	}
 	p = normalize(p)
 	p.IconURL = "" // import-only: never stored
 	// where a picture came from goes only with that picture
@@ -1320,31 +1253,19 @@ func Save(p Provider) error {
 	if p.Name == "" {
 		p.Name = p.ID
 	}
-	if _, ok := find(Accounts(), p.ID); ok || p.ID == "kiro" && (p.Key != "" || stored(p.ID)) {
-		// an account keeps only the user's model picks; the rest is the
-		// agent's own sign-in. One the user removed stays removed: only
-		// ShowAccount brings it back. Kiro's alone also keeps a key, which
-		// it takes in place of a sign-in — so saving one is how a Kiro
-		// that isn't signed in is added.
-		key := ""
-		if p.ID == "kiro" {
-			key = p.Key
-		}
-		p = accountSettings(Provider{ID: p.ID, Key: key, Hidden: hiddenAccount(p.ID), Quiet: quietAccount(p.ID), Tucked: tuckedAccount(p.ID)}, p)
+	saved, _ := storedPicks(p.ID)
+	if _, ok := find(Accounts(), p.ID); ok && !hasEndpoint(saved) {
+		// An account keeps the user's settings through Save. A provider
+		// already stored with its own endpoint takes precedence, as in All.
+		picks := Provider{ID: p.ID, Hidden: saved.Hidden, Quiet: saved.Quiet, Tucked: saved.Tucked}
+		p = accountSettings(picks, p)
 	} else {
 		p.AccountProxies = keyProxies(p) // a provider of keys proxies each key apart
-		if subscriptionID(p.ID) && !stored(p.ID) {
+		if subscriptionID(p.ID) && !hasEndpoint(saved) {
 			// taken, it would hide that subscription once signed in
 			return fmt.Errorf("%q is the id of the %s subscription; pick another name", p.ID, p.ID)
 		}
-		if p.IsVertex() {
-			if err := p.Vertex.check(p.Key != ""); err != nil {
-				return err
-			}
-		} else if !hasEndpoint(p) {
-			if p.Preset == AzurePreset {
-				return errors.New("Azure OpenAI needs your resource's endpoint, e.g. https://<resource>.openai.azure.com")
-			}
+		if !hasEndpoint(p) {
 			return errors.New("a provider needs a base URL")
 		}
 		if p.InsecureTLS && !p.TakesInsecureTLS() {
@@ -1386,10 +1307,7 @@ func Save(p Provider) error {
 				return fmt.Errorf("%s: %w", p.ID, err)
 			}
 		}
-		if strings.Contains(p.Decide, WorkspaceID) {
-			return errors.New("Bailian's decision model is asked at your workspace's host: give its workspace ID (workspace=… or the editor's Workspace ID), or pick the Token Plan")
-		}
-		if p.Key == "" && !keyOptional(p) && !p.IsVertex() {
+		if p.Key == "" && !keyOptional(p) {
 			return fmt.Errorf("%s needs an API key", p.Name)
 		}
 	}
@@ -1428,11 +1346,6 @@ func Save(p Provider) error {
 	}
 	if err := store(f); err != nil {
 		return err
-	}
-	if p.ID == "claude" {
-		// an account's proxy picked in the editor reaches Claude Code at
-		// once, not at the gateway's next look (#1807)
-		syncClaudeProxyEnvNow()
 	}
 	return nil
 }
@@ -1562,6 +1475,32 @@ func add(p Provider, once bool) (string, error) {
 	return p.ID, nil
 }
 
+// sameProvider matches credentials, headers and hosts. a may hold the key among its other keys.
+func sameProvider(a, b Provider) bool {
+	if !maps.Equal(cleanHeaders(a.Headers), cleanHeaders(b.Headers)) {
+		return false
+	}
+	has := a.Key == b.Key
+	for _, k := range a.Keys {
+		has = has || k.Key == b.Key
+	}
+	if !has {
+		return false
+	}
+	hosts := map[string]bool{}
+	for _, u := range []string{a.Chat, a.Responses, a.Anthropic, a.Gemini, a.Decide} {
+		if h := hostOf(u); h != "" {
+			hosts[h] = true
+		}
+	}
+	for _, u := range []string{b.Chat, b.Responses, b.Anthropic, b.Gemini} {
+		if hosts[hostOf(u)] {
+			return true
+		}
+	}
+	return false
+}
+
 // servesAll says h is asked at every address p is added with, each for the
 // same API: p brings no API, and no address of one, that h lacks.
 func servesAll(h, p Provider) bool {
@@ -1602,10 +1541,6 @@ func AddCopy(p Provider, from string) (string, error) {
 	}
 	if p.ZhipuTeam == nil {
 		p.ZhipuTeam = src.ZhipuTeam
-	}
-	if p.Vertex == nil && src.Vertex != nil {
-		v := *src.Vertex
-		p.Vertex = &v
 	}
 	if p.Fallback == nil {
 		p.Fallback = slices.Clone(src.Fallback)
@@ -1663,6 +1598,33 @@ func hostID(p Provider) string {
 	return "custom"
 }
 
+// freeID is id, or id-2, id-3… whichever no provider has.
+func freeID(id string) string {
+	taken := map[string]bool{"magpie": true}
+	for _, id := range accountIDs {
+		taken[id] = true
+	}
+	for _, pp := range plugin.Cached() {
+		taken[PluginID(pp.ID)] = true
+	}
+	for _, p := range All() {
+		taken[p.ID] = true
+	}
+	for _, p := range load().Providers {
+		taken[p.ID] = true
+		// Previous IDs are still used by recorded calls.
+		for _, was := range p.Was {
+			taken[was] = true
+		}
+	}
+	for n, try := 2, id; ; n++ {
+		if !taken[try] {
+			return try
+		}
+		try = id + "-" + strconv.Itoa(n)
+	}
+}
+
 // freeName is name, or "name 2", "name 3"… whichever no provider is called,
 // since providers are found by name as well as id.
 func freeName(name string) string {
@@ -1678,12 +1640,12 @@ func freeName(name string) string {
 		if !taken[strings.ToLower(try)] {
 			return try
 		}
-		try = name + " " + itoa(n)
+		try = name + " " + strconv.Itoa(n)
 	}
 }
 
-// accountIDs are the ids of the subscriptions magpie can list (account.go).
-var accountIDs = []string{"antigravity", "claude", "codex", CommandCodePlanID, "copilot", "cursor", "devin", "factory", "gemini", "grok", "kiro", MiMoID, ChatGPTAPIID, "qoder", QoderCNID, "workbuddy", WorkBuddyAIID, "zcode", "zed"}
+// accountIDs reserves built-in subscription IDs.
+var accountIDs = []string{"codex"}
 
 func stored(id string) bool {
 	for _, p := range load().Providers {
@@ -1698,24 +1660,6 @@ func hiddenAccount(id string) bool {
 	for _, p := range load().Providers {
 		if p.ID == id {
 			return p.Hidden
-		}
-	}
-	return false
-}
-
-func quietAccount(id string) bool {
-	for _, p := range load().Providers {
-		if p.ID == id {
-			return p.Quiet
-		}
-	}
-	return false
-}
-
-func tuckedAccount(id string) bool {
-	for _, p := range load().Providers {
-		if p.ID == id {
-			return p.Tucked
 		}
 	}
 	return false
@@ -1823,29 +1767,12 @@ func Delete(id string) error {
 		return fmt.Errorf("no provider %q", id)
 	}
 	f.Providers = keep
-	if err := store(f); err != nil {
-		return err
-	}
-	// its StepFun, Qwen AI platform and Baidu Cloud console sign-ins go
-	// with it, not to a provider added later under the same id
-	if err := forgetStepFun(id); err != nil {
-		return err
-	}
-	if err := forgetQianwen(id); err != nil {
-		return err
-	}
-	return forgetQianfan(id)
+	return store(f)
 }
 
-// keyOptional is true for a server on this computer or on the user's own
-// network — a local model, a company's internal relay at a LAN address —
-// which often takes no key. A keyless Codex relay at 192.168.x.x:8080 was
-// left out of a CC Switch import ("it has no API key") and couldn't be
-// saved by hand, while the same server at 127.0.0.1 could.
+// keyOptional reports whether a key can be omitted for an endpoint on this
+// computer or on the user's own network.
 func keyOptional(p Provider) bool {
-	if pr := Preset(p.Preset); pr != nil && pr.NoKey {
-		return true
-	}
 	h := p.Host()
 	if strings.HasPrefix(h, "localhost") || strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "0.0.0.0") {
 		return true
@@ -1906,25 +1833,6 @@ func normalize(p Provider) Provider {
 	if len(p.Models) > 0 || p.NoModels {
 		p.BestInFamily = false // nor Best in family
 	}
-	p.ZhipuTeam = p.ZhipuTeam.normal()
-	p.Vertex = p.Vertex.Normal()
-	if !p.IsVertex() {
-		p.Vertex = nil
-	} else {
-		// asked only at the address its project and location make (or its
-		// BaseURL, with a key), with a Google token that no other address
-		// is to be sent: the URLs of a provider put in providers.json by
-		// hand are dropped. It has one key, or none.
-		p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Decide = "", "", "", "", ""
-		p.Key = strings.TrimSpace(p.Key)
-		p.KeyName, p.Keys, p.KeyProtocol, p.KeyWeight, p.KeyPlan = "", nil, "", 0, ""
-		if p.Key == "" && p.Vertex != nil && p.Vertex.BaseURL != "" {
-			// no key to go with it: Google's token must not go there
-			v := *p.Vertex
-			v.BaseURL = ""
-			p.Vertex = v.Normal()
-		}
-	}
 	p.remoteMagpieEndpoints()
 	for _, u := range []*string{&p.Chat, &p.Responses, &p.Anthropic, &p.Gemini, &p.Decide, &p.Website, &p.KeysURL} {
 		// a scheme already there stays (WithScheme), whatever its case; one
@@ -1942,19 +1850,11 @@ func normalize(p Provider) Provider {
 		}
 	}
 	p.Gemini = GeminiBase(p.Gemini)
-	p.aiStudioNative()
 	// a pick whose URL is gone (cleared from the CLI) is no pick
 	if p.BaseAPI != "" && p.baseOf(p.BaseAPI) == "" {
 		p.BaseAPI = ""
 	}
 	p.Models = cleanList(p.Models)
-	if p.ID == "devin" {
-		// picked from the built-in's list before its API was served
-		// (ce8d0e065), which had Adaptive and Fusion: Devin's chat API
-		// serves neither, and they were listed, and refused, ever after
-		p.Models = withoutDevinRouters(p.Models)
-		p.Delisted = withoutDevinRouters(p.Delisted)
-	}
 	p.Fallback = cleanList(p.Fallback)
 	// a provider saved under an id a preset carried before (presetAliases:
 	// qianfan's first day's, Tencent Cloud's plan and TokenHub's two) is
@@ -1964,42 +1864,16 @@ func normalize(p Provider) Provider {
 	if a, ok := presetAliases[p.Preset]; ok {
 		p.Preset = a.preset
 	}
-	// a preset's endpoints its vendor has moved since (Tencent Cloud's
-	// Token Plan 个人版, ysm119) are where they are now
-	p.moveEndpoints()
-	// OpenCode Zen serves its free models (-free) signed out, to the key
-	// OpenCode itself sends then: a Zen provider saved with no key of its
-	// own asks with that one
-	if anon := p.AnonymousKey(); anon != "" && p.Key == "" {
-		p.Key = anon
-	}
-	// a Zen provider saved before its preset had System One for Jev
-	// (01huadalang: its Jev was asked as a chat model, and failed), an
-	// OpenRouter one before its decision models were listed (ARNO)
-	if (p.Preset == "opencode-zen" || p.Preset == "openrouter") && p.Decide == "" && p.Chat != "" {
-		if pr := Preset(p.Preset); pr != nil {
-			p.Decide = pr.Decide
+	// Saved key-plan ids keep resolving when a preset's regions are renamed.
+	if aliases := regionAliases[p.Preset]; aliases != nil {
+		if region, ok := aliases[p.KeyPlan]; ok {
+			p.KeyPlan = region
 		}
-	}
-	// an oMLX, MLX-Serve or Ollama provider saved before its preset had
-	// System One (#1641; Nanka on Discord) asks it where its chat
-	// completions are, at whatever address it was given
-	if (p.Preset == OMLXPreset || p.Preset == MLXServePreset || p.Preset == "ollama" || p.Preset == "ollama-cloud") && p.Decide == "" && p.Chat != "" {
-		p.Decide = p.Chat
-	}
-	// one asked at Volcengine Ark's pay as you go, its preset's or a
-	// custom one of either protocol, answers System One on the same key:
-	// its decision model is offered with no URL to type (a user on
-	// Discord found no System One endpoint for Ark, custom or preset)
-	if p.Decide == "" {
-		p.Decide = p.arkSystemOne()
-	}
-	// one asked at the Gemini Developer API on an AI Studio key, the
-	// google preset's or a custom one, answers gemini-decision-1 at its
-	// Decisions API on the same key (WangYeruo on X: it was asked at
-	// OpenRouter instead, this provider having no decision API)
-	if p.Decide == "" {
-		p.Decide = p.googleDecisions()
+		for i := range p.Keys {
+			if region, ok := aliases[p.Keys[i].Plan]; ok {
+				p.Keys[i].Plan = region
+			}
+		}
 	}
 	if p.Routing != Ordered && p.Routing != Rotate && p.Routing != LeastUsed && p.Routing != Pace && p.Routing != Weighted && p.Routing != FreeFirst && p.Routing != Fastest && p.Routing != Drain && !PluginRouting(p.Routing) {
 		p.Routing = ""
@@ -2030,19 +1904,6 @@ func normalize(p Provider) Provider {
 		p.QuotaResetAt = ""
 	}
 	p.Catalog = strings.Join(p.Catalogs(), ", ")
-	// a Bedrock provider saved before the preset had its Responses API
-	// (#176) gets it where its chat completions are: the runtime serves both
-	// at /openai/v1
-	if p.Responses == "" && strings.HasSuffix(p.Chat, "/openai/v1") && p.IsBedrock() {
-		p.Responses = p.Chat
-	}
-	// Azure OpenAI's resource, however its endpoint was pasted, is asked
-	// on its v1 API, chat completions and Responses both (azure.go)
-	p.azureEndpoints()
-	// OpenCode Zen's or Go's other APIs, beside the one it was given (#1215)
-	p.openCodeEndpoints()
-	// Bedrock Mantle's other APIs, beside the one it was given
-	p.mantleEndpoints()
 	// a preset's provider keeps its headers too: the preset gives the
 	// endpoints and catalog, the headers say which workspace or app it is
 	p.Headers = cleanHeaders(p.Headers)
@@ -2052,9 +1913,6 @@ func normalize(p Provider) Provider {
 	if pr := Preset(p.Preset); pr != nil {
 		if p.Icon == "" {
 			p.Icon = pr.Icon
-		}
-		if p.Catalog == "" {
-			p.Catalog = pr.Catalog
 		}
 		if p.Website == "" {
 			p.Website = pr.Website
@@ -2069,12 +1927,6 @@ func normalize(p Provider) Provider {
 		if r := p.regionOf(pr); r != nil {
 			p.KeysURL = cmp.Or(r.KeysURL, p.KeysURL)
 			p.Website = cmp.Or(r.Website, p.Website)
-			// the catalog follows the region unless the user gave one
-			// of their own: the preset's or a region's is magpie's
-			if slices.ContainsFunc(pr.Regions, func(x Region) bool { return x.Catalog != "" }) &&
-				(p.Catalog == pr.Catalog || slices.ContainsFunc(pr.Regions, func(x Region) bool { return x.Catalog == p.Catalog })) {
-				p.Catalog = cmp.Or(r.Catalog, pr.Catalog)
-			}
 		}
 	}
 	return p
@@ -2198,40 +2050,16 @@ func (p Provider) baseOf(api string) string {
 func (p Provider) Base(proto Protocol) string {
 	switch proto {
 	case Chat:
-		// Vertex AI's partner models, on Google's OpenAI-compatible chat
-		// completions at the project (VertexPartner)
-		if p.IsVertex() {
-			if b := p.vertexBase(); b != "" && !p.VertexExpress() {
-				return b + "/endpoints/openapi"
-			}
-			return ""
-		}
 		return p.Chat
 	case Responses:
 		return p.Responses
 	case Anthropic:
-		// Vertex AI's Claude models, on Anthropic's Messages API at the
-		// project, each at a path of its own (VertexClaudeRequest)
-		if p.IsVertex() {
-			if p.VertexExpress() {
-				return "" // express mode serves Gemini alone
-			}
-			return p.vertexBase()
-		}
 		return p.Anthropic
 	case CodeAssist:
-		if p.Account != nil {
+		if p.IsPlugin() {
 			return p.Account.codeAssist
 		}
 	case Gemini:
-		// Factory's Gemini models are generateContent at /api/llm/g, not
-		// Code Assist; Vertex AI's at the user's project (VertexPath)
-		if p.FactoryGemini() {
-			return factoryAPI + "/api/llm/g/v1"
-		}
-		if p.IsVertex() {
-			return p.vertexBase()
-		}
 		return GeminiAsked(p.Gemini)
 	}
 	return ""
@@ -2250,11 +2078,6 @@ func (p Provider) Speaks() []Protocol {
 // the first (Host): a list built for it was 8 MB of what twenty polls of
 // the Providers page allocated with real accounts.
 func (p Provider) speaking(yield func(Protocol) bool) {
-	// a Google sign-in speaks Code Assist, and only that
-	if p.Account != nil && p.Account.codeAssist != "" && !p.IsPlugin() {
-		yield(CodeAssist)
-		return
-	}
 	for _, pr := range Protocols {
 		if p.Base(pr) != "" && !yield(pr) {
 			return
@@ -2264,62 +2087,15 @@ func (p Provider) speaking(yield func(Protocol) bool) {
 	if p.IsPlugin() && p.Account.codeAssist != "" && !yield(CodeAssist) {
 		return
 	}
-	// Factory's Gemini models, on generateContent. A model droid didn't
-	// list stays on the other three (factoryAPIs); this is not one of them.
 	// A custom provider's Gemini API comes after the others it has.
-	// Vertex AI's Gemini models, on generateContent at its project, after
-	// the chat completions its partner models are served on and the
-	// Messages API its Claude models are (ListedAPIs gives each model its
-	// one).
-	if p.IsVertex() {
-		if p.vertexBase() != "" {
-			yield(Gemini)
-		}
-	} else if p.FactoryGemini() || p.Gemini != "" {
+	if p.Gemini != "" {
 		yield(Gemini)
 	}
 }
 
-// FactoryGemini is Factory's sign-in, whose Gemini models are asked on its
-// own generate route (…/generate, the model in the body), not at
-// models/{model}:streamGenerateContent as Google's Gemini API asks them.
-func (p Provider) FactoryGemini() bool { return p.ID == "factory" && p.Account != nil }
-
-// ResponsesFirst: an OpenAI model on OpenAI's API, Copilot's, PipeLLM's or Bedrock's,
-// which is best asked on the Responses API though Chat serves it too; and
-// every model where only the Responses API tells what the vendor's cache
-// answered (ResponsesTellsCache).
+// ResponsesFirst prefers Responses for an OpenAI model on OpenAI's API.
 func (p Provider) ResponsesFirst(model string) bool {
-	if p.ResponsesTellsCache() {
-		return true
-	}
-	if p.Responses != "" && p.IsBedrock() {
-		return bedrockGPT(model)
-	}
-	// Azure OpenAI's deployments are named as the user likes; one named
-	// for its model (gpt-5-codex, o4-mini) is taken for it
-	if p.Responses == "" || (p.ID != "copilot" && HostOf(p.Responses) != "api.openai.com" && HostOf(p.Responses) != "api.pipellm.ai" && !p.IsAzure()) {
-		return false
-	}
-	return openAIModel(model)
-}
-
-// ResponsesTellsCache is a provider whose Responses API says how much of
-// the prompt its cache answered (input_tokens_details.cached_tokens) and
-// what the model reasoned, while its Chat API, served by the same cache,
-// says neither: ModelScope's API-Inference, by its preset or its host
-// (#1578, sparrowbits: Claude Desktop, translated to Chat, read 0 of 34.9M
-// tokens from cache; Codex on Responses, 94%). A translated request goes
-// there on Responses, and an agent that asks each model on one API is
-// wired to it. Other vendors with both URLs keep Chat: their Chat reports
-// its cache (Groq, Volcengine Ark), their Claude-format requests go to
-// their Anthropic URL as they are, or nothing is known of their Responses
-// API (a relay the user added).
-func (p Provider) ResponsesTellsCache() bool {
-	if p.Responses == "" || p.Chat == "" {
-		return false
-	}
-	return p.Preset == "modelscope" || HostOf(p.Responses) == "api-inference.modelscope.cn"
+	return HostOf(p.Responses) == "api.openai.com" && openAIModel(model)
 }
 
 // MessagesFirst: a Claude model where the provider has Anthropic's Messages
@@ -2347,11 +2123,10 @@ func (p Provider) OnMessages(model string) bool {
 }
 
 // claudeModel is whether model is one of Anthropic's Claude models by its
-// name, after any vendor prefix (anthropic/claude-sonnet-4.5) or as
-// Bedrock names it.
+// name, after any vendor prefix (anthropic/claude-sonnet-4.5).
 func claudeModel(model string) bool {
 	m := strings.ToLower(model[strings.LastIndex(model, "/")+1:])
-	return strings.HasPrefix(m, "claude") || bedrockClaude(m)
+	return strings.HasPrefix(m, "claude")
 }
 
 // ClaudeModel is claudeModel for another package: whether model, after any
@@ -2369,18 +2144,11 @@ func openAIModel(model string) bool {
 // Native is the API model is best asked on at this provider: one it serves
 // the model on itself, so a request on it is relayed as it is rather than
 // translated — Responses for a ChatGPT sign-in, or an OpenAI model on
-// OpenAI's API or Copilot's; Anthropic's Messages for a Claude model
+// OpenAI's API; Anthropic's Messages for a Claude model
 // where that is served; the API a custom provider's Base URL was given as
-// (BaseAPI); Chat where that is served. "" when every
-// request is translated anyway: a sign-in served through its agent's own
-// API (Claude Code's binary, Devin, Code Assist).
+// (BaseAPI); Chat where that is served. An empty result means no public
+// protocol can relay the request directly.
 func (p Provider) Native(model string) Protocol {
-	if p.Account != nil {
-		switch p.Account.Agent {
-		case "claude", "devin":
-			return ""
-		}
-	}
 	apis := p.APIs(model)
 	var out []Protocol
 	for _, pr := range p.Speaks() {
@@ -2419,9 +2187,6 @@ func (p Provider) Native(model string) Protocol {
 
 // Host is the vendor's API host, for display.
 func (p Provider) Host() string {
-	if p.Account != nil && p.Account.moved {
-		return p.Account.wasHost // not plugin://<id>
-	}
 	for pr := range p.speaking {
 		if h, ok := p.baseHost(pr); ok {
 			return h
@@ -2439,7 +2204,7 @@ func (p Provider) Host() string {
 // Neither the version nor the trimming changes the host, so the saved
 // URL's host is the asked one's.
 func (p Provider) baseHost(pr Protocol) (string, bool) {
-	if pr == Gemini && !p.FactoryGemini() && !p.IsVertex() {
+	if pr == Gemini {
 		// a URL with its scheme and a host: what GeminiAsked trims or adds
 		// is after the host; anything else is left to Base
 		u := strings.TrimSpace(p.Gemini)
@@ -2467,133 +2232,6 @@ func (p Provider) Where() string {
 	return h
 }
 
-// IsOpenCode reports whether the provider is OpenCode's gateway (Zen or Go),
-// which routes and caches by conversation and turns away requests that do
-// not name one in x-opencode-session.
-func (p Provider) IsOpenCode() bool { return openCodeAt(p.Host()) }
-
-// openCodeAt is OpenCodeURL for a host as Host gives it, its port and
-// any user aside, read without parsing a URL: the providers' page asks
-// IsOpenCode for each model, and url.Parse there was 7 MB of what twenty
-// window polls allocated.
-func openCodeAt(h string) bool {
-	if i := strings.LastIndexByte(h, '@'); i >= 0 {
-		h = h[i+1:]
-	}
-	if strings.HasPrefix(h, "[") {
-		return false // an IPv6 address
-	}
-	if i := strings.IndexByte(h, ':'); i >= 0 {
-		h = h[:i]
-	}
-	return openCodeHost(h)
-}
-
-// IsBedrock reports whether the provider is Amazon Bedrock: its runtime
-// (bedrock-runtime.{region}.amazonaws.com) or its Mantle endpoint
-// (bedrock-mantle.{region}.api.aws), made from either's preset or at
-// either's host. The two take the same Bedrock API key and share what
-// Bedrock asks of a request: x-api-key alone on Messages, its own names
-// for Anthropic's betas, no metadata.user_id, max_completion_tokens on
-// chat completions, Claude on Messages and OpenAI's GPT models on
-// Responses first. What only the runtime does (no list of models) is the
-// preset's; what only Mantle does is IsBedrockMantle's.
-func (p Provider) IsBedrock() bool {
-	if p.Preset == "bedrock" || p.IsBedrockMantle() {
-		return true
-	}
-	h := p.Host()
-	return strings.HasPrefix(h, "bedrock-runtime.") && strings.HasSuffix(h, ".amazonaws.com")
-}
-
-// IsBedrockMantle reports whether the provider is Amazon Bedrock's Mantle
-// endpoint (@marktoown on X): made from its preset, or added by its
-// address at bedrock-mantle.{region}.api.aws.
-func (p Provider) IsBedrockMantle() bool {
-	return p.Preset == "bedrock-mantle" || mantleHost(p.Host())
-}
-
-// mantleHost is a host of Bedrock's Mantle endpoint.
-func mantleHost(h string) bool {
-	return strings.HasPrefix(h, "bedrock-mantle.") && strings.HasSuffix(h, ".api.aws")
-}
-
-// mantleOpenAI is a model Mantle serves on its OpenAI APIs under
-// /openai/v1 rather than /v1, as the model's card says: OpenAI's closed
-// GPT models (GPT-6 Sol, GPT-5.5) and xAI's Grok. gpt-oss, Gemma and the
-// other open models are at /v1. Asked at the other one, Mantle answers
-// "model `x` isn't supported on this route".
-func mantleOpenAI(model string) bool {
-	return bedrockGPT(model) || strings.HasPrefix(strings.ToLower(model), "xai.")
-}
-
-// MantleBase is the base a request for model goes to on Mantle's chat
-// completions or Responses API, given a Mantle provider's base for it
-// (IsBedrockMantle): one ending /v1 or /openai/v1 goes at whichever of the
-// two serves the model, or at the other when other is set (the model was
-// refused at the first, so the gateway learned its prefix). A base ending
-// otherwise, one the user typed, is given back as it is.
-func MantleBase(base, model string, other bool) string {
-	root, ok := strings.CutSuffix(strings.TrimRight(strings.TrimSpace(base), "/"), "/v1")
-	if !ok {
-		return base
-	}
-	root = strings.TrimSuffix(root, "/openai")
-	if mantleOpenAI(model) != other {
-		return root + "/openai/v1"
-	}
-	return root + "/v1"
-}
-
-// mantleEndpoints fills in the APIs of Bedrock's Mantle endpoint a
-// provider added by its address was saved without: chat completions and
-// Responses at /v1, Messages at /anthropic, as the preset gives them. A
-// chat or Responses URL given at /openai/v1 is moved to /v1, where Mantle
-// lists its models (/openai/v1/models is 404); the gateway still asks each
-// model at the prefix that serves it (MantleBase). Any other URL the user
-// gave an API keeps it.
-func (p *Provider) mantleEndpoints() {
-	if p.Preset != "" && p.Preset != "bedrock-mantle" {
-		return
-	}
-	root := ""
-	for _, b := range []string{p.Chat, p.Responses, p.Anthropic} {
-		if u, err := url.Parse(strings.TrimSpace(b)); err == nil && u.Scheme != "" && mantleHost(strings.ToLower(u.Hostname())) {
-			root = u.Scheme + "://" + u.Host
-			break
-		}
-	}
-	if root == "" {
-		return
-	}
-	for _, b := range []*string{&p.Chat, &p.Responses} {
-		if strings.TrimRight(strings.TrimSpace(*b), "/") == root+"/openai/v1" {
-			*b = root + "/v1"
-		}
-	}
-	p.Chat = cmp.Or(p.Chat, root+"/v1")
-	p.Responses = cmp.Or(p.Responses, p.Chat)
-	p.Anthropic = cmp.Or(p.Anthropic, root+"/anthropic")
-}
-
-// bedrockClaude is a Bedrock id of a Claude model: a model id
-// (anthropic.claude-opus-4-8) or an inference profile's
-// (apac.anthropic.claude-opus-5-5).
-func bedrockClaude(model string) bool {
-	return strings.Contains(strings.ToLower(model), "anthropic.claude")
-}
-
-// bedrockGPT is a Bedrock id of one of OpenAI's closed GPT models
-// (global.openai.gpt-6-luna), which its runtime serves on the Responses
-// API as well as chat completions, and with function tools and reasoning
-// on Responses alone (#176: "Function tools with reasoning_effort are not
-// supported for global.openai.gpt-6-luna in /v1/chat/completions"). Not
-// gpt-oss, which the runtime serves on chat completions alone.
-func bedrockGPT(model string) bool {
-	m := strings.ToLower(model)
-	return strings.Contains(m, "openai.gpt-") && !strings.Contains(m, "gpt-oss")
-}
-
 // HostOf pulls the host out of a URL, for display.
 func HostOf(u string) string {
 	u = strings.TrimSpace(u)
@@ -2614,32 +2252,14 @@ func Mask(s string) string {
 	return s[:4] + "…" + s[len(s)-4:]
 }
 
-// Ready reports whether the provider can be used: it has a key, needs
-// none, is a signed-in agent, or is Vertex AI at a project (whose
-// credentials are read when a request is signed).
+// Ready reports whether the provider can be used: it has a key, allows
+// keyless requests, or has a signed-in account.
 func (p Provider) Ready() bool {
-	if p.IsVertex() {
-		// signed with a Google token, at the address its project makes
-		return p.vertexBase() != ""
-	}
 	return p.Account != nil || p.Key != "" || keyOptional(p)
 }
 
-// On is whether the provider takes requests: ready, not switched off,
-// not kept to its agent's own sign-in (KeptToAgent) and not a Remote
-// magpie that is this magpie (SelfLeftOut).
-func (p Provider) On() bool { return p.Ready() && !p.Off && !p.KeptToAgent() && !p.SelfLeftOut() }
-
-// KeptToAgent is whether the provider is Claude's subscription with
-// SwitchOnly on: its accounts are Claude Code's own sign-in alone, which
-// magpie moves to the next account with room and back, and the gateway
-// sends no request to them, so none goes through Claude Code's SDK run,
-// which spends more of the allowance than Claude Code's own sessions
-// (myduso on Discord). Codex's SwitchOnly only keeps failover out of its
-// config.
-func (p Provider) KeptToAgent() bool {
-	return p.SwitchOnly && p.ID == "claude" && p.Account != nil && p.Account.Agent == "claude"
-}
+// On reports whether the provider can accept requests.
+func (p Provider) On() bool { return p.Ready() && !p.Off && !p.SelfLeftOut() }
 
 // SetOff switches a provider off, or on again (see Provider.Off). Saving
 // it brings the model lists written into agents' files up to date.
@@ -2658,12 +2278,12 @@ func SetOff(id string, off bool) error {
 func SwitchedOff(id string) (Provider, bool) {
 	id = strings.TrimSuffix(strings.TrimSpace(id), "[1m]")
 	if pid, _, ok := strings.Cut(id, "/"); ok {
-		if p, err := Find(pid); err == nil && (p.Off || p.KeptToAgent() || p.SelfLeftOut()) {
+		if p, err := Find(pid); err == nil && (p.Off || p.SelfLeftOut()) {
 			return *p, true
 		}
 	}
 	for _, p := range All() {
-		if !p.Off && !p.KeptToAgent() && !p.SelfLeftOut() || !p.Ready() {
+		if !p.Off && !p.SelfLeftOut() || !p.Ready() {
 			continue
 		}
 		if slices.ContainsFunc(p.Exposed(), func(m catalog.Model) bool { return m.ID == id }) {

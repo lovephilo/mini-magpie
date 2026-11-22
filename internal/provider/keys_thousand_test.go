@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,17 @@ func TestServingReadsListsOnce(t *testing.T) {
 // heldAtOnce is how many requests the server was asked at once at most
 // while call ran: each is held until a ninth comes, or a second passes
 // with eight held.
+type rewrite struct{ srv *httptest.Server }
+
+func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
+	u := *req.URL
+	u.Scheme, u.Host = "http", strings.TrimPrefix(r.srv.URL, "http://")
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Host", req.URL.Host)
+	req.URL, req.Host = &u, ""
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 func heldAtOnce(t *testing.T, answer func(w http.ResponseWriter, r *http.Request), call func()) int {
 	t.Helper()
 	var mu sync.Mutex
@@ -173,33 +185,29 @@ func TestKeyReadsEightAtOnce(t *testing.T) {
 		lastQuotas.m, lastQuotas.loaded = nil, false
 		lastQuotas.Unlock()
 		ForgetBalances()
-		forgetPlanQuotas()
 	}
 	forget()
 	t.Cleanup(forget)
-	p := Provider{ID: "commandcode", Name: "commandCode", Preset: "commandcode", Key: "cmd-first",
-		Chat: "https://api.commandcode.ai/provider/v1", Anthropic: "https://api.commandcode.ai/provider"}
+	p := Provider{ID: "plan", Name: "Plan", Key: "sk-plan-first", Chat: "https://api.minimaxi.com/v1",
+		BalanceURL: "https://api.minimaxi.com/v1/balance", BalancePath: "$balance"}
 	for i := range 30 {
-		p.Keys = append(p.Keys, KeyAccount{Key: fmt.Sprintf("cmd-%02d", i)})
+		p.Keys = append(p.Keys, KeyAccount{Key: fmt.Sprintf("sk-plan-%02d", i)})
 	}
 	if err := Save(p); err != nil {
 		t.Fatal(err)
 	}
 	credits := func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/alpha/billing/credits" {
+		switch r.URL.Path {
+		case "/v1/balance":
+			w.Write([]byte(`{"balance":1}`))
+		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
 		}
-		w.Write([]byte(`{"credits":{"monthlyCredits":1,"purchasedCredits":0,"freeCredits":0}}`))
 	}
 	var cards int
 	most := heldAtOnce(t, credits, func() { cards = len(KeyBalances(context.Background())) })
 	if most > keyReadsAtOnce || cards != 31 {
 		t.Errorf("balances: %d cards, %d asked at once, want 31 cards and at most %d", cards, most, keyReadsAtOnce)
-	}
-	most = heldAtOnce(t, credits, func() { cards = len(PlanQuotas(context.Background())) })
-	if most > keyReadsAtOnce {
-		t.Errorf("plans: %d asked at once, want at most %d", most, keyReadsAtOnce)
 	}
 	remote := Provider{ID: "office", Name: "Office", Anthropic: "http://office.example", Key: p.Key, Keys: p.Keys}
 	most = heldAtOnce(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"limited":false}`)) }, func() {

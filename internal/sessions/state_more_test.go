@@ -48,7 +48,7 @@ func TestStateMoreZeroKnowsEveryField(t *testing.T) {
 // makes none and finds every field empty, and a write makes its own.
 func TestStateMoreReadsLeaveTheSharedEmptyOne(t *testing.T) {
 	s := &state{}
-	if s.more().Named != "" || s.more().Agy != nil || s.StateMore != nil {
+	if s.more().Named != "" || s.StateMore != nil {
 		t.Fatal("a read of an empty state made or found an extra")
 	}
 	s.own().Named = "n"
@@ -60,16 +60,13 @@ func TestStateMoreReadsLeaveTheSharedEmptyOne(t *testing.T) {
 // TestStateCloneOwnsItsMore: a clone's extra is its own, so growing the
 // clone (as every parse after the first does) leaves the kept state alone.
 func TestStateCloneOwnsItsMore(t *testing.T) {
-	s := &state{StateMore: &StateMore{Named: "a", Convs: []string{"c1"}, CodexSpawnNames: map[string]string{"k": "v"}, Compacts: []string{"u"}}}
+	s := &state{StateMore: &StateMore{Named: "a"}}
 	c := s.clone()
 	if c.StateMore == s.StateMore {
 		t.Fatal("the clone shares the kept state's StateMore")
 	}
 	c.own().Named = "b"
-	c.own().Convs[0] = "c2"
-	c.own().CodexSpawnNames["k"] = "w"
-	c.own().Compacts = append(c.more().Compacts, "u2")
-	if s.Named != "a" || s.Convs[0] != "c1" || s.CodexSpawnNames["k"] != "v" || len(s.Compacts) != 1 {
+	if s.Named != "a" {
 		t.Fatalf("a change to the clone reached the kept state: %+v", *s.StateMore)
 	}
 	if (&state{}).clone().StateMore != nil {
@@ -84,7 +81,7 @@ func TestCacheKeepsNoEmptyMore(t *testing.T) {
 	c := cacheFile{Version: cacheVersion, Zone: "UTC", Parsers: parseVersions, Files: map[string]*state{
 		"/a": {Agent: "claude", Size: 1, Title: "t"},
 		"/b": {Agent: "claude", Size: 2, StateMore: &StateMore{}},
-		"/c": {Agent: "claude", Size: 3, StateMore: &StateMore{Named: "named", Root: "r"}},
+		"/c": {Agent: "pi", Size: 3, StateMore: &StateMore{Named: "named", First: "r"}},
 	}}
 	var b bytes.Buffer
 	if err := encodeCache(&b, c); err != nil {
@@ -97,7 +94,7 @@ func TestCacheKeepsNoEmptyMore(t *testing.T) {
 	if files["/a"].StateMore != nil || files["/b"].StateMore != nil {
 		t.Fatal("an empty extra was kept by the decode")
 	}
-	if m := files["/c"].StateMore; m == nil || m.Named != "named" || m.Root != "r" {
+	if m := files["/c"].StateMore; m == nil || m.Named != "named" || m.First != "r" {
 		t.Fatalf("an extra was lost: %+v", m)
 	}
 }

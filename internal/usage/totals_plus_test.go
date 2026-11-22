@@ -18,7 +18,7 @@ func TestTotalsPlusAddsEveryField(t *testing.T) {
 		case reflect.Float64:
 			f.SetFloat(float64(i) + 0.5)
 		case reflect.Pointer: // Rates, one reply's speed and one's floor
-			f.Set(reflect.ValueOf(&Rates{Speed: speedHist{{uint16(i), 1}}, Floor: speedHist{{uint16(i), 1}}}))
+			f.Set(reflect.ValueOf(&Rates{Speed: speedHist{{uint16(i), 1}}}))
 		default:
 			t.Fatalf("Totals.%s is a %s: plus and this test need it", v.Type().Field(i).Name, f.Kind())
 		}
@@ -35,7 +35,7 @@ func TestTotalsPlusAddsEveryField(t *testing.T) {
 				t.Errorf("plus left out %s: %v of %v", name, a.Float(), 2*b.Float())
 			}
 		case reflect.Pointer:
-			if r := got.Rates; r == nil || r.Speed.total() != 2 || r.Floor.total() != 2 {
+			if r := got.Rates; r == nil || r.Speed.total() != 2 {
 				t.Errorf("plus left out %s: %+v", name, r)
 			}
 		default:

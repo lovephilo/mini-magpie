@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -50,113 +49,6 @@ func besideFake(t *testing.T, id string, up http.Handler) string {
 	return pid
 }
 
-// The Grok plugin draws at Grok's Imagine API as the built-in does
-// (TestGrokAccountDraws): the same models, the same request, sent through
-// the plugin, which signs it.
-func TestGrokPluginDraws(t *testing.T) {
-	var mu sync.Mutex
-	var paths, bodies []string
-	pid := besideFake(t, "grok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		paths, bodies = append(paths, r.URL.Path), append(bodies, string(b))
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(pngBytes)+`"}]}`)
-	}))
-	p, err := provider.Find(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ds := Drawers(*p); len(ds) != 2 || ds[0].ID != "grok-imagine-image" || ds[0].Provider != pid {
-		t.Fatalf("drawers %v", ds)
-	}
-	if vs := Videomakers(*p); len(vs) == 0 {
-		t.Fatal("the Grok plugin makes no videos")
-	}
-	code, a, raw := postImages(t, New(), "/v1/images/generations", "application/json", `{"model":"`+pid+`/grok-imagine-image","prompt":"a magpie","size":"1792x1024"}`)
-	if code != 200 || len(a.Data) != 1 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	// a newer image model by its bare name, as with the built-in (#1857,
-	// TestGrokDrawsANewerModelByItsBareName)
-	code, a, raw = postImages(t, New(), "/v1/images/generations", "application/json", `{"model":"grok-imagine-image-2.0","prompt":"a magpie"}`)
-	if code != 200 || len(a.Data) != 1 {
-		t.Fatalf("bare grok-imagine-image-2.0: %d %s", code, raw)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(paths) != 2 || paths[0] != "/v1/images/generations" || !strings.Contains(bodies[0], `"model":"grok-imagine-image"`) || !strings.Contains(bodies[0], `"aspect_ratio":"16:9"`) || !strings.Contains(bodies[1], `"model":"grok-imagine-image-2.0"`) {
-		t.Fatalf("asked %v %v", paths, bodies)
-	}
-}
-
-// Codex's namespaced tools reach the Grok plugin flat, and its call comes
-// back under the namespace, as with the built-in (TestGrokGetsNamespacedTools).
-// The request asks for one body, which is relayed streamed (plugins#112), so
-// the namespace's freeform tool is left out as the built-in leaves it
-// (grokBody): no longer offered as the function a translation made of it.
-func TestGrokPluginGetsNamespacedTools(t *testing.T) {
-	var mu sync.Mutex
-	var sent []map[string]any
-	call := `{"type":"function_call","id":"fc_1","call_id":"c9","name":"collaboration__spawn_agent","arguments":"{\"message\":\"go\"}","status":"completed"}`
-	pid := besideFake(t, "grok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		var q map[string]any
-		json.Unmarshal(b, &q)
-		mu.Lock()
-		sent = append(sent, q)
-		mu.Unlock()
-		done := `{"id":"r1","object":"response","status":"completed","output":[` + call + `],"usage":{"input_tokens":5,"output_tokens":3}}`
-		if q["stream"] != true {
-			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, done)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, sse(
-			`event: response.created`+"\n"+`data: {"type":"response.created","response":{"id":"r1","object":"response","status":"in_progress","output":[]}}`,
-			`event: response.output_item.added`+"\n"+`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c9","name":"collaboration__spawn_agent","arguments":""}}`,
-			`event: response.output_item.done`+"\n"+`data: {"type":"response.output_item.done","output_index":0,"item":`+call+`}`,
-			`event: response.completed`+"\n"+`data: {"type":"response.completed","response":`+done+`}`))
-	}))
-	body := `{"model":"` + pid + `/fake-resp","stream":false,` + namespacedTools + `,"input":[
-		{"type":"message","role":"user","content":"go"},
-		{"type":"function_call","call_id":"c1","name":"spawn_agent","namespace":"collaboration","arguments":"{}"},
-		{"type":"function_call_output","call_id":"c1","output":"ok"}]}`
-	rec := httptest.NewRecorder()
-	New().Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body)))
-	if rec.Code != 200 {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	mu.Lock()
-	if len(sent) != 1 {
-		t.Fatalf("asked %d times", len(sent))
-	}
-	q := sent[0]
-	mu.Unlock()
-	var names []string
-	for _, tl := range q["tools"].([]any) {
-		tm := tl.(map[string]any)
-		names = append(names, tm["type"].(string)+":"+tm["name"].(string))
-	}
-	if got := strings.Join(names, ","); got != "function:exec_command,function:collaboration__spawn_agent" {
-		t.Fatalf("Grok was offered %s", got)
-	}
-	if c := q["input"].([]any)[1].(map[string]any); c["name"] != "collaboration__spawn_agent" || c["namespace"] != nil {
-		t.Fatalf("the call handed back went as %v", c)
-	}
-	var res struct {
-		Output []map[string]any `json:"output"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || len(res.Output) != 1 {
-		t.Fatalf("%v: %s", err, rec.Body)
-	}
-	if it := res.Output[0]; it["name"] != "spawn_agent" || it["namespace"] != "collaboration" {
-		t.Fatalf("Codex was given %v", it)
-	}
-}
-
 // Kiro's plugin beside the built-in (kiro-plugin) counts by estimate, as
 // the built-in and the moved plugin do: the vendor isn't asked.
 func TestPluginBesideBuiltinCountsByEstimate(t *testing.T) {
@@ -167,68 +59,6 @@ func TestPluginBesideBuiltinCountsByEstimate(t *testing.T) {
 		strings.NewReader(`{"model":"`+pid+`/fake-claude","messages":[{"role":"user","content":"hello there"}]}`)))
 	if n := estimated(t, rec); n == 999 || len(up.asked()) > 0 {
 		t.Fatalf("the vendor was asked to count: %v, %d", up.asked(), n)
-	}
-}
-
-// Grok's plugin searches by itself as the built-in did, on Responses only.
-// With the built-in retired the plugin is "grok", not grok-plugin beside it.
-func TestGrokPluginSearchesItself(t *testing.T) {
-	pid := besideFake(t, "grok", http.NotFoundHandler())
-	p, err := provider.Find(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pid != "grok" || !searchesItself(*p, provider.Responses) || searchesItself(*p, provider.Chat) {
-		t.Fatalf("%s searches by itself: %v on Responses, %v on Chat", pid, searchesItself(*p, provider.Responses), searchesItself(*p, provider.Chat))
-	}
-}
-
-// A Codex subagent's plain agent_message reaches the Grok plugin as the
-// user's message, as with the built-in (TestGrokGetsAgentMessageAsUser):
-// streamed, as Codex asks, the request is relayed, not translated.
-func TestGrokPluginGetsAgentMessageAsUser(t *testing.T) {
-	var mu sync.Mutex
-	var sent []map[string]any
-	pid := besideFake(t, "grok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		var q map[string]any
-		json.Unmarshal(b, &q)
-		mu.Lock()
-		sent = append(sent, q)
-		mu.Unlock()
-		done := `{"id":"r1","object":"response","status":"completed","output":[{"type":"message","id":"m1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[]}]}],"usage":{"input_tokens":5,"output_tokens":1}}`
-		if q["stream"] != true {
-			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, done)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, sse(
-			`event: response.created`+"\n"+`data: {"type":"response.created","response":{"id":"r1","object":"response","status":"in_progress","output":[]}}`,
-			`event: response.completed`+"\n"+`data: {"type":"response.completed","response":`+done+`}`))
-	}))
-	rec := httptest.NewRecorder()
-	New().Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"`+pid+`/fake-resp","stream":true,`+agentMessageTurn+`}`)))
-	if rec.Code != 200 {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(sent) != 1 {
-		t.Fatalf("asked %d times", len(sent))
-	}
-	checkAgentMessageSent(t, sent[0])
-}
-
-// A Grok model the Grok plugin serves writes Codex's integers as floats
-// too; Codex reads them as integers, as from a relay
-// (TestGrokCallsGiveCodexIntegers), streamed in deltas or whole.
-func TestGrokPluginCallsGiveCodexIntegers(t *testing.T) {
-	c := integralCases(t)[0]
-	t.Setenv("FAKE_GROK", "1")
-	pid := besideFake(t, "grok", responsesCall(c.tool, c.args, someCuts(c.args)["by byte"]))
-	for _, stream := range []bool{true, false} {
-		checkResponses(t, c, askGrok(t, "/v1/responses", codexShellTurn(pid+"/grok-4.7", stream)), stream)
 	}
 }
 

@@ -45,7 +45,7 @@ func oneHeaderOnly(t *testing.T, refusal string) (*httptest.Server, func() [][2]
 }
 
 // A third-party Anthropic API is sent both headers unless the provider says
-// one; Anthropic's own and Bedrock's get x-api-key alone, whatever it says.
+// one. Anthropic's own endpoint always gets x-api-key.
 func TestAuthHeaderChoice(t *testing.T) {
 	relay := Provider{ID: "relay", Anthropic: "https://relay.example.com", Key: "k"}
 	if h := AuthHeaders(relay, Anthropic); len(h) != 2 || h["x-api-key"] != "k" || h["Authorization"] != "Bearer k" {
@@ -71,11 +71,6 @@ func TestAuthHeaderChoice(t *testing.T) {
 		}
 		if official.BothAuth() {
 			t.Errorf("official counted as sending both")
-		}
-		bedrock, _ := FromPreset("bedrock")
-		bedrock.Key, bedrock.AuthHeader = "k", choice
-		if h := AuthHeaders(bedrock, Anthropic); len(h) != 1 || h["x-api-key"] != "k" {
-			t.Errorf("bedrock with %q: %v", choice, h)
 		}
 	}
 	if !(Provider{Anthropic: "https://relay.example.com", Key: "k", AuthHeader: AuthBearer}).BothAuth() {
@@ -119,7 +114,7 @@ func TestBothAuthRefused(t *testing.T) {
 // again with x-api-key alone, passes, and the provider keeps x-api-key;
 // its next requests go so from the first.
 func TestRetryOneAuthLearns(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	srv, asked := oneHeaderOnly(t, bothRefusedZH)
 	if err := Save(Provider{ID: "relay", Name: "Relay", Anthropic: srv.URL, Key: "k", Models: []string{"claude-haiku-4-5"}}); err != nil {
 		t.Fatal(err)
@@ -149,7 +144,7 @@ func TestRetryOneAuthLearns(t *testing.T) {
 // One taking Bearer alone: x-api-key alone is tried first, then Bearer,
 // which is kept. One the user picked is never changed.
 func TestRetryOneAuthBearer(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	var mu sync.Mutex
 	n := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,7 +194,7 @@ func TestRetryOneAuthBearer(t *testing.T) {
 // The model list is the first thing asked of a new provider: refused for
 // the two headers, it is asked again with x-api-key alone, and that is kept.
 func TestListLearnsOneAuth(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	srv, asked := oneHeaderOnly(t, bothRefusedZH)
 	if err := Save(Provider{ID: "relay", Name: "Relay", Anthropic: srv.URL, Key: "k"}); err != nil {
 		t.Fatal(err)
@@ -220,7 +215,7 @@ func TestListLearnsOneAuth(t *testing.T) {
 // Another 401 is handed on as it came, asked once; so is a 401 to a request
 // whose Authorization is the user's own header.
 func TestRetryOneAuthOnlyOnThatRefusal(t *testing.T) {
-	azureHome(t)
+	providerTestHome(t)
 	srv, asked := oneHeaderOnly(t, `{"error":{"message":"invalid api key"}}`)
 	if err := Save(Provider{ID: "relay", Name: "Relay", Anthropic: srv.URL, Key: "k", Models: []string{"claude-haiku-4-5"}}); err != nil {
 		t.Fatal(err)

@@ -98,19 +98,10 @@ type Settings struct {
 	// Mac's .command file association). This computer's own (KeepOwn):
 	// another computer may not have that terminal.
 	SessionTerminal string `json:"sessionTerminal,omitempty"`
-	// Currency is what a cost — the Usage page's, the tray panel's, the
-	// TUI's and the CLI's — is shown converted to: usd (its native
-	// currency, list prices being in dollars) or cny, at a live exchange
-	// rate (see internal/fx). A vendor's own balance, already in its own
-	// currency (a Chinese relay's ¥), is never touched by this. "provider"
-	// shows each provider's costs in the currency it prices in (yuan for
-	// one that sells in China's, provider.PricesInYuan; dollars for the
-	// rest), and a sum of several providers' in TotalCurrency (CostIn,
-	// TotalCostIn; onkashiko on X).
+	// Currency displays computed costs in usd or in cny at a live exchange
+	// rate (see internal/fx). Vendor-reported balances keep their own units.
 	Currency string `json:"currency,omitempty"`
-	// TotalCurrency is what a sum of several providers' costs — a total, an
-	// agent's, a chart's — is shown in when Currency is "provider": usd or
-	// cny, "" being usd. It means nothing with another Currency.
+	// TotalCurrency decodes older settings and backups for migration.
 	TotalCurrency string `json:"totalCurrency,omitempty"`
 	// TrayCurrency is what the menu bar's and the tray tooltip's cost of
 	// magpie's totals is in: usd or cny, "" following the totals'
@@ -379,26 +370,17 @@ type Settings struct {
 	// Codex window starts at its first use): "" off, "week" the weekly
 	// window, "all" the 5-hour one too.
 	CodexWarmup string `json:"codexWarmup,omitempty"`
-	// ClaudeWarmup is CodexWarmup for the Claude accounts, the request
-	// sent through Claude Code.
-	ClaudeWarmup string `json:"claudeWarmup,omitempty"`
 	// CodexWarmAt starts each ChatGPT account's 5-hour window at a time of
 	// day of the user's choosing, local "15:04", with the same tiny
 	// request: an account whose 5-hour window isn't running then gets one,
 	// so the windows line up with the day (06:00 gives three by 21:00, where
 	// the first use at 9 gives two by the end of it); "" off. It works
-	// with CodexWarmup or without it. ClaudeWarmAt is the Claude accounts'.
-	// Each is CodexWarmAts' (ClaudeWarmAts') first, all a magpie before
-	// them read: a file with it and no list has that one time, and it is
-	// kept written for an older magpie to go on starting the day's first.
-	CodexWarmAt  string `json:"codexWarmAt,omitempty"`
-	ClaudeWarmAt string `json:"claudeWarmAt,omitempty"`
-	// CodexWarmAts are the times of day CodexWarmAt's start is made at,
-	// each once a day, earliest first: 09:00, 15:05 and 19:10 start a
-	// window at each, where it isn't running (#1260); none when empty.
-	// ClaudeWarmAts is the Claude accounts'.
-	CodexWarmAts  []string `json:"codexWarmAts,omitempty"`
-	ClaudeWarmAts []string `json:"claudeWarmAts,omitempty"`
+	// with CodexWarmup or without it. It is the first of CodexWarmAts
+	// and is kept for earlier versions that read a single time.
+	CodexWarmAt string `json:"codexWarmAt,omitempty"`
+	// CodexWarmAts are the times of day a ChatGPT account can be warmed,
+	// in ascending order and once per day at each time.
+	CodexWarmAts []string `json:"codexWarmAts,omitempty"`
 	// CodexWarmAtOf is a ChatGPT account's own time of day for that, by
 	// its name in lower case, "off" for none: two accounts started hours
 	// apart take over from one another, where at one time they run out
@@ -445,25 +427,8 @@ type Settings struct {
 	// account goes on on its credits (jojonas_xyz on X). Not one of
 	// CodexNoCredits nor CodexCreditsLast.
 	CodexCreditsFirst []string `json:"codexCreditsFirst,omitempty"`
-	// WorkBuddyCheckin presses WorkBuddy's daily check-in (签到) for each
-	// signed-in WorkBuddy (China) account once a Beijing day, claiming the
-	// credits it gives while its event runs.
-	WorkBuddyCheckin bool `json:"workbuddyCheckin,omitempty"`
-	// TraeCheckin presses Trae CN's daily check-in (每日签到) for each
-	// signed-in Trae CN account (its plugin's) once a Beijing day, claiming
-	// the credits it gives.
-	TraeCheckin bool `json:"traeCheckin,omitempty"`
-	// MiniMaxCheckin presses MiniMax Code's daily check-in (签到) for each
-	// signed-in MiniMax Code (China) account (its plugin's) once a Beijing
-	// day, claiming the credits it gives (#811).
-	MiniMaxCheckin bool `json:"minimaxCheckin,omitempty"`
-	// QoderCheckin claims Qoder's daily credits for each signed-in Qoder
-	// and Qoder CN account (its plugin's) once a Beijing day (ARNO on
-	// Discord).
-	QoderCheckin bool `json:"qoderCheckin,omitempty"`
 	// PluginCheckins turns a plugin's own daily check-in (auth.checkin)
-	// on or off, by the plugin's provider id; one not set follows its
-	// vendor's switch above, which the plugin took over, else is off.
+	// on or off, by the plugin's provider id; one not set is off.
 	PluginCheckins map[string]bool `json:"pluginCheckins,omitempty"`
 	// PluginOptions are the user's values of the switches plugins declare
 	// for their providers (auth.options, #2038): provider id → the
@@ -506,48 +471,6 @@ type Settings struct {
 	// is stuck in a loop of the same few lines (#1359). Off, as by
 	// default, the gateway ends such a reply with an error.
 	NoLoopGuard bool `json:"noLoopGuard,omitempty"`
-	// ClaudeLeanPrompt starts a Claude subscription's Claude Code run with
-	// the caller's own instructions as its system prompt
-	// (--system-prompt-file), in place of Claude Code's (about 1.1K tokens
-	// a request on Sonnet 5.5), and not in its first message. Still the
-	// real Claude Code, its billing line and identity line kept; off, as by
-	// default, the run is the shape every Claude Code run has.
-	ClaudeLeanPrompt bool `json:"claudeLeanPrompt,omitempty"`
-	// ClaudeNoExtraUsage keeps magpie from sending a Claude subscription
-	// account a request once a plan window that stops it is used up,
-	// where Anthropic would go on on the account's extra usage (usage
-	// credits bought beyond the plan, baksili_ on X): routing holds it at
-	// 100% of that window, as a Codex account set not to spend its
-	// credits (CodexNoCredits), and the user's other accounts, groups and
-	// fallbacks take the request. Off, as by default, such an account is
-	// sent requests and Anthropic decides whether extra usage pays.
-	ClaudeNoExtraUsage bool `json:"claudeNoExtraUsage,omitempty"`
-	// ClaudeRegionHold holds a Claude subscription's requests, and the
-	// Claude Code runs magpie starts for its accounts, while the network
-	// way out they would take is in a region Anthropic doesn't list as
-	// supported (internal/egress, @alterxyz4 on X). A way out not known
-	// (the lookup failed) holds nothing. Off, as by default, magpie only
-	// warns.
-	ClaudeRegionHold bool `json:"claudeRegionHold,omitempty"`
-	// ClaudePrintMode runs a Claude subscription's Claude Code as `claude
-	// -p` always. Off, as by default, a model request runs in Claude
-	// Code's interactive mode, as a person runs it, and never as -p: the
-	// plan counts a -p request at about twice an interactive one, and a -p
-	// run starts without the interactive mode's cache. A request it can't
-	// take (safeguards, a JSON schema, …), or one it doesn't start for,
-	// fails saying why. Reading the plan's allowance (/usage, no model
-	// request) is -p either way. (An "Interactive only" claudeTUIOnly,
-	// v0.1.2448, is what Off is now, and is no longer read.)
-	ClaudePrintMode bool `json:"claudePrintMode,omitempty"`
-	// ClaudeRunsMost is how many Claude Code processes a Claude
-	// subscription may have running at once: conversations' runs, those
-	// waiting for a next turn or on tool results, and one-off tests and
-	// allowance reads alike. 0, as by default, has magpie size it from
-	// this machine's memory on Linux (its cgroup's limit, else MemTotal),
-	// and leaves it unbounded elsewhere: each Claude Code holds about
-	// 100 MiB of its own, and a 512 MiB service was OOM-killed (#2956).
-	// It is this machine's, not taken from another's settings.
-	ClaudeRunsMost int `json:"claudeRunsMost,omitempty"`
 	// RefusalRetries is how many more times a request the vendor's safety
 	// filter refused, with nothing said, is asked of another account or
 	// routing group member (#248), unset for every one left. 0 hands the
@@ -734,10 +657,6 @@ type Settings struct {
 	// cards are there, the cards alone (KevinXC on Discord); a click on one
 	// still opens the panel, and with no cards the bird is shown.
 	TrayNoBird bool `json:"trayNoBird,omitempty"`
-	// TrayAnthropicMark draws Claude's cards in the Mac menu bar with
-	// Anthropic's "A\" mark in place of Claude's logo (qingnianxiaozhe on
-	// X); off by default, Claude's logo as the Usage page has it.
-	TrayAnthropicMark bool `json:"trayAnthropicMark,omitempty"`
 	// TrayNoNumber keeps magpie's icon in Windows' tray while cards are
 	// picked; off by default, the icon is the first card's figure
 	// (Benjaminliang_1 on X), as Windows' tray shows no text beside it.
@@ -782,10 +701,6 @@ type Settings struct {
 	// agents work through the gateway and for a while after (xiao_wang24004
 	// on X; internal/awake). This computer's own (KeepOwn).
 	KeepAwake bool `json:"keepAwake,omitempty"`
-	// NoWSLAgents stops magpie looking in WSL on its own, on Windows
-	// (#1264): no distro is listed or probed for agents, their sessions or
-	// Claude Code, and the agents found there before aren't shown.
-	NoWSLAgents bool `json:"noWSLAgents,omitempty"`
 	// KeepAwakeDisplay keeps the display on too while KeepAwake holds the
 	// computer awake (#975, Hu9956: an agent recording the screen to check
 	// its work found it locked). This computer's own (KeepOwn).
@@ -938,25 +853,6 @@ type Settings struct {
 	// in a terminal. "" is the app where one is installed, else the
 	// terminal. It belongs to this computer.
 	CodexOpen string `json:"codexOpen,omitempty"`
-	// DesktopSubagentModel is the model the gateway puts Claude Desktop's
-	// subagent tool turns on. "" leaves them on the model their lead asks
-	// for; tool-less helpers and the lead's own turns are never moved.
-	DesktopSubagentModel string `json:"desktopSubagentModel,omitempty"`
-	// DesktopGateway is the https:// address of this computer that Claude
-	// Desktop's profile is pointed at instead of loopback, so its built-in
-	// SSH remote sessions can reach the gateway ("" for this computer's
-	// own 127.0.0.1). It is one of LANURLs, and holds only while sharing is
-	// on (agent.desktopGateway).
-	DesktopGateway string `json:"desktopGateway,omitempty"`
-	// DesktopSubagentEffort fixes Desktop's subagent tool turns at this
-	// reasoning level. Empty keeps the effort each request asks for.
-	DesktopSubagentEffort string `json:"desktopSubagentEffort,omitempty"`
-	// DshCompactModel is the model the gateway puts DeepSeek Harness's
-	// compaction of its context on, whatever model the session is on:
-	// a switch away from a model whose provider has run out of its limit
-	// compacts on the old model first, and failed with it (#5395). ""
-	// leaves each compaction on the model it asks for.
-	DshCompactModel string `json:"dshCompactModel,omitempty"`
 	// CodexCompactModel is the model the gateway puts Codex's own
 	// compaction of its context on, when it is made by magpie (a model of
 	// magpie's, not a ChatGPT account's sealed one). "" leaves each on the
@@ -968,42 +864,10 @@ type Settings struct {
 	// sends them, else a model's id (provider/model, group/<id>). Codex's
 	// own Settings › Configuration › Homepage suggestions turns them off.
 	CodexSuggestions string `json:"codexSuggestions,omitempty"`
-	// FullContext has Codex, Claude Code and Grok Build told a model's whole context
-	// window. Off, a window above WorkingWindow is told as WorkingWindow,
-	// so they compact a long conversation there instead of sending ever
-	// more of it on every turn (X: Chen, a 1M DeepSeek model through
-	// Codex and Claude Code took 70–90s to its first token at 550K):
-	// what OpenAI does with its own models, 272K though they can take
-	// more, and Anthropic with its, 200K unless a [1m] one is picked.
+	// FullContext has Codex told a model's whole context window. Off, a
+	// window above WorkingWindow is told as WorkingWindow, so long
+	// conversations compact earlier instead of sending ever more context.
 	FullContext bool `json:"fullContext,omitempty"`
-	// DesktopLongest has Claude Desktop list a model of 1M tokens or more
-	// once, as its 1M entry (its id with Claude Code's "[1m]"), instead of
-	// twice (#1272): Desktop adds a "1M context window" entry beside any
-	// gateway model whose max_input_tokens is 1M or more and whose id has no
-	// "[1m]", and adds none to one whose id has it. Off, as before, it shows
-	// both, the plain one compacting at Claude Code's 200K.
-	DesktopLongest bool `json:"desktopLongest,omitempty"`
-	// DesktopIsolated runs Claude Desktop on magpie in a folder of its own
-	// (#5671): magpie's 3p mode goes into
-	// ~/Library/Application Support/Claude-Magpie-3p instead of Claude and
-	// Claude-3p, and ~/Applications/Claude Magpie.app starts Desktop with
-	// --user-data-dir set to it, beside the user's own signed-in Desktop,
-	// which is left as it is. macOS only (desktopdir.Isolated).
-	DesktopIsolated bool `json:"desktopIsolated,omitempty"`
-	// DesktopIsolatedClaude gives that Desktop's Code tab a Claude Code
-	// config folder of its own (#6459, xMopf7RF on X): Claude Magpie.app
-	// starts Desktop with CLAUDE_CONFIG_DIR set to ~/.claude-magpie-desktop,
-	// and magpie writes the windows and capabilities of Desktop's models
-	// there instead of ~/.claude/settings.json. The folder starts with none
-	// of ~/.claude's CLAUDE.md, skills, plugins or history. Turned on when
-	// a Claude Magpie is made new (no Claude-Magpie-3p yet) and the user
-	// never chose (xMopf7RF on X: a twin like a phone's app clone); one
-	// made before keeps what it had.
-	DesktopIsolatedClaude bool `json:"desktopIsolatedClaude,omitempty"`
-	// DesktopIsolatedClaudeChosen: the user set DesktopIsolatedClaude
-	// themselves (the Advanced fold, `launcher claude-dir`), so a new
-	// Claude Magpie never turns it on over their off.
-	DesktopIsolatedClaudeChosen bool `json:"desktopIsolatedClaudeChosen,omitempty"`
 	// GuideHidden: the user put away the Agents page's Get started card
 	// (wangye1644294 on X) before finishing it. Kept here, not in the
 	// page's storage, so the panel, the window and a reload agree.
@@ -1333,8 +1197,7 @@ type ModelPrice struct {
 	CacheWrite *float64 `json:"cache_write,omitempty"`
 	// CacheWrite1h is a 1-hour cache write's price, absent where none is
 	// given: such a write is then counted at 2× input for a Claude model,
-	// else at the 5-minute price (catalog.OneHourFor), and on Copilot,
-	// which bills an hour's write as a 5-minute one, at the 5-minute price.
+	// else at the 5-minute price (catalog.OneHourFor).
 	CacheWrite1h *float64 `json:"cache_write_1h,omitempty"`
 	// Tiers are the prices of a request whose input is over a size, each
 	// whole: "magpie model price … --tier 272k …" (PAMI on Discord).
@@ -1580,31 +1443,9 @@ func (s Settings) ClassifyWait() time.Duration {
 	return time.Duration(min(n, ClassifyTimeoutMost)) * time.Second
 }
 
-// CurrencyByProvider is Currency's choice of each provider's own currency.
-const CurrencyByProvider = "provider"
-
-// CostIn is the currency, usd or cny, a cost of one provider's calls is
-// shown in: with Currency "provider", the one it prices in (yuan: whether
-// it sells in China's yuan, provider.PricesInYuan), else Currency.
-func (s Settings) CostIn(yuan bool) string {
-	if s.Currency == CurrencyByProvider {
-		if yuan {
-			return "cny"
-		}
-		return "usd"
-	}
-	return s.TotalCostIn()
-}
-
-// TotalCostIn is the currency, usd or cny, a sum of several providers'
-// costs is shown in: TotalCurrency with Currency "provider", else
-// Currency.
+// TotalCostIn is the display currency for computed costs, defaulting to USD.
 func (s Settings) TotalCostIn() string {
-	c := s.Currency
-	if c == CurrencyByProvider {
-		c = s.TotalCurrency
-	}
-	if c == "cny" {
+	if s.Currency == "cny" {
 		return "cny"
 	}
 	return "usd"
@@ -1624,10 +1465,8 @@ var (
 	Themes     = []string{"system", "light", "dark"}
 	Langs      = []string{"system", "en", "zh", "zh-TW", "ja", "de"}
 	Trays      = []string{"panel", "window"}
-	Currencies = []string{"usd", "cny", CurrencyByProvider}
-	// TotalCurrencies are TotalCurrency's values, "" being usd.
-	TotalCurrencies = []string{"usd", "cny"}
-	// Warmups are CodexWarmup's and ClaudeWarmup's values, off as "".
+	Currencies = []string{"usd", "cny"}
+	// Warmups lists the values of CodexWarmup, with off stored as "".
 	Warmups = []string{"", "week", "all"}
 	// TrayEvery are TrayUsageEvery's values, in minutes.
 	TrayEvery = []int{1, 3, 5, 10, 30}
@@ -1786,41 +1625,16 @@ type AgentCompact struct {
 }
 
 // CompactAgents are the agents whose configs magpie writes a compaction
-// window into, by the key each reads: Codex's model catalog
-// (auto_compact_token_limit), Claude Code's settings.json
-// (CLAUDE_CODE_AUTO_COMPACT_WINDOW, autoCompactWindow) and Grok Build's
-// model tables (auto_compact_threshold_percent of the model's window).
-// Only these take an AgentCompact.
-var CompactAgents = []string{"codex", "claude", "grok"}
+// window into.
+var CompactAgents = []string{"codex"}
 
 // ForAgent is s as the agent of that kind reads Long conversations: its
 // own AgentCompact in CompactAt and FullContext, when it has one.
-//
-// Grok Build with none of its own, under magpie's default for every agent
-// (no size typed, so WorkingWindow), runs to the whole window, where Grok
-// Build compacts at a percent of its own (GrokOwnCompact). WorkingWindow
-// is Codex's, what OpenAI tells it for its own models; written into Grok
-// Build as a percent it compacted a 1M model at 27% and a 512K one at 53%
-// (@taktoshilite on X). A size the user typed, for every agent or for
-// Grok Build, still holds. Kigi, a fork of Grok Build, compacts at the
-// same 85% of its own and is told the same way.
 func (s Settings) ForAgent(kind string) Settings {
 	if c, ok := s.AgentCompacts[kind]; ok {
 		s.CompactAt, s.FullContext = c.At, c.Full
-	} else if (kind == "grok" || kind == "kigi") && s.CompactAt == 0 {
-		s.FullContext = true
 	}
 	return s
-}
-
-// GrokOwnCompact says Grok Build runs to the whole window only because it
-// has no Long conversations of its own and every agent's is magpie's
-// default (ForAgent): it compacts where Grok Build itself does, 85% of the
-// window unless the user's [session] says otherwise (grok-build's
-// DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT; xAI's own models come with 80).
-func (s Settings) GrokOwnCompact() bool {
-	_, own := s.AgentCompacts["grok"]
-	return !own && s.CompactAt == 0 && !s.FullContext
 }
 
 // Compact is where a conversation on a longer window is compacted when
@@ -1841,10 +1655,10 @@ func (s Settings) Compact() int {
 // place and whether it was maximised, the proxy (and plugin downloads'), the gateway's port, whether it
 // is shared on the local network and the addresses let in to it, the
 // address Claude Desktop is pointed at (DesktopGateway), what
-// its MCP router says of itself, what this magpie is called (Name), the Dock, gateway mode, whether WSL is
-// looked in, whether agents' sign-ins are read, when allowances are read, the terminal app a session resumes
+// its MCP router says of itself, what this magpie is called (Name), the Dock, gateway mode,
+// whether agents' sign-ins are read, when allowances are read, the terminal app a session resumes
 // in, the quick panel's shortcut, whether the local masking model is on
-// (it is downloaded on this computer alone), how many Claude Code processes may run (its memory),
+// (it is downloaded on this computer alone),
 // whether every agent's telemetry is off (in this computer's files),
 // and what the menu bar or tray shows beside magpie's icon (yoooo on
 // Discord: usage turned off on a Mac came back from a Windows box that
@@ -1862,13 +1676,11 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.WindowMaximised, s.KeepAwake, s.KeepAwakeDisplay = cur.WindowMaximised, cur.KeepAwake, cur.KeepAwakeDisplay
 	s.WindowAt, s.OnTop = cur.WindowAt, cur.OnTop
 	s.TrayUsages, s.TrayUsage, s.TrayUsageEvery, s.TrayNoLogos, s.TrayNoBird, s.TrayPace, s.TrayNoCost = cur.TrayUsages, cur.TrayUsage, cur.TrayUsageEvery, cur.TrayNoLogos, cur.TrayNoBird, cur.TrayPace, cur.TrayNoCost
-	s.TrayWindows, s.TrayNoNumber, s.TrayCurrency, s.TrayAnthropicMark = cur.TrayWindows, cur.TrayNoNumber, cur.TrayCurrency, cur.TrayAnthropicMark
+	s.TrayWindows, s.TrayNoNumber, s.TrayCurrency = cur.TrayWindows, cur.TrayNoNumber, cur.TrayCurrency
 	s.GatewayMode = cur.GatewayMode
-	s.NoWSLAgents = cur.NoWSLAgents
 	s.QuotaReads = cur.QuotaReads
 	s.NoAccountDiscovery = cur.NoAccountDiscovery
 	s.LAN, s.AllowIPs, s.MTLS, s.HTTPS = cur.LAN, cur.AllowIPs, cur.MTLS, cur.HTTPS
-	s.DesktopGateway = cur.DesktopGateway // an address of this computer
 	s.RouterNote, s.RouterAllTools, s.RouterNoCode = cur.RouterNote, cur.RouterAllTools, cur.RouterNoCode
 	s.Name = cur.Name // what this magpie is called
 	s.FetchPrivate = cur.FetchPrivate
@@ -1878,7 +1690,6 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.RedactModel, s.RedactModelName, s.RedactModelScore = cur.RedactModel, cur.RedactModelName, cur.RedactModelScore
 	s.RedactModelOff, s.RedactModelAuto = cur.RedactModelOff, cur.RedactModelAuto
 	s.RedactModelDir = cur.RedactModelDir // a folder of this computer's
-	s.ClaudeRunsMost = cur.ClaudeRunsMost
 	s.RequestArchiveLocal, s.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB
 	s.AgentsHere = cur.AgentsHere
 	// the agents' telemetry is in this computer's files, turned off by
@@ -2402,18 +2213,6 @@ func SetHTTPS(on bool) error {
 	return save(s, false)
 }
 
-// SetDesktopGateway sets DesktopGateway alone, from what the file holds
-// now. A settings file that can't be read is left as it is, with the error.
-func SetDesktopGateway(u string) error {
-	defer lockFile()()
-	s, err := loadChecked()
-	if err != nil {
-		return err
-	}
-	s.DesktopGateway = strings.TrimSpace(u)
-	return save(s, false)
-}
-
 // SetQuitNoAsk sets QuitNoAsk alone, from what the file holds now (the
 // Quit question's "Don't ask again"). A settings file that can't be read
 // is left as it is, with the error.
@@ -2696,19 +2495,13 @@ func saveOwn(s Settings, recording, reads bool) error {
 	if !slices.Contains(Currencies, s.Currency) {
 		return fmt.Errorf("currency must be one of %v, not %q", Currencies, s.Currency)
 	}
-	if s.TotalCurrency != "" && !slices.Contains(TotalCurrencies, s.TotalCurrency) {
-		return fmt.Errorf("total currency must be usd or cny, not %q", s.TotalCurrency)
-	}
-	if s.TrayCurrency != "" && !slices.Contains(TotalCurrencies, s.TrayCurrency) {
+	if s.TrayCurrency != "" && !slices.Contains(Currencies, s.TrayCurrency) {
 		return fmt.Errorf("menu bar currency must be usd or cny, not %q", s.TrayCurrency)
 	}
 	if !slices.Contains(Warmups, s.CodexWarmup) {
 		return fmt.Errorf("codex warm-up must be off, week or all, not %q", s.CodexWarmup)
 	}
-	if !slices.Contains(Warmups, s.ClaudeWarmup) {
-		return fmt.Errorf("claude warm-up must be off, week or all, not %q", s.ClaudeWarmup)
-	}
-	for _, at := range slices.Concat(s.CodexWarmAts, s.ClaudeWarmAts) {
+	for _, at := range s.CodexWarmAts {
 		if _, _, ok := Clock(at); !ok {
 			return fmt.Errorf("a warm-up's time of day must look like 06:00, not %q", at)
 		}
@@ -2860,27 +2653,15 @@ func saveOwn(s Settings, recording, reads bool) error {
 	}
 	s.RedactRouteTo = strings.TrimSpace(s.RedactRouteTo)
 	if s.RedactRouteTo != "" && !strings.Contains(s.RedactRouteTo, "/") {
-		return fmt.Errorf("the model for requests masking would change must be a model's id such as ollama/qwen3, not %q", s.RedactRouteTo)
-	}
-	s.DesktopSubagentModel = strings.TrimSpace(s.DesktopSubagentModel)
-	if s.DesktopSubagentModel != "" && !strings.Contains(s.DesktopSubagentModel, "/") {
-		return fmt.Errorf("the model for Claude Desktop's subagents must be a model's id such as deepseek/deepseek-v4, not %q", s.DesktopSubagentModel)
-	}
-	s.DshCompactModel = strings.TrimSpace(s.DshCompactModel)
-	if s.DshCompactModel != "" && !strings.Contains(s.DshCompactModel, "/") {
-		return fmt.Errorf("the model for DeepSeek Harness's compaction must be a model's id such as deepseek/deepseek-v4, not %q", s.DshCompactModel)
+		return fmt.Errorf("the model for requests masking would change must be a model's id such as provider/model, not %q", s.RedactRouteTo)
 	}
 	s.CodexCompactModel = strings.TrimSpace(s.CodexCompactModel)
 	if s.CodexCompactModel != "" && !strings.Contains(s.CodexCompactModel, "/") {
-		return fmt.Errorf("the model for Codex's compaction must be a model's id such as deepseek/deepseek-v4, not %q", s.CodexCompactModel)
+		return fmt.Errorf("the model for Codex's compaction must be a model's id such as provider/model, not %q", s.CodexCompactModel)
 	}
 	s.CodexSuggestions = strings.TrimSpace(s.CodexSuggestions)
 	if s.CodexSuggestions != "" && !strings.Contains(s.CodexSuggestions, "/") {
-		return fmt.Errorf("the model for Codex's prompt suggestions must be a model's id such as deepseek/deepseek-v4, not %q", s.CodexSuggestions)
-	}
-	s.DesktopSubagentEffort = strings.ToLower(strings.TrimSpace(s.DesktopSubagentEffort))
-	if e := s.DesktopSubagentEffort; e != "" && (!slices.Contains(catalog.EffortRank, e) || e == "ultra") {
-		return fmt.Errorf("%q is not a reasoning effort for Claude Desktop's subagents", e)
+		return fmt.Errorf("the model for Codex's prompt suggestions must be a model's id such as provider/model, not %q", s.CodexSuggestions)
 	}
 	s.Searcher = strings.TrimSpace(s.Searcher)
 	var then []string
@@ -3040,14 +2821,20 @@ func (s Settings) normal() Settings {
 	if s.Tray == "" {
 		s.Tray = "panel"
 	}
+	if s.Currency == "provider" {
+		// Older settings used a separate currency for totals.
+		if s.TotalCurrency == "cny" {
+			s.Currency = "cny"
+		} else {
+			s.Currency = "usd"
+		}
+	}
+	s.TotalCurrency = ""
 	if s.Currency == "" {
 		s.Currency = "usd"
 	}
 	if s.CodexWarmup == "off" {
 		s.CodexWarmup = ""
-	}
-	if s.ClaudeWarmup == "off" {
-		s.ClaudeWarmup = ""
 	}
 	if s.TrayUsageEvery == 0 {
 		s.TrayUsageEvery = 3
@@ -3067,18 +2854,13 @@ func (s Settings) normal() Settings {
 	// list isn't there (an empty one sent on purpose stays empty), each as
 	// 06:00 whichever way it came (6:00, 06:00:00), earliest first, once;
 	// and the first kept as the one for that older magpie
-	for _, w := range []struct {
-		at  *string
-		ats *[]string
-	}{{&s.CodexWarmAt, &s.CodexWarmAts}, {&s.ClaudeWarmAt, &s.ClaudeWarmAts}} {
-		if *w.ats == nil && strings.TrimSpace(*w.at) != "" {
-			*w.ats = []string{*w.at}
-		}
-		*w.ats = clocks(*w.ats)
-		*w.at = ""
-		if len(*w.ats) > 0 {
-			*w.at = (*w.ats)[0]
-		}
+	if s.CodexWarmAts == nil && strings.TrimSpace(s.CodexWarmAt) != "" {
+		s.CodexWarmAts = []string{s.CodexWarmAt}
+	}
+	s.CodexWarmAts = clocks(s.CodexWarmAts)
+	s.CodexWarmAt = ""
+	if len(s.CodexWarmAts) > 0 {
+		s.CodexWarmAt = s.CodexWarmAts[0]
 	}
 	// the check-in's time of day, as 09:00 whichever way it came
 	s.CheckinAt = strings.TrimSpace(s.CheckinAt)

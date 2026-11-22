@@ -457,23 +457,12 @@ func TestGeminiNonImageFileTranslation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			claude, err := renderClaudePrompt(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			prompt, err := json.Marshal(claude)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(prompt), "[attachment "+tc.mime) || strings.Contains(string(prompt), `"type":"image"`) {
-				t.Fatalf("Claude subscription lost or mislabeled file: %s", prompt)
-			}
 			chat := buildChat(r, "text", "", false)
 			if strings.Contains(string(chat), `"image_url"`) || !strings.Contains(string(chat), "[attachment "+tc.mime) {
 				t.Fatalf("non-image attachment translated as an image or lost: %s", chat)
 			}
 			// Code Assist speaks Gemini's file format and must keep the data.
-			assist := buildCodeAssist(r, "gemini-2.5-pro", "gemini")
+			assist := buildCodeAssistSent(r, "gemini-2.5-pro")
 			if !strings.Contains(string(assist), `"`+tc.field+`"`) || !strings.Contains(string(assist), tc.value) {
 				t.Fatalf("Gemini attachment lost in Code Assist: %s", assist)
 			}

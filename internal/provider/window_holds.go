@@ -128,12 +128,10 @@ func (w QuotaWindow) CountsIn(ws []QuotaWindow, model string) bool {
 }
 
 // PoolMembers are the per-model windows among ws whose models draw on
-// pool window w's allowance: the ones its pool's name was given to
-// (googleAccount.pools), else, when none was (a pool read with only its
-// 7 days, as an Antigravity Starter plan's), the ones of a family its
-// name says ("Claude & GPT": Claude, GPT-OSS) and no other pool took. A
-// pool named for one model ("Gemini 4 Argon") has only the models it was
-// given.
+// pool window w's allowance. It uses the named members when present.
+// If the reading omits membership, a family pool can include unassigned
+// models from that family. A pool named for one model ("Gemini 4 Argon")
+// uses its explicit members.
 func PoolMembers(ws []QuotaWindow, w QuotaWindow) []QuotaWindow {
 	var given, family []QuotaWindow
 	words := strings.FieldsFunc(strings.ToLower(w.Pool), func(r rune) bool { return r == ' ' || r == '&' })

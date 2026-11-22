@@ -111,20 +111,13 @@ func (st *state) share() {
 	if st.StateMore.zero() {
 		st.StateMore = nil // an old cache's, or one Unmarshal made for an empty value
 	}
-	for _, s := range []*string{&st.Title, &st.Cwd, &st.Model, &st.Provider, &st.MsgModel, &st.MsgDay} {
+	for _, s := range []*string{&st.Title, &st.Cwd, &st.Model} {
 		if *s != "" {
 			*s = unique.Make(*s).Value()
 		}
 	}
 	if m := st.StateMore; m != nil {
-		for _, s := range []*string{&m.First, &m.Named, &m.CodexNickname} {
-			if *s != "" {
-				*s = unique.Make(*s).Value()
-			}
-		}
-	}
-	if id := st.CodexIdentity; id != nil {
-		for _, s := range []*string{&id.Role, &id.ParentSession, &id.RootSession} {
+		for _, s := range []*string{&m.First, &m.Named} {
 			if *s != "" {
 				*s = unique.Make(*s).Value()
 			}

@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+
 	"reflect"
 	"slices"
 	"strings"
@@ -19,14 +18,8 @@ import (
 // The Agents page's model list for an agent: every model it may be shown,
 // the one it's set to marked and never taken out.
 func TestAgentModelsAPI(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
-	os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"magpie/relay/m1\"\n"), 0o600)
+	home := sandboxHome(t)
+	testPiModel(t, home, "magpie/relay/m1")
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1", "m2", "m3"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +31,7 @@ func TestAgentModelsAPI(t *testing.T) {
 	}) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(method, "/api/agent-models/codex", strings.NewReader(body)))
+		mux.ServeHTTP(w, httptest.NewRequest(method, "/api/agent-models/pi", strings.NewReader(body)))
 		if w.Code != 200 {
 			t.Fatalf("%s %d %s", method, w.Code, w.Body)
 		}
@@ -63,14 +56,14 @@ func TestAgentModelsAPI(t *testing.T) {
 	}
 	// the one in use stays whatever is asked
 	got = call("POST", `{"hidden":["relay/m1","relay/m2"]}`)
-	if saved := settings.Load().HiddenModels["codex"]; !slices.Equal(saved, []string{"relay/m2"}) {
+	if saved := settings.Load().HiddenModels["pi"]; !slices.Equal(saved, []string{"relay/m2"}) {
 		t.Fatalf("saved %v", saved)
 	}
 	if !find(got.Models, "relay/m2").Hidden || find(got.Models, "relay/m1").Hidden ||
 		got.Count == nil || got.Count.Shown != got.Count.Listed-1 {
 		t.Fatalf("%+v %+v", got.Models, got.Count)
 	}
-	if c := modelCount("codex"); !reflect.DeepEqual(c, got.Count) {
+	if c := modelCount("pi"); !reflect.DeepEqual(c, got.Count) {
 		t.Fatalf("count %+v, answered %+v", c, got.Count)
 	}
 	got = call("POST", `{"hidden":[]}`)
@@ -83,18 +76,12 @@ func TestAgentModelsAPI(t *testing.T) {
 // entry, yet the line under its name stays, "Showing 0 / N", as the way to
 // put them back (#356).
 func TestAgentModelLineAllHidden(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
-	os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"gpt-5.5\"\n"), 0o600)
+	home := sandboxHome(t)
+	testPiModel(t, home, "openai/gpt-5.5")
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1", "m2"}}); err != nil {
 		t.Fatal(err)
 	}
-	a, err := agent.Find("codex")
+	a, err := agent.Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +91,11 @@ func TestAgentModelLineAllHidden(t *testing.T) {
 		t.Fatalf("all shown: %+v", c)
 	}
 	var all []string
-	listed, _ := provider.ListedFor("codex")
+	listed, _ := provider.ListedFor("pi")
 	for _, e := range listed {
 		all = append(all, e.ID)
 	}
-	if err := provider.SetHiddenModels("codex", all); err != nil {
+	if err := provider.SetHiddenModels("pi", all); err != nil {
 		t.Fatal(err)
 	}
 	if takesCatalog(agentFields(a, a.Values())) {
@@ -117,42 +104,9 @@ func TestAgentModelLineAllHidden(t *testing.T) {
 	if c := line(); c == nil || c.Shown != 0 || c.Listed != len(all) {
 		t.Fatalf("all hidden: %+v", c)
 	}
-	provider.SetHiddenModels("codex", nil)
+	provider.SetHiddenModels("pi", nil)
 	if c := line(); c == nil || c.Shown != c.Listed {
 		t.Fatalf("put back: %+v", c)
-	}
-}
-
-// Cursor Private Inference has no field picking among the catalog, yet its
-// own picker is the gateway's list as its key is shown it (mamba on
-// Discord: its models couldn't be picked in magpie), so its row counts the
-// models shown, as Claude Desktop's does, and its list picks them.
-func TestCursorLocalModelLine(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1", "m2"}}); err != nil {
-		t.Fatal(err)
-	}
-	a, err := agent.Find(agent.CursorLocalID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if takesCatalog(agentFields(a, a.Values())) {
-		t.Fatal("a field of its picks among the catalog; the case isn't reached")
-	}
-	line := func() *modelCountJSON { return agentModelCount(a, agentFields(a, a.Values())) }
-	c := line()
-	if c == nil || c.Shown != c.Listed || c.Listed < 2 {
-		t.Fatalf("no line, or not all shown: %+v", c)
-	}
-	if err := provider.SetHiddenModels(agent.CursorLocalID, []string{"relay/m2"}); err != nil {
-		t.Fatal(err)
-	}
-	if c := line(); c == nil || c.Shown != c.Listed-1 {
-		t.Fatalf("one taken out: %+v", c)
 	}
 }
 
@@ -162,16 +116,8 @@ func TestCursorLocalModelLine(t *testing.T) {
 // that comes later is listed unticked, a list still sending what it hides
 // is read as picks, and with none picked the line under its name stays.
 func TestAgentModelsOnlyPicked(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
-	setModel := func(m string) {
-		os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \""+m+"\"\n"), 0o600)
-	}
+	home := sandboxHome(t)
+	setModel := func(ref string) { testPiModel(t, home, ref) }
 	setModel("magpie/relay/a1")
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"a1", "a2", "a3"}}); err != nil {
 		t.Fatal(err)
@@ -184,7 +130,7 @@ func TestAgentModelsOnlyPicked(t *testing.T) {
 	}) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(method, "/api/agent-models/codex", strings.NewReader(body)))
+		h.ServeHTTP(w, httptest.NewRequest(method, "/api/agent-models/pi", strings.NewReader(body)))
 		if w.Code != 200 {
 			t.Fatalf("%s %s: %d %s", method, body, w.Code, w.Body)
 		}
@@ -214,7 +160,7 @@ func TestAgentModelsOnlyPicked(t *testing.T) {
 	}
 	// what is ticked is saved; the one in use stays whatever is asked
 	got := call("POST", `{"shown":["relay/a2"]}`)
-	if saved := settings.Load().PickedModels["codex"]; !slices.Equal(saved, []string{"relay/a1", "relay/a2"}) {
+	if saved := settings.Load().PickedModels["pi"]; !slices.Equal(saved, []string{"relay/a1", "relay/a2"}) {
 		t.Fatalf("saved %v", saved)
 	}
 	if !slices.Equal(off(got.Models), []string{"relay/a3"}) || got.Count.Shown != 2 || got.Count.Listed != 3 {
@@ -235,9 +181,9 @@ func TestAgentModelsOnlyPicked(t *testing.T) {
 
 	// none picked and the agent set to none of them: the line stays, the
 	// way back to the list
-	setModel("gpt-5.5")
+	setModel("openai/gpt-5.5")
 	call("POST", `{"shown":[]}`)
-	a, err := agent.Find("codex")
+	a, err := agent.Find("pi")
 	if err != nil {
 		t.Fatal(err)
 	}

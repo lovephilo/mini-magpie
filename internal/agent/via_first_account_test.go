@@ -29,7 +29,8 @@ func TestViaMagpieNamesTheAccountFirstInOrder(t *testing.T) {
 			"refresh_token": "r-" + acct, "account_id": acct}}
 	}
 	me, _ := json.Marshal(auth("me@example.com", "acct-1"))
-	home, _ := codexHome(t, string(me), "model = \"gpt-5.5\"\n")
+	home := syncHome(t)
+	writeFile(t, filepath.Join(home, ".codex", "auth.json"), string(me))
 	os.WriteFile(filepath.Join(home, ".codex", "models_cache.json"), []byte(`{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1}]}`), 0o644)
 	b, _ := json.Marshal([]map[string]any{{"agent": "codex", "user": "spare@example.com", "on": true,
 		"seen": time.Now(), "auth": auth("spare@example.com", "acct-2")}})
@@ -39,12 +40,12 @@ func TestViaMagpieNamesTheAccountFirstInOrder(t *testing.T) {
 	t.Cleanup(provider.ForgetAccounts)
 	note := func() string {
 		t.Helper()
-		for _, o := range viaMagpie("claude", "") {
-			if o.Value == "codex/gpt-5.5" {
+		for _, o := range viaMagpie("pi", "magpie/") {
+			if o.Value == "magpie/codex/gpt-5.5" {
 				return o.Note
 			}
 		}
-		t.Fatal("no codex/gpt-5.5 among Claude Code's models via magpie")
+		t.Fatal("no magpie/codex/gpt-5.5 among Pi's models via magpie")
 		return ""
 	}
 	if got := note(); got != "me@example.com · via magpie" {

@@ -26,8 +26,6 @@ const (
 	anthropicTooLow   = `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}`
 	// OpenRouter: the request's size, not the balance spent
 	openRouterAfford = `{"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 12000. To increase, visit https://openrouter.ai/settings/credits and add more credits","code":402,"metadata":{"provider_name":null}}}`
-	// OpenRouter: its in-flight budget, a 402 sent with Retry-After
-	openRouterInFlight = `{"error":{"code":402,"message":"Insufficient credits","metadata":{"limit_source":"openrouter_in_flight_budget"}}}`
 )
 
 // expire ends id's rest as if its time had passed, its note kept.
@@ -113,7 +111,7 @@ func TestKeyCreditSoonDoesNotClimb(t *testing.T) {
 		body   string
 	}{
 		{"openrouter afford", http.StatusPaymentRequired, http.Header{}, openRouterAfford},
-		{"openrouter in-flight", http.StatusPaymentRequired, http.Header{"Retry-After": {"20"}}, openRouterInFlight},
+		{"retry-after", http.StatusPaymentRequired, http.Header{"Retry-After": {"20"}}, `{"error":{"message":"Insufficient credits"}}`},
 		{"try again in seconds", http.StatusTooManyRequests, http.Header{}, `{"error":{"message":"Insufficient balance. Please try again in 30 seconds"}}`},
 		{"一分钟后重试", http.StatusTooManyRequests, http.Header{}, `{"error":{"message":"余额不足，请充值后 1 分钟后重试"}}`},
 	} {

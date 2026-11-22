@@ -16,21 +16,16 @@ import (
 func TestSharedCopyNotGivenTwice(t *testing.T) {
 	for _, how := range []string{HowLink, HowCopy} {
 		t.Run(how, func(t *testing.T) {
-			h := sandbox(t)
-			// no agent whose folder ~/.agents/skills is (Goose)
-			os.RemoveAll(filepath.Join(h, ".config/goose"))
-			os.Remove(filepath.Join(h, "bin/goose"))
-			os.Remove(filepath.Join(h, "bin/goose.exe"))
+			h := sandbox(t, "claude")
 			setPiVersion(t, "1.4.0")
 			src := filepath.Join(h, "src/skills")
 			skill(t, filepath.Join(src, "hunk-review"), "hunk-review", "Review hunks")
 			pi := filepath.Join(h, ".pi/agent/skills/hunk-review")
-			cx := filepath.Join(h, ".codex/skills/hunk-review")
-			cl := filepath.Join(h, ".claude/skills/hunk-review")
+			private := filepath.Join(h, ".claude/skills/hunk-review")
 
 			ok(t)(SetSkillHow("", how))
-			ok(t)(InstallSkills(src, []string{"hunk-review"}, []string{"claude", "codex", "pi"}))
-			for _, p := range []string{pi, cx, cl} {
+			ok(t)(InstallSkills(src, []string{"hunk-review"}, []string{"claude", "pi"}))
+			for _, p := range []string{pi, private} {
 				if !ours(p, "hunk-review") {
 					t.Fatalf("%s isn't given it before the shared copy", p)
 				}
@@ -40,13 +35,11 @@ func TestSharedCopyNotGivenTwice(t *testing.T) {
 			shared := filepath.Join(h, ".agents/skills/hunk-review")
 			skill(t, shared, "hunk-review", "Review hunks")
 			ok(t)(Sync())
-			for _, p := range []string{pi, cx} {
-				if _, err := os.Lstat(p); !os.IsNotExist(err) {
-					t.Errorf("%s still has a second copy: %v", p, err)
-				}
+			if _, err := os.Lstat(pi); !os.IsNotExist(err) {
+				t.Errorf("Pi still has a second copy: %v", err)
 			}
-			if !ours(cl, "hunk-review") {
-				t.Error("claude reads no ~/.agents/skills, yet lost it")
+			if !ours(private, "hunk-review") {
+				t.Error("the plugin lost the skill in its private folder")
 			}
 			if ours(shared, "hunk-review") || !exists(filepath.Join(shared, "SKILL.md")) || !exists(filepath.Join(shared, "scripts/run.sh")) {
 				t.Error("the user's copy in ~/.agents/skills was touched")
@@ -60,18 +53,14 @@ func TestSharedCopyNotGivenTwice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range []string{pi, cx} {
-				if _, err := os.Lstat(p); !os.IsNotExist(err) {
-					t.Errorf("%s has the library's beside the user's own: %v", p, err)
-				}
+			if _, err := os.Lstat(pi); !os.IsNotExist(err) {
+				t.Errorf("Pi has the library's beside the user's own: %v", err)
 			}
-			for _, id := range []string{"pi", "codex"} {
-				if !ownProblem(r, id, "hunk-review") {
-					t.Errorf("%s isn't said to have its own hunk-review: %+v", id, r.Problems)
-				}
+			if !ownProblem(r, "pi", "hunk-review") {
+				t.Errorf("Pi isn't said to have its own hunk-review: %+v", r.Problems)
 			}
-			if ownProblem(r, "claude", "hunk-review") || !ours(cl, "hunk-review") {
-				t.Error("claude reads no ~/.agents/skills, yet was touched")
+			if ownProblem(r, "claude", "hunk-review") || !ours(private, "hunk-review") {
+				t.Error("the shared conflict affected the plugin's private skills folder")
 			}
 			if read(t, filepath.Join(shared, "SKILL.md")) != "---\nname: hunk-review\ndescription: Mine\n---\n" {
 				t.Error("the user's changed copy was touched")
@@ -83,9 +72,6 @@ func TestSharedCopyNotGivenTwice(t *testing.T) {
 // Pi before 0.54.0 reads its own folder only: it keeps its link.
 func TestSharedCopyOldPiKeepsItsOwn(t *testing.T) {
 	h := sandbox(t)
-	os.RemoveAll(filepath.Join(h, ".config/goose"))
-	os.Remove(filepath.Join(h, "bin/goose"))
-	os.Remove(filepath.Join(h, "bin/goose.exe"))
 	setPiVersion(t, "0.53.0")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "hunk-review"), "hunk-review", "Review hunks")
@@ -106,19 +92,14 @@ func ownProblem(r *Result, agent, name string) bool {
 }
 
 // The user's own copy kept in ~/.agents/skills under another folder name
-// (hunk-review-main, as a repository's checkout names it): Pi, Codex and
-// Gemini CLI know a skill by its SKILL.md's name, so the library's in
-// their own folder too is the skill twice. A magpie link left there by an
-// older magpie goes on the next sync.
+// (hunk-review-main, as a repository's checkout names it): Pi knows the
+// skill by its SKILL.md name and takes away the extra link to the Library.
 func TestSharedCopyOtherFolderName(t *testing.T) {
-	h := sandbox(t)
-	os.RemoveAll(filepath.Join(h, ".config/goose"))
-	os.Remove(filepath.Join(h, "bin/goose"))
-	os.Remove(filepath.Join(h, "bin/goose.exe"))
+	h := sandbox(t, "claude")
 	setPiVersion(t, "1.4.0")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "hunk-review"), "hunk-review", "Review hunks")
-	ok(t)(InstallSkills(src, []string{"hunk-review"}, []string{"claude", "codex", "pi", "gemini"}))
+	ok(t)(InstallSkills(src, []string{"hunk-review"}, []string{"claude", "pi"}))
 	pi := filepath.Join(h, ".pi/agent/skills/hunk-review")
 	if !ours(pi, "hunk-review") {
 		t.Fatal("pi isn't given it")
@@ -126,10 +107,8 @@ func TestSharedCopyOtherFolderName(t *testing.T) {
 	shared := filepath.Join(h, ".agents/skills/hunk-review-main")
 	skill(t, shared, "hunk-review", "Review hunks")
 	ok(t)(Sync())
-	for _, d := range []string{".pi/agent/skills", ".codex/skills", ".gemini/skills"} {
-		if _, err := os.Lstat(filepath.Join(h, d, "hunk-review")); !os.IsNotExist(err) {
-			t.Errorf("%s still has a second one: %v", d, err)
-		}
+	if _, err := os.Lstat(pi); !os.IsNotExist(err) {
+		t.Errorf("Pi still has a second one: %v", err)
 	}
 	if !ours(filepath.Join(h, ".claude/skills/hunk-review"), "hunk-review") {
 		t.Error("claude lost it")
@@ -147,20 +126,18 @@ func TestSharedCopyOtherFolderName(t *testing.T) {
 func TestSharedOwnSettled(t *testing.T) {
 	for _, how := range []string{"use", "keep"} {
 		t.Run(how, func(t *testing.T) {
-			h := sandbox(t)
-			os.RemoveAll(filepath.Join(h, ".config/goose"))
-			os.Remove(filepath.Join(h, "bin/goose"))
-			os.Remove(filepath.Join(h, "bin/goose.exe"))
+			h := sandbox(t, "goose")
 			setPiVersion(t, "1.4.0")
 			src := filepath.Join(h, "src/skills")
 			skill(t, filepath.Join(src, "hunk-review"), "hunk-review", "Review hunks")
 			shared := filepath.Join(h, ".agents/skills/hunk-review")
 			skill(t, shared, "hunk-review", "Review hunks, older")
-			r, err := InstallSkills(src, []string{"hunk-review"}, []string{"codex", "pi"})
+			original := read(t, filepath.Join(shared, "SKILL.md"))
+			r, err := InstallSkills(src, []string{"hunk-review"}, []string{"goose", "pi"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !ownProblem(r, "pi", "hunk-review") || !ownProblem(r, "codex", "hunk-review") {
+			if !ownProblem(r, "pi", "hunk-review") || !ownProblem(r, "goose", "hunk-review") {
 				t.Fatalf("not said: %+v", r.Problems)
 			}
 			pi := filepath.Join(h, ".pi/agent/skills/hunk-review")
@@ -184,16 +161,21 @@ func TestSharedOwnSettled(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ownProblem(r, "pi", "hunk-review") || ownProblem(r, "codex", "hunk-review") {
+			if ownProblem(r, "pi", "hunk-review") || ownProblem(r, "goose", "hunk-review") {
 				t.Errorf("still asked: %+v", r.Problems)
 			}
-			if _, err := os.Lstat(shared); !os.IsNotExist(err) {
-				t.Error("the user's own wasn't set aside")
+			if !ours(shared, "hunk-review") {
+				t.Error("the plugin didn't get the library's in the shared folder")
 			}
-			for _, p := range []string{pi, filepath.Join(h, ".codex/skills/hunk-review")} {
-				if !ours(p, "hunk-review") {
-					t.Errorf("%s hasn't the library's", p)
-				}
+			if _, err := os.Lstat(pi); !os.IsNotExist(err) {
+				t.Errorf("Pi got a second skill beside the plugin's: %v", err)
+			}
+			backups, err := filepath.Glob(filepath.Join(BackupDir(), "*", "pi", "skills", "hunk-review", "SKILL.md"))
+			if err != nil || len(backups) != 1 {
+				t.Fatalf("the user's copy backups: %v, %v", backups, err)
+			}
+			if got := read(t, backups[0]); got != original {
+				t.Errorf("the user's copy was changed in the backup: %q", got)
 			}
 		})
 	}

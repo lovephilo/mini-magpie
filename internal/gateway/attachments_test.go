@@ -97,7 +97,7 @@ func TestChatFilePart(t *testing.T) {
 			} `json:"contents"`
 		} `json:"request"`
 	}
-	if err := json.Unmarshal(buildCodeAssist(r, "gemini-3.8-flash", "antigravity"), &sent); err != nil {
+	if err := json.Unmarshal(buildCodeAssistSent(r, "gemini-3.8-flash"), &sent); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent.Request.Contents) != 1 || len(sent.Request.Contents[0].Parts) != 4 ||
@@ -147,7 +147,7 @@ func TestZCodeVideoReachesCodeAssist(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			b := string(buildCodeAssist(r, "gemini-4-argon", "antigravity"))
+			b := string(buildCodeAssistSent(r, "gemini-4-argon"))
 			if !strings.Contains(b, `"mimeType":"video/webm"`) || !strings.Contains(b, `"data":"GkXfo59ChoEB"`) {
 				t.Fatalf("the video didn't reach Code Assist: %s", b)
 			}

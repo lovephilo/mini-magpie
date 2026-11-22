@@ -19,6 +19,11 @@ func TestMain(m *testing.M) {
 		fakeOlderGateway(addr)
 		return
 	}
+	// Tests may start a loopback gateway of their own. API reads otherwise
+	// must not reach a gateway already running on the test machine.
+	if os.Getenv(testenv.Marker) == "" {
+		os.Setenv("MAGPIE_ADDR", "127.0.0.1:0")
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err == nil {
 		addr := l.Addr().String()
@@ -26,5 +31,6 @@ func TestMain(m *testing.M) {
 		fx.SetRateURL("http://" + addr + "/")
 		os.Setenv("MAGPIE_NOTES_FEED", "http://"+addr+"/") // no test asks the site for notes
 	}
+	testenv.Offline()
 	os.Exit(testenv.Run(m))
 }

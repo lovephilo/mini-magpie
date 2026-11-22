@@ -71,15 +71,12 @@ var cliMu sync.Mutex
 // ReadCLI says what `magpie` runs in each shell. It asks each shell for its
 // PATH, a few seconds at most.
 func ReadCLI() *CLI {
-	v := &CLI{Windows: runtime.GOOS == "windows", Shells: []CLIShell{}}
+	v := &CLI{Shells: []CLIShell{}}
 	exe, err := cliExe()
 	if err != nil {
 		return v
 	}
 	v.Exe, v.Stuck = exe, cliStuck()
-	if v.Windows && comLauncher == nil && needsShim(exe) {
-		v.Shim = filepath.Join(filepath.Dir(exe), shimName)
-	}
 	shells := cliShells()
 	paths := make([][]string, len(shells))
 	var wg sync.WaitGroup
@@ -94,7 +91,7 @@ func ReadCLI() *CLI {
 	var def []string
 	for i, sh := range shells {
 		s := CLIShell{Name: sh.Name, Default: sh.Default, Known: paths[i] != nil, Command: findCLI(paths[i])}
-		s.Ours = s.Command != "" && (sameFile(s.Command, exe) || shimRuns(s.Command, exe) || comRuns(s.Command, exe))
+		s.Ours = s.Command != "" && sameFile(s.Command, exe)
 		if p := cliProfile(sh.Name); p != "" {
 			s.Profile = tildeHome(p)
 		}
@@ -118,19 +115,7 @@ func ReadCLI() *CLI {
 // AddCLI puts this app's magpie on the PATH: of every shell whose PATH has
 // the folder ReadCLI names (shell ""), or of the one shell named, by
 // linking it in ~/.local/bin and adding that folder to the shell's profile.
-// The launchers magpie keeps (Launchers: claude-magpie) go beside it, so
-// they are there with nothing more asked.
 func AddCLI(shell string) (*CLI, error) {
-	v, err := addCLI(shell)
-	if err == nil && v != nil && v.Ours && v.Command != "" {
-		for name, args := range Launchers {
-			_ = addLauncherBeside(v, name, args...) // one of the user's own by that name stays
-		}
-	}
-	return v, err
-}
-
-func addCLI(shell string) (*CLI, error) {
 	cliMu.Lock()
 	defer cliMu.Unlock()
 	exe, err := cliExe()
@@ -220,11 +205,6 @@ var cliStuck = func() string {
 }
 
 func cliNames() []string {
-	if runtime.GOOS == "windows" {
-		// PATHEXT's order: magpie.com, the console program magpie writes
-		// beside the app (com.go), runs before magpie.exe
-		return []string{"magpie.com", "magpie.exe", "magpie.cmd", "magpie.bat"}
-	}
 	return []string{"magpie"}
 }
 
@@ -236,7 +216,7 @@ func findCLI(dirs []string) string {
 		}
 		for _, n := range cliNames() {
 			p := filepath.Join(d, n)
-			if st, err := os.Stat(p); err == nil && !st.IsDir() && (runtime.GOOS == "windows" || st.Mode()&0o111 != 0) {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
 				return p
 			}
 		}

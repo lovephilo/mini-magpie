@@ -1,10 +1,9 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // nineruiing on X: a market of Pi's packages. Under the Pi packages tab,
-// Discover lists npm's most downloaded pi-package packages; a package every
-// running Pi has shows Installed; Install goes to the one Pi that lacks it,
-// or asks which when several do (never a stopped distro); a search npm
-// couldn't answer says so over what was found; a package's trash button
-// asks first and sends pi remove. In every language, both engines, at a
+// Discover lists npm's most downloaded packages. Installed packages are
+// marked, and Install sends the selected source to Pi. A failed search
+// explains which results it could find. The trash button confirms removal.
+// In every language, both engines, at a
 // phone's width too. No backend: the API is faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -13,23 +12,20 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const HOME = "C:\\Users\\nine";
+const HOME = "/home/nine";
 const lib = () => ({
-  dir: `${HOME}\\.magpie\\library`, backups: `${HOME}\\.magpie\\backups`, home: HOME,
+  dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   agents: [
-    { id: "pi", name: "Pi", icon: "", skills: `${HOME}\\.pi\\agent\\skills` },
-    { id: "pi@wsl:Ubuntu", name: "Pi · WSL Ubuntu", icon: "", skills: "\\\\wsl.localhost\\Ubuntu\\home\\nine\\.pi\\agent\\skills", wsl: "Ubuntu" },
+    { id: "pi", name: "Pi", icon: "", skills: `${HOME}/.pi/agent/skills` },
   ],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
-const pkg = (name, extra) => ({ source: "npm:" + name, name, kind: "npm", on: true, installed: true, version: "1.0.0", ...extra });
+const pkg = (name) => ({ source: "npm:" + name, name, kind: "npm", on: true, installed: true, version: "1.0.0" });
 // state: which Pi has which package
 function piView(has) {
   return {
     pis: [
-      { id: "pi", name: "Pi", icon: "", dir: `${HOME}\\.pi\\agent`, extensions: [], packages: has.pi.map((n) => pkg(n)) },
-      { id: "pi@wsl:Ubuntu", name: "Pi · WSL Ubuntu", icon: "", wsl: "Ubuntu", dir: "\\\\wsl.localhost\\Ubuntu\\home\\nine\\.pi\\agent", extensions: [], packages: has.ubuntu.map((n) => pkg(n, { installed: false })) },
-      { id: "pi@wsl:Arch", name: "Pi · WSL Arch", icon: "", wsl: "Arch", asleep: true, extensions: [], packages: [] },
+      { id: "pi", name: "Pi", icon: "", dir: `${HOME}/.pi/agent`, extensions: [], packages: has.map((n) => pkg(n)) },
     ],
   };
 }
@@ -44,7 +40,7 @@ const popular = [
 ];
 
 function server(lang, calls) {
-  const has = { pi: ["pi-mcp-adapter", "pi-subagents"], ubuntu: ["pi-mcp-adapter"] };
+  let has = ["pi-mcp-adapter", "pi-subagents"];
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
@@ -63,14 +59,13 @@ function server(lang, calls) {
     if (url.pathname === "/api/library/pi/install") {
       const b = req.postDataJSON();
       calls.push(["install", b]);
-      has[b.pi === "pi" ? "pi" : "ubuntu"].push(b.source.slice(4));
-      return route.fulfill({ json: { ...piView(has), pending: b.pi !== "pi" } });
+      has.push(b.source.slice(4));
+      return route.fulfill({ json: piView(has) });
     }
     if (url.pathname === "/api/library/pi/remove") {
       const b = req.postDataJSON();
       calls.push(["remove", b]);
-      const k = b.pi === "pi" ? "pi" : "ubuntu";
-      has[k] = has[k].filter((n) => "npm:" + n !== b.source);
+      has = has.filter((n) => "npm:" + n !== b.source);
       return route.fulfill({ json: piView(has) });
     }
     if (url.pathname === "/api/usage/quotas") return route.fulfill({ json: [] });
@@ -85,36 +80,31 @@ function server(lang, calls) {
 
 const words = {
   en: {
-    tab: "Pi packages", note: "Most downloaded on npm", install: "Install", installed: "Installed", into: "Install into", remove: "Remove",
-    pending: "pi-subagents is in Pi · WSL Ubuntu's packages now: Pi installs it when it next starts",
+    tab: "Pi packages", note: "Most downloaded on npm", install: "Install", installed: "Installed", remove: "Remove",
     done: "pi-web-access is installed in Pi: Pi loads it when it next starts, or at /reload",
     partial: "npm's search didn't answer (timeout), so these are only the matches among the most downloaded packages.",
     ask: "Remove pi-subagents from Pi?", removed: "pi-subagents removed from Pi",
   },
   zh: {
-    tab: "Pi 包", note: "npm 下载最多", install: "安装", installed: "已安装", into: "安装到", remove: "移除",
-    pending: "pi-subagents 已加入 Pi · WSL Ubuntu 的包：Pi 下次启动时安装它",
+    tab: "Pi 包", note: "npm 下载最多", install: "安装", installed: "已安装", remove: "移除",
     done: "pi-web-access 已安装到 Pi：Pi 下次启动或 /reload 时加载",
     partial: "npm 搜索没有响应（timeout），下面只是下载最多的包里匹配的。",
     ask: "从 Pi 移除 pi-subagents？", removed: "已从 Pi 移除 pi-subagents",
   },
   "zh-TW": {
-    tab: "Pi 套件", note: "npm 下載最多", install: "安裝", installed: "已安裝", into: "安裝到", remove: "移除",
-    pending: "pi-subagents 已加入 Pi · WSL Ubuntu 的套件：Pi 下次啟動時安裝它",
+    tab: "Pi 套件", note: "npm 下載最多", install: "安裝", installed: "已安裝", remove: "移除",
     done: "pi-web-access 已安裝到 Pi：Pi 下次啟動或 /reload 時載入",
     partial: "npm 搜尋沒有回應（timeout），下面只是下載最多的套件裡符合的。",
     ask: "從 Pi 移除 pi-subagents？", removed: "已從 Pi 移除 pi-subagents",
   },
   ja: {
-    tab: "Pi パッケージ", note: "npm でダウンロード数上位", install: "インストール", installed: "インストール済み", into: "インストール先", remove: "削除",
-    pending: "pi-subagents を Pi · WSL Ubuntu のパッケージに追加しました。Pi が次回起動時にインストールします",
+    tab: "Pi パッケージ", note: "npm でダウンロード数上位", install: "インストール", installed: "インストール済み", remove: "削除",
     done: "pi-web-access を Pi にインストールしました。Pi の次回起動時か /reload で読み込まれます",
     partial: "npm の検索が応答しませんでした（timeout）。ダウンロード数上位のパッケージから一致したものだけを表示しています。",
     ask: "Pi から pi-subagents を削除しますか？", removed: "Pi から pi-subagents を削除しました",
   },
   de: {
-    tab: "Pi-Pakete", note: "Auf npm am meisten geladen", install: "Installieren", installed: "Installiert", into: "Installieren in", remove: "Entfernen",
-    pending: "pi-subagents ist jetzt in den Paketen von Pi · WSL Ubuntu: Pi installiert es beim nächsten Start",
+    tab: "Pi-Pakete", note: "Auf npm am meisten geladen", install: "Installieren", installed: "Installiert", remove: "Entfernen",
     done: "pi-web-access ist in Pi installiert: Pi lädt es beim nächsten Start oder bei /reload",
     partial: "Die npm-Suche hat nicht geantwortet (timeout), daher sind das nur die Treffer unter den meistgeladenen Paketen.",
     ask: "pi-subagents aus Pi entfernen?", removed: "pi-subagents aus Pi entfernt",
@@ -148,32 +138,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await cardOf("pi-mcp-adapter").waitFor();
         assert.equal(await mk.locator(".mk-note").textContent(), w.note);
         assert.deepEqual(await mk.locator(".mk-title").allTextContents(), ["pi-mcp-adapter", "pi-web-access", "pi-subagents"]);
-        // both running Pis have it: Installed, no button
-        const both = cardOf("pi-mcp-adapter");
-        assert.equal(await both.locator(".mk-have").textContent(), w.installed);
-        assert.equal(await both.locator(".mk-add").count(), 0);
-        // only Ubuntu lacks it: Install goes there, no menu
-        const sub = cardOf("pi-subagents");
-        assert.equal(await sub.locator(".mk-add").textContent(), w.install);
-        await sub.locator(".mk-add").click();
-        await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.pending).catch(() => {});
-        assert.equal(await page.locator("#status").textContent(), w.pending);
-        assert.equal(await page.locator(".proto-menu").count(), 0);
-        assert.equal(await cardOf("pi-subagents").locator(".mk-have").textContent(), w.installed);
-        const ubuntu = v.locator(".lib-list.lib-pi").nth(1);
-        await ubuntu.locator('.lib-pi-row[data-id="npm:pi-subagents"]').waitFor();
-
-        // nobody has it: Install asks which Pi, never the stopped Arch
-        await cardOf("pi-web-access").locator(".mk-add").click();
-        const menu = page.locator(".proto-menu");
-        await menu.locator(".pm-item").first().waitFor();
-        assert((await menu.textContent()).includes(w.into), await menu.textContent());
-        assert.deepEqual(await menu.locator(".pm-item .pm-name").allTextContents(), ["Pi", "Pi · WSL Ubuntu"]);
-        await menu.locator(".pm-item").first().click();
-        await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.done).catch(() => {});
-        assert.equal(await page.locator("#status").textContent(), w.done);
-        const here = v.locator(".lib-list.lib-pi").nth(0);
+        const installed = cardOf("pi-mcp-adapter");
+        assert.equal(await installed.locator(".mk-have").textContent(), w.installed);
+        assert.equal(await installed.locator(".mk-add").count(), 0);
+        const add = cardOf("pi-web-access").locator(".mk-add");
+        assert.equal(await add.textContent(), w.install);
+        await add.click();
+        await page.waitForFunction((want) => document.querySelector("#status").textContent === want, w.done);
+        const here = v.locator(".lib-list.lib-pi");
         await here.locator('.lib-pi-row[data-id="npm:pi-web-access"]').waitFor();
+        assert.equal(await cardOf("pi-web-access").locator(".mk-have").textContent(), w.installed);
 
         // a package's trash button asks first, then pi remove
         await here.locator('.lib-pi-row[data-id="npm:pi-subagents"] .lib-pi-rm').click();
@@ -195,7 +169,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(await mk.locator(".mk-title").allTextContents(), ["pi-web-access"]);
 
         assert.deepEqual(calls.filter((c) => c[0] !== "market"), [
-          ["install", { pi: "pi@wsl:Ubuntu", source: "npm:pi-subagents" }],
           ["install", { pi: "pi", source: "npm:pi-web-access" }],
           ["remove", { pi: "pi", source: "npm:pi-subagents" }],
         ]);

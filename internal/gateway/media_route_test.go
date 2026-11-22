@@ -92,24 +92,22 @@ func TestImageIsOnRouting(t *testing.T) {
 }
 
 func TestFailedImageIsOnRouting(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
+	newMediaUpstream(t)
 	s := New()
-	code, _, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"grok/grok-imagine-image","prompt":"REFUSED"}`)
+	code, _, raw := postImages(t, s, "/v1/images/generations", "application/json", `{"model":"`+mediaImageRef+`","prompt":"REFUSED"}`)
 	if code != 400 {
 		t.Fatalf("%d %s", code, raw)
 	}
 	tr, _ := oneSideRoute(t, s, "generate_content")
-	if tr.Provider != "grok" || tr.Status != 400 || !strings.Contains(tr.Error, "moderation") || len(tr.Tries) != 1 || tr.Tries[0].ID != "grok" || tr.Tries[0].Status != 400 {
+	if tr.Provider != mediaPluginID || tr.Status != 400 || !strings.Contains(tr.Error, "moderation") || len(tr.Tries) != 1 || tr.Tries[0].ID != mediaPluginID || tr.Tries[0].Status != 400 {
 		t.Fatalf("route %+v", tr)
 	}
 }
 
 func TestVideoIsOnRoutingOnce(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
+	newMediaUpstream(t)
 	s := New()
-	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"grok/grok-imagine-video","prompt":"a kite sways"}`)
+	code, obj, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"`+mediaVideoRef+`","prompt":"a kite sways"}`)
 	if code != 200 {
 		t.Fatalf("%d %s", code, raw)
 	}
@@ -124,16 +122,15 @@ func TestVideoIsOnRoutingOnce(t *testing.T) {
 		t.Fatalf("content %d %s", code, raw)
 	}
 	tr, _ := oneSideRoute(t, s, "generate_content")
-	if tr.Provider != "grok" || tr.Model != "grok/grok-imagine-video" || tr.Status != 200 || len(tr.Tries) != 1 || tr.Tries[0].ID != "grok" || tr.Tries[0].Model != "grok-imagine-video" {
+	if tr.Provider != mediaPluginID || tr.Model != mediaVideoRef || tr.Status != 200 || len(tr.Tries) != 1 || tr.Tries[0].ID != mediaPluginID || tr.Tries[0].Model != mediaVideoID {
 		t.Fatalf("route %+v", tr)
 	}
 }
 
 func TestRefusedVideoIsOnRouting(t *testing.T) {
-	grokSignedIn(t)
-	newGrokMedia(t)
+	newMediaUpstream(t)
 	s := New()
-	code, _, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"grok/grok-imagine-video","prompt":"TOOLONG"}`)
+	code, _, raw, _ := request(t, s, "POST", "/v1/videos", "application/json", `{"model":"`+mediaVideoRef+`","prompt":"TOOLONG"}`)
 	if code != 400 {
 		t.Fatalf("%d %s", code, raw)
 	}

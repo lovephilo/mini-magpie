@@ -1,40 +1,24 @@
 package agent
 
-import (
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestDisconnectPreviewKeepsDryRunForFileAgents(t *testing.T) {
-	home, _ := codexHome(t, "", "model = \"gpt-5.4\"\n")
-	a := codex(home)
-	if err := a.Apply("model", "fake/m1"); err != nil {
+	syncHome(t)
+	a := mustFind(t, "pi")
+	writeFile(t, a.Path, `{
+  "defaultProvider": "anthropic",
+  "defaultModel": "claude-sonnet-4-6"
+}`)
+	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	before := readFile(a.Path)
+	changes := previewOf(t, a)
+	if !previewSays(changes, "~", `"defaultModel": "claude-sonnet-4-6"`) &&
+		!previewSays(changes, "+", `"defaultModel": "claude-sonnet-4-6"`) {
+		t.Fatalf("Pi preview lost the restored model: %+v", changes)
 	}
-	tmp, err := filepath.EvalSymlinks(os.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMPDIR", tmp)
-	changes, err := DisconnectPreview(a, exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var found bool
-	for _, change := range changes {
-		for _, line := range change.Lines {
-			if strings.Contains(line.Text, "gpt-5.4") || strings.Contains(line.Was, "gpt-5.4") {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("Codex preview lost the restored model: %+v", changes)
+	if readFile(a.Path) != before {
+		t.Fatal("Pi preview wrote the live settings")
 	}
 }

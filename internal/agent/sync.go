@@ -1,18 +1,14 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/provider"
-	"gopkg.in/yaml.v3"
 )
 
 // Most agents can't ask the gateway which models it has: magpie writes the
@@ -45,7 +41,6 @@ func SyncCatalog() {
 	for {
 		// the catalog built once for every agent's lists, not for each
 		// look-up of each (thousands at magpie's start, with 30 providers)
-		ConnectCodexTwins()
 		release := provider.Hold()
 		// and each agent's files looked at once a round, not each time
 		// one is asked about (#1665: settings.json hundreds of times a
@@ -187,44 +182,6 @@ func mergeTheirs(have, want map[string]json.RawMessage, whole []string) map[stri
 	return out
 }
 
-// syncJSONInOrder is syncJSON for a block whose keys' order the agent reads
-// (OpenCode lists a model's variants in theirs): one that says the same in
-// another order is rewritten too, as an older magpie wrote the variants
-// alphabetically (#713).
-func syncJSONInOrder(path, key string, value func() any) error {
-	cur, ok := edit.GetJSON(path, key)
-	if !ok {
-		return nil
-	}
-	v := value()
-	if sameJSON(cur, v) && sameOrder(cur, v) {
-		return nil
-	}
-	return edit.SetJSON(path, edit.KV{Path: key, Value: v})
-}
-
-// sameOrder reports whether raw JSON and what v marshals to read alike token
-// by token, keys in the same order; whitespace and escapes aside.
-func sameOrder(raw string, v any) bool {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return false
-	}
-	x, y := json.NewDecoder(strings.NewReader(raw)), json.NewDecoder(bytes.NewReader(b))
-	x.UseNumber()
-	y.UseNumber()
-	for {
-		a, errA := x.Token()
-		c, errC := y.Token()
-		if errA != nil || errC != nil {
-			return errA == io.EOF && errC == io.EOF
-		}
-		if a != c {
-			return false
-		}
-	}
-}
-
 // sameJSON reports whether raw JSON says what v marshals to.
 func sameJSON(raw string, v any) bool {
 	b, err := json.Marshal(v)
@@ -236,98 +193,4 @@ func sameJSON(raw string, v any) bool {
 		return false
 	}
 	return reflect.DeepEqual(x, y)
-}
-
-// yamlKept is value laid over the mapping at key in a YAML file, as
-// theirsKept does for JSON: a key magpie doesn't write stays as the user, or
-// the app itself, left it, and mappings in both are merged alike. The keys
-// named in own are magpie's: its value, or none when it writes none (#2030's
-// siblings: Hermes writes default_model into magpie's entry itself, and a
-// whole rewrite dropped it).
-func yamlKept(path, key string, value any, own ...string) any {
-	raw, err := edit.Read(path)
-	if err != nil || raw == nil {
-		return value
-	}
-	var doc any
-	if yaml.Unmarshal(raw, &doc) != nil {
-		return value
-	}
-	for _, k := range strings.Split(key, ".") {
-		m, _ := doc.(map[string]any)
-		if doc = m[k]; doc == nil {
-			return value
-		}
-	}
-	have, ok := doc.(map[string]any)
-	if !ok {
-		return value
-	}
-	var want map[string]any
-	b, err := yaml.Marshal(value)
-	if err != nil || yaml.Unmarshal(b, &want) != nil || want == nil {
-		return value
-	}
-	return mergeKept(have, want, own)
-}
-
-// mergeKept is want with each key of have that want lacks, mappings in both
-// merged alike; a key named in own is want's, or gone. have and want are
-// decoded JSON or YAML.
-func mergeKept(have, want map[string]any, own []string) map[string]any {
-	out := make(map[string]any, len(have)+len(want))
-	for k, w := range want {
-		out[k] = w
-	}
-	for k, h := range have {
-		if slices.Contains(own, k) {
-			// magpie's key for the gateway, where the user put a key of
-			// the gateway's own instead: theirs stays (keyHolds)
-			if hs, ok := h.(string); ok {
-				if ws, ok := want[k].(string); ok && hs != ws && keyHolds(hs, ws) {
-					out[k] = hs
-				}
-			}
-			continue
-		}
-		w, ok := want[k]
-		if !ok {
-			out[k] = h
-			continue
-		}
-		hm, hok := h.(map[string]any)
-		wm, wok := w.(map[string]any)
-		if hok && wok {
-			out[k] = mergeKept(hm, wm, nil)
-		}
-	}
-	return out
-}
-
-// syncYAML is syncJSON for a YAML file.
-func syncYAML(path, key string, value func() any) error {
-	raw, err := edit.Read(path)
-	if err != nil || raw == nil {
-		return nil
-	}
-	var doc any
-	if yaml.Unmarshal(raw, &doc) != nil {
-		return nil
-	}
-	for _, k := range strings.Split(key, ".") {
-		m, _ := doc.(map[string]any)
-		if doc = m[k]; doc == nil {
-			return nil
-		}
-	}
-	v := value()
-	b, err := yaml.Marshal(v)
-	if err != nil {
-		return err
-	}
-	var want any
-	if yaml.Unmarshal(b, &want) == nil && reflect.DeepEqual(doc, want) {
-		return nil
-	}
-	return edit.SetYAML(path, edit.KV{Path: key, Value: v})
 }

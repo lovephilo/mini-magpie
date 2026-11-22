@@ -3,9 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -13,59 +11,23 @@ import (
 	"github.com/yetone/magpie/internal/testenv"
 )
 
-// an installer that fails says so, and how to install it by hand: Devin's
-// plugin signs in through the CLI, which is installed first
-func TestSignInInstallFails(t *testing.T) {
+func TestInstallCLIFails(t *testing.T) {
 	claudeHome(t)
-	oldExe := DevinExecutable
-	DevinExecutable = func() string { return "" }
-	t.Cleanup(func() { DevinExecutable = oldExe })
 	oldRun := runInstaller
 	runInstaller = func(ctx context.Context, c agentCLI) ([]byte, error) {
 		return []byte("downloading…\n\x1b[0;31mError: Failed to download\x1b[0m\n"), errors.New("exit status 1")
 	}
 	t.Cleanup(func() { runInstaller = oldRun })
 
-	st, err := StartPluginSignIn("devin", 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st = waitPast(t, st.ID, "installing")
-	if st.State != "failed" || !strings.Contains(st.Error, "Error: Failed to download") || !strings.Contains(st.Error, "install it yourself") {
-		t.Fatalf("state %+v", st)
+	c := agentCLI{Name: "Demo CLI", find: func() string { return "" }, sh: "curl -fsSL https://example.com/install.sh | bash"}
+	err := installCLI(context.Background(), c)
+	if err == nil || !strings.Contains(err.Error(), "Error: Failed to download") || !strings.Contains(err.Error(), "install it yourself") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
-// on Windows the vendor's one-liner reaches PowerShell on stdin, never on
-// its command line: Microsoft Defender took "powershell … -Command irm
-// https://static.devin.ai/cli/setup.ps1 | iex" for a Trojan
-// (Trojan:Win32/Commando.A!ml) and stopped it before it ran, so Devin's
-// sign-in failed with "fork/exec …\powershell.exe: Access is denied"
-func TestWindowsInstallerNotOnCommandLine(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("PowerShell's command line is Windows'")
-	}
-	c := agentCLI{Name: "Probe CLI", ps: "Write-Output ([Environment]::CommandLine); exit 7"}
-	out, err := runInstaller(context.Background(), c)
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 7 {
-		t.Fatalf("the installer's exit: %v (output %q)", err, out)
-	}
-	line := lastLine(out)
-	if !strings.Contains(strings.ToLower(line), "powershell") {
-		t.Fatalf("the installer didn't print PowerShell's command line: %q", out)
-	}
-	if strings.Contains(line, "Write-Output") {
-		t.Fatalf("PowerShell's command line carries the installer: %s", line)
-	}
-}
-
-// canceled while installing: the sign-in never starts
-func TestSignInCanceledWhileInstalling(t *testing.T) {
+func TestInstallCLICanceled(t *testing.T) {
 	claudeHome(t)
-	oldExe := DevinExecutable
-	DevinExecutable = func() string { return "" }
-	t.Cleanup(func() { DevinExecutable = oldExe })
 	stopped := make(chan struct{})
 	oldRun := runInstaller
 	runInstaller = func(ctx context.Context, c agentCLI) ([]byte, error) {
@@ -75,15 +37,18 @@ func TestSignInCanceledWhileInstalling(t *testing.T) {
 	}
 	t.Cleanup(func() { runInstaller = oldRun })
 
-	st, _ := StartPluginSignIn("devin", 0, nil)
-	CancelSignIn(st.ID)
+	ctx, cancel := context.WithCancel(context.Background())
+	c := agentCLI{Name: "Demo CLI", find: func() string { return "" }, sh: "curl -fsSL https://example.com/install.sh | bash"}
+	done := make(chan error, 1)
+	go func() { done <- installCLI(ctx, c) }()
+	cancel()
 	select {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the installer went on")
 	}
-	if st, _ = SignInStatus(st.ID); st.State != "canceled" {
-		t.Fatalf("state %+v", st)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
 
@@ -98,12 +63,7 @@ func waitPast(t *testing.T, id, state string) SignInState {
 	return SignInState{}
 }
 
-// magpie's Docker image had bash and busybox's wget but no curl, which every
-// vendor's one-liner downloads with: there the native installer is used
 func TestShellInstallerNeedsCurl(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the shell installer is for macOS and Linux")
-	}
 	bin := t.TempDir()
 	for _, p := range []string{"bash", "wget"} {
 		testenv.Program(t, filepath.Join(bin, p), "#!/bin/sh\n")

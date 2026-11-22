@@ -1,12 +1,8 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The owner: 因为我们支持Agent插件了，这里是不是也应该显示插件中有更多？
-// Install another agent ends with one row naming the agents a suggested
-// plugin adds, not installed here, that opens Plugins at its Agents. The
-// owner: 插件中还有更多，不应该折叠在安装更多Agent里. So the row is in
-// sight with the commands folded, and the header counts the commands
-// only. With no install command left, the row is there alone, no header;
-// with no plugin agent left, there is no such row. In the window, wide and
-// narrow, in every language, both engines. No backend: the API is faked.
+// Pi's reinstall command folds away independently of the plugin Agent link.
+// The link opens Plugins at its Agents section. With Pi installed, the
+// plugin row stands alone. With no plugin Agent offered, only Pi's command
+// remains. The API fixtures exercise every language at wide and narrow sizes.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -14,10 +10,7 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = process.env.MAGPIE_GUI_ASSETS || path.resolve(__dirname, "../assets");
-const INSTALLS = [
-  { id: "opencode", name: "OpenCode", icon: "opencode", commands: [{ via: "npm", command: "npm install -g opencode-ai" }] },
-  { id: "crush", name: "Crush", icon: "crush", commands: [{ via: "brew", command: "brew install crush" }] },
-];
+const PI_INSTALL = { id: "pi", name: "Pi", icon: "pi", missing: true, commands: [{ via: "npm", command: "npm install -g @earendil-works/pi-coding-agent" }] };
 const AGENTS = ["Kilo Code", "Aider", "PiG"];
 // enough subscriptions above that Plugins' Agents start below the fold,
 const listings = [
@@ -33,9 +26,9 @@ function server(lang, ctl) {
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [{ id: "pi", name: "Pi", path: "~/.pi", fields: [] }], profiles: [], settings: { lang, theme: "light" } });
+    if (url.pathname === "/api/state") return json({ agents: [{ id: "pi", name: "Pi", path: "~/.pi/agent/settings.json", fields: [], cliMissing: ctl.piMissing }], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/agents/cli") return json({ agents: {}, pending: false });
-    if (url.pathname === "/api/agents/install") return json(ctl.installs);
+    if (url.pathname === "/api/agents/install") return json(ctl.piMissing ? [PI_INSTALL] : []);
     if (url.pathname === "/api/plugins/agents") return json(ctl.agents);
     if (url.pathname === "/api/plugins") return json({ bun: true, plugins: [] });
     if (url.pathname === "/api/plugins/listings") return json({ listings });
@@ -64,7 +57,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     t.after(() => browser.close());
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) for (const width of [1100, 420]) {
       await t.test(`${lang} ${width}`, async () => {
-        const ctl = { installs: INSTALLS, agents: AGENTS };
+        const ctl = { piMissing: true, agents: AGENTS };
         const page = await (await browser.newContext({ viewport: { width, height: 760 } })).newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
@@ -74,8 +67,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.goto("http://magpie.test/");
         const inst = page.locator("#agentsInstall");
         const head = inst.locator(".ag-install-head");
-        const count = (n) => said(page, lang, "Install another agent ({n})", { n });
-        await page.waitForFunction((want) => document.querySelector("#agentsInstall .ag-install-head")?.textContent === want, await count(2));
+        const oneInstall = await said(page, lang, "Install another agent ({n})", { n: 1 });
+        await page.waitForFunction((want) => document.querySelector("#agentsInstall .ag-install-head")?.textContent === want, oneInstall);
         await page.waitForFunction(() => document.querySelector("#agentsInstall .ag-install-plugins"));
         // folded, the plugins' row is in sight under the header
         assert.equal(await head.getAttribute("aria-expanded"), "false");
@@ -87,7 +80,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await inst.locator(".ag-install-note").waitFor();
         // the commands first, then one row for the plugins' agents
         const rows = inst.locator(".ag-install-row");
-        assert.equal(await rows.count(), 3);
+        assert.equal(await rows.count(), 2);
+        assert.equal(await inst.locator('.ag-install-row[data-id="pi"] code').textContent(), PI_INSTALL.commands[0].command);
         assert.equal(await inst.locator(".ag-install-row:last-child.ag-install-plugins").count(), 1, "the plugins' row isn't last");
         const more = inst.locator(".ag-install-plugins");
         const word = await said(page, lang, "More in Plugins");
@@ -125,7 +119,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.context().close();
 
         // no install command left: the section is there for the plugins' agents
-        ctl.installs = [];
+        ctl.piMissing = false;
         const p2 = await (await browser.newContext({ viewport: { width, height: 760 } })).newPage();
         p2.setDefaultTimeout(5000);
         p2.setDefaultNavigationTimeout(60000);
@@ -139,16 +133,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await p2.context().close();
 
         // no plugin agent left: no such row, the count the commands'
-        Object.assign(ctl, { installs: INSTALLS, agents: [] });
+        Object.assign(ctl, { piMissing: true, agents: [] });
         const p3 = await (await browser.newContext({ viewport: { width, height: 760 } })).newPage();
         p3.setDefaultTimeout(5000);
         p3.setDefaultNavigationTimeout(60000);
         p3.on("pageerror", (e) => errors.push(e.message));
         await p3.route("**/*", server(lang, ctl));
         await p3.goto("http://magpie.test/");
-        await p3.waitForFunction((want) => document.querySelector("#agentsInstall .ag-install-head")?.textContent === want, await said(p3, lang, "Install another agent ({n})", { n: 2 }));
+        await p3.waitForFunction((want) => document.querySelector("#agentsInstall .ag-install-head")?.textContent === want, oneInstall);
         await p3.locator("#agentsInstall .ag-install-head").click();
-        assert.equal(await p3.locator("#agentsInstall .ag-install-row").count(), 2);
+        assert.equal(await p3.locator("#agentsInstall .ag-install-row").count(), 1);
         assert.equal(await p3.locator("#agentsInstall .ag-install-plugins").count(), 0);
         await p3.context().close();
         assert.deepEqual(errors, []);

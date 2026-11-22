@@ -64,7 +64,7 @@ window.tlsCertRows = function ({ p, pr, draft, at, certTakes, onHTTPS, addressOf
   const rows = [], saves = [];
   const keep = (f) => saves.push(f);
   save((body, own) => { if (!own) for (const f of saves) f(body); if (draft.resolve) body.resolve = draft.resolve; });
-  const takes = certTakes() || (p ? !!p.takesServerPin || (!!p.preset && !p.account) : !!pr) && (p?.preset || pr?.id) !== "google-vertex";
+  const takes = certTakes() || (p ? !!p.takesServerPin || (!!p.preset && !p.account) : !!pr);
   if (takes) rows.push(pinRow({ p, pr, draft, certTakes, addressOf, asTyped, show, save: keep }));
   if (certTakes()) {
     const box = el("div", "client-cert");

@@ -2,8 +2,8 @@ package davsync
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/yetone/magpie/internal/testenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/yetone/magpie/internal/agentplug"
 	"github.com/yetone/magpie/internal/backup"
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/profile"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
+	"github.com/yetone/magpie/internal/testenv"
 )
 
 // fakeDAV is a WebDAV server with one user, keeping files in memory.
@@ -137,24 +139,32 @@ func urlDir(p string) string { return p[:max(strings.LastIndex(p, "/"), 1)] }
 // between.
 type computer string
 
-func newComputer(t *testing.T) computer { return computer(t.TempDir()) }
+func newComputer(t *testing.T) computer {
+	t.Helper()
+	c := computer(t.TempDir())
+	if err := os.Mkdir(filepath.Join(string(c), "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func installPi(t *testing.T, computers ...computer) {
+	t.Helper()
+	for _, c := range computers {
+		bin := filepath.Join(string(c), "bin")
+		testenv.Program(t, filepath.Join(bin, "pi"), "#!/bin/sh\n")
+		if err := os.WriteFile(filepath.Join(bin, "pi.exe"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func (c computer) use(t *testing.T) {
 	t.Setenv("HOME", string(c))
 	t.Setenv("USERPROFILE", string(c))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(string(c), ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(string(c), ".cache"))
-	// Claude Code's and Codex's CLIs are here: an agent whose CLI is gone
-	// is no Library target (#2254), and a computer's library is synced to
-	// them
-	bin := filepath.Join(string(c), "bin")
-	for _, cli := range []string{"claude", "codex"} {
-		testenv.Program(t, filepath.Join(bin, cli), "#!/bin/sh\n")
-		if err := os.WriteFile(filepath.Join(bin, cli+".exe"), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin)
+	t.Setenv("PATH", filepath.Join(string(c), "bin"))
 	for _, v := range agentenv.Vars {
 		t.Setenv(v, "")
 	}
@@ -162,6 +172,45 @@ func (c computer) use(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(string(c), ".claude"))
 	t.Setenv("CODEX_HOME", filepath.Join(string(c), ".codex"))
+	agentplug.Reload()
+}
+
+// installLibraryAgents gives each computer local copies of two Agent plugins.
+// Their IDs let the Library exercise the hooks and subagents these formats use.
+func installLibraryAgents(t *testing.T, computers ...computer) {
+	t.Helper()
+	t.Cleanup(agentplug.Reload)
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	var installed plugin.List
+	for _, id := range []string{"claude", "codex"} {
+		dir := filepath.Join(root, id)
+		write(filepath.Join(dir, "package.json"), fmt.Sprintf(`{"name":%q,"magpie":{"agent":"./agent.js"}}`, id+"-fixture"))
+		write(filepath.Join(dir, "agent.js"), fmt.Sprintf(`export const agent = {
+  id: %q, config: %q, model: "model", library: { skills: %q },
+};`, id, "~/."+id+"/settings.json", "~/."+id+"/skills"))
+		installed.Plugins = append(installed.Plugins, plugin.Entry{Spec: dir})
+	}
+	raw, err := json.Marshal(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range computers {
+		c.use(t)
+		write(filepath.Join(settings.Dir(), "plugins.json"), string(raw))
+		for _, id := range []string{"claude", "codex"} {
+			write(filepath.Join(string(c), "."+id, "settings.json"), "{}\n")
+		}
+	}
+	agentplug.Reload()
 }
 
 func ids() []string {
@@ -191,7 +240,7 @@ func TestSync(t *testing.T) {
 	a, b := newComputer(t), newComputer(t)
 	a.use(t)
 	provider.Save(provider.Provider{ID: "deepseek", Name: "DeepSeek", Chat: "https://api.deepseek.com/v1", Key: "k1"})
-	settings.Save(settings.Settings{Theme: "dark", Proxy: "http://127.0.0.1:7890", Window: []int{900, 700}, TrayUsages: []string{"claude|a@b.c"}, TrayUsageEvery: 5, TrayNoLogos: true, TrayAnthropicMark: true, TrayNoBird: true, TrayNoNumber: true, TrayPace: true, TrayNoCost: true, TrayWindows: map[string][]string{"claude": {"5h"}}})
+	settings.Save(settings.Settings{Theme: "dark", Proxy: "http://127.0.0.1:7890", Window: []int{900, 700}, TrayUsages: []string{"claude|a@b.c"}, TrayUsageEvery: 5, TrayNoLogos: true, TrayNoBird: true, TrayNoNumber: true, TrayPace: true, TrayNoCost: true, TrayWindows: map[string][]string{"claude": {"5h"}}})
 	profile.Save("work", profile.Profile{Fields: map[string]string{"claude.model": "x"}})
 	same := cfg
 	same.Passphrase = cfg.Password
@@ -236,7 +285,7 @@ func TestSync(t *testing.T) {
 	}
 	// nor does a's menu bar: what shows beside the icon is b's own (yoooo
 	// on Discord)
-	if s := settings.Load(); len(s.TrayUsages) != 0 || s.TrayUsage != "" || s.TrayUsageEvery == 5 || s.TrayNoLogos || s.TrayAnthropicMark || s.TrayNoBird || s.TrayNoNumber || s.TrayPace || s.TrayNoCost || s.TrayWindows != nil {
+	if s := settings.Load(); len(s.TrayUsages) != 0 || s.TrayUsage != "" || s.TrayUsageEvery == 5 || s.TrayNoLogos || s.TrayNoBird || s.TrayNoNumber || s.TrayPace || s.TrayNoCost || s.TrayWindows != nil {
 		t.Fatalf("b's menu bar: %+v", s)
 	}
 	if ps, _ := profile.Load(); len(ps) != 1 {
@@ -473,19 +522,19 @@ func TestSyncLibrary(t *testing.T) {
 	}
 	say := func(t *testing.T, text string) {
 		t.Helper()
-		if _, err := library.SaveInstructions(library.InstructionsChange{Shared: &text, Agents: []string{"claude"}}); err != nil {
+		if _, err := library.SaveInstructions(library.InstructionsChange{Shared: &text, Agents: []string{"pi"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	a, b := newComputer(t), newComputer(t)
+	installPi(t, a, b)
 	a.use(t)
-	os.MkdirAll(filepath.Join(string(a), ".claude"), 0o755)
 	say(t, "Be brief.")
 	dir := filepath.Join(string(a), "src", "notes")
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: notes\ndescription: Notes\n---\n"), 0o644)
-	if _, err := library.InstallSkills(dir, []string{""}, []string{"claude"}); err != nil {
+	if _, err := library.InstallSkills(dir, []string{""}, []string{"pi"}); err != nil {
 		t.Fatal(err)
 	}
 	Configure(cfg)
@@ -494,7 +543,6 @@ func TestSyncLibrary(t *testing.T) {
 	}
 
 	b.use(t)
-	os.MkdirAll(filepath.Join(string(b), ".claude"), 0o755)
 	Configure(cfg)
 	if v := now(t); v.Error != "" {
 		t.Fatalf("b: %+v", v)
@@ -502,11 +550,11 @@ func TestSyncLibrary(t *testing.T) {
 	if got := shared(); got != "Be brief." {
 		t.Fatalf("b's instructions: %q", got)
 	}
-	if s, _ := os.ReadFile(filepath.Join(string(b), ".claude", "CLAUDE.md")); !strings.Contains(string(s), "Be brief.") {
-		t.Fatalf("b's claude wasn't given them: %q", s)
+	if s, _ := os.ReadFile(filepath.Join(string(b), ".pi", "agent", "AGENTS.md")); !strings.Contains(string(s), "Be brief.") {
+		t.Fatalf("b's Pi wasn't given them: %q", s)
 	}
-	if _, err := os.Stat(filepath.Join(string(b), ".claude", "skills", "notes", "SKILL.md")); err != nil {
-		t.Fatalf("b's claude has no notes: %v", err)
+	if _, err := os.Stat(filepath.Join(string(b), ".pi", "agent", "skills", "notes", "SKILL.md")); err != nil {
+		t.Fatalf("b's Pi has no notes: %v", err)
 	}
 	puts := fake.puts
 	now(t)

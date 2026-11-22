@@ -3,17 +3,12 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -306,94 +301,6 @@ func (u *unreadConns) wait(ctx context.Context) {
 	}
 }
 
-// ServeCallbacks answers, on ln, the tool calls of the Claude Code runs
-// this process started (claudeMCPPath): their MCP helper calls the
-// gateway's port, which the magpie this one handed it to now serves, and
-// that one passes on the calls of runs it doesn't have (ForwardCallbacks).
-// It also lets the successor wait until Claude sessions have been saved.
-// It returns once ln is closed.
-func (s *Server) ServeCallbacks(ln net.Listener) error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /_magpie/claude-ready", func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-s.sessionsSaved:
-			w.WriteHeader(http.StatusNoContent)
-		case <-r.Context().Done():
-		}
-	})
-	mux.HandleFunc("POST "+claudeMCPPath+"{token}", s.subscription.mcpCall)
-	err := (&http.Server{Handler: mux, ReadHeaderTimeout: 30 * time.Second}).Serve(ln)
-	if errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
-}
-
-// predecessorCallbacks is the unix socket of the magpie this one took the
-// gateway over from, which answers its own runs' tool calls there; ""
-// when there is none.
-var predecessorCallbacks struct {
-	sync.Mutex
-	sock  string
-	ready bool
-}
-
-// ForwardCallbacks has a tool call for a Claude Code run this process
-// doesn't know passed on to sock, where the magpie it took the gateway
-// over from answers those of its own runs (ServeCallbacks): a turn under
-// way there when the gateway changed hands still gets its tool results.
-// "" stops it.
-func ForwardCallbacks(sock string) {
-	predecessorCallbacks.Lock()
-	predecessorCallbacks.ready = false
-	predecessorCallbacks.sock = sock
-	predecessorCallbacks.Unlock()
-}
-
-// forwardCallback passes the tool call r, for a run this process doesn't
-// have, on to the magpie before this one; false when there is none to.
-func forwardCallback(w http.ResponseWriter, r *http.Request) bool {
-	predecessorCallbacks.Lock()
-	sock := predecessorCallbacks.sock
-	predecessorCallbacks.Unlock()
-	if sock == "" {
-		return false
-	}
-	if _, err := os.Stat(sock); err != nil {
-		// that magpie has finished and gone
-		ForwardCallbacks("")
-		return false
-	}
-	p := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(&url.URL{Scheme: "http", Host: "predecessor"})
-			pr.Out.URL.Path, pr.Out.URL.RawPath = r.URL.Path, r.URL.RawPath
-		},
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		}},
-		FlushInterval: -1,
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			if !errors.Is(err, io.EOF) {
-				log.Printf("claude: a tool call for the magpie before this one didn't reach it: %v", err)
-			}
-			http.Error(w, "unknown or expired Claude run", http.StatusNotFound)
-		},
-	}
-	p.ServeHTTP(w, r)
-	return true
-}
-
-// forwarding is whether tool calls this process doesn't know go on to the
-// magpie it took the gateway over from.
-func forwarding() bool {
-	predecessorCallbacks.Lock()
-	sock := predecessorCallbacks.sock
-	predecessorCallbacks.Unlock()
-	return sock != ""
-}
-
 // Addr is where the gateway listens, "" before it does.
 func (s *Server) Addr() string {
 	s.lnMu.Lock()
@@ -403,67 +310,3 @@ func (s *Server) Addr() string {
 	}
 	return s.ln.Addr().String()
 }
-
-// A successor accepts requests before its predecessor finishes draining.
-// Only Claude turns wait: resuming before the shelf is written replays history.
-// The predecessor saves its shelf once every request it holds has ended, of
-// any provider, up to handedOffDrain; a Claude turn waits for that at most
-// predecessorWait, then goes on as it did before the wait (a replay, for a
-// conversation the shelf would have resumed), and so does every turn after
-// it: errPredecessorSlow. A shelf written later is still read, at the next
-// turn no session here is found for (loadShelf).
-func awaitPredecessorSessions(ctx context.Context) error {
-	predecessorCallbacks.Lock()
-	sock, ready := predecessorCallbacks.sock, predecessorCallbacks.ready
-	predecessorCallbacks.Unlock()
-	if sock == "" || ready {
-		return nil
-	}
-	asker := ctx
-	ctx, cancel := context.WithTimeout(ctx, predecessorWait)
-	defer cancel()
-	markReady := func() {
-		predecessorCallbacks.Lock()
-		if predecessorCallbacks.sock == sock {
-			predecessorCallbacks.ready = true
-		}
-		predecessorCallbacks.Unlock()
-	}
-	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", sock)
-	}}
-	defer transport.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://predecessor/_magpie/claude-ready", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := (&http.Client{Transport: transport}).Do(req)
-	if err != nil {
-		if asker.Err() == nil && ctx.Err() != nil {
-			markReady()
-			return errPredecessorSlow
-		}
-		// The callback listener goes away only after the old gateway drains.
-		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
-			return err
-		}
-	} else {
-		resp.Body.Close()
-		// Older versions have no readiness endpoint. Preserve their handover.
-		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
-			return fmt.Errorf("predecessor returned %s", resp.Status)
-		}
-	}
-	markReady()
-	return nil
-}
-
-// predecessorWait is how long a Claude turn waits for the predecessor's
-// saved sessions; a var so tests can shorten it. Well inside Claude Code's
-// own ten minutes for a reply.
-var predecessorWait = 90 * time.Second
-
-// errPredecessorSlow: the predecessor had not saved its sessions within
-// predecessorWait, and no turn waits for it any more.
-var errPredecessorSlow = errors.New("the previous gateway is still draining")

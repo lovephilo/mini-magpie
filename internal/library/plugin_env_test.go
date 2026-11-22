@@ -43,47 +43,26 @@ func TestPluginHookReadsRootFromItsProgram(t *testing.T) {
 	node, _ := exec.LookPath("node")
 	sh, _ := exec.LookPath("sh")
 	h := sandbox(t)
-	pluginAgents(t, h)
 	src := copyTree(t, filepath.Join("testdata", "ponytail"))
 
-	res := ok(t)(InstallPlugins(src, nil, []string{"claude", "codex"}))
+	res := ok(t)(InstallPlugins(src, nil, nil))
 	if len(res.Installed) != 1 || res.Installed[0] != "ponytail" {
 		t.Fatalf("installed: %+v", res)
 	}
 	root := filepath.Join(Dir(), "plugins", "ponytail")
 	lit := "'" + filepath.ToSlash(root) + "'"
 
-	var settings struct {
-		Hooks map[string][]struct {
-			Matcher string `json:"matcher"`
-			Hooks   []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
-	if err := json.Unmarshal([]byte(read(t, filepath.Join(h, ".claude/settings.json"))), &settings); err != nil {
-		t.Fatal(err)
-	}
-	var start string
-	for _, ev := range []string{"SessionStart", "SubagentStart", "UserPromptSubmit"} {
-		gs := settings.Hooks[ev]
-		if len(gs) != 1 || len(gs[0].Hooks) != 1 {
-			t.Fatalf("claude %s: %+v", ev, gs)
+	l := loaded(t)
+	for _, want := range []struct{ event, matcher, script string }{
+		{"claude:SessionStart", "startup|resume|clear|compact", "ponytail-activate.js"},
+		{"claude:SubagentStart", "", "ponytail-subagent.js"},
+		{"prompt", "", "ponytail-mode-tracker.js"},
+	} {
+		hook := importedHook(t, l, "ponytail", want.event)
+		if hook.Matcher != want.matcher || hook.Timeout != 15 || !strings.Contains(hook.Command, want.script) ||
+			strings.Contains(hook.Command, "CLAUDE_PLUGIN_ROOT") || !strings.Contains(hook.Command, "require('path').join("+lit+".split(") {
+			t.Errorf("%s: %+v", want.event, hook)
 		}
-		c := gs[0].Hooks[0].Command
-		if strings.Contains(c, "CLAUDE_PLUGIN_ROOT") || !strings.Contains(c, "require('path').join("+lit+".split(") {
-			t.Errorf("claude %s still reads the variable: %s", ev, c)
-		}
-		if ev == "SessionStart" {
-			start = c
-			if gs[0].Matcher != "startup|resume|clear|compact" {
-				t.Errorf("matcher: %q", gs[0].Matcher)
-			}
-		}
-	}
-	// the prompt hook is portable: Codex runs the same command
-	if c := read(t, filepath.Join(h, ".codex/hooks.json")); strings.Contains(c, "CLAUDE_PLUGIN_ROOT") || !strings.Contains(c, "ponytail-mode-tracker.js") {
-		t.Errorf("codex hooks:\n%s", c)
 	}
 
 	// and it runs, with no CLAUDE_PLUGIN_ROOT in its environment
@@ -92,6 +71,7 @@ func TestPluginHookReadsRootFromItsProgram(t *testing.T) {
 		return
 	}
 	write(t, filepath.Join(root, "hooks", "ponytail-activate.js"), "console.log('ponytail on')\n")
+	start := importedHook(t, l, "ponytail", "claude:SessionStart").Command
 	cmd := exec.Command(sh, "-c", start)
 	cmd.Env = []string{"PATH=" + filepath.Dir(node), "HOME=" + h}
 	out, err := cmd.CombinedOutput()
@@ -103,25 +83,34 @@ func TestPluginHookReadsRootFromItsProgram(t *testing.T) {
 // What a magpie before this wrote, process.env.CLAUDE_PLUGIN_ROOT as it was,
 // is resolved at the next sync, with nothing installed again.
 func TestPluginHookWrittenBeforeIsResolved(t *testing.T) {
-	h := sandbox(t)
-	pluginAgents(t, h)
+	sandbox(t)
 	src := copyTree(t, filepath.Join("testdata", "ponytail"))
-	ok(t)(InstallPlugins(src, nil, []string{"claude"}))
-	root := filepath.Join(Dir(), "plugins", "ponytail")
+	ok(t)(InstallPlugins(src, nil, nil))
+	root := pluginDir("ponytail")
 	lit := "'" + filepath.ToSlash(root) + "'"
+	marker := filepath.Join(root, "local.txt")
+	write(t, marker, "local file\n")
 
-	// as the old magpie left library.json and Claude Code's settings
-	for _, f := range []string{path(), filepath.Join(h, ".claude/settings.json")} {
-		s := read(t, f)
-		if !strings.Contains(s, lit) {
-			t.Fatalf("%s lacks %s:\n%s", f, lit, s)
-		}
-		write(t, f, strings.ReplaceAll(s, lit, "process.env.CLAUDE_PLUGIN_ROOT"))
+	// Recreate the reference an earlier version persisted in library.json.
+	before := read(t, path())
+	old := strings.ReplaceAll(before, inJSON(lit), "process.env.CLAUDE_PLUGIN_ROOT")
+	if old == before {
+		t.Fatalf("the saved definitions don't contain %s", lit)
 	}
+	write(t, path(), old)
 	ok(t)(Sync())
-	s := read(t, filepath.Join(h, ".claude/settings.json"))
-	if strings.Contains(s, "CLAUDE_PLUGIN_ROOT") || strings.Count(s, "ponytail-activate.js") != 1 || !strings.Contains(s, lit) {
-		t.Errorf("settings after the sync:\n%s", s)
+
+	// Read the persisted result directly so load's repair cannot mask it.
+	var l Library
+	if err := json.Unmarshal([]byte(read(t, path())), &l); err != nil {
+		t.Fatal(err)
+	}
+	start := importedHook(t, &l, "ponytail", "claude:SessionStart")
+	if strings.Contains(start.Command, "CLAUDE_PLUGIN_ROOT") || strings.Count(start.Command, "ponytail-activate.js") != 1 || !strings.Contains(start.Command, lit) {
+		t.Errorf("stored hook after sync: %+v", start)
+	}
+	if read(t, marker) != "local file\n" {
+		t.Error("sync replaced the installed plugin")
 	}
 }
 
@@ -157,13 +146,13 @@ func TestPluginEnvRefsEachSpelling(t *testing.T) {
 // resolved, as Claude Code resolves it in their Markdown.
 func TestPluginPartsGetItsFolders(t *testing.T) {
 	h := sandbox(t)
-	pluginAgents(t, h)
+	setPiVersion(t, "1.4.0")
 	src := filepath.Join(t.TempDir(), "kit")
 	write(t, filepath.Join(src, ".claude-plugin/plugin.json"), `{"name":"kit"}`)
 	write(t, filepath.Join(src, ".mcp.json"), `{"mcpServers":{"kit-db":{"command":"node","args":["-e","require(process.env.CLAUDE_PLUGIN_ROOT+'/db.js')"]},"kit-web":{"url":"https://example.com/mcp"}}}`)
 	write(t, filepath.Join(src, "agents/helper.md"), "---\nname: helper\ndescription: Helps\n---\nRun ${CLAUDE_PLUGIN_ROOT}/bin/help.\n")
 	write(t, filepath.Join(src, "skills/use/SKILL.md"), "---\nname: use\ndescription: Use it\n---\nRun `${CLAUDE_PLUGIN_ROOT}/bin/use`.\n")
-	ok(t)(InstallPlugins(src, nil, []string{"claude"}))
+	ok(t)(InstallPlugins(src, nil, []string{"pi"}))
 	root, data := pluginDir("kit"), pluginData("kit")
 
 	l, err := load()
@@ -177,17 +166,18 @@ func TestPluginPartsGetItsFolders(t *testing.T) {
 	if web == nil || len(web.Env) != 0 {
 		t.Errorf("a URL server has no process: %+v", web)
 	}
-	if s := l.subagent("helper"); s == nil || s.Prompt != "Run "+root+"/bin/help." {
+	if s := l.subagent("helper"); s == nil || s.Bundle != "kit" || s.Prompt != "Run "+root+"/bin/help." {
 		t.Errorf("subagent: %+v", s)
 	}
-	if s := read(t, filepath.Join(h, ".claude/agents/helper.md")); !strings.Contains(s, "Run "+root+"/bin/help.") {
-		t.Errorf("claude's subagent:\n%s", s)
+	if s := read(t, filepath.Join(h, ".pi/agent/skills/use/SKILL.md")); !strings.Contains(s, "Run `"+root+"/bin/use`.") {
+		t.Errorf("Pi's skill:\n%s", s)
 	}
-	if s := read(t, filepath.Join(skillDir("use"), "SKILL.md")); !strings.Contains(s, "Run `"+root+"/bin/use`.") {
-		t.Errorf("skill:\n%s", s)
+	entries := piServers(t, filepath.Join(h, ".pi/agent/mcp.json"))
+	env, _ := entries["kit-db"]["env"].(map[string]any)
+	if env["CLAUDE_PLUGIN_ROOT"] != root || env["CLAUDE_PLUGIN_DATA"] != data {
+		t.Errorf("Pi's server env: %+v", env)
 	}
-	inJSON := func(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }
-	if cj := read(t, filepath.Join(h, ".claude.json")); !strings.Contains(cj, `"CLAUDE_PLUGIN_ROOT": "`+inJSON(root)+`"`) && !strings.Contains(cj, `"CLAUDE_PLUGIN_ROOT":"`+inJSON(root)+`"`) {
-		t.Errorf("claude's server env:\n%s", cj)
+	if web := entries["kit-web"]; web["url"] != "https://example.com/mcp" || web["env"] != nil {
+		t.Errorf("Pi's URL server: %+v", web)
 	}
 }

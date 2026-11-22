@@ -53,12 +53,12 @@ func lostLibrary(t *testing.T, agents []string, applied map[string]*Applied) {
 // with the library as the user left it, and the recovery at the end shows
 // the agents get new text the moment the library has it again.
 func TestEmptyLibraryApplyLeavesAgentsFilesAlone(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	own := "House rules of my own."
 	write(t, filepath.Join(h, ".codex/AGENTS.md"), own)
 	shared := "Be brief."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "dsh"}}))
-	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".dsh/AGENTS.md")
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "pi"}}))
+	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".pi/agent/AGENTS.md")
 	cxBefore, err := os.ReadFile(cx)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestEmptyLibraryApplyLeavesAgentsFilesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(dxBefore), blockBegin) {
-		t.Fatalf("dsh got no part:\n%s", dxBefore)
+		t.Fatalf("Pi got no part:\n%s", dxBefore)
 	}
 	// the upgrade's reset: agents unticked and the text gone, the files
 	// the agents hold untouched — then the start-up apply runs
@@ -79,22 +79,22 @@ func TestEmptyLibraryApplyLeavesAgentsFilesAlone(t *testing.T) {
 
 	// recovery: with the library given text again, both get it
 	again := "Back again."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &again, Agents: []string{"codex", "dsh"}}))
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &again, Agents: []string{"codex", "pi"}}))
 	if s := read(t, cx); !strings.Contains(s, again) || !strings.Contains(s, own) {
 		t.Errorf("codex after recovery:\n%s", s)
 	}
 	if s := read(t, dx); !strings.Contains(s, again) {
-		t.Errorf("dsh after recovery:\n%s", s)
+		t.Errorf("Pi after recovery:\n%s", s)
 	}
 }
 
 // The agents still ticked but the text gone reads empty to an apply all
 // the same (the part it would write hashes empty): their files stay.
 func TestEmptyTextApplyLeavesTickedFilesAlone(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	shared := "Be brief."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "dsh"}}))
-	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".dsh/AGENTS.md")
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "pi"}}))
+	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".pi/agent/AGENTS.md")
 	cxBefore, err := os.ReadFile(cx)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestEmptyTextApplyLeavesTickedFilesAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lostLibrary(t, []string{"codex", "dsh"}, nil)
+	lostLibrary(t, []string{"codex", "pi"}, nil)
 	ok(t)(Sync())
 	applyWiped(t, cxBefore, cx)
 	applyWiped(t, dxBefore, dx)
@@ -114,10 +114,10 @@ func TestEmptyTextApplyLeavesTickedFilesAlone(t *testing.T) {
 // user's files came back from magpie's backups, and the next apply must
 // not wipe them again. It says why it left them.
 func TestApplySaysWhyItLeftAPartAlone(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	shared := "Be brief."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "dsh"}}))
-	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".dsh/AGENTS.md")
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "pi"}}))
+	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".pi/agent/AGENTS.md")
 	cxBefore, err := os.ReadFile(cx)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestApplySaysWhyItLeftAPartAlone(t *testing.T) {
 	}
 	lostLibrary(t, nil, map[string]*Applied{
 		"codex": {Instructions: true, InstrHash: hash("")},
-		"dsh":   {Instructions: true, InstrHash: hash("")},
+		"pi":    {Instructions: true, InstrHash: hash("")},
 	})
 	out := &bytes.Buffer{}
 	flags, w := log.Flags(), log.Writer()
@@ -147,10 +147,10 @@ func TestApplySaysWhyItLeftAPartAlone(t *testing.T) {
 // apply (the reporter's library.json had every agent unticked): the files
 // stay. Unticking every agent on the page still takes the parts back.
 func TestUntickedLibraryApplyLeavesFilesAlone(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	shared := "Be brief."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "dsh"}}))
-	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".dsh/AGENTS.md")
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "pi"}}))
+	cx, dx := filepath.Join(h, ".codex/AGENTS.md"), filepath.Join(h, ".pi/agent/AGENTS.md")
 	cxBefore, err := os.ReadFile(cx)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestUntickedLibraryApplyLeavesFilesAlone(t *testing.T) {
 	applyWiped(t, dxBefore, dx)
 
 	// the page's own take-back is the user's word, and goes out
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "dsh"}}))
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "pi"}}))
 	ok(t)(SaveInstructions(InstructionsChange{Agents: []string{}}))
 	if s := readText(cx); strings.Contains(s, blockBegin) {
 		t.Errorf("unticking codex on the page left its part:\n%s", s)
@@ -183,9 +183,9 @@ func TestUnreadableTextLeavesFilesAlone(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root reads a file of mode 000")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "codex")
 	shared := "Be brief."
-	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "dsh"}}))
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared, Agents: []string{"codex", "pi"}}))
 	cx := filepath.Join(h, ".codex/AGENTS.md")
 	cxBefore, err := os.ReadFile(cx)
 	if err != nil {

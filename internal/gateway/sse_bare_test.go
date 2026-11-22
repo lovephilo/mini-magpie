@@ -90,7 +90,7 @@ func TestBareErrorLineIsAnEvent(t *testing.T) {
 	}
 
 	// a stream with no bare line goes byte for byte
-	for _, body := range []string{vertexThought, agThinking, "data: x\r\n\r\n: ping\r\nevent: e\r\ndata: y"} {
+	for _, body := range []string{geminiThinkingStream, agThinking, "data: x\r\n\r\n: ping\r\nevent: e\r\ndata: y"} {
 		out, _ := io.ReadAll(bareErrors(iotest.OneByteReader(strings.NewReader(body))))
 		if string(out) != body {
 			t.Errorf("a stream changed: %q", out)
@@ -112,34 +112,35 @@ func TestBareErrorsHoldsNothingElse(t *testing.T) {
 	pw.Close()
 }
 
-// zRain's case end to end: Antigravity's 200 stream that ends on the bare
-// error is told as the 400 it is, with Google's words, not as a reply
-// that "ended before it was complete". It is the request's fault: the
-// account doesn't rest, and the route books the 400.
-func TestAntigravityBareErrorIsTheVendors(t *testing.T) {
-	t.Cleanup(provider.AntigravityBuiltinForTest()) // the retired built-in route
-	for name, reply := range agBareEnds {
+// A translated Gemini reply may end with a bare JSON error. Its status
+// and words reach the client, and the gateway leaves the key available.
+func TestGeminiTranslatedBareError(t *testing.T) {
+	const thought = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Weighing the request\",\"thought\":true}]}}]}\r\n\r\n"
+	for name, end := range map[string]string{"LF": "\n", "CRLF": "\r\n", "EOF": ""} {
 		for _, stream := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/stream=%v", name, stream), func(t *testing.T) {
-				s, _ := antigravityTurnedAwayGroup(t, []string{"u@example.com"}, func(w http.ResponseWriter, r *http.Request) {
+				fresh(t)
+				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					io.Copy(io.Discard, r.Body)
 					w.Header().Set("Content-Type", "text/event-stream")
-					io.WriteString(w, reply)
-				})
-				code, out := turnOn(t, s, directTurn("You are a helpful assistant.", stream))
+					io.WriteString(w, thought+agBareError+end)
+				}))
+				t.Cleanup(up.Close)
+				if err := provider.Save(provider.Provider{ID: "up", Name: "UP", Key: "k", Models: []string{"gemini-3.8-flash"}, Gemini: up.URL + "/v1beta"}); err != nil {
+					t.Fatal(err)
+				}
+				s := New()
+				body := fmt.Sprintf(`{"model":"up/gemini-3.8-flash","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
+				code, out := postAs(t, s, "", body)
 				if !strings.Contains(out, "Request contains an invalid argument.") || strings.Contains(out, "ended before") {
-					t.Fatalf("the client wasn't told Google's error (%d): %s", code, out)
+					t.Fatalf("status %d: %s", code, out)
 				}
 				if !stream && code != http.StatusBadRequest {
-					t.Errorf("a whole reply's error is at %d, not Google's 400: %s", code, out)
+					t.Errorf("whole reply status %d, want 400: %s", code, out)
 				}
-				if _, ok := restOf("antigravity@u@example.com"); ok {
-					t.Fatalf("the account rests for a request Google turned away: %v", rests())
-				}
-				r := lastRoute(s)
-				// a stream's try is at the 200 its agent was sent, its
-				// error Google's; a whole reply's at Google's 400
-				if len(r.Tries) == 0 || r.Tries[0].Rest != nil || !strings.Contains(r.Tries[0].Error, "invalid argument") || !stream && r.Tries[0].Status != http.StatusBadRequest {
-					t.Fatalf("the try: %+v", r.Tries)
+				tries := lastRoute(s).Tries
+				if len(tries) != 1 || tries[0].Rest != nil || !strings.Contains(tries[0].Error, "invalid argument") {
+					t.Fatalf("tries: %+v", tries)
 				}
 			})
 		}

@@ -3,12 +3,9 @@ package usage
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/yetone/magpie/internal/sessions"
 )
 
 // A page's cells before the last days are kept in page-v1.json: a start
@@ -46,7 +43,7 @@ func TestPageSettledFromDisk(t *testing.T) {
 	restart()
 	os.Remove(pageDiskPath())
 	QueryPage(All, Filter{}, 0, 1)
-	writeCodexCall(t, settled, "b", "sb", `"vscode"`, "resp-b", "m", "low", now.AddDate(0, 0, -20).Add(-time.Hour), 1001, 10)
+	writePiCall(t, settled, "sb", "m", now.AddDate(0, 0, -20).Add(-time.Hour), 1001, 10)
 	restart()
 	changed := QueryPage(All, Filter{}, 0, 1)
 	if (*paired)[len(*paired)-1] < all {
@@ -63,7 +60,7 @@ func TestPageSettledFromDisk(t *testing.T) {
 	}
 }
 
-// pageHistory writes five Codex calls 40, 20, 10, 5 and 0 days back, each
+// pageHistory writes five Pi calls 40, 20, 10, 5 and 0 days back, each
 // with its gateway call, and counts the chunks each page's pairing pairs.
 // settled is the 20-day call's file; restart drops what a start doesn't
 // have.
@@ -74,12 +71,12 @@ func pageHistory(t *testing.T) (now time.Time, settled string, paired *[]int, re
 	for i, days := range []int{40, 20, 10, 5, 0} {
 		id := string(rune('a' + i))
 		at := now.AddDate(0, 0, -days).Add(-time.Hour)
-		path := filepath.Join(sessions.CodexDir(), "sessions", at.Format("2006/01/02"), "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
-		writeCodexCall(t, path, id, "s"+id, `"vscode"`, "resp-"+id, "m", "low", at, 100+i, 10)
+		path := piSessionPath(at.Format("2006-01-02T15-04-05") + "_s" + id)
+		writePiCall(t, path, "s"+id, "m", at, 100+i, 10)
 		if days == 20 {
 			settled = path
 		}
-		Append(Record{Time: at.Add(time.Minute), Agent: "codex", Provider: "openai", Model: "m", Input: 100 + i, Output: 10, Status: 200, ResponseID: "resp-" + id, Session: "s" + id})
+		Append(Record{Time: at.Add(time.Second), Agent: "pi", Provider: "openai", Model: "m", Input: 100 + i, Output: 10, Status: 200, Session: "s" + id})
 	}
 	paired = &[]int{}
 	pageSplitting = func(n int) { *paired = append(*paired, n) }

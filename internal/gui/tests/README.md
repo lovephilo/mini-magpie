@@ -313,9 +313,8 @@ node --test internal/gui/tests/agent-disconnect-preview.test.cjs
 
 `agent-unreachable.test.cjs` checks an agent whose config is right but whose
 address doesn't answer (#1013): its line says so in red with the advice as
-its tooltip, its pill is "How to fix", which opens the advice in a dialog and
-sets nothing, and when WSL reaches Windows at another address now the pill is
-"Use <address>" and posts the reapply. The window at 560px and the tray panel
+its tooltip. Its "How to fix" button opens the advice in a dialog with no
+write. The window at 560px and the tray panel
 at 440px, in English, Chinese, Japanese and German on Chromium and WebKit.
 
 ```sh
@@ -368,26 +367,6 @@ the rest stay under the models; a plugin with no placement, or one magpie
 doesn't know, drawn as before; the note with the first block only; the top
 switch saved like any other. Chromium and WebKit, 1100 and 420 wide, every
 language.
-
-`plugin-move-overflow.test.cjs` checks a Plugins card that offers a
-built-in's accounts: the button is one word beside the name, as Install is
-("Move", its title saying whose accounts and how many), on one line, and it
-stays inside the card and the plugin's name and "magpie community" aren't
-cut, in a three-, two- and one-column window. English and Chinese, Chromium and WebKit, with the API
-faked.
-
-`deprecation-notice.test.cjs` checks the deprecation notice over the
-Providers list is as calm as the list's rows: the list's own background and
-border, an amber dot and no badge, icon tile or filled button, the line naming
-Devin and WorkBuddy AI with why under it (no space after a Chinese full stop),
-and Not now and Review in Plugins side by side on its right, each on one line;
-on a 390px phone they go under the text at its end with no sideways scroll.
-English and Chinese, light and dark, Chromium and WebKit.
-
-`plugin-movable-review.test.cjs` checks the line over the Providers list
-naming several built-in subscriptions a community plugin can run: its Take a
-look opens the Plugins tab, whose cards offer each one's Move, not the first
-one's editor. English and Chinese, Chromium and WebKit, with the API faked.
 
 `plugin-key-hint.test.cjs` checks a plugin's API-key way: its label titles
 the key's field and its placeholder is the field's hint, while a way labelled
@@ -465,8 +444,8 @@ the agents are drawn again from the state, and opens the list again, where
 "Show all" puts them back; no click moves the page. Chromium and WebKit,
 English and Chinese.
 
-`agent-models-picker.test.cjs` takes two of Claude Code · WSL Ubuntu's
-three models out in its model list, then clicks its model picker, which
+`agent-models-picker.test.cjs` takes two of Pi's three models out in its
+model list, then clicks its model picker, which
 closes the list and opens on the one left at once, while the state that
 follows is still on its way (#927). Chromium and WebKit, English and
 Chinese.
@@ -509,8 +488,8 @@ Discord) in Chromium and WebKit, in English, Chinese, Traditional Chinese,
 Japanese and German, at 1100px and 560px. Codex's lead may name a model in
 spawn_agent, and that overrides `default_subagent_model`. So the unset square
 reads "the lead's pick, else same as model" (「由主代理自选，未指定时同主模型」)
-and its title says how to make every subagent use one model. This holds on
-the local row and on a WSL row. The picker opens on "Lead's pick", with the
+and its title says how to make every subagent use one model. The picker
+opens on "Lead's pick", with the
 model and "unless the lead names another" beside it. Picking a model posts
 `subagent`, and the square still carries the hint. Clicking the first entry
 unsets it again. A click doesn't scroll the page. Claude Code's subagents
@@ -862,6 +841,15 @@ magpie's cached exchange rate, once the Settings page's Currency row picks
 cny (#212): the Usage page's total converts, the row's tooltip carries the
 rate, picking it with the settings list scrolled well down moves nothing,
 and the choice survives a reload — in English and Chinese.
+
+`tray-currency.test.cjs` checks that the menu bar override under Usage ›
+Advanced saves independently of the display currency and survives a reload.
+Usage shows both model costs and totals in the selected currency.
+
+`panel-currency.test.cjs` checks that the panel's Usage and the window's
+Requests show the chosen currency in totals, rankings and charts, including
+when filtered to one provider. Both files run in Chromium and WebKit in all
+five languages, including at narrow widths.
 
 `context-window.test.cjs` opens Usage's Context tab: each agent's score, its
 grade and tags, its sessions counted one or many, the score bars toned by how
@@ -1717,15 +1705,6 @@ firewall blocked this IP; wait, or switch network or proxy) is on its own
 line in English and Chinese; another 405 gets none, and picking the request
 leaves the page where it is. Chromium and WebKit, API faked.
 
-`routing-zcode-blocked.test.cjs` opens a request ZCode's Start Plan turned
-away (#425: 405 "request has been blocked due to unusual activity") on the
-Routing page: what the gateway made of it is given without the hint it adds,
-and the hint (ZCode still turned it away though magpie sends it as the ZCode
-app does: the network blocked this IP, or ZCode checks something new; use a
-GLM Coding Plan or another provider in the group) is on its own line in English and Chinese;
-another 405 gets none, and picking the request leaves the page where it is.
-Chromium and WebKit, API faked.
-
 `routing-shape.test.cjs` opens a group request whose first member answered
 422 because its API couldn't read the request (#350: SuperGrok and Codex's
 additional_tools item) and whose next member answered: the Routing page says
@@ -1970,14 +1949,6 @@ key; saving without an address says the other magpie's address is needed,
 and saving posts the `remote-magpie` preset with the key and the address as
 typed. OpenAI's editor has no address field. No click moves the page;
 English and Chinese, Chromium and WebKit.
-
-`qoder-cn-tile.test.cjs` checks Qoder CN (#349): the Add sheet has a Qoder CN
-tile beside Qoder's, which is labelled the international site's (qoder.com);
-each tile's title says which accounts it is for, Qoder CN's sign-in warning
-says it takes qoder.cn accounts (Alibaba Cloud or phone number) above Qoder's
-risk note, nothing is asked of the backend until "Sign in anyway", which asks
-for `qoder-cn`, and the click moves nothing; English and Chinese, Chromium and
-WebKit.
 
 `library-loading.test.cjs` holds the Library while it loads: the real tabs,
 the last one open picked, its rows in outline that come in only after a
@@ -2632,16 +2603,6 @@ every string has zh, ja and de. English and Chinese, Chromium and WebKit.
 
 ```sh
 node --test internal/gui/tests/ledger-protocol.test.cjs
-```
-
-`library-rtk-nohook.test.cjs` checks that an agent RTK has no hook for
-(DeepSeek Harness) is listed in Library › RTK with a No RTK hook tag saying
-why, and that its switch can't be turned on, while Pi's can. Grok Build's
-tag gives its own reason and rtk-ai/rtk#2136, never dsh's #3847. English
-and Chinese, Chromium and WebKit.
-
-```sh
-node --test internal/gui/tests/library-rtk-nohook.test.cjs
 ```
 
 ## Local Provider Discovery

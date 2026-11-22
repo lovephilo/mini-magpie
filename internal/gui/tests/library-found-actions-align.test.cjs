@@ -1,10 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The owner, on the Library's Hooks tab: a found row's agent, Bring in and
-// Remove "didn't line up down the list". A row whose command ran long had
-// them further right than one with "bd prime": the long text squeezed the
-// buttons, which could shrink, so each row's were a different width. Here
-// every found row of Hooks, MCP and Skills, short and very long, has its
-// agents' right edge, Bring in and Remove at the same x as the others'.
+// Found MCP servers and skills align their agents, Bring in and Remove
+// actions even when a row's name or description is long.
 // In en, zh, zh-TW, ja and de, wide and at 600px. No backend: the API is
 // faked here.
 const assert = require("node:assert/strict");
@@ -15,18 +11,7 @@ const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/ink";
-const FILE = `${HOME}/.claude/settings.json`;
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
-const LONG = 'if [ -z "${HOME-}" ]; then case "${OSTYPE-}" in msys*|cygwin*|win32*) printf \'{}\\n\'; if [ -z "${ORCA_AGENT_HOOK_PORT-}" ]; then exit 0; fi; esac; fi; curl -s -X POST "http://127.0.0.1:${ORCA_AGENT_HOOK_PORT}/hook" -d @-';
-const MID = '/Users/ink/.bun/bin/bun "/Users/ink/.confirmo/hooks/confirmo-hook.js"';
-const hook = (key, event, matcher, cmd) => ({ key, agent: "claude", event, matcher, commands: [cmd], file: FILE, hook: { name: key, event: "turn-end", command: cmd, agents: ["claude"] } });
-const FOUND_HOOKS = [
-  hook("h1", "PostToolUse", "*", LONG),
-  hook("h2", "PreCompact", "", "bd prime"),
-  hook("h3", "PreToolUse", "", MID),
-  hook("h4", "SessionEnd", "", "npx --yes ccclub@0.9.3 sync --silent"),
-  hook("h5", "SessionStart", "*", LONG + LONG),
-];
 const server = (name, args) => ({ server: { name, transport: "stdio", command: "npx", args, agents: ["claude"] } });
 const FOUND_SERVERS = [
   server("a", ["-y", "x"]),
@@ -43,9 +28,8 @@ const FOUND_SKILLS = [
 const lib = () => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   agents: [agent("claude", "Claude Code")],
-  instructions: { agents: [] }, servers: [], skills: [], projects: [], problems: [], hooks: [],
-  hookAgents: [{ id: "claude", file: FILE, events: ["PreToolUse", "PostToolUse", "PreCompact", "SessionEnd", "SessionStart"] }],
-  foundHooks: FOUND_HOOKS, foundServers: FOUND_SERVERS, foundSkills: FOUND_SKILLS,
+  instructions: { agents: [] }, servers: [], skills: [], projects: [], problems: [],
+  foundServers: FOUND_SERVERS, foundSkills: FOUND_SKILLS,
 });
 
 function serve(lang) {
@@ -91,7 +75,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
       for (const width of [1280, 600]) {
-        for (const tab of ["hooks", "mcp", "skills"]) {
+        for (const tab of ["mcp", "skills"]) {
           await t.test(`${lang} ${width} ${tab}`, async () => {
             const errors = [];
             const ctx = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });

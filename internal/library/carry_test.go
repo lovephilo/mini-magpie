@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,7 @@ func setUpLibrary(t *testing.T, h string) {
 }
 
 func TestCarry(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	if b, err := Collect(); b != nil || err != nil {
 		t.Fatalf("no library yet: %+v %v", b, err)
 	}
@@ -68,7 +69,7 @@ func TestCarry(t *testing.T) {
 
 	// another computer: what it had of its own in the library goes, the
 	// agents' own files stay, and the library is written into them
-	h2 := sandbox(t)
+	h2 := sandbox(t, "claude", "codex")
 	write(t, filepath.Join(h2, ".claude/CLAUDE.md"), "My own notes.\n")
 	write(t, filepath.Join(h2, ".claude/skills/mine/SKILL.md"), "---\nname: mine\n---\n")
 	skill(t, filepath.Join(h2, "src/old"), "old", "Old")
@@ -120,6 +121,58 @@ func TestCarry(t *testing.T) {
 	ok(t)(Put(stripped.WithSecrets(back, func(k string) bool { return strings.Contains(k, "TOKEN") })))
 	if s := read(t, filepath.Join(h2, ".codex/config.toml")); !strings.Contains(s, "ghp-secret") || !strings.Contains(s, `"rw"`) {
 		t.Errorf("codex's servers after a keyless one:\n%s", s)
+	}
+}
+
+func TestCarryKeepsSavedAgentIDs(t *testing.T) {
+	h := sandbox(t)
+	const legacyID = "pi@wsl:Ubuntu"
+	const originalExtra = "Notes for the previous Pi."
+	write(t, path(), `{
+		"instructions": {"agents": ["pi", "pi@wsl:Ubuntu"]},
+		"mcp": [{"name": "files", "transport": "stdio", "command": "files-mcp", "agents": ["pi", "pi@wsl:Ubuntu"]}],
+		"applied": {"pi@wsl:Ubuntu": {"instructions": true, "mcp": ["files"]}}
+	}`)
+	legacyExtra := filepath.Join(Dir(), "instructions", "pi@wsl.Ubuntu.md")
+	write(t, legacyExtra, originalExtra+"\n")
+	shared := "Shared instructions."
+	ok(t)(SaveInstructions(InstructionsChange{Shared: &shared}))
+	ok(t)(Sync())
+	v, err := Read(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Agents) != 1 || v.Agents[0].ID != "pi" || !strings.Contains(read(t, filepath.Join(h, ".pi", "agent", "AGENTS.md")), shared) {
+		t.Fatalf("local Pi did not receive the shared instructions: %+v", v.Agents)
+	}
+	if len(v.Servers) != 1 || !slices.Equal(v.Servers[0].Agents, []string{"pi", legacyID}) {
+		t.Fatalf("saved servers = %+v", v.Servers)
+	}
+	bundle, err := Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(bundle.Instructions.Agents, []string{"pi", legacyID}) || bundle.Extra[legacyID] != originalExtra {
+		t.Fatalf("backup lost saved instructions: %+v, %v", bundle.Instructions, bundle.Extra)
+	}
+	updated := "Edited after backup."
+	ok(t)(SaveInstructions(InstructionsChange{Extra: map[string]*string{legacyID: &updated}}))
+	if got := read(t, legacyExtra); strings.TrimSpace(got) != updated {
+		t.Fatalf("saved extra = %q", got)
+	}
+	res := ok(t)(Put(bundle))
+	if got := read(t, legacyExtra); strings.TrimSpace(got) != originalExtra {
+		t.Fatalf("restored extra = %q", got)
+	}
+	if got := read(t, filepath.Join(res.Backup, "library", filepath.Base(legacyExtra))); strings.TrimSpace(got) != updated {
+		t.Fatalf("extra kept before restore = %q", got)
+	}
+	l, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := l.Applied[legacyID]; a == nil || !a.Instructions || !slices.Equal(a.MCP, []string{"files"}) {
+		t.Fatalf("lost existing ownership record: %+v", a)
 	}
 }
 

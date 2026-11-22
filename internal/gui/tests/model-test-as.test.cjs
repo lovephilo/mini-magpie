@@ -1,12 +1,5 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// 耍赖天都爱 on Discord (模型测试的时候有的必须是codex 客户端或者claude 客户端):
-// a relay that serves only Codex or Claude Code turns magpie's own test
-// request away, while the agent's requests through magpie are served. A
-// model chip's right-click offers "Test as Codex" and "Test as Claude
-// Code" where the provider says it can be asked so (testsAs), posting
-// provider/test with that model and `as`; one that can't be yet is off,
-// saying why. A provider that offers neither shows neither. Narrow, as the
-// panel is, in every language, Chromium and WebKit.
+// The model menu offers Codex tests for compatible endpoints.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -14,11 +7,10 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const NOT_YET = "no Claude Code request has come through magpie yet: run Claude Code through magpie once, then test again";
 const base = { icon: "generic", responses: "", anthropic: "", catalog: "", agents: [], fallback: [], headers: {},
   key: { set: true, masked: "sk-…one" }, keyList: [], balanceToken: { takes: false, set: false }, proxy: "" };
 const relay = { ...base, id: "relay", name: "Relay", chat: "https://relay.example.com/v1", anthropic: "https://relay.example.com",
-  models: [{ id: "gpt-5.5", name: "gpt-5.5", on: true }], testsAs: { codex: "", "claude-code": NOT_YET } };
+  models: [{ id: "gpt-5.5", name: "gpt-5.5", on: true }], testsAs: { codex: ""} };
 const plain = { ...base, id: "plain", name: "Plain", chat: "https://plain.example.com/v1",
   models: [{ id: "model-p", name: "model-p", on: true }] };
 
@@ -47,7 +39,7 @@ function serve(lang, tests) {
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
-    test(`${engine} ${lang}: a model is tested as Codex or Claude Code asks`, async (t) => {
+    test(`${engine} ${lang}: a model is tested as Codex asks`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
       t.after(() => browser.close());
       const page = await (await browser.newContext({ viewport: { width: 420, height: 900 }, reducedMotion: "reduce" })).newPage();
@@ -60,7 +52,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const tr = (k, vars = {}) => page.evaluate(([k, vars]) => t(k, vars), [k, vars]);
       if (lang !== "en") {
         const missing = await page.evaluate(([lang, keys]) => keys.filter((k) => !I18N[lang]?.[k]), [lang,
-          ["Test as Codex", "Test as Claude Code", "Asked as {agent} asks, for a relay that serves only {agent}", NOT_YET]]);
+          ["Test as Codex", "Asked as {agent} asks, for a relay that serves only {agent}"]]);
         assert.deepEqual(missing, [], `every string has its ${lang}`);
       }
       const menu = page.locator(".pop.row-menu");
@@ -77,11 +69,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await chip.waitFor();
       await rightClick(chip);
       const codex = menu.getByRole("menuitem", { name: await tr("Test as Codex") });
-      const claude = menu.getByRole("menuitem", { name: new RegExp("^" + (await tr("Test as Claude Code")).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
       assert(await codex.isEnabled(), "Test as Codex is on");
       assert.equal(await codex.getAttribute("title"), await tr("Asked as {agent} asks, for a relay that serves only {agent}", { agent: "Codex" }));
-      assert(await claude.isDisabled(), "Test as Claude Code is off until Claude Code came through");
-      assert.equal(await claude.locator(".rm-why").textContent(), await tr(NOT_YET));
       // fits the narrow panel
       const box = await menu.boundingBox();
       assert(box.x >= 0 && box.x + box.width <= 420, `the menu fits: ${JSON.stringify(box)}`);

@@ -20,14 +20,14 @@ func TestWarmAtsMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := Load()
-	if !slices.Equal(s.CodexWarmAts, []string{"06:00"}) || s.CodexWarmAt != "06:00" || !slices.Equal(s.ClaudeWarmAts, []string{"21:30"}) {
-		t.Fatalf("old file: %q %q %q", s.CodexWarmAts, s.CodexWarmAt, s.ClaudeWarmAts)
+	if !slices.Equal(s.CodexWarmAts, []string{"06:00"}) || s.CodexWarmAt != "06:00" {
+		t.Fatalf("old file: %q %q", s.CodexWarmAts, s.CodexWarmAt)
 	}
 	if err := Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if s = Load(); !slices.Equal(s.CodexWarmAts, []string{"06:00"}) || s.ClaudeWarmAt != "21:30" {
-		t.Fatalf("saved as read: %q %q", s.CodexWarmAts, s.ClaudeWarmAt)
+	if s = Load(); !slices.Equal(s.CodexWarmAts, []string{"06:00"}) || s.CodexWarmAt != "06:00" {
+		t.Fatalf("saved as read: %q %q", s.CodexWarmAts, s.CodexWarmAt)
 	}
 	// several, however given; the page still sends the first it was drawn with
 	s.CodexWarmAts = []string{"19:10", " 9:00", "15:05:00", "09:00", ""}

@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/lazyre"
 )
 
@@ -181,7 +180,7 @@ func SetCountFree(id string, on bool) error {
 	return Save(*p)
 }
 
-// SetKeepLogin keeps Codex or Claude Code signed in to the account the
+// SetKeepLogin keeps Codex signed in to the account the
 // user made first (Provider.KeepLogin), or lets magpie move it on again.
 // Either way it is no longer kept on one of the user's choosing
 // (KeepLoginAs): it is signed in to the first again.
@@ -190,7 +189,7 @@ func SetKeepLogin(id string, keep bool) error {
 	if err != nil {
 		return err
 	}
-	if p.Account == nil || p.Account.Agent != p.ID || !slices.Contains(switchedAgents, p.ID) {
+	if p.Account == nil || p.Account.Agent != p.ID || !BuiltinSubscription(p.ID) {
 		return fmt.Errorf("magpie doesn't sign %s in to another of its accounts", p.Name)
 	}
 	if keep && p.SwitchOnly {
@@ -207,58 +206,18 @@ func SetKeepLogin(id string, keep bool) error {
 	return nil
 }
 
-// SetSwitchOnly has magpie only move Codex's or Claude Code's own sign-in
-// between its accounts (Provider.SwitchOnly): Codex's requests never sent
-// through the gateway for account failover, Claude's accounts serving no
-// request through the gateway (KeptToAgent). Off, both are as before.
+// SetSwitchOnly moves Codex's sign-in between accounts. While it is on,
+// Codex sends requests directly to OpenAI.
 func SetSwitchOnly(id string, on bool) error {
 	p, err := Find(id)
 	if err != nil {
 		return err
 	}
-	if p.Account == nil || p.Account.Agent != p.ID || p.ID != "codex" && p.ID != "claude" {
+	if p.Account == nil || p.Account.Agent != p.ID || !BuiltinSubscription(p.ID) {
 		return fmt.Errorf("magpie doesn't route %s's own requests for account failover", p.Name)
 	}
 	p.SwitchOnly = on
 	return Save(*p)
-}
-
-// SetRestartApp has magpie restart the Codex app's app-server when it
-// changes Codex's account by itself, or leave the app on its account till
-// it is restarted (Provider.RestartApp).
-func SetRestartApp(id string, on bool) error {
-	p, err := Find(id)
-	if err != nil {
-		return err
-	}
-	if p.ID != "codex" || p.Account == nil || p.Account.Agent != p.ID {
-		return fmt.Errorf("magpie restarts no app of %s's", p.Name)
-	}
-	p.RestartApp = on
-	return Save(*p)
-}
-
-// CodexRestartsApp is codexRestartsApp, for the agent package: a change
-// of Codex's route magpie makes by itself restarts the Codex app's
-// app-server (moving the chats it has open first, CodexBeforeAppEnd) only
-// when it says so.
-func CodexRestartsApp() bool { return codexRestartsApp() }
-
-// codexRestartsApp is whether the user had magpie restart the Codex app's
-// app-server for a change it makes by itself (Provider.RestartApp). While
-// providers.json can't be read it is unknown, and the app is left be: a
-// restart missed is the user's to make, one made shows as a crash.
-var codexRestartsApp = func() bool {
-	f, err := read()
-	if err != nil {
-		return false
-	}
-	for _, p := range f.Providers {
-		if p.ID == "codex" {
-			return p.RestartApp
-		}
-	}
-	return false
 }
 
 // SwitchOnly reports whether magpie only moves agent's own sign-in between
@@ -929,18 +888,8 @@ func (l Limit) expiring(u float64, now, ends time.Time) (pace float64, at time.T
 // Allowances is each of an agent's accounts' allowance by user, as last
 // known, asked for again in the background when that was over a minute
 // ago. Only the very first ask waits, and not for long. An account
-// missing is one not known yet. A ChatGPT API account is known by the
-// same ChatGPT account's Codex reading (samePlanAllowances).
+// missing is one not known yet.
 func Allowances(agent string) map[string]Allowance {
-	m := readAllowances(agent)
-	if agent == ChatGPTAPIID {
-		m = samePlanAllowances(m)
-	}
-	return m
-}
-
-// readAllowances is Allowances as agent's own readings tell it.
-func readAllowances(agent string) map[string]Allowance {
 	c := &usedCache
 	c.Lock()
 	if c.m == nil {
@@ -1089,7 +1038,7 @@ func ReadUsageNow(ctx context.Context, agent string, users ...string) bool {
 	}
 	c := &usedCache
 	for range 3 {
-		readAllowances(agent)
+		Allowances(agent)
 		c.Lock()
 		done, back := c.loading[agent], !c.at[agent].IsZero()
 		c.Unlock()
@@ -1197,7 +1146,7 @@ func AwaitAllowance(ctx context.Context, agent, user string) bool {
 		return false
 	}
 	for range 3 {
-		readAllowances(agent)
+		Allowances(agent)
 		c.Lock()
 		done := c.loading[agent]
 		c.Unlock()
@@ -1299,27 +1248,7 @@ func routedAllowance(agent, user string, q SubscriptionQuota, now time.Time) (Al
 
 // allowanceOf keeps the windows that can stop an account.
 func allowanceOf(ws []QuotaWindow, now time.Time) Allowance {
-	// Antigravity keeps the vendor's ids in its windows (and on disk),
-	// while requests can name the collapsed model. Use the same families
-	// as the picker, without needing the live catalog to have been saved.
-	var raw []catalog.Model
-	for _, w := range ws {
-		if w.Family != "" && w.Model != "" && !w.Aside {
-			raw = append(raw, catalog.Model{ID: w.Model})
-		}
-	}
 	families := map[string]map[string]bool{}
-	for _, f := range antigravityFamilies(raw) {
-		if len(f.variants) > 1 {
-			ids := map[string]bool{f.id: true}
-			for _, v := range f.variants {
-				ids[v.ID] = true
-			}
-			for _, v := range f.variants {
-				families[v.ID] = ids
-			}
-		}
-	}
 	resets := func(w QuotaWindow) time.Time {
 		switch {
 		case w.ResetsAt != nil:

@@ -3,11 +3,13 @@ package library
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func instrProject(t *testing.T) (h, dir string) {
+	t.Helper()
 	h = sandbox(t)
 	dir = filepath.Join(t.TempDir(), "app")
 	gitInit(t, dir)
@@ -26,76 +28,42 @@ func setInstr(t *testing.T, dir, text string, agents ...string) *Result {
 
 func block(text string) string { return blockBegin + "\n" + text + "\n" + blockEnd }
 
-// A project's own instructions (VictorHong1022 on X) go into the file each
-// picked agent reads in the project, between magpie's two lines, the
-// user's own text in it untouched; turned off, the file is as it was, and
-// one magpie made is gone. The agents' user-wide files are not touched.
-func TestProjectInstructionsEachAgentsFile(t *testing.T) {
+// A project's instructions (VictorHong1022 on X) go into Pi's project
+// file. Turning them off restores the user's text and leaves the user-wide
+// file and the project's Git rules as they were.
+func TestProjectInstructionsPreserveTheUsersFile(t *testing.T) {
 	h, dir := instrProject(t)
+	file := filepath.Join(dir, "AGENTS.md")
+	global := filepath.Join(h, ".pi", "agent", "AGENTS.md")
 	mine := "# Mine\n\nRun make test.\n"
-	write(t, filepath.Join(dir, "CLAUDE.md"), mine)
-	setInstr(t, dir, "Use pnpm here.", "claude", "codex", "gemini", "cursor")
-	if got, want := read(t, filepath.Join(dir, "CLAUDE.md")), "# Mine\n\nRun make test.\n\n"+block("Use pnpm here.")+"\n"; got != want {
-		t.Errorf("CLAUDE.md = %q, want %q", got, want)
+	write(t, file, mine)
+	write(t, global, "User-wide instructions.\n")
+	setInstr(t, dir, "Use pnpm here.", "pi")
+	if got, want := read(t, file), mine+"\n"+block("Use pnpm here.")+"\n"; got != want {
+		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
-	for _, f := range []string{"AGENTS.md", "GEMINI.md"} {
-		if got, want := read(t, filepath.Join(dir, f)), block("Use pnpm here.")+"\n"; got != want {
-			t.Errorf("%s = %q, want %q", f, got, want)
-		}
+	if ex := read(t, filepath.Join(dir, ".git", "info", "exclude")); strings.Contains(ex, "/AGENTS.md") {
+		t.Errorf("the user's AGENTS.md is in info/exclude:\n%s", ex)
 	}
-	for _, f := range []string{".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md"} {
-		gone(t, filepath.Join(h, f))
+	view := View0(t)
+	if len(view.Projects) != 1 {
+		t.Fatalf("projects: %+v", view.Projects)
 	}
-	// what magpie made is kept out of git; the user's CLAUDE.md is git's
-	g, _ := gitOf(dir)
-	ex := read(t, filepath.Join(g.Common, "info", "exclude"))
-	for _, f := range []string{"/AGENTS.md\n", "/GEMINI.md\n"} {
-		if !strings.Contains(ex, f) {
-			t.Errorf("%s isn't in info/exclude:\n%s", f, ex)
-		}
-	}
-	if strings.Contains(ex, "/CLAUDE.md") {
-		t.Errorf("the user's CLAUDE.md is in info/exclude:\n%s", ex)
-	}
-	view := instrView(t)
-	var pv *ProjectView
-	for i := range view.Projects {
-		if view.Projects[i].Dir == dir {
-			pv = &view.Projects[i]
-		}
-	}
-	if pv == nil || pv.Instr != "Use pnpm here." || strings.Join(pv.InstrFiles, ",") != "AGENTS.md,CLAUDE.md,GEMINI.md" {
-		t.Errorf("view: %+v", pv)
+	if p := view.Projects[0]; p.Instr != "Use pnpm here." || !slices.Equal(p.InstrAgents, []string{"pi"}) || !slices.Equal(p.InstrFiles, []string{"AGENTS.md"}) {
+		t.Errorf("project: %+v", p)
 	}
 
-	// a text changed reaches every file
 	setInstr(t, dir, "Use bun here.")
-	for _, f := range []string{"CLAUDE.md", "AGENTS.md", "GEMINI.md"} {
-		if got := read(t, filepath.Join(dir, f)); !strings.Contains(got, block("Use bun here.")) || strings.Contains(got, "pnpm") {
-			t.Errorf("%s = %q", f, got)
-		}
+	if got, want := read(t, file), mine+"\n"+block("Use bun here.")+"\n"; got != want {
+		t.Errorf("AGENTS.md after edit = %q, want %q", got, want)
 	}
-	// an agent dropped takes its file's part out, the others' stay
-	setInstr(t, dir, "Use bun here.", "claude", "codex", "cursor")
-	gone(t, filepath.Join(dir, "GEMINI.md"))
-	// off: the user's file as it was, the made one gone
 	ok(t)(ProjectInstructions(dir, ProjectInstr{Agents: &[]string{}}))
-	if got := read(t, filepath.Join(dir, "CLAUDE.md")); got != mine {
-		t.Errorf("CLAUDE.md after off = %q, want %q", got, mine)
+	if got := read(t, file); got != mine {
+		t.Errorf("AGENTS.md after off = %q, want %q", got, mine)
 	}
-	gone(t, filepath.Join(dir, "AGENTS.md"))
-	if ex := read(t, filepath.Join(g.Common, "info", "exclude")); strings.Contains(ex, "/AGENTS.md") {
-		t.Errorf("info/exclude still lists AGENTS.md:\n%s", ex)
+	if got := read(t, global); got != "User-wide instructions.\n" {
+		t.Errorf("Pi's user-wide AGENTS.md = %q", got)
 	}
-}
-
-func instrView(t *testing.T) *View {
-	t.Helper()
-	v, err := Read(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
 }
 
 // magpie's part edited in the file is the user's until the project's text
@@ -103,7 +71,7 @@ func instrView(t *testing.T) *View {
 // the user added to a file magpie made keeps the file when turned off.
 func TestProjectInstructionsLeaveTheUsersEdits(t *testing.T) {
 	_, dir := instrProject(t)
-	setInstr(t, dir, "One.", "codex")
+	setInstr(t, dir, "One.", "pi")
 	f := filepath.Join(dir, "AGENTS.md")
 	edited := "# Theirs\n\n" + block("One, edited.") + "\n"
 	write(t, f, edited)
@@ -129,27 +97,29 @@ func TestProjectInstructionsLeaveTheUsersEdits(t *testing.T) {
 	}
 }
 
-// Codex and Pi read AGENTS.override.md in place of AGENTS.md when it is
-// there, Claude Code .claude/CLAUDE.md when it has no CLAUDE.md at the
-// root, and Gemini CLI the name its settings give: the file each agent
-// really reads is the one written.
+// Pi accepts existing CLAUDE.md files and gives AGENTS.override.md precedence
+// over AGENTS.md. The managed block follows the file Pi reads.
 func TestProjectInstructionsTheFileTheAgentReads(t *testing.T) {
-	h, dir := instrProject(t)
+	_, dir := instrProject(t)
+	legacy := filepath.Join(dir, "CLAUDE.md")
+	write(t, legacy, "Legacy.\n")
+	setInstr(t, dir, "Here.", "pi")
+	if got := read(t, legacy); got != "Legacy.\n\n"+block("Here.")+"\n" {
+		t.Errorf("CLAUDE.md = %q", got)
+	}
+	gone(t, filepath.Join(dir, "AGENTS.md"))
+
+	write(t, filepath.Join(dir, "AGENTS.md"), "Base.\n")
 	write(t, filepath.Join(dir, "AGENTS.override.md"), "Override.\n")
-	write(t, filepath.Join(dir, ".claude", "CLAUDE.md"), "Hidden.\n")
-	write(t, filepath.Join(h, ".gemini", "settings.json"), `{"context": {"fileName": ["CONTEXT.md", "GEMINI.md"]}}`)
-	setInstr(t, dir, "Here.", "codex", "claude", "gemini")
+	ok(t)(Sync())
 	if got := read(t, filepath.Join(dir, "AGENTS.override.md")); got != "Override.\n\n"+block("Here.")+"\n" {
 		t.Errorf("AGENTS.override.md = %q", got)
 	}
-	if got := read(t, filepath.Join(dir, ".claude", "CLAUDE.md")); got != "Hidden.\n\n"+block("Here.")+"\n" {
-		t.Errorf(".claude/CLAUDE.md = %q", got)
+	if got := read(t, filepath.Join(dir, "AGENTS.md")); got != "Base.\n" {
+		t.Errorf("AGENTS.md = %q", got)
 	}
-	if got := read(t, filepath.Join(dir, "CONTEXT.md")); got != block("Here.")+"\n" {
-		t.Errorf("CONTEXT.md = %q", got)
-	}
-	for _, f := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
-		gone(t, filepath.Join(dir, f))
+	if got := read(t, legacy); got != "Legacy.\n" {
+		t.Errorf("CLAUDE.md after adding override = %q", got)
 	}
 }
 
@@ -158,7 +128,7 @@ func TestProjectInstructionsKeepCRLF(t *testing.T) {
 	_, dir := instrProject(t)
 	f := filepath.Join(dir, "AGENTS.md")
 	write(t, f, "Mine.\r\nMore.\r\n")
-	setInstr(t, dir, "Here.", "codex")
+	setInstr(t, dir, "Here.", "pi")
 	if got, want := read(t, f), "Mine.\r\nMore.\r\n\r\n"+strings.ReplaceAll(block("Here."), "\n", "\r\n")+"\r\n"; got != want {
 		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
@@ -172,39 +142,63 @@ func TestProjectInstructionsKeepCRLF(t *testing.T) {
 // instructions file is left alone and said so: the shared part and the
 // project's would fight over the same lines.
 func TestProjectInstructionsNeverAnAgentsOwnFile(t *testing.T) {
-	h, dir := instrProject(t)
-	global := filepath.Join(h, ".claude", "CLAUDE.md")
+	_, dir := instrProject(t)
+	piDir := filepath.Join(dir, "pi-agent")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+	global := filepath.Join(piDir, "AGENTS.md")
 	write(t, global, "Global.\n")
-	if err := os.Symlink(global, filepath.Join(dir, "CLAUDE.md")); err != nil {
-		t.Skip("no symlinks here:", err)
-	}
+	// A target inside the project isolates the user-wide file check.
+	symlinkAt(t, global, filepath.Join(dir, "AGENTS.md"))
 	text := "Here."
-	res, err := ProjectInstructions(dir, ProjectInstr{Text: &text, Agents: &[]string{"claude"}})
+	res, err := ProjectInstructions(dir, ProjectInstr{Text: &text, Agents: &[]string{"pi"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Problems) != 1 || res.Problems[0].What != "project:instructions" {
+	if len(res.Problems) != 1 || res.Problems[0].What != "project:instructions" || !strings.Contains(res.Problems[0].Error, "user-wide instructions file") {
 		t.Errorf("problems: %+v", res.Problems)
 	}
 	if got := read(t, global); got != "Global.\n" {
-		t.Errorf("the user-wide CLAUDE.md = %q", got)
+		t.Errorf("the user-wide AGENTS.md = %q", got)
 	}
 }
 
 // A project removed takes its instructions out of its files.
 func TestRemoveProjectTakesItsInstructionsOut(t *testing.T) {
-	_, dir := instrProject(t)
-	write(t, filepath.Join(dir, "CLAUDE.md"), "Mine.\n")
-	setInstr(t, dir, "Here.", "claude", "codex")
-	ok(t)(RemoveProject(dir, false))
-	if got := read(t, filepath.Join(dir, "CLAUDE.md")); got != "Mine.\n" {
-		t.Errorf("CLAUDE.md = %q", got)
-	}
-	gone(t, filepath.Join(dir, "AGENTS.md"))
-	for _, p := range instrView(t).Projects {
-		if p.Dir == dir {
-			t.Errorf("still a project: %+v", p)
-		}
+	for _, tt := range []struct {
+		name string
+		text string
+	}{
+		{name: "existing file", text: "Mine.\n"},
+		{name: "generated file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, dir := instrProject(t)
+			file := filepath.Join(dir, "AGENTS.md")
+			if tt.text != "" {
+				write(t, file, tt.text)
+			}
+			setInstr(t, dir, "Here.", "pi")
+			if got := read(t, file); !strings.Contains(got, block("Here.")) {
+				t.Fatalf("AGENTS.md before removal = %q", got)
+			}
+			exclude := filepath.Join(dir, ".git", "info", "exclude")
+			if tt.text == "" && !strings.Contains(read(t, exclude), "/AGENTS.md\n") {
+				t.Error("the generated AGENTS.md is missing from info/exclude")
+			}
+
+			ok(t)(RemoveProject(dir, false))
+			if tt.text == "" {
+				gone(t, file)
+			} else if got := read(t, file); got != tt.text {
+				t.Errorf("AGENTS.md after removal = %q", got)
+			}
+			if strings.Contains(read(t, exclude), "/AGENTS.md\n") {
+				t.Error("info/exclude still lists AGENTS.md")
+			}
+			if projects := View0(t).Projects; len(projects) != 0 {
+				t.Errorf("projects after removal: %+v", projects)
+			}
+		})
 	}
 }
 
@@ -216,11 +210,11 @@ func TestProjectInstructionsUnknownAgent(t *testing.T) {
 	}
 }
 
-// A project's instructions follow it into the repository's other git
-// worktrees, as its skills and subagents do, and come out with it.
+// A project's instructions follow its Git worktrees and can be withdrawn
+// from the worktree's own instructions file.
 func TestProjectInstructionsFollowWorktrees(t *testing.T) {
 	_, dir := instrProject(t)
-	setInstr(t, dir, "Here.", "claude")
+	setInstr(t, dir, "Here.", "pi")
 
 	// git worktree add ../app-wt
 	wt := filepath.Join(filepath.Dir(dir), "app-wt")
@@ -228,15 +222,15 @@ func TestProjectInstructionsFollowWorktrees(t *testing.T) {
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+own+"\n")
 	write(t, filepath.Join(own, "gitdir"), filepath.Join(wt, ".git")+"\n")
 	write(t, filepath.Join(own, "commondir"), "../..\n")
-	write(t, filepath.Join(wt, "CLAUDE.md"), "The branch's own.\n")
+	f := filepath.Join(wt, "AGENTS.md")
+	write(t, f, "The branch's own.\n")
 	keepProjectTrees()
-	f := filepath.Join(wt, "CLAUDE.md")
 	if got := read(t, f); got != "The branch's own.\n\n"+block("Here.")+"\n" {
-		t.Fatalf("the worktree's CLAUDE.md = %q", got)
+		t.Fatalf("the worktree's AGENTS.md = %q", got)
 	}
 
 	ok(t)(ProjectInstructions(dir, ProjectInstr{Agents: &[]string{}}))
 	if got := read(t, f); got != "The branch's own.\n" {
-		t.Errorf("the worktree's CLAUDE.md after off = %q", got)
+		t.Errorf("the worktree's AGENTS.md after off = %q", got)
 	}
 }

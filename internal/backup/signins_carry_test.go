@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -52,6 +53,9 @@ func TestExportCarriesSignInsWhenAskedSealed(t *testing.T) {
 			t.Errorf("asked for, %q isn't in the backup", s)
 		}
 	}
+	if where := whereSignInIs(t, b, fixtureClaudeRefresh); where != "" {
+		t.Errorf("a retired built-in sign-in was carried in %s", where)
+	}
 	sealed, err := Seal(b, "pass phrase")
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +87,10 @@ func TestExportCarriesSignInsWhenAskedSealed(t *testing.T) {
 		}
 	}
 
+	if strings.Contains(here, fixtureClaudeRefresh) {
+		t.Error("a retired built-in sign-in was restored")
+	}
+
 	// left out of the restore when asked
 	home(t)
 	appdir.UseExecutable("")
@@ -91,8 +99,87 @@ func TestExportCarriesSignInsWhenAskedSealed(t *testing.T) {
 	if r, err := Restore(got, parts); err != nil || r.SignIns != nil {
 		t.Fatal(r.SignIns, err)
 	}
-	if here := signInsHere(t); strings.Contains(here, fixtureClaudeRefresh) || strings.Contains(here, fixturePluginKey) {
-		t.Fatal("sign-ins put in a restore that left them out")
+	for _, s := range signInSecrets() {
+		if strings.Contains(signInsHere(t), s) {
+			t.Errorf("sign-in %q was put in a restore that left them out", s)
+		}
+	}
+}
+
+// A live Codex sign-in supplies the freshest credentials. It is restored
+// into Codex only where Codex is signed out, never over another sign-in.
+func TestExportRestoresLiveCodexOnlyWhenSignedOut(t *testing.T) {
+	home(t)
+	appdir.UseExecutable("")
+	codexDir := filepath.Join(os.Getenv("HOME"), ".codex")
+	if err := os.MkdirAll(codexDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(settings.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	idClaims := `{"email":"live@example.com","https://api.openai.com/auth":{"chatgpt_account_id":"workspace"}}`
+	idToken := "h." + base64.RawURLEncoding.EncodeToString([]byte(idClaims)) + ".sig"
+	auth := func(access, refreshed string) map[string]any {
+		return map[string]any{"auth_mode": "chatgpt", "last_refresh": refreshed,
+			"tokens": map[string]any{"id_token": idToken, "account_id": "workspace", "access_token": access, "refresh_token": "live-refresh"}}
+	}
+	writeJSON(t, filepath.Join(settings.Dir(), "logins.json"), []map[string]any{{
+		"agent": "codex", "user": "live@example.com", "auth": auth("old-access", "2026-09-01T12:00:00Z"),
+	}})
+	writeJSON(t, filepath.Join(codexDir, "auth.json"), auth("live-access", "2026-09-02T12:00:00Z"))
+
+	b, err := Collect(true, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WithSignIns(&b); err != nil {
+		t.Fatal(err)
+	}
+	if b.SignIns == nil || b.SignIns.Codex == "" || !strings.Contains(carried(t, b), "live-access") || strings.Contains(carried(t, b), "old-access") {
+		t.Fatalf("the live Codex sign-in was not collected: %+v", b.SignIns)
+	}
+	sealed, err := Seal(b, "pass phrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sealed), "live-access") || strings.Contains(string(sealed), "live-refresh") {
+		t.Fatal("the Codex credentials are clear in the sealed backup")
+	}
+	b, err = Open(sealed, "pass phrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	home(t)
+	appdir.UseExecutable("")
+	result, err := Restore(b, All)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authPath := filepath.Join(os.Getenv("HOME"), ".codex", "auth.json")
+	restored, err := os.ReadFile(authPath)
+	if err != nil || result.SignIns == nil || !result.SignIns.Codex || !strings.Contains(string(restored), "live-access") {
+		t.Fatalf("Codex not signed in on a new computer: %+v %v %s", result.SignIns, err, restored)
+	}
+
+	home(t)
+	appdir.UseExecutable("")
+	authPath = filepath.Join(os.Getenv("HOME"), ".codex", "auth.json")
+	if err := os.MkdirAll(filepath.Dir(authPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const existing = `{"auth_mode":"chatgpt","tokens":{"access_token":"existing-access","refresh_token":"existing-refresh"}}`
+	if err := os.WriteFile(authPath, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = Restore(b, All)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(authPath)
+	if err != nil || result.SignIns == nil || result.SignIns.Codex || string(kept) != existing {
+		t.Fatalf("an existing Codex sign-in was changed: %+v %v %s", result.SignIns, err, kept)
 	}
 }
 
@@ -133,7 +220,7 @@ func TestAutoBackupSignInsSealedAndDeduped(t *testing.T) {
 		t.Fatal("a backup made with nothing changed", b, err)
 	}
 	if err := plugin.EditAuth(func(m map[string]json.RawMessage) (bool, error) {
-		m["opencode-copilot"] = json.RawMessage(`{"type":"api","key":"renewed-key"}`)
+		m[apiPluginID] = json.RawMessage(`{"type":"api","key":"renewed-key"}`)
 		return true, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -153,11 +240,17 @@ func TestAutoBackupSignInsSealedAndDeduped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.SignIns == nil || r.SignIns.Added == 0 || r.SignInsLocked {
+	if r.SignIns == nil || r.SignIns.Added != 5 || r.SignInsLocked {
 		t.Fatalf("result: %+v locked %v", r.SignIns, r.SignInsLocked)
 	}
-	if here := signInsHere(t); !strings.Contains(here, fixtureClaudeRefresh) || !strings.Contains(here, fixturePluginKey) {
-		t.Fatalf("not signed in after the restore:\n%s", here)
+	here := signInsHere(t)
+	for _, s := range signInSecrets() {
+		if !strings.Contains(here, s) {
+			t.Errorf("%q isn't signed in after the restore:\n%s", s, here)
+		}
+	}
+	if strings.Contains(here, fixtureClaudeRefresh) {
+		t.Error("a retired built-in sign-in was restored")
 	}
 
 	// another passphrase set since: the backup's sign-ins stay shut, the

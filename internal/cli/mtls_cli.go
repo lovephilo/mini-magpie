@@ -18,8 +18,8 @@ const mtlsUsage = `usage: magpie mtls [on|off|issue <device> [--out <folder>]|li
   other computers reach this magpie only with a client certificate it issued (mTLS;
   hhdaxia on X, #5596). On, the gateway and magpie web's page are served over https://
   to them with magpie's own CA (or the --tls-cert one), and a request without a good
-  certificate is refused, a gateway key or not. This computer, and a WSL distro's agent
-  with its key, are answered as before.
+  certificate is refused, a gateway key or not. Requests from this computer
+  can still use the local gateway address.
     magpie mtls               whether it is on, and the certificates issued
     magpie mtls on|off        require a client certificate from other computers, or stop
     magpie mtls issue <name>  a certificate for one device: client.pem, client-key.pem and

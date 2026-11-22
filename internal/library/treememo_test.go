@@ -88,7 +88,7 @@ func TestPageReadDoesntReadUnchangedSkillsAgain(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file whatever its mode")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	big := strings.Repeat("template ", 4096)
 	for _, d := range []string{".claude/skills/deck", ".codex/skills/deck"} {
 		skill(t, filepath.Join(h, d), "deck", "Slides")
@@ -123,7 +123,7 @@ func TestJustWrittenSkillIsReadAgain(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file whatever its mode")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	for _, d := range []string{".claude/skills/deck", ".codex/skills/deck"} {
 		skill(t, filepath.Join(h, d), "deck", "Slides")
 	}
@@ -145,7 +145,7 @@ func TestUnreadableSkillIsntRememberedAsDifferent(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file whatever its mode")
 	}
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	for _, d := range []string{".claude/skills/deck", ".codex/skills/deck"} {
 		skill(t, filepath.Join(h, d), "deck", "Slides")
 		age(t, filepath.Join(h, d))
@@ -168,7 +168,7 @@ func TestUnreadableSkillIsntRememberedAsDifferent(t *testing.T) {
 // hashed again: its copies are said to be behind it, though every file
 // of it was written long before the page is read.
 func TestEditedLibrarySkillIsHashedAgain(t *testing.T) {
-	h := sandbox(t)
+	h := sandbox(t, "claude", "codex")
 	src := filepath.Join(h, "src/skills")
 	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
 	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"claude", "codex"}))

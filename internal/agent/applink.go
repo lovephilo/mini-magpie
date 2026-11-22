@@ -24,6 +24,13 @@ func (e *NoLinkHandlerError) Error() string {
 	return fmt.Sprintf("nothing on this computer opens %s's links (%s://)", e.App, e.Scheme)
 }
 
+// Import schemes still accepted by the desktop URL handoff.
+const (
+	CindyScheme        = "cindy://provider/import?"
+	AionUiScheme       = "aionui://add-provider?"
+	CherryStudioScheme = "cherrystudio://providers/api-keys?"
+)
+
 // linkApps names the app behind each import link's scheme.
 var linkApps = map[string]string{"cindy": "Cindy", "lody": "Lody", "aionui": "AionUi", "cherrystudio": "Cherry Studio"}
 

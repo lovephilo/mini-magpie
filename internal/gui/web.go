@@ -28,7 +28,7 @@ import (
 )
 
 // `magpie web` serves the window's page to a browser, for a computer that
-// can't show the app — no desktop, WSL, a server reached over SSH — with
+// can't show the app, such as a server reached over SSH, with
 // the gateway beside it as the app has. What is the desktop's (the panel,
 // the tray, the Dock) does nothing there; a folder is named, not opened.
 

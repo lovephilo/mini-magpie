@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,19 +19,14 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/autostart"
-	"github.com/yetone/magpie/internal/ccswitchlink"
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/omarchy"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/shortcut"
 	"github.com/yetone/magpie/internal/stats"
 	"github.com/yetone/magpie/internal/update"
-	"github.com/yetone/magpie/internal/webview2env"
 )
 
 //go:embed tray.png
@@ -43,13 +37,6 @@ var trayIcon []byte // black glyph, tinted by the macOS menu bar
 //
 //go:embed trayflap/*.png
 var trayFlap embed.FS
-
-// winTrayIcon is the tile for Windows' tray, at each size it asks for
-// (build/icon/gen.go win-ico): filling its square as the icons beside it
-// do, where the Mac's tile with its clear margin looked a size smaller.
-//
-//go:embed icon-windows.ico
-var winTrayIcon []byte
 
 // The app's own icon: the Mac's Dock (which it replaces the bundle's .icns
 // in, at up to 512pt), window icons and the about box. At 64px it was
@@ -301,29 +288,6 @@ func (h *host) zoomWindows() {
 	h.panel.SetSize(w, ht)
 }
 
-// windowsOptions are the app's Windows options. Portable, WebView2 keeps
-// its profile in data\webview2: left to Wails it is %APPDATA%\magpie.exe,
-// a folder a portable magpie must not leave behind (#508). Installed, it
-// stays there, so what the pages kept isn't lost. The browser arguments
-// the user set in WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which Wails' loader
-// blanks before WebView2 can read them, are merged into Wails' own (#2753),
-// after magpie's own (sharedFrameProcess).
-// Display changes are read with a callback made once (screens_windows.go).
-// Chromium's occlusion tracking is off (occlusionOff).
-func windowsOptions() application.WindowsOptions {
-	disabled, enabled, other := webView2Args(webview2env.Args)
-	disabled = sharedFrameProcess(disabled, enabled)
-	disabled = occlusionOff(disabled, enabled)
-	return application.WindowsOptions{
-		DisableQuitOnLastWindowClosed: true,
-		WebviewUserDataPath:           appdir.WebView(),
-		DisabledFeatures:              disabled,
-		EnabledFeatures:               enabled,
-		AdditionalBrowserArgs:         other,
-		WndProcInterceptor:            appWndProc,
-	}
-}
-
 // panelStart is the panel's height before its page first asks for one.
 const panelStart = 520
 
@@ -339,21 +303,6 @@ func Run(version string, showMain bool, link string) error {
 	if devRole() == "backend" {
 		return devBackend(func(w Windows) http.Handler { return Handler(w, startBackend()) })
 	}
-	// Windows: the app opened from Downloads (or the Desktop, or a zip)
-	// opens the copy installed in the user's programs folder, putting
-	// itself there first, and Open at login opens that one from now on.
-	// The first time, it asks where (installdir_windows.go).
-	askInstallFolder()
-	if from, to := update.Settle(); to != "" {
-		err := update.Forward(from, to)
-		if err == nil {
-			if err := autostart.Repoint(from, to); err != nil {
-				log.Println("open at login:", err)
-			}
-			return nil
-		}
-		log.Println("install:", err)
-	}
 	// A restart to update on a Mac or Linux started this one beside the
 	// magpie before, which hands it the gateway (handover.go).
 	startExe, _ = update.Executable()
@@ -366,8 +315,6 @@ func Run(version string, showMain bool, link string) error {
 	// After an update off the Mac, the old process starts this one and then
 	// quits; let it go before looking for the gateway.
 	update.AwaitPredecessor()
-	// installed from a download just now: what magpie left beside it goes
-	update.Settled()
 	// the Mac's second launch hands over to the magpie already running
 	if runningAlready(showMain || OpenPanel, link) {
 		return nil
@@ -383,8 +330,6 @@ func Run(version string, showMain bool, link string) error {
 		if err := registerScheme(); err != nil {
 			log.Println("magpie:// links:", err)
 		}
-		// Windows has no installer to put magpie in the Start menu
-		shortcut.Ensure()
 		// Open at login as this version writes it (the Mac's, so a restart
 		// to update from a magpie opened at login comes back)
 		if err := autostart.Refresh(); err != nil {
@@ -420,10 +365,9 @@ func Run(version string, showMain bool, link string) error {
 	// a quiet start joins the Dock once started (below): Wails activates
 	// an app that starts in it
 	policy := dockPolicy(settings.Shared().Dock && !quiet)
-	webView2Prepare()
 	h.app = application.New(application.Options{
-		// Windows and Linux start a new process for a magpie:// link (or a
-		// second launch); it hands its arguments to the running one and quits.
+		// Linux starts a new process for a magpie:// link (or a second launch);
+		// it hands its arguments to the running one and quits.
 		// The Mac sends the link to the running app itself.
 		SingleInstance: singleInstance(h),
 		Name:           "magpie",
@@ -431,19 +375,11 @@ func Run(version string, showMain bool, link string) error {
 		Icon:           appIconFor(),
 		Assets:         application.AssetOptions{Handler: ownWindow(handler)},
 		Mac:            application.MacOptions{ActivationPolicy: policy},
-		Windows:        windowsOptions(),
 		Linux:          linuxOptions(),
 		// A version downloaded but not restarted into is installed on the
 		// way out, so the next launch is the new one.
 		// Quitting doesn't come back to main on a Mac (NSApp terminate:
 		// exits), so the CLIs still being asked something end here.
-		// Account failover magpie wrote into Codex goes with the gateway
-		// this process serves: Codex left pointed at it would retry till
-		// magpie is open again (Leon920717 on X). The next start writes it
-		// again (Sync).
-		// A magpie that handed the gateway to the new version (handover.go)
-		// leaves both to it: the failover goes on through the new one, and
-		// so do the threads.
 		OnShutdown: func() {
 			unhookNoActivate()
 			stopServing()
@@ -451,37 +387,11 @@ func Run(version string, showMain bool, link string) error {
 			if handedOver.Load() {
 				return
 			}
-			if served.Load() != nil {
-				ended, err := agent.EndCodexFailover()
-				if err != nil {
-					log.Println("codex failover:", err)
-				}
-				// the threads Codex has open keep the gateway's address
-				// they began with: a relay serves them there on Codex's
-				// own sign-in once the gateway has let go (codexrelay;
-				// idkatbro on X: 503 "Unknown error" till magpie reopened)
-				if ended {
-					if err := agent.RelayOpenCodex(); err != nil {
-						log.Println("codex relay:", err)
-					}
-				}
-			}
-			// the compactions magpie made in Codex's threads written as
-			// Codex's own, for the threads no Codex has open: with magpie
-			// gone they still go on (LukeMa on X)
-			agent.PortCodexRollouts(3 * time.Second)
 			restoreAgentsOnQuit()
 			updates.install(false)
 		},
-		// Wails exits on some webview errors; say why before it does.
-		ErrorHandler: func(err error) { webView2Failed(h.app, err) },
+		ErrorHandler: func(err error) { log.Println("magpie:", err) },
 	})
-	// Windows without the WebView2 runtime can make no window: Wails would
-	// exit on the first, with nothing on screen to say why (#1806). The
-	// reader is told in a box of Windows' own instead, and the launch ends.
-	if !webView2Check(h.app) {
-		return nil
-	}
 	var appQuit *application.MenuItem // the Mac's app menu's Quit
 	// Wails' default Learn More replaces the current window with wails.io.
 	// Keep the native menus, but open magpie's help in the system browser.
@@ -727,40 +637,22 @@ func Run(version string, showMain bool, link string) error {
 		h.togglePanel()
 	})
 
-	// Wails shows a Windows webview 3s after Show whether or not WebView2
-	// has made its controller yet, and a slow first start then crashes on
-	// the nil controller; there, wait for the first page.
 	markReady := func() { h.readyOnce.Do(func() { close(h.ready) }) }
-	if runtime.GOOS == "windows" {
-		h.main.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) { markReady() })
-		h.mendOnWake()
-	} else {
-		h.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-			if runtime.GOOS != "darwin" {
-				plainTitlebar(h.main) // Linux: the page's header is the title bar
-			}
-			// The Mac's is done as the window is first shown (reveal): it
-			// makes a window of its own (toolbarRounder), which deadlocks the
-			// main thread while a hidden background launch (an update's
-			// relaunch) is still inside FBSWorkspaceScenesClient on macOS 26.
-			if h.panel != nil { // one made later is named as it is (madeAgain)
-				nameWindow(h.panel, panelTitle)
-				ownFrame(h.panel) // KDE: no title bar of KWin's on it (#1283)
-			}
-			markReady()
-		})
-	}
-	// the Mac's webviews take the text size only once they are made;
-	// Windows' took it with the options, and its panel's webview may not be
-	// made yet here
-	if zoom != 1 && runtime.GOOS != "windows" {
+	h.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		if runtime.GOOS != "darwin" {
+			plainTitlebar(h.main) // Linux: the page's header is the title bar
+		}
+		if h.panel != nil { // one made later is named as it is (madeAgain)
+			nameWindow(h.panel, panelTitle)
+			ownFrame(h.panel) // KDE: no title bar of KWin's on it (#1283)
+		}
+		markReady()
+	})
+	if zoom != 1 {
 		h.whenReady(h.applyZoom)
 	}
 	if showMain {
 		view := argView(OpenView)
-		if OpenUninstall {
-			view = uninstallView
-		}
 		h.whenReady(func() { h.ShowMain(view) })
 	} else if quiet && settings.Shared().Dock {
 		// kept out of the Dock to start (Mac options above), it joins
@@ -776,16 +668,6 @@ func Run(version string, showMain bool, link string) error {
 	// Windows and Linux also report the start's own link as an event.
 	var skip sync.Once
 	h.app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(e *application.ApplicationEvent) {
-		// a ccswitch:// link the Mac's Launch Services still sends here, from
-		// an older magpie's claim: CC Switch opens it and has its scheme back
-		if l := e.Context().URL(); ccswitchlink.Is(l) {
-			go func() {
-				if err := ccswitchlink.Forward(l); err != nil {
-					log.Println("ccswitch:// link:", err)
-				}
-			}()
-			return
-		}
 		u := ImportLink([]string{e.Context().URL()})
 		dup := false
 		if u == link {
@@ -835,8 +717,6 @@ func singleInstance(h *host) *application.SingleInstanceOptions {
 			case len(args) == 1 && args[0] == "tray":
 			case len(args) == 1 && args[0] == "panel":
 				h.whenReady(func() { application.InvokeAsync(h.togglePanel) })
-			case slices.Equal(args, shortcut.UninstallArgs):
-				h.whenReady(func() { h.ShowMain(uninstallView) })
 			case len(args) == 2 && (args[0] == "gui" || args[0] == "app"):
 				h.whenReady(func() { h.ShowMain(argView(args[1])) })
 			default:
@@ -935,11 +815,6 @@ func panelOptions(goos, theme string) application.WebviewWindowOptions {
 	if goos == "linux" {
 		o.BackgroundType = application.BackgroundTypeSolid
 	}
-	if goos == "windows" {
-		o.MinimiseButtonState = application.ButtonHidden
-		o.MaximiseButtonState = application.ButtonHidden
-		o.CloseButtonState = application.ButtonHidden
-	}
 	return o
 }
 
@@ -947,14 +822,6 @@ func panelOptions(goos, theme string) application.WebviewWindowOptions {
 // does; a second `magpie panel` toggles it in the running one. Omarchy's bar
 // icon runs it (see omarchy.AddWidget).
 var OpenPanel bool
-
-// OpenUninstall opens the window on Settings › Uninstall magpie, asking
-// (Windows' Installed apps, shortcut.UninstallArgs).
-var OpenUninstall bool
-
-// uninstallView is Settings' About part with Uninstall magpie's question
-// open (uninstallMagpie in app.js).
-const uninstallView = "settings&tab=about&uninstall=1"
 
 // OpenView is the tab the window opens on, as `magpie gui settings` asks:
 // a restart to update comes back where it was asked for.

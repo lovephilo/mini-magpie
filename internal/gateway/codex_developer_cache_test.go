@@ -2,13 +2,9 @@ package gateway
 
 import (
 	"encoding/json"
-	"net/http/httptest"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/yetone/magpie/internal/provider"
 )
 
 // codexItem is a Responses input message, as Codex sends one.
@@ -62,48 +58,5 @@ func TestCodexLaterDeveloperMessageKeepsTheSystem(t *testing.T) {
 	}
 	if turn, within := turnIn(r2); turn != 2 || within {
 		t.Fatalf("turn %d within %v", turn, within)
-	}
-}
-
-// A Codex thread on a Claude subscription goes on in the Claude Code that
-// had its turn before, when a memory request of Codex's (another model,
-// its own instructions, the same session) came in between and Codex then
-// added a developer message to the thread.
-func TestCodexThreadKeepsItsClaudeRunAcrossAMemoryCall(t *testing.T) {
-	fakeClaude(t)
-	s := New()
-	t.Cleanup(s.subscription.abortAll)
-	p := provider.Provider{ID: "claude", Account: &provider.Account{Agent: "claude", User: "u"}}
-	said := regexp.MustCompile(`pid \d+ turn \d+`)
-	ask := func(body string) string {
-		t.Helper()
-		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body))
-		req.Header.Set("session_id", "019a-codex-thread")
-		rec := httptest.NewRecorder()
-		var u Usage
-		if code, msg := s.serveClaudeSubscription(rec, req, provider.Responses, p, "claude-sonnet-5", []byte(body), &u); code != 200 {
-			t.Fatalf("%d %s", code, msg)
-		}
-		got := said.FindString(rec.Body.String())
-		if got == "" {
-			t.Fatalf("no answer: %s", rec.Body)
-		}
-		return got
-	}
-	tools := `"tools":[{"type":"function","name":"shell","parameters":{"type":"object"}}]`
-	head := codexItem("developer", "<permissions instructions>sandboxed</permissions instructions>") + `,` + codexItem("user", "fix the bug")
-	first := ask(`{"model":"claude-sonnet-5","instructions":"You are Codex.",` + tools + `,"input":[` + head + `]}`)
-	pid, _, _ := strings.Cut(strings.TrimPrefix(first, "pid "), " ")
-
-	// Codex's memory extraction: the same session, a prompt of its own
-	if mem := ask(`{"model":"claude-sonnet-5","instructions":"Extract memories.","input":[` + codexItem("user", "rollout: …") + `]}`); strings.Contains(mem, "pid "+pid+" ") {
-		t.Fatalf("the memory call took the thread's run: %q", mem)
-	}
-
-	second := ask(`{"model":"claude-sonnet-5","instructions":"You are Codex.",` + tools + `,"input":[` + head + `,` +
-		codexItem("assistant", first) + `,` + codexItem("developer", "<skills_instructions>memories updated</skills_instructions>") + `,` +
-		codexItem("user", "and the test?") + `]}`)
-	if second != "pid "+pid+" turn 2" {
-		t.Fatalf("the thread's next turn: %q, first %q", second, first)
 	}
 }

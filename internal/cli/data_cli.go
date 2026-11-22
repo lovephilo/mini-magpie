@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/codexrelay"
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/update"
 )
@@ -98,7 +97,6 @@ func homeOr(root string) string {
 // gatewayUp says whether a magpie serves the gateway: one running holds
 // files in the folders a move would take away.
 var gatewayUp = func() bool {
-	codexrelay.Leave() // what a quitting magpie left at the port lets go of it
 	return gateway.ServedAt(gateway.ClientURL()).Running
 }
 

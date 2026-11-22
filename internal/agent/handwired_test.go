@@ -42,8 +42,8 @@ func TestPiHandWiredMagpieProviderIsTheirs(t *testing.T) {
   }
 }
 `
-	hanakoWrite(t, a.Path, settingsJSON, 0o644)
-	hanakoWrite(t, models, modelsJSON, 0o644)
+	writeFile(t, a.Path, settingsJSON)
+	writeFile(t, models, modelsJSON)
 	same := func(when string) {
 		t.Helper()
 		for p, want := range map[string]string{a.Path: settingsJSON, models: modelsJSON} {
@@ -81,7 +81,7 @@ func TestPiHandWiredMagpieProviderIsTheirs(t *testing.T) {
 
 	// connected in magpie, it is magpie's: Keep (taking the config as it
 	// is) leaves it so, Disconnect gives it up
-	hanakoWrite(t, a.Path, `{}`, 0o644)
+	writeFile(t, a.Path, `{}`)
 	os.Remove(models)
 	if err := a.Connect(); err != nil {
 		t.Fatal(err)
@@ -135,67 +135,30 @@ func TestPiConnectedBeforeStaysConnected(t *testing.T) {
 	}
 }
 
-// Every agent whose magpie is a provider of its own config (Spelled) holds
-// a provider magpie didn't put there as the user's, as Pi does.
-func TestHandWiredMagpieProviderSiblings(t *testing.T) {
-	ids := []string{"agy", "opencode", "openchamber", "mimocode", "deveco", "pi", "aside", "omo", "prime-agent", "mu", "goose", "zed", "vscode",
-		"crush", "dsh", "ds-bot", "commandcode", "fx", "omp", "hermes", "morph", "kimi", "empryo", "nanobot", "miniq", "paimon", "craft-agents", "minimax-code", "droid",
-		"qoder", "qoder-cn", "grok", "kigi", "atomcode", "cline", "snow", "tuanjie-cowork", "open-code-review"}
-	for _, id := range ids {
-		t.Run(id, func(t *testing.T) {
-			if id == "aside" {
-				// connected natively, Aside's provider named magpie is
-				// magpie's by the key magpie wrote in it; one with a key of
-				// the user's is theirs (asideConnection.provider)
-				settings, models := asideHome(t)
-				writeFile(t, settings, `{"defaultModel":{"provider":"magpie","modelId":"relay/glm-4.6"}}`)
-				writeFile(t, models, `{"providers":{"magpie":{"apiKey":"magpie","baseUrl":"`+gatewayV1()+`","api":"openai-completions","models":[{"id":"relay/glm-4.6"}]}}}`)
-				a, err := Find(id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if a.Wired() {
-					t.Fatal("Aside's provider named magpie, with the user's key, reads as connected")
-				}
-				return
-			}
-			syncHome(t)
-			a, err := Find(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if a.Spelled == nil {
-				t.Fatal("no Spelled")
-			}
-			if id == "cline" {
-				hanakoWrite(t, a.Path, `{"version":1,"modes":{},"providers":{},"lastUsedProvider":"openrouter"}`, 0o600)
-			}
-			if id == "craft-agents" {
-				hanakoWrite(t, a.Path, craftUser, 0o644)
-			}
-			// written outside magpie: the field's own Set, nothing recorded
-			if err := a.Fields[0].Set("magpie/relay/glm-4.6"); err != nil {
-				t.Fatal(err)
-			}
-			if a.Wired() {
-				t.Fatalf("a provider named magpie magpie didn't set reads as connected: %v", a.Values())
-			}
-			if d := a.Drift(); d != nil {
-				t.Errorf("drift: %+v", d)
-			}
-			if err := a.Connect(); err != nil {
-				t.Fatal(err)
-			}
-			if !a.Wired() {
-				t.Fatalf("not connected after Connect: %v", a.Values())
-			}
-			if err := a.Disconnect(); err != nil {
-				t.Fatal(err)
-			}
-			if a.Wired() {
-				t.Fatalf("still connected after Disconnect: %v", a.Values())
-			}
-		})
+// A hand-written Aider config remains user-owned until an explicit connect.
+func TestPluginHandWiredMagpieProviderIsTheirs(t *testing.T) {
+	pluggedHome(t, aiderSrc)
+	a := mustFind(t, "aider")
+	writeFile(t, a.Path, "model: openai/deepseek/pro\nopenai-api-base: "+gatewayV1()+"\nopenai-api-key: local-key\n")
+	before := readFile(a.Path)
+	if a.Wired() || a.Drift() != nil {
+		t.Fatal("Aider's hand-written provider was treated as managed")
+	}
+	SyncCatalog()
+	if err := a.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(a.Path) != before {
+		t.Fatal("a hand-written Aider config was changed")
+	}
+	if err := a.Connect(); err != nil || !a.Wired() {
+		t.Fatalf("Aider connect: wired=%v, err=%v", a.Wired(), err)
+	}
+	if err := a.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if a.Wired() || readFile(a.Path) != before {
+		t.Fatalf("Aider config after disconnect:\n%s", readFile(a.Path))
 	}
 }
 

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -12,11 +11,8 @@ import (
 // timeout; a word it would have passed on as an argument is refused.
 func TestLibraryMCPHeadersEnvTimeout(t *testing.T) {
 	h := t.TempDir()
-	for k, v := range map[string]string{"HOME": h, "USERPROFILE": h, "XDG_CONFIG_HOME": filepath.Join(h, ".config"), "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "APPDATA": "", "LOCALAPPDATA": ""} {
+	for k, v := range map[string]string{"HOME": h, "USERPROFILE": h, "XDG_CONFIG_HOME": filepath.Join(h, ".config"), "APPDATA": "", "LOCALAPPDATA": ""} {
 		t.Setenv(k, v)
-	}
-	if err := os.MkdirAll(filepath.Join(h, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
 	}
 	get := func(n string) library.Server {
 		v, err := library.Read(nil)
@@ -61,7 +57,7 @@ func TestLibraryMCPHeadersEnvTimeout(t *testing.T) {
 		{"add", "t3", "uvx", "headers=A=b"},
 		{"add", "t4", "https://x.example/mcp", "env=A=B"},
 		{"add", "t5", "uvx", "header=A=b"},
-		{"set", "gh", "agents=claude"},
+		{"set", "gh", "agents=pi"},
 		{"set", "nope", "timeout=3"},
 		{"show", "nope"},
 	} {

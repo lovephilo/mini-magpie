@@ -5,14 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/yetone/magpie/internal/sessions"
 )
 
 func TestUsageSameSizeAndMtimeRewrite(t *testing.T) {
@@ -444,12 +441,8 @@ func TestRequestChunksTrimmedWhenIdle(t *testing.T) {
 	requestCache.Lock()
 	requestIdle, requestIdleBytes = time.Hour, 1
 	requestCache.Unlock()
-	dir := filepath.Join(sessions.CodexDir(), "sessions")
-	os.MkdirAll(dir, 0700)
 	for i := range 3 {
-		meta := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"s%d","model_provider":"custom"}}`, i) + "\n" + `{"type":"turn_context","payload":{"model":"m"}}` + "\n"
-		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":1},"last_token_usage":{"input_tokens":10,"output_tokens":1}}}}`+"\n", now.Add(-time.Duration(i)*time.Minute).Format(time.RFC3339Nano))
-		os.WriteFile(filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T00-00-0%d-s%d.jsonl", i, i)), []byte(meta+line), 0600)
+		writePiCall(t, piSessionPath(fmt.Sprintf("2026-09-30T00-00-0%d-000Z_s%d", i, i)), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i)*time.Minute), 10, 1)
 	}
 	chunks := func() int {
 		requestCache.Lock()
@@ -494,12 +487,8 @@ func TestRequestChunksForgottenLongIdle(t *testing.T) {
 		requestCache.forget = nil
 	}
 	requestCache.Unlock()
-	dir := filepath.Join(sessions.CodexDir(), "sessions")
-	os.MkdirAll(dir, 0700)
 	for i := range 3 {
-		meta := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"s%d","model_provider":"custom"}}`, i) + "\n" + `{"type":"turn_context","payload":{"model":"m"}}` + "\n"
-		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":1},"last_token_usage":{"input_tokens":10,"output_tokens":1}}}}`+"\n", now.Add(-time.Duration(i)*time.Minute).Format(time.RFC3339Nano))
-		os.WriteFile(filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T00-00-0%d-s%d.jsonl", i, i)), []byte(meta+line), 0600)
+		writePiCall(t, piSessionPath(fmt.Sprintf("2026-09-30T00-00-0%d-000Z_s%d", i, i)), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i)*time.Minute), 10, 1)
 	}
 	chunks := func() int {
 		requestCache.Lock()
@@ -600,12 +589,8 @@ func TestForgetPagesLetsChunksGoAtOnce(t *testing.T) {
 	requestCache.Lock()
 	requestIdle, requestForget = time.Hour, time.Hour
 	requestCache.Unlock()
-	dir := filepath.Join(sessions.CodexDir(), "sessions")
-	os.MkdirAll(dir, 0700)
 	for i := range 3 {
-		meta := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"s%d","model_provider":"custom"}}`, i) + "\n" + `{"type":"turn_context","payload":{"model":"m"}}` + "\n"
-		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":1},"last_token_usage":{"input_tokens":10,"output_tokens":1}}}}`+"\n", now.Add(-time.Duration(i)*time.Minute).Format(time.RFC3339Nano))
-		os.WriteFile(filepath.Join(dir, fmt.Sprintf("rollout-2026-09-30T00-00-0%d-s%d.jsonl", i, i)), []byte(meta+line), 0600)
+		writePiCall(t, piSessionPath(fmt.Sprintf("2026-09-30T00-00-0%d-000Z_s%d", i, i)), fmt.Sprintf("s%d", i), "m", now.Add(-time.Duration(i)*time.Minute), 10, 1)
 	}
 	ask := func() {
 		if p := QueryPage(All, Filter{}, 0, 100); p.Total != 3 {

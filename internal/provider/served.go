@@ -314,3 +314,15 @@ func cardsServed(subs, plans, balances []SubscriptionQuota, served map[string]ti
 	}
 	return out
 }
+
+// Unserved says why a request can't be put on id, a model or routing
+// group a setting of magpie's names, "" when magpie serves that exact one.
+func Unserved(id string) string {
+	id = RenamedRef(id)
+	for _, e := range Served() {
+		if e.ID == id {
+			return ""
+		}
+	}
+	return "magpie doesn't serve it now"
+}

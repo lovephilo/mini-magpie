@@ -11,8 +11,7 @@ package provider
 // changed since (refreshed, or the account signed in again) is not the
 // one refused, and a request it serves clears the mark.
 //
-// Claude's sign-ins keep their own mark (claude_auth.go), as do Copilot's
-// (copilot_lapsed.go); a plugin's account is its plugin's to mark.
+// Each plugin handles revocation for its own accounts.
 
 import (
 	"bytes"
@@ -20,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,6 +27,8 @@ import (
 
 	"github.com/yetone/magpie/internal/lazyre"
 )
+
+var errUnchanged = errors.New("unchanged")
 
 // revokedPrefix starts a savedLogin's Refused when it holds the mark of a
 // credential its vendor revoked.
@@ -46,10 +48,9 @@ func SignInRevoked(status int, body []byte) bool {
 	return status == http.StatusUnauthorized && revokedWords.Match(body)
 }
 
-// RevokedAccount says the account's revoked sign-in is marked here: one
-// of the built-in subscriptions that keep no mark of their own.
+// RevokedAccount reports whether magpie tracks revocation for this ChatGPT account.
 func RevokedAccount(a *Account) bool {
-	return a != nil && a.plugin == nil && a.User != "" && a.Agent != "claude" && a.Agent != "copilot"
+	return a != nil && a.plugin == nil && a.User != "" && BuiltinSubscription(a.Agent)
 }
 
 // credentialMark tells the credential a request went with from another
@@ -86,6 +87,9 @@ func revokedLoad() {
 	ls := readLogins()
 	loginsMu.Unlock()
 	for _, l := range ls {
+		if !BuiltinSubscription(l.Agent) {
+			continue
+		}
 		if m, ok := strings.CutPrefix(l.Refused, revokedPrefix); ok && l.Lapsed != "" && m != "" {
 			revoked.marks[m] = l.Lapsed
 			revoked.accounts[revokedKey(l.Agent, l.User)] = m
@@ -148,7 +152,7 @@ func NoteRevokedSignIn(ctx context.Context, a *Account, req *http.Request) {
 	if m == "" {
 		return
 	}
-	if a.Agent == "codex" && a.token != nil {
+	if a.token != nil {
 		// refreshed, the next request goes with the new token; refused
 		// or unanswered, the token sent is revoked all the same
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)

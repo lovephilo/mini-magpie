@@ -114,19 +114,12 @@ func SetCodexCreditsMode(user, mode string) error {
 	return settings.Save(s)
 }
 
-// HoldCaps is the shares of its windows at which routing holds the
-// account user of p, of agent, as used up: its usage cap and its windows'
-// own (account_caps.go), and for a Codex account set not to spend its
-// credits, or a Claude account set not to spend extra usage
-// (claude_extra.go), 100% of any window with no cap. Holds() is false
-// when nothing holds it before the vendor does.
+// HoldCaps gives the configured usage limits and the ChatGPT credits policy
+// for a signed-in account.
 func HoldCaps(p Provider, agent, user string) WindowCaps {
 	c := p.CapsOf(user)
-	switch agent {
-	case "codex":
+	if agent == "codex" {
 		c.Credits = user != "" && !CodexCredits(user)
-	case "claude":
-		c.Credits = !ClaudeExtraUsage()
 	}
 	return c
 }

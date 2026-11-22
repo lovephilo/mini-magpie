@@ -36,7 +36,6 @@ const choices = [
     { id: "openai/gpt-5.5", name: "GPT Five Five", provider: "openai", providerName: "OpenAI" }] },
   { id: "relay", name: "MyRelay", icon: "generic", small: "claude-haiku-4-5", models: [
     { id: "relay/claude-haiku-4-5", name: "Claude Haiku 4.5", provider: "relay", providerName: "MyRelay" }] },
-  { id: "kimi", name: "Kimi Code", icon: "kimi", small: "", models: [], service: true },
   { id: "codex", name: "Codex (me@example.com)", icon: "openai", small: "gpt-6-luna", smallName: "GPT-6 Luna", search: true, models: [
     { id: "codex/gpt-6-luna", name: "GPT-6 Luna", provider: "codex", providerName: "Codex (me@example.com)" },
     { id: "codex/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "codex", providerName: "Codex (me@example.com)" }] },
@@ -45,11 +44,11 @@ const choices = [
 ];
 const words = {
   en: { name: "Searches for other models", off: "Off", auto: "Automatic", small: "GPT-5 Mini Named, its small model", unused: "isn't used: it is turned off",
-    own: "A Kimi Code plan (Kimi Code) searches for its own models first, with its web search; for other models only when named here", web: "its web search",
+    web: "its web search",
     google: "Antigravity search for their own models first, with Gemini's Google Search",
     more: "A1, A2, A3, A4, A5 and 3 more." },
   zh: { name: "代搜供应商", off: "关闭", auto: "自动", small: "GPT-5 Mini Named（它的小模型）", unused: "没有用 OpenAI · GPT-5 Mini Named：它已关闭",
-    own: "Kimi Code 套餐（Kimi Code）的模型优先用套餐自带的联网搜索；其他模型仅在此处选中时使用", web: "它自带的联网搜索",
+    web: "它自带的联网搜索",
     google: "Antigravity 的模型优先用 Gemini 自带的 Google 搜索",
     more: "A1, A2, A3, A4, A5 以及另外 3 个。" },
 };
@@ -195,7 +194,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await row.locator("button.searcher-pick").innerText(), `${w.auto} · Claude · claude-haiku-4-5`);
       assert((await row.locator(".sub").innerText()).startsWith(h.help), "costs and fallback apply to every search provider");
       assert.equal(await row.locator(".searcher-relays").innerText(), h.relays);
-      assert((await row.locator(".sub").innerText()).includes(w.own), "the Kimi Code plan is said to search for its own models");
       assert((await row.locator(".sub").innerText()).includes(w.google), "a Google sign-in is said to search for its own models (#757)");
       assert.equal(await row.locator(".searcher-left-out").innerText(), h.left);
       // a long list is cut short
@@ -259,18 +257,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.waitForFunction(() => document.querySelector("#searchList button.searcher-pick")?.innerText === "MyRelay · claude-haiku-4-5");
       assert.equal(posted.at(-1).searcher, "relay");
       assert.equal(await row.locator(".searcher-relays").innerText(), h.relays);
-
-      // a Kimi Code plan, by its web search: no model of it is offered
-      await click(row.locator("button.searcher-pick"));
-      await page.locator("#pop").waitFor({ state: "visible" });
-      const kimi = (await page.locator("#list li:not(.group)").allInnerTexts()).filter((x) => x.includes("Kimi Code"));
-      assert.equal(kimi.length, 1, "the plan is offered once, with no model");
-      assert(kimi[0].includes(w.web));
-      const web = page.locator("#list li:not(.group)", { hasText: w.web }).filter({ hasText: "Kimi Code" });
-      await web.scrollIntoViewIfNeeded();
-      await click(web);
-      await page.waitForFunction((want) => document.querySelector("#searchList button.searcher-pick")?.innerText === want, `Kimi Code · ${w.web}`);
-      assert.equal(posted.at(-1).searcher, "kimi");
 
       // a ChatGPT account, by its web search: its small model and models
       // are still offered

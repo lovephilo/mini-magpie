@@ -19,12 +19,12 @@ const WHY = "winget failed (exit code 0x8A150101): RTK is in use — close the a
 const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 const lib = () => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
-  agents: [agent("codex", "Codex")],
+  agents: [agent("pi", "Pi")],
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
 const rtkView = (version) => ({
   path: `${HOME}/AppData/Local/Microsoft/WinGet/Links/rtk.exe`, version, latest: "0.51.0", upgrade: UPGRADE, url: "https://www.rtk-ai.app",
-  agents: [{ id: "codex", name: "Codex", icon: "", on: true }],
+  agents: [{ id: "pi", name: "Pi", icon: "", on: true }],
 });
 
 function server(lang, state) {

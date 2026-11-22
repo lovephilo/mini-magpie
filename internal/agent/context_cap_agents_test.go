@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -18,14 +16,7 @@ import (
 // reads may hold the longer one.
 func TestEveryAgentFollowsContextCap(t *testing.T) {
 	const long, capAt = "987654", 99999
-	home, _ := codexHome(t, "", "")
-	managed := claudeManaged
-	claudeManaged = func() string { return filepath.Join(home, "managed-settings.json") }
-	t.Cleanup(func() { claudeManaged = managed })
-	startAlma(t)
-	startShelley(t)
-	os.MkdirAll(filepath.Join(home, ".hanako", "agents", "hana"), 0o755)
-	os.WriteFile(filepath.Join(home, ".hanako", "agents", "hana", "config.yaml"), []byte("agent:\n  name: Hana\n"), 0o644)
+	home := pluggedHome(t, aiderSrc)
 	if err := provider.Save(provider.Provider{ID: "v", Name: "V", Chat: "https://example.test/v1", Key: "k",
 		Models: []string{"big", "plain-model-of-no-window"}}); err != nil {
 		t.Fatal(err)
@@ -38,7 +29,7 @@ func TestEveryAgentFollowsContextCap(t *testing.T) {
 	}
 	catalog.Touched()
 	for _, a := range All() {
-		if a.Launch != nil || a.Native != nil || a.WSL != "" || len(a.Fields) == 0 {
+		if a.Launch != nil || a.Native != nil || len(a.Fields) == 0 {
 			continue
 		}
 		t.Run(a.ID, func(t *testing.T) {
