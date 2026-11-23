@@ -57,7 +57,7 @@ func TestDisconnectStaysThroughSync(t *testing.T) {
 			before := agentFiles(t, home)
 			for i := 0; i < 2; i++ {
 				SyncCatalog()
-				if a.Wired() || a.FailingOver != nil && a.FailingOver() {
+				if a.Wired() {
 					t.Fatalf("sync %d wired it again", i)
 				}
 			}

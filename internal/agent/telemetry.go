@@ -127,10 +127,7 @@ func anyValue(v any) bool {
 
 // telemetrySwitch is the switch over keys in f; stashKey is where what
 // magpie wrote is kept.
-func telemetrySwitch(at place, f telemetryFile, stashKey string, keys ...telemetryKey) *Telemetry {
-	if at.spell != nil || at.cold {
-		return nil
-	}
+func telemetrySwitch(f telemetryFile, stashKey string, keys ...telemetryKey) *Telemetry {
 	names := make([]string, len(keys))
 	for i, k := range keys {
 		names[i] = k.name
@@ -159,7 +156,7 @@ func telemetrySwitch(at place, f telemetryFile, stashKey string, keys ...telemet
 		return string(a) == string(b)
 	}
 	get := func() (TelemetryState, error) {
-		st := TelemetryState{Off: true, Keys: names, File: at.native(f.path)}
+		st := TelemetryState{Off: true, Keys: names, File: f.path}
 		mine := wrote()
 		for _, k := range keys {
 			v, has, err := f.get(k)
@@ -192,7 +189,7 @@ func telemetrySwitch(at place, f telemetryFile, stashKey string, keys ...telemet
 					missing = append(missing, k)
 				case !k.off(v):
 					b, _ := json.Marshal(v)
-					return fmt.Errorf("%s sets %s to %s; magpie leaves a value of yours as it is (change it there)", at.native(f.path), k.name, b)
+					return fmt.Errorf("%s sets %s to %s; magpie leaves a value of yours as it is (change it there)", f.path, k.name, b)
 				case !ours(k, v):
 					delete(mine, k.name) // the user's, as it is now
 				}
@@ -237,7 +234,7 @@ func telemetrySwitch(at place, f telemetryFile, stashKey string, keys ...telemet
 			return err
 		}
 		if st.Off {
-			return fmt.Errorf("%s turns it off itself (%s); magpie leaves a value of yours as it is (take it out there)", at.native(f.path), strings.Join(st.Own, ", "))
+			return fmt.Errorf("%s turns it off itself (%s); magpie leaves a value of yours as it is (take it out there)", f.path, strings.Join(st.Own, ", "))
 		}
 		return nil
 	}
@@ -283,8 +280,8 @@ func jsonTelemetryFile(path string) telemetryFile {
 }
 
 // piTelemetry is Pi's: its install and update reporting in settings.json.
-func piTelemetry(at place, path string) *Telemetry {
-	return telemetrySwitch(at, jsonTelemetryFile(path), at.key("pi.telemetry"),
+func piTelemetry(_ place, path string) *Telemetry {
+	return telemetrySwitch(jsonTelemetryFile(path), "pi.telemetry",
 		telemetryKey{name: "enableInstallTelemetry", value: false, off: isFalse})
 }
 

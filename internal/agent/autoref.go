@@ -83,21 +83,17 @@ func (a *Agent) renameFoundGroups() bool {
 // false when v names no such group, one magpie has no group for now, or
 // the group as it is listed already.
 func (a *Agent) publicValue(v string) (string, bool) {
-	model, suffix, one := a.split(v)
-	if !one {
-		return v, false
-	}
-	i := strings.Index(model, provider.GroupPrefix+"auto-")
+	i := strings.Index(v, provider.GroupPrefix+"auto-")
 	if i < 0 {
-		i = strings.Index(model, provider.AutoPrefix)
+		i = strings.Index(v, provider.AutoPrefix)
 	}
-	if i < 0 || i > 0 && model[i-1] != '/' {
+	if i < 0 || i > 0 && v[i-1] != '/' {
 		return v, false
 	}
-	ref := model[i:]
+	ref := v[i:]
 	pub := provider.PublicRef(ref)
 	if pub == ref {
 		return v, false
 	}
-	return model[:i] + pub + suffix, true
+	return v[:i] + pub, true
 }

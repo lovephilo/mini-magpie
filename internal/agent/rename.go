@@ -88,36 +88,21 @@ func renameRefs(renamed func(ref string) (string, bool), rename func() error) ([
 			if v == "" {
 				continue
 			}
-			// the agent's suffix after the model (SplitSuffix) stays; a
-			// list of models is the user's own, its names moved by
-			// RenameRefs where the agent has one
-			model, suffix, one := a.split(v)
-			if !one {
-				continue
-			}
 			nv := ""
 			if f.Options != nil {
 				for _, o := range f.Options(vals) {
-					if o.Value != model {
+					if o.Value != v {
 						continue
 					}
 					if now, ok := renamed(o.Ref); ok {
-						nv = strings.Replace(model, o.Ref, now, 1) + suffix
+						nv = strings.Replace(v, o.Ref, now, 1)
 						break
 					}
 				}
 			}
 			if ref, ok := strings.CutPrefix(v, magpieID+"/"); nv == "" && ok {
-				// the agent's value names magpie's model outright
-				// (magpie/<ref>), with its suffix after it
-				for _, r := range []string{ref, strings.TrimPrefix(model, magpieID+"/")} {
-					if !strings.HasPrefix(ref, r) {
-						continue
-					}
-					if now, ok := renamed(r); ok {
-						nv = magpieID + "/" + now + strings.TrimPrefix(ref, r)
-						break
-					}
+				if now, ok := renamed(ref); ok {
+					nv = magpieID + "/" + now
 				}
 			}
 			if nv != "" && nv != v {

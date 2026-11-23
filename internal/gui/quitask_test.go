@@ -70,11 +70,11 @@ func (h askingHost) AskQuit() { h.asked <- struct{}{} }
 func TestQuitListsWiredAgents(t *testing.T) {
 	yes := func() bool { return true }
 	got := wiredAgents([]*agent.Agent{
-		{ID: "codex", Name: "Codex", Icon: "openai", Joined: yes},
-		{ID: "claude", Name: "Claude Code", Icon: "claude"},
-		{ID: "hermes", Name: "Hermes", Icon: "hermes", Beside: yes},
+		{ID: "pi", Name: "Pi", Icon: "pi", Beside: yes},
+		{ID: "other", Name: "Other", Icon: "generic"},
+		{ID: "plugged", Name: "Plugged", Icon: "generic", Beside: yes},
 	})
-	want := []quitAgentJSON{{ID: "codex", Name: "Codex", Icon: "openai"}, {ID: "hermes", Name: "Hermes", Icon: "hermes"}}
+	want := []quitAgentJSON{{ID: "pi", Name: "Pi", Icon: "pi"}, {ID: "plugged", Name: "Plugged", Icon: "generic"}}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("wired agents = %+v, want %+v", got, want)
 	}

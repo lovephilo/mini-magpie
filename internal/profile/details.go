@@ -146,9 +146,6 @@ func DetailsIn(p Profile, all []*agent.Agent) []Group {
 				}
 				seen[f.Key] = true
 				if f.Quiet && v == "" {
-					if f.Follows != "" {
-						g.Fields = append(g.Fields, Item{Key: f.Key, Label: f.Label, Follows: f.Follows})
-					}
 					continue
 				}
 				add(f.Key, f.Label, v)

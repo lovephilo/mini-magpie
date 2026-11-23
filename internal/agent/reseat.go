@@ -58,13 +58,8 @@ func picks() []pick {
 			if v == "" || f.Options == nil {
 				continue
 			}
-			// a list of models is the user's own, left as it is
-			model, _, one := a.split(v)
-			if !one {
-				continue
-			}
 			for _, o := range f.Options(vals) {
-				if o.Value == model && o.Ref != "" {
+				if o.Value == v && o.Ref != "" {
 					out = append(out, pick{a, f.Key, v, o.Ref})
 					break
 				}
@@ -106,12 +101,6 @@ func Reseat(change func() error) ([]Move, error) {
 			to = sameModel(f.Options(vals), p.ref, p.a.ID)
 		}
 		m := Move{Agent: p.a.Name, Field: f.Label, From: p.ref, To: to.Ref}
-		// the same model elsewhere keeps the agent's suffix after it (omp's
-		// thinking level); the agent's own default has none
-		if to.Value != "" {
-			_, suffix, _ := p.a.split(p.val)
-			to.Value += suffix
-		}
 		if err := p.a.Apply(p.key, to.Value); err != nil {
 			m.To, m.Error = "", err.Error()
 		}
@@ -131,10 +120,8 @@ func (a *Agent) samePick(now, before string) bool {
 	if now == before {
 		return true
 	}
-	m1, s1, one1 := a.split(now)
-	m2, s2, one2 := a.split(before)
-	return one1 && one2 && s1 == s2 && provider.IsGroupRef(m1) &&
-		provider.CanonicalRef(m1) == provider.CanonicalRef(m2)
+	return provider.IsGroupRef(now) &&
+		provider.CanonicalRef(now) == provider.CanonicalRef(before)
 }
 
 // served: magpie takes requests for the catalog model.

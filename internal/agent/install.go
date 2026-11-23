@@ -205,7 +205,7 @@ func installsOf(all []*Agent, goos string, node bool) []Install {
 // CLIMissing reports an agent whose settings exist but whose CLI cannot be
 // found. Plugins and agents with their own detection are excluded.
 func (a *Agent) CLIMissing() bool {
-	if a.Plugin != "" || a.Bin == "" || a.detect != nil {
+	if a.Plugin != "" || a.Bin == "" {
 		return false
 	}
 	if len(installCommands(a.ID, runtime.GOOS, true)) == 0 {

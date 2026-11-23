@@ -88,10 +88,7 @@ func through(s *Server, base string) *Server {
 }
 
 // gatewayOf is the gateway's address as the target's agent reaches it.
-func gatewayOf(t *Target) string {
-	if t.Agent != nil && t.Agent.Gateway != nil {
-		return t.Agent.Gateway()
-	}
+func gatewayOf(_ *Target) string {
 	return gateway.URL()
 }
 

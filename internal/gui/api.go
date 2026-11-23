@@ -1268,7 +1268,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			resumeOnWire(a)
 		}
 		s := state()
-		if a.Notice != nil && (!f.Live || !wired && a.Wired()) {
+		if a.Notice != nil {
 			s.Notice = a.Notice()
 		}
 		writeJSON(rw, s)
@@ -2559,8 +2559,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			fail(rw, err)
 			return
 		}
-		// Keep the agents that need a new key when sharing changes.
-		on := agent.OnGateway()
 		if err := access.ConfigureLAN(in.On, in.NewKey); err != nil {
 			fail(rw, err)
 			return
@@ -2571,11 +2569,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 				return
 			}
 		}
-		out := settingsState()
-		if _, err := agent.Rekey(on); err != nil {
-			out.Rekeyed = err.Error()
-		}
-		writeJSON(rw, out)
+		writeJSON(rw, settingsState())
 	})
 	// the web pages that may call the gateway from a browser (#1051), as
 	// their origins; none takes them all away
@@ -3144,24 +3138,18 @@ func state() stateJSON {
 	detected := agent.DetectedIn(all)
 	now := make(map[string]map[string]string, len(detected))
 	for _, a := range detected {
-		if a.Follow != nil {
-			_ = a.Follow()
-		}
 		vals := a.Values()
 		now[a.ID] = vals
 		aj := agentJSON{ID: a.ID, Name: a.Name, Icon: a.Icon, Path: tilde(a.Path), Fields: agentFields(a, vals), Own: ownFields(a, vals)}
 		aj.Models = agentModelCount(a, aj.Fields)
 		aj.Menu = a.ListsModels
-		aj.NoNames = a.NoNames
 		aj.Drift = a.Drift()
 		aj.Wired = a.Wired()
 		if aj.Wired {
 			aj.StaleCopies = a.StaleCopies()
 			aj.Stale = len(aj.StaleCopies)
-			aj.Joined = a.Joined != nil && a.Joined()
 		} else {
 			aj.Source = a.Source()
-			aj.Failover = a.FailingOver != nil && a.FailingOver()
 		}
 		if a.Telemetry != nil {
 			// Settings › Privacy's switch for every agent reaches one
@@ -3180,14 +3168,6 @@ func state() stateJSON {
 				st.Error = err.Error()
 			}
 			aj.Telemetry = &st
-		}
-		if a.Import != nil {
-			aj.Import = a.Import()
-			if a.Added != nil {
-				if added, known := a.Added(); known {
-					aj.Added = &added
-				}
-			}
 		}
 		if a.Launch != nil {
 			aj.Launch = a.Launch()

@@ -157,23 +157,6 @@ func agentHelp(a *agent.Agent) string {
 		keys = append(keys, f.Key)
 	}
 	fmt.Fprintf(&b, "\nfields: %s\n", strings.Join(keys, ", "))
-	// Claude Code's tiers are named as its model's aliases are
-	var both []string
-	for _, f := range a.Fields {
-		if slices.Contains(a.ModelAliases, f.Key) {
-			both = append(both, f.Key)
-		}
-	}
-	if n := len(both); n > 0 {
-		names := both[0]
-		if n > 1 {
-			names = strings.Join(both[:n-1], ", ") + " and " + both[n-1]
-		}
-		fmt.Fprintf(&b, "  %s alone name the %s: magpie %s %s sets its %s to %s\n", names, a.Fields[0].Label, id, both[0], a.Fields[0].Label, both[0])
-		// they are the agent's own models, not magpie's: setting one takes
-		// magpie out (#2000, read as a query of the tier)
-		fmt.Fprintf(&b, "  they are %s's own models, not magpie's: setting one takes magpie out; magpie %s alone shows each\n", a.Name, id)
-	}
 	return b.String()
 }
 

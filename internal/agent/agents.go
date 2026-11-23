@@ -81,11 +81,7 @@ func Clients() []*Agent { return ClientsIn(All()) }
 // already.
 func ClientsIn(all []*Agent) []*Agent {
 	out := make([]*Agent, 0, len(all)+len(others))
-	for _, a := range all {
-		if !a.Nested {
-			out = append(out, a)
-		}
-	}
+	out = append(out, all...)
 	return append(out, others...)
 }
 
@@ -731,10 +727,8 @@ func pi(home string) *Agent { return piIn(here(home)) }
 // A relative one is Pi's working directory's, which magpie can't know, so
 // it is not taken; nor this machine's variable for a WSL distro's Pi.
 func piDir(at place) string {
-	if at.spell == nil {
-		if d := homeDir(at.home, appdir.Getenv("PI_CODING_AGENT_DIR")); d != "" {
-			return d
-		}
+	if d := homeDir(at.home, appdir.Getenv("PI_CODING_AGENT_DIR")); d != "" {
+		return d
 	}
 	return at.join(".pi", "agent")
 }
@@ -874,9 +868,9 @@ func piIn(at place) *Agent {
 	}
 	// the user's two files as they were before magpie's first write, put
 	// back byte for byte by Disconnect where it leaves them saying the same
-	before := beforeMagpie{at.key(id + ".before.absent"), []string{path, modelsPath}}
+	before := beforeMagpie{id + ".before.absent", []string{path, modelsPath}}
 	// the entries of enabledModels a sync took out (scope_gone.go)
-	gone := at.key(id + ".scope.gone")
+	gone := id + ".scope.gone"
 	a := &Agent{
 		Telemetry: piTelemetry(at, path),
 		ID:        id, Name: name, Icon: id, Bin: id, Dir: dir, Path: path, Spelled: prefixed,

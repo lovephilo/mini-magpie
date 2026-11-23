@@ -41,23 +41,6 @@ func Rewire(as []*Agent) (moved []string, err error) {
 	return moved, joinErrs(errs)
 }
 
-// Rekey sets again those of as, taken by OnGateway before LAN sharing was
-// turned on or off or its key made anew, that reach the gateway from beyond
-// loopback (an agent in a WSL distro under NAT): the key they send there is
-// the sharing key while sharing is on (keyAt), so it changed with it. One
-// connected while nothing was shared kept gateway.Token, which the gateway
-// turns away from beyond loopback, after sharing was turned on for it.
-func Rekey(as []*Agent) (moved []string, err error) {
-	var away []*Agent
-	for _, a := range as {
-		if a.Gateway != nil && onAnotherMachine(a.Gateway()) {
-			away = append(away, a)
-		}
-	}
-	moved, errs := setAgain(away)
-	return moved, joinErrs(errs)
-}
-
 // setAgain sets each agent's wiring again, keeping what it had before
 // magpie, and says the names of those it set and what one failed with.
 func setAgain(as []*Agent) (moved []string, errs []error) {
@@ -105,17 +88,10 @@ func joinErrs(errs []error) (err error) {
 	return err
 }
 
-// reset sets an agent's wiring again: one joined beside its own models
-// joined again, any other's fields set again.
+// reset sets an agent's wiring again.
 func reset(a *Agent) error {
 	if a.Native != nil {
 		return a.Native.Connect()
-	}
-	if a.Join != nil && a.Joined != nil && a.Joined() {
-		ok, err := a.Join()
-		if err != nil || ok {
-			return err
-		}
 	}
 	return a.Reapply()
 }

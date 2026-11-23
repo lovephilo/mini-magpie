@@ -20,10 +20,7 @@ func TestMain(m *testing.M) {
 	}
 	// Pi's model registry is read from its install; never this machine's
 	nodeModulesOf = func(string, []string) []string { return nil }
-	// an address an agent is pointed at is tried over the network (Drift,
-	// #1013); never from a test, whose reach tests stand in for it
-	reachProbe = func(string) bool { return true }
-	// nor an address of the agent's own asked whether magpie answers
+	// an address of the agent's own asked whether magpie answers
 	// there (a reverse proxy, #1985): known, and not magpie, as for a
 	// relay; the proxy-kept tests answer it
 	magpieAt = func(string) (bool, bool) { return false, true }

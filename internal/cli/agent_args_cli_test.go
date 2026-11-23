@@ -163,7 +163,7 @@ func TestEveryAgentFieldNameWritesNothing(t *testing.T) {
 		var names []string
 		for _, f := range a.Fields {
 			for _, n := range []string{f.Key, f.Label} {
-				if !slices.Contains(names, n) && !slices.Contains(a.ModelAliases, n) {
+				if !slices.Contains(names, n) {
 					names = append(names, n)
 				}
 			}

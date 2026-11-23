@@ -3,17 +3,12 @@
 package agent
 
 import (
-	"bytes"
-	"debug/buildinfo"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/proc"
@@ -103,23 +98,13 @@ type Field struct {
 	Get     func() string
 	Set     func(string) error
 	Options func(cur map[string]string) []Option
-	// Quiet fields are left out of listings while empty: they follow
-	// another field until set (Claude Code's per-tier models).
+	// Quiet fields are left out of listings while empty.
 	Quiet bool
-	// Live fields are magpie's own settings, read by the gateway on each
-	// request (Claude Desktop's subagent model): a change to one needs no
-	// restart of the agent, so its Notice isn't shown after it, unless
-	// the pick connected the agent to magpie as well.
-	Live bool
-	// Follows is the key of the field a Quiet one takes after while empty
-	// ("model" for Claude Code's tiers and subagents): a profile's details
-	// say so, and Drift reads the field as on that one's model (#1050).
-	Follows string
 	// Own fields are the user's own settings of the agent's, never
-	// magpie's wiring (Claude Code's permission mode): magpie writes one
-	// only when the user picks it, so Disconnect, Reapply and a restore
-	// leave it as it is, and a profile neither keeps nor writes it. A
-	// value the user then sets in the agent itself stays theirs.
+	// magpie's wiring: magpie writes one only when the user picks it, so
+	// Disconnect, Reapply and a restore leave it as it is, and a profile
+	// neither keeps nor writes it. A value the user then sets in the agent
+	// itself stays theirs.
 	Own bool
 }
 
@@ -145,24 +130,8 @@ type Agent struct {
 	UA []string
 	// ListsModels: the agent's own model menu is magpie's models as picked
 	// on the Agents page for it (settings.HiddenModels, PickedModels),
-	// though no field of its picks among the catalog: the gateway's
-	// /v1/models as asked with its key (Cursor Private Inference), or the
-	// list magpie writes into its files, magpieModels(id), where its only
-	// field puts magpie in its picker (ZCode, Pencil: #1508)
+	// though no field of its picks among the catalog.
 	ListsModels bool
-	// NoNames: the agent's own list doesn't name magpie's models as
-	// Names in agents' lists says (provider.Labels): magpie hands it the
-	// models' ids alone, its format having no name for one (Goose, Hermes,
-	// jcode …), it lists no models of magpie's at all (Gemini CLI, Snow),
-	// or it reads the gateway's /v1/models itself, whose display_name is
-	// the name alone (Empryo, Cursor Private Inference). The setting says
-	// so for each one connected, rather than seeming to do nothing.
-	NoNames bool
-	// Nested: the agent is a part of another one (a Hermes profile,
-	// hermes#<name>) that the Library gives its own skills and servers. No
-	// list of agents or model picker shows it (DetectedIn leaves it out); its
-	// model is a line of the parent's row, and All and Find still reach it.
-	Nested bool
 	// Sync, for an agent that reads magpie's models from a file of its own
 	// rather than asking the gateway, rewrites that list as the catalog is
 	// now — where magpie wrote one; nothing else changes (see SyncCatalog).
@@ -177,269 +146,69 @@ type Agent struct {
 	// waits, while the agent runs a model of its own, until a model of
 	// magpie's is picked again.
 	ListOnly bool
-	// Unwire, for an agent whose fields' default is the agent as installed
-	// rather than what it had before magpie (Codex, Claude Code, Gemini
-	// CLI), takes magpie out of its config and puts back what the stash
-	// kept: the endpoint, provider and model the user had. Disconnect runs
-	// it before the fields' defaults.
+	// Unwire takes magpie out of an agent's config and puts back what the
+	// stash kept: the endpoint, provider and model the user had.
+	// Disconnect runs it before the fields' defaults.
 	Unwire func() error
 	// Restore, for an agent whose files magpie copied aside before its
 	// first write (beforeMagpie), puts them back as they were where what
 	// Disconnect left says the same. Disconnect runs it last.
 	Restore func() error
-	// Join, for an agent that can have magpie's models in its own list
-	// while it stays on the model it was on (Codex signed in with ChatGPT),
-	// connects it so, its model left as its own last pick; false where it
-	// can't, and Connect then picks one of magpie's.
-	Join func() (bool, error)
-	// Joined reports an agent Join connected: magpie is in its config
-	// though no field is on one of magpie's models.
-	Joined func() bool
-	// Beside reports an agent set on one of magpie's models beside its own
-	// (Codex by the base URL beside its ChatGPT sign-in), now on one of its
-	// own written in by the agent: still connected, as joined (#940), and
-	// a pick in the agent rather than drift (#2424).
+	// Beside reports an agent wired to magpie beside its own models, now
+	// on one of its own: still connected, and a pick in the agent rather
+	// than drift (#2424).
 	Beside func() bool
-	// OwnVia is the catalog id magpie serves one of the agent's own models
-	// by on a sign-in of the user's, which its model field lists as its
-	// own rather than as magpie's ("codex/gpt-5.5" for Codex's gpt-5.5),
-	// "" for none: Connect keeps the agent on that model through magpie
-	// where it can't Join (#940: Codex went to an unrelated model).
-	OwnVia func(model string) string
-	// AppOut reports magpie made Codex's provider for a ChatGPT sign-in
-	// whose account is used up (codex.out): the Codex app, which reads
-	// its sign-in only as it opens, sends nothing on it till it is opened
-	// again (MasterYi on Discord).
-	AppOut func() bool
-	// AppOutOff reports the user has turned the takeover (AppOut) off:
-	// Codex's sign-in set to Always ChatGPT, or Codex not connected. The
-	// takeover ending so is the user's change, not the reset's, and the
-	// Codex app's app-server is restarted for it (CodexTakeoverOff).
-	AppOutOff func() bool
-	// DeskAt is when magpie named its model list for the Codex app in
-	// Codex's config (deskList's model_catalog_json), zero while it
-	// names none or the time isn't known (named by a magpie before it
-	// was kept). The app-server reads the list only as it starts, so one
-	// running from before shows Codex's own models alone (CodexAppDesk).
-	DeskAt func() time.Time
-	// HoldMatters reports Codex takes magpie's models beside a ChatGPT
-	// sign-in, so that magpie is its provider while the Codex app holds
-	// the account (out), or is that already: what the app holds is read
-	// for it even with Codex switched off in magpie
-	// (provider.CodexHoldMatters).
-	HoldMatters func() bool
-	// SideModel is the model Codex is set to when it is one of magpie's,
-	// picked beside its ChatGPT sign-in (by the base URL, magpie not its
-	// provider), "" otherwise: the gateway answers the Codex app's hidden
-	// side turns (titles, descriptions, summaries), which it asks for on a
-	// model of its own, on it rather than on the ChatGPT account.
-	SideModel func() string
-	// Routed reports that the agent's config sends whatever model it
-	// names to magpie's gateway (Codex's openai_base_url or magpie as its
-	// provider), so a model's name the gateway takes as a routing group
-	// is that group's (#750).
-	Routed func() bool
-	// FailingOver reports an agent that isn't connected whose requests
-	// still go through magpie's gateway, for account failover alone: what
-	// a magpie from before wrote in Codex's config by itself (#1385), till
-	// Sync takes it out (TylerBai_loveai on X). The Agents page says so,
-	// and the gateway lists it only its own models.
-	FailingOver func() bool
-	// EndFailover takes out what account failover wrote, for magpie
-	// quitting: left there, the agent would be pointed at a gateway that
-	// no longer answers, and retry till magpie is open again (Leon920717
-	// on X).
-	EndFailover func() error
-	// TakeLeftovers takes out what magpie wrote that no Disconnect could
-	// name: an address at magpie's gateway whose marks are gone (magpie's
-	// folder deleted by hand, a fresh install beside an old config), which
-	// reads as not connected, so uninstalling would leave it pointing at a
-	// gateway that is gone for good (#3866). Uninstall runs it after the
-	// disconnects. It answers whether it changed anything.
-	TakeLeftovers func() (bool, error)
-	// Follow, for an agent whose own picker moves its main model where
-	// magpie keeps other settings following it (Claude Code's /model and
-	// its tiers), brings those along to the model picked there. Run as the
-	// Agents page is drawn.
-	Follow func() error
 	// RenameRefs, for an agent whose config names magpie's models beyond
-	// its fields (omp's other roles and fallback chains), moves those names
-	// off provider from onto to, the rest of each kept; it answers whether
-	// any moved. The fields themselves are RenameProvider's.
+	// its fields (Pi's enabledModels), moves those names off provider from
+	// onto to, the rest of each kept; it answers whether any moved. The
+	// fields themselves are RenameProvider's.
 	RenameRefs func(from, to string) (bool, error)
 	// Check, for an agent magpie wires in beyond its model field, says what
 	// of that wiring is gone while the model is still one of magpie's —
 	// something else rewrote the config — or "" when it is all there
 	// (see Drift).
 	Check func() string
-	// LastUsed, for an agent that keeps a log of its own prompts, is when
-	// it was last used — each prompt a request the gateway should have
-	// seen, so one it didn't went round magpie (see Drift). Zero if unknown.
-	LastUsed func() time.Time
-	// Reached, for an agent that logs where its model requests go, is its
-	// newest one since a time: when, the address it went to, and whether
-	// nothing answered there. Zero if there is none.
-	Reached func(since time.Time) (at time.Time, to string, refused bool)
-	// Gateway is the gateway's address as the agent reaches it, a WSL
-	// distro's own way to it; nil is gateway.URL.
-	Gateway func() string
-	// Import, for an app that takes magpie only through an import link of
-	// its own, which the user confirms there (Cindy), is that link; the app
-	// has no fields magpie sets. Added says whether it has magpie already,
-	// known false when what it is read from couldn't be read: unknown,
-	// never "not added". nil means the app exposes no way to read that
-	// status.
-	Import func() string
-	Added  func() (added, known bool)
 	// Launch, for an agent that takes the gateway only from its
-	// environment (agy), is the command that starts it on magpie, while
-	// it is on one of magpie's models; "" otherwise.
+	// environment, is the command that starts it on magpie, while it is on
+	// one of magpie's models; "" otherwise.
 	Launch func() string
 	// Typed, for such an agent, is what the user types in a new terminal
-	// to start it on magpie, a function magpie gave their shells (agy);
+	// to start it on magpie, a function magpie gave their shells;
 	// "" when there is none, and Launch is the way.
 	Typed func() string
 	// Start, for such an agent, is what `magpie <id> run` starts it with:
 	// its command, the variables and its model flag, the model "" while
 	// it isn't on magpie's, when it starts as it is.
 	Start func() Starting
-	// SplitSuffix, for an agent whose model values carry something of its
-	// own after the model that varies from value to value (omp's thinking
-	// level, "…:max"), splits a value into the model the picker offers and
-	// that suffix, "" when there is none. What matches a value against the
-	// picker (drift, Reseat, RenameProvider, Spell) matches the model and
-	// puts the suffix back after the one it moves to. A mark that is always
-	// the same for a model (Claude Code's [1m]) rides on the option instead.
-	// one is false for a value that is no one model but a list the agent
-	// falls back through (omp's "a,b"): that is the user's own whatever it
-	// names, never taken for one of magpie's models nor moved by what
-	// matches the picker (RenameRefs moves the names in it).
-	SplitSuffix func(v string) (model, suffix string, one bool)
 	// Spelled, when set, says whether a value of the agent's fields is
 	// spelled as one of magpie's there (prefixed: it starts with
 	// "magpie/", its provider in the agent): one that isn't is a model of
 	// one of the agent's own providers, never magpie's, even when magpie
-	// has a provider of the same name (OpenHanako's own
-	// deepseek/deepseek-v4-pro read as magpie's deepseek, #835).
+	// has a provider of the same name (#835).
 	Spelled func(v string) bool
-	// ModelAliases are the names the agent's model takes besides ids
-	// (Claude Code's opus, best, opusplan). One that names a field as well
-	// is the model's on the command line: magpie claude opus sets the
-	// model, where another field's name alone shows that field.
-	ModelAliases []string
 	// Telemetry, when set, turns the agent's own telemetry to its vendor
 	// off in its config (telemetry.go). It is not a field: a profile
 	// saved before would turn it back on.
 	Telemetry *Telemetry
-	// detect, when set, says whether the agent is here in place of looking
-	// for its files and binary: a distro's, probed once.
-	detect func() bool
-	// reach, when set, is the gateway's address as the agent's config has
-	// it where that is kept apart from Gateway (this machine's Codex at an
-	// address of the user's, #816): Drift tries it (see reach.go).
-	reach func() string
-	// move, when set, points the agent's config at to where it names the
-	// gateway at from: an address of WSL's that changed (#1013).
-	move func(from, to string) error
-	// viaProxy, when set, says whether the agent's requests for the
-	// gateway get there through the proxy it sends them by (ok), whether
-	// that is known yet, and the proxy and where it is set; ok with no
-	// proxy when it sends them straight there (see codex_proxy.go).
-	viaProxy func() (ok, known bool, proxy, from string)
-	// through, when set, puts magpie's provider in the agent's config at
-	// the gateway behind a proxy's prefix ("" for the gateway itself):
-	// Hermes's, through billion-context's /bili/ (HermesThrough)
-	through func(prefix string) error
-	// dirShared says Dir is a folder another agent keeps its files in too
-	// (omp's, when PI_CODING_AGENT_DIR points it at Pi's): that it is there
-	// says nothing of this agent.
-	dirShared bool
-	// shared, when set, is the name of what the agent keeps in a folder its
-	// vendor's other app reads and writes the same way: Cursor CLI's
-	// ~/.cursor (MCP servers, skills, hooks, chats) is the Cursor editor's
-	// too, so the Library and Sessions call it Cursor (SharedName).
-	shared string
-	// sharedApp, when set, reports whether an app of the vendor's that
-	// reads the shared folder is here, the folder or not: VS Code and
-	// GitHub Copilot's JetBrains plugin read ~/.copilot's
-	// copilot-instructions.md before anything has made the folder.
-	sharedApp func() bool
-	// pathOwn, when set, says whether the file at Path is this agent's,
-	// not one another tool wrote there first: a JetBrains plugin's
-	// settings.json in Qoder CN's folder (#1495).
-	pathOwn func() bool
-	// signIn is the file a sign-in added in magpie writes in Dir for the
-	// agent when it has none of its own (Codex's auth.json, Claude Code's
-	// .credentials.json off the Mac): a folder holding only that is
-	// magpie's, no sign the agent is here (jiangshangmuyun on X: Codex,
-	// never installed, listed after a ChatGPT account was added).
-	signIn string
-	// sign, when set, is one more sign the agent is here, for a folder
-	// that is dirShared: a file only the agent (or its own app) writes
-	// there (the Qoder app's status file, #2138).
-	sign func() bool
-	// binNot, when set, says whether a binary found for Bin is not this
-	// agent's: another program's launcher of the same name (VS Code's
-	// copilot launcher, #3269), which detection and the CLI's lookup are
-	// not to take for the agent.
-	binNot func(bin string) bool
 }
 
-// binsOwn says whether bin, as binAt or proc.FindTool found it, is the
-// agent's own command: binNot, when set, turns away what another program
-// puts there under the same name.
-func (a *Agent) binsOwn(bin string) bool {
-	return bin != "" && (a.binNot == nil || !a.binNot(bin))
-}
-
-// SharedName is the agent's name over what it keeps where another app of
-// its vendor's reads it too (the Library's MCP servers and skills, the
-// chats Sessions lists): Cursor for Cursor CLI, whose ~/.cursor the Cursor
-// editor shares; Name for any other.
-func (a *Agent) SharedName() string {
-	if a.shared != "" {
-		return a.shared
-	}
-	return a.Name
-}
-
-// SharedHere reports whether the folder the agent shares with its vendor's
-// other app is here (Cursor CLI's ~/.cursor, made by the Cursor editor),
-// whether the agent is or not. The agent isn't Detected for it (dirShared),
-// but what the other app reads there too, the Library's MCP servers and
-// skills, is still given.
-func (a *Agent) SharedHere() bool {
-	return a.shared != "" && a.Dir != "" && !Taken(a.Dir) && (agentDir(a.Dir) || a.SharedRead())
-}
-
-// SharedRead reports whether an app of the agent's vendor that reads its
-// shared folder is here (sharedApp): VS Code, or GitHub Copilot's JetBrains
-// plugin, for Copilot CLI's ~/.copilot. A folder left by the CLI's
-// uninstall is then no leftover: that app still reads it.
-func (a *Agent) SharedRead() bool {
-	return a.shared != "" && a.Dir != "" && a.sharedApp != nil && !Taken(a.Dir) && a.sharedApp()
-}
+// SharedName is the agent's display name for shared Library and Sessions views.
+func (a *Agent) SharedName() string { return a.Name }
 
 // Detected reports whether the agent seems to be installed or configured.
 func (a *Agent) Detected() bool {
-	if a.detect != nil {
-		return a.detect()
-	}
-	// a file where the agent keeps its folder is another tool's (a shell's
-	// ~/.dsh), and the agent can't be here: it couldn't make its folder
+	// a file where the agent keeps its folder is another tool's, and the
+	// agent can't be here: it couldn't make its folder
 	if a.Dir != "" && Taken(a.Dir) {
 		return false
 	}
-	if _, ok := statKind(a.Path); ok && (a.pathOwn == nil || a.pathOwn()) {
+	if _, ok := statKind(a.Path); ok {
 		return true
 	}
-	if a.Dir != "" && !a.dirShared && agentDir(a.Dir, a.signIn) {
+	if a.Dir != "" && agentDir(a.Dir) {
 		return true
 	}
-	if a.sign != nil && a.sign() {
-		return true
-	}
-	if a.Bin != "" && a.binsOwn(binAt(a.Bin)) {
+	if a.Bin != "" && binAt(a.Bin) != "" {
 		return true
 	}
 	return false
@@ -468,9 +237,7 @@ func binAt(name string) string {
 // agentDir reports whether p is a folder an agent itself made. Skill
 // installers (npx skills and the like) make <folder>/skills for every agent
 // they know, installed or not; a folder holding nothing else is theirs.
-// own names a file magpie may have written there itself (Agent.signIn),
-// no sign either.
-func agentDir(p string, own ...string) bool {
+func agentDir(p string) bool {
 	es, err := os.ReadDir(p)
 	if err != nil {
 		return isDir(p)
@@ -479,7 +246,7 @@ func agentDir(p string, own ...string) bool {
 		return true
 	}
 	for _, e := range es {
-		if n := e.Name(); n != "skills" && n != ".DS_Store" && !(e.IsDir() && leftover[strings.ToLower(n)]) && !(!e.IsDir() && slices.Contains(own, n)) {
+		if n := e.Name(); n != "skills" && n != ".DS_Store" && !(e.IsDir() && leftover[strings.ToLower(n)]) {
 			return true
 		}
 	}
@@ -506,77 +273,6 @@ func Taken(p string) bool {
 		}
 		d = up
 	}
-}
-
-// goProgram reports whether bin was built by Go: another tool of the same
-// name, not the agent, when the agent is not written in Go. Reading a
-// binary's build info parses its whole symbol table (~150ms for a large
-// one), and detection runs on every state the window asks for, so the
-// answer is kept while the file is the same.
-func goProgram(bin string) bool {
-	st, err := os.Stat(bin)
-	if err != nil {
-		return false
-	}
-	key := goProgramKey{bin, st.Size(), st.ModTime()}
-	goPrograms.Lock()
-	defer goPrograms.Unlock()
-	if v, ok := goPrograms.m[key]; ok {
-		return v
-	}
-	is := hasGoMagic(bin)
-	if is {
-		_, err = buildinfo.ReadFile(bin)
-		is = err == nil
-	}
-	if goPrograms.m == nil {
-		goPrograms.m = map[goProgramKey]bool{}
-	}
-	goPrograms.m[key] = is
-	return is
-}
-
-// goBuildInfoMagic begins a Go program's build info, the bytes
-// debug/buildinfo looks for.
-var goBuildInfoMagic = []byte("\xff Go buildinf:")
-
-// hasGoMagic reports whether bin holds Go's build-info magic anywhere,
-// read through a small buffer. buildinfo.ReadFile parses the binary's
-// whole symbol and string tables first: for Block's goose, a 260 MB Rust
-// program, that was 200 MB allocated on the first state the window asked
-// for, which the heap kept as room long after. A file without the magic
-// is no Go program; one with it is still asked of buildinfo.
-func hasGoMagic(bin string) bool {
-	f, err := os.Open(bin)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	n := len(goBuildInfoMagic)
-	buf := make([]byte, 256<<10)
-	kept := 0 // the last n-1 bytes of the read before, for a magic across two reads
-	for {
-		m, err := io.ReadFull(f, buf[kept:])
-		if bytes.Contains(buf[:kept+m], goBuildInfoMagic) {
-			return true
-		}
-		if err != nil {
-			return false
-		}
-		kept = n - 1
-		copy(buf, buf[len(buf)-kept:])
-	}
-}
-
-type goProgramKey struct {
-	path string
-	size int64
-	mod  time.Time
-}
-
-var goPrograms struct {
-	sync.Mutex
-	m map[goProgramKey]bool
 }
 
 // Field looks a field up by key, in any case, as Find looks an agent up
@@ -643,7 +339,7 @@ func Detected() []*Agent { return DetectedIn(All()) }
 func DetectedIn(all []*Agent) []*Agent {
 	var out []*Agent
 	for _, a := range all {
-		if a.Detected() && !a.Nested {
+		if a.Detected() {
 			out = append(out, a)
 		}
 	}
@@ -702,17 +398,13 @@ func (a *Agent) Spell(key, v string) (string, error) {
 	if f == nil || f.Options == nil || v == "" {
 		return v, nil
 	}
-	model, suffix, one := a.split(v)
-	if !one {
-		return v, nil
-	}
 	opts := f.Options(a.Values())
 	for _, o := range opts {
-		if o.Value == model {
+		if o.Value == v {
 			return v, nil
 		}
 	}
-	ref, prefixed := strings.CutPrefix(model, magpieID+"/")
+	ref, prefixed := strings.CutPrefix(v, magpieID+"/")
 	// a provider renamed since (a profile saved before) is the same one
 	refs := []string{ref}
 	if r := provider.RenamedRef(ref); r != ref {
@@ -725,7 +417,7 @@ func (a *Agent) Spell(key, v string) (string, error) {
 	for _, r := range refs {
 		for _, o := range opts {
 			if o.Ref != "" && o.Ref == r {
-				return o.Value + suffix, nil
+				return o.Value, nil
 			}
 		}
 	}
@@ -773,20 +465,8 @@ func (a *Agent) notOffered(ref string, opts []Option) error {
 	return nil
 }
 
-// split is v as the model the picker offers and the agent's suffix after
-// it (SplitSuffix), one false for a list of models; the whole of v for an
-// agent without one.
-func (a *Agent) split(v string) (model, suffix string, one bool) {
-	if a.SplitSuffix == nil {
-		return v, "", true
-	}
-	return a.SplitSuffix(v)
-}
-
 // atomic makes each of an agent's field sets, and its Sync, one edit of the
-// files at paths: one that fails part way puts them all back as they were,
-// rather than leaving, say, Codex's config.toml with magpie's provider table
-// written but its model not (#253).
+// files at paths: one that fails part way puts them all back as they were.
 func atomic(a *Agent, paths ...string) *Agent {
 	for i := range a.Fields {
 		if set := a.Fields[i].Set; set != nil {
@@ -797,9 +477,6 @@ func atomic(a *Agent, paths ...string) *Agent {
 	}
 	if sync := a.Sync; sync != nil {
 		a.Sync = func() error { return edit.Atomically(sync, paths...) }
-	}
-	if follow := a.Follow; follow != nil {
-		a.Follow = func() error { return edit.Atomically(follow, paths...) }
 	}
 	if unwire := a.Unwire; unwire != nil {
 		a.Unwire = func() error { return edit.Atomically(unwire, paths...) }

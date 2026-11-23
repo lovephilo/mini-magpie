@@ -812,7 +812,7 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		}
 	}
 	if d.Effort {
-		a.Fields = append(a.Fields, effortField(id, func() bool { return !at.cold && strings.HasPrefix(get(), magpieID+"/") }))
+		a.Fields = append(a.Fields, effortField(id, func() bool { return strings.HasPrefix(get(), magpieID+"/") }))
 	}
 	return atomic(a, paths...)
 }

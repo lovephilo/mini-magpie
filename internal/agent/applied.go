@@ -18,7 +18,6 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/gateway"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/provider"
-	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // An agent's config is a file anyone can write: another switcher, an
@@ -166,10 +165,6 @@ type Drift struct {
 	Move string `json:"move,omitempty"`
 }
 
-// started is when this process — and the gateway in it — came up: before
-// then, a request the gateway missed says nothing about the agent.
-var started = time.Now()
-
 // Drift says what, if anything, keeps the agent off what magpie set: its
 // config first (wiring, then each field against magpie's record), then —
 // the config being right — whether its latest use actually came through.
@@ -231,54 +226,17 @@ func (a *Agent) drift(memo *valueMemo) *Drift {
 		}
 	}
 	rec := appliedOf(a.ID)
-	// still joined, a model off magpie is one picked in the agent, beside
-	// magpie's in its list (dsh's /model), not a change from outside; so is
-	// one Codex picks beside its ChatGPT sign-in, which still goes through
-	// magpie (#2424: the row went red with Reconnect)
-	joined := a.Joined != nil && a.Joined()
-	picked := joined || a.Beside != nil && a.Beside()
+	// a model off magpie picked in the agent beside magpie's provider is
+	// still connected, not drift (#2424)
+	picked := a.Beside != nil && a.Beside()
 	for _, f := range a.Fields {
 		want, ok := rec.Fields[f.Key]
-		// a field that reads empty while it follows another (Claude Code's
-		// tiers and subagents on its main model) runs on that one's model:
-		// the main model moved onto the one magpie set the field to reads
-		// as following it, not as the field put back to the agent's own
-		// default (#1050)
 		now := vals[f.Key]
-		if now == "" && f.Follows != "" {
-			now = vals[f.Follows]
-		}
 		if !ok || picked || now == want || !valueIn(a, f, want, vals, opts) || valueIn(a, f, now, vals, opts) || sameGroup(want, now) {
 			continue
 		}
 		return &Drift{Kind: "replaced", Field: f.Key, Now: vals[f.Key], Want: want,
 			Detail: a.Name + "'s config was changed outside magpie: " + f.Label + " is " + orDefault(vals[f.Key]) + ", not " + want + " as magpie set it"}
-	}
-	if onMagpie || joined {
-		if d := a.unreachable(on, vals[on.Key]); d != nil {
-			return d
-		}
-	}
-	if a.Reached != nil && onMagpie {
-		if at, to, refused := a.Reached(rec.At); !at.IsZero() {
-			switch {
-			// a request the gateway saw since, or one to where the config
-			// keeps magpie (Codex's kept address, a reverse proxy, #1985),
-			// came through
-			case !sameHost(to, gateway.URL()) && !sameHost(to, a.pointedAt()) && lastSeen(a.ID).Before(at.Add(-2*time.Second)):
-				return &Drift{Kind: "bypassed", Field: on.Key, Now: vals[on.Key], Want: vals[on.Key],
-					Detail: a.Name + "'s last request (" + at.Format("15:04") + ") went to " + hostOf(to) + ", not magpie — it was started before magpie set it up and still runs on its old config: quit and reopen it"}
-			case refused:
-				return &Drift{Kind: "bypassed", Field: on.Key, Now: vals[on.Key], Want: vals[on.Key],
-					Detail: a.Name + " couldn't reach magpie at " + at.Format("15:04") + " — magpie wasn't running then, so it has none of magpie's models: quit and reopen it"}
-			}
-		}
-	}
-	if a.LastUsed != nil && onMagpie {
-		if used := a.LastUsed(); bypassed(used, rec.At, lastSeen(a.ID)) {
-			return &Drift{Kind: "bypassed", Field: on.Key, Now: vals[on.Key], Want: vals[on.Key],
-				Detail: a.Name + " was used at " + used.Format("15:04") + " but none of its requests reached magpie — one started before magpie set it up still runs on its old config: restart it"}
-		}
 	}
 	return nil
 }
@@ -310,23 +268,7 @@ func (a *Agent) theInstalled() bool {
 	return bytes.Contains(b, []byte(hostOf(installedURL()))) && !bytes.Contains(b, []byte(hostOf(gateway.URL())))
 }
 
-// bypassed: the agent was used — while this gateway was up and after magpie
-// last set it — and no request of it arrived since. A request leaves within
-// moments of the prompt; a little grace keeps one in flight from counting.
-// lastSeen is when the agent's last request reached this process's gateway
-// (usage.LastSeen). What usage.Saw records lasts as long as the process, so
-// a test that stands for a request gives its own here.
-var lastSeen = usage.LastSeen
-
-func bypassed(used, applied, seen time.Time) bool {
-	const grace = 30 * time.Second
-	return !used.IsZero() && used.After(started) && used.After(applied) &&
-		time.Since(used) > grace && seen.Before(used.Add(-2*time.Second))
-}
-
-// magpieValue: the value is one of magpie's models as this agent spells it,
-// its suffix after the model (SplitSuffix) aside; a list of models is the
-// user's own.
+// magpieValue: the value is one of magpie's models as this agent spells it.
 func magpieValue(a *Agent, f Field, v string, vals map[string]string) bool {
 	return magpieValueIn(a, f, v, vals, nil)
 }
@@ -405,12 +347,11 @@ func (m *valueMemo) in(a *Agent, f Field, v string, vals map[string]string, opts
 // magpieValueIn is magpieValue reading a field's options from opts, made
 // for the same vals; nil reads them anew.
 func magpieValueIn(a *Agent, f Field, v string, vals map[string]string, opts fieldOptions) bool {
-	// the user's own setting (a permission mode) is never one of magpie's
+	// the user's own setting is never one of magpie's
 	if v == "" || f.Own {
 		return false
 	}
-	v, _, one := a.split(v)
-	if !one || a.Spelled != nil && !a.Spelled(v) {
+	if a.Spelled != nil && !a.Spelled(v) {
 		return false
 	}
 	if isMagpie(v) {
@@ -460,17 +401,6 @@ func sameGroup(a, b string) bool {
 	return g != "" && g == groupNamed(b)
 }
 
-// setAsGroup: magpie set the agent's field to a routing group, and v names
-// that group by its model's name (sameGroup) — magpie's model still, for an
-// agent whose config sends v to magpie's gateway.
-func setAsGroup(id, key, v string) bool {
-	if v == "" || isMagpie(v) {
-		return false
-	}
-	want, ok := appliedOf(id).Fields[key]
-	return ok && sameGroup(want, v)
-}
-
 func orDefault(v string) string {
 	if v == "" {
 		return "the agent's default"
@@ -487,9 +417,6 @@ func (a *Agent) Reapply() error {
 		return a.Native.Connect()
 	}
 	d := a.Drift()
-	if d != nil && d.Kind == "unreachable" && d.Move != "" && a.move != nil {
-		return a.move(d.Addr, d.Move)
-	}
 	if d != nil && d.Kind == "replaced" {
 		rec := appliedOf(a.ID)
 		// the model first: the others (an effort) are checked against it
@@ -592,14 +519,12 @@ func (a *Agent) Wired() bool {
 	if a.Native != nil {
 		return a.Native.Read().Provider == "connected"
 	}
-	// joined by a provider named magpie in the agent's own config (Hermes's
-	// providers.magpie, VS Code's magpie group), as a model on it is
-	if a.Joined != nil && a.Joined() || a.Beside != nil && a.Beside() {
+	if a.Beside != nil && a.Beside() {
 		return !a.handWired()
 	}
 	vals := a.Values()
 	for _, f := range a.Fields {
-		if v := vals[f.Key]; v == magpieID || magpieValue(a, f, v, vals) || a.Routed != nil && setAsGroup(a.ID, f.Key, v) && a.Routed() {
+		if v := vals[f.Key]; v == magpieID || magpieValue(a, f, v, vals) {
 			return !a.handWired()
 		}
 	}
@@ -754,13 +679,6 @@ func (a *Agent) connect() (Connection, error) {
 	if ok, err := a.reconnect(now); ok || err != nil {
 		return Connection{How: "again"}, err
 	}
-	// the model it is on stays, where the agent can have magpie's models
-	// beside it (the owner: Codex keeps its own last pick)
-	if a.Join != nil {
-		if ok, err := a.Join(); ok || err != nil {
-			return Connection{How: "joined"}, err
-		}
-	}
 	// the models the Remote magpie's same agent is on (remote_picks.go)
 	if c, ok, err := a.connectRemote(); ok || err != nil {
 		return c, err
@@ -861,12 +779,6 @@ func (a *Agent) connect() (Connection, error) {
 		if sub == "" && o.sub {
 			sub = o.Value
 		}
-	}
-	// the model it is on, of its own, as magpie serves it on a sign-in of
-	// the user's, which its field lists as its own (Codex's on a ChatGPT
-	// account it can't join, #940)
-	if same == "" && alike == "" && cur != "" && a.OwnVia != nil {
-		same = a.OwnVia(cur)
 	}
 	how := "first"
 	switch {
@@ -1045,29 +957,8 @@ func (a *Agent) reconnect(now map[string]string) (bool, error) {
 			return false, nil
 		}
 	}
-	// joined first, where the agent can be (Codex signed in with ChatGPT),
-	// as the switch connects it the first time: its own models stay
-	// through magpie beside the one put back. Put back on a routing group
-	// alone, Codex was beside its sign-in and not joined, so picking one
-	// of its own on the Agents page took it off magpie, every OpenAI model
-	// then said direct, and after a group again they said via magpie
-	// though a pick still went straight to OpenAI (NancyTom18 on X). One
-	// that can't join now (a provider of the user's own, magpie API) is
-	// connected as at first unless its model was one of magpie's, which
-	// routes it: its subagents' or memories' model put back alone read as
-	// connected while its own model stayed off magpie (#3868)
-	if a.Join != nil {
-		ok, err := a.Join()
-		if err != nil {
-			return true, err
-		}
-		if !ok && !slices.Contains(rec.Routed, a.Fields[0].Key) {
-			return false, nil
-		}
-	}
-	// the models on magpie first, as Connect sets them (setting Gemini
-	// CLI's model signs it in through magpie, which its sign-in field
-	// can't), then the rest that aren't so by then
+	// the models on magpie first, as Connect sets them, then the rest that
+	// aren't so by then
 	var keys []string
 	for _, k := range rec.Routed {
 		if rec.Magpie[k] != magpieID {

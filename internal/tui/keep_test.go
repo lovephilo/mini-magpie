@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/agent"
 	"github.com/lovephilo/mini-magpie/internal/daemon"
 )
 
@@ -67,5 +68,14 @@ func TestKeepGatewayAsTheTerminalQuits(t *testing.T) {
 	d = setup("linux", true, false, false, nil)
 	if msg := keepGateway(true); d.installed || d.bg || d.started || !strings.HasPrefix(msg, gone) || !strings.Contains(msg, "magpie autostart off") {
 		t.Errorf("app at login: %+v %q", *d, msg)
+	}
+}
+
+func TestConnectedDetectsWiredAgent(t *testing.T) {
+	if connected([]*agent.Agent{{ID: "pi", Name: "Pi"}}) {
+		t.Fatal("unwired agent reported connected")
+	}
+	if !connected([]*agent.Agent{{ID: "pi", Name: "Pi", Beside: func() bool { return true }}}) {
+		t.Fatal("wired agent not reported connected")
 	}
 }

@@ -461,9 +461,10 @@ func TestHubEntryFromAnotherMachine(t *testing.T) {
 	hubSandbox(t)
 	const there = "http://172.20.0.1:3425"
 	at := func(gw string) *Server {
-		return (&Library{}).hubServerFor(&Target{Agent: &agent.Agent{ID: "claude", Gateway: func() string { return gw }}})
+		t.Setenv("MAGPIE_ADDR", strings.TrimPrefix(strings.TrimSuffix(gw, "/"), "http://"))
+		return (&Library{}).hubServerFor(&Target{Agent: &agent.Agent{ID: "pi"}})
 	}
-	if s := at(there); s.URL != there+gateway.HubMCPPath+"claude" || len(s.Headers) != 0 {
+	if s := at(there); s.URL != there+gateway.HubMCPPath+"pi" || len(s.Headers) != 0 {
 		t.Errorf("nothing shared: %+v", s)
 	}
 	if err := access.ConfigureLAN(true, false); err != nil {
@@ -474,7 +475,7 @@ func TestHubEntryFromAnotherMachine(t *testing.T) {
 	if !strings.HasPrefix(lan, access.Prefix) {
 		t.Fatalf("LAN key %q", lan)
 	}
-	if s := at(there + "/"); s.URL != there+gateway.HubMCPPath+"claude" || s.Headers["Authorization"] != "Bearer "+lan {
+	if s := at(there + "/"); s.URL != there+gateway.HubMCPPath+"pi" || s.Headers["Authorization"] != "Bearer "+lan {
 		t.Errorf("from another machine: %+v", s)
 	}
 	if s := at("http://127.0.0.1:3425"); len(s.Headers) != 0 {

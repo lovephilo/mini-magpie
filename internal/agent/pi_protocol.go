@@ -35,7 +35,7 @@ var piProtocolNames = map[string]string{
 
 // piProtocolKey is where the stash keeps the protocol picked for Pi at a
 // place, "" for each model's own.
-func piProtocolKey(at place) string { return at.key("pi.protocol") }
+func piProtocolKey(at place) string { return "pi.protocol" }
 
 // piProtocol is the protocol picked for Pi at a place.
 func piProtocol(at place) string {
@@ -99,10 +99,6 @@ func protocolField(at place, key, modelsPath string, fileAPI func() (string, boo
 		Key: "protocol", Label: "protocol", Quiet: true,
 		Get: func() string {
 			picked := picked()
-			if at.cold {
-				// a stopped distro's files start it (#3896)
-				return picked
-			}
 			file, _ := fileAPI()
 			if file == "" {
 				return picked
@@ -134,7 +130,7 @@ func protocolField(at place, key, modelsPath string, fileAPI func() (string, boo
 			return write()
 		},
 		Options: func(map[string]string) []Option {
-			if at.cold || off() {
+			if off() {
 				return nil
 			}
 			out := []Option{{Value: "", Label: "Each model's own", Note: "each model on the API its provider serves"}}

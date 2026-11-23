@@ -542,10 +542,8 @@ func (a *Agent) cliBin() (string, cliSpec) {
 		return "", spec
 	}
 	bin := binAt(a.Bin)
-	if !a.binsOwn(bin) {
-		// a launcher of another program's is not the CLI: where else a
-		// user's tools are installed, then (VS Code's copilot shim, #3269)
-		if at := proc.FindTool(a.Bin); a.binsOwn(at) {
+	if bin == "" {
+		if at := proc.FindTool(a.Bin); at != "" {
 			bin = at
 		} else {
 			return "", spec
@@ -564,10 +562,10 @@ func (a *Agent) BinPath() string {
 		bin, _ := a.cliBin()
 		return bin
 	}
-	if bin := binAt(a.Bin); a.binsOwn(bin) {
+	if bin := binAt(a.Bin); bin != "" {
 		return bin
 	}
-	if bin := proc.FindTool(a.Bin); a.binsOwn(bin) {
+	if bin := proc.FindTool(a.Bin); bin != "" {
 		return bin
 	}
 	return ""

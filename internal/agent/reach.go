@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -9,39 +8,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
-// An agent pointed at magpie by an address other than this machine's
-// loopback — this machine's Codex at Windows as WSL sees it or a forward of
-// the user's (#816), an agent in a WSL distro under NAT — is connected by
-// its config alone; whether anything answers there is another matter
-// (#1013: a portproxy gone after a reboot, the Agents page still said
-// connected). Drift asks: each such address is tried from here, in the
-// background, and one that doesn't answer while the gateway does on
-// loopback is told (Drift kind "unreachable"), with what listens there.
-
-// reachAge is how long an answer is taken as it is: Drift is asked every
-// few seconds while the window is up, a probe at most this often.
+// reachAge is how long a probe answer is taken as it is: Drift is asked
+// every few seconds while the window is up, a probe at most this often.
 var reachAge = 20 * time.Second
-
-// reachProbe says whether anything HTTP answers at base: any status will
-// do (a gateway shared on the network answers 401 to no key), a refused or
-// timed-out connection doesn't. A var for tests.
-var reachProbe = realReachProbe
-
-func realReachProbe(base string) bool {
-	// a certificate magpie made itself isn't one this computer trusts, and
-	// whether something answers is all that is asked here
-	c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	res, err := c.Get(strings.TrimSuffix(base, "/") + "/v1/models")
-	if err != nil {
-		return false
-	}
-	res.Body.Close()
-	return true
-}
 
 // magpieProbe says whether base answers as a magpie gateway: GET base/ is
 // 200 with {"name":"magpie"} (the gateway's info), as it is through a
@@ -202,17 +173,8 @@ type reachAnswer struct {
 	ok, busy bool
 }
 
-// reachable is what the last probe of base said, and whether there is one
-// (known); a probe older than reachAge, or none, is started in the
-// background and never waited for, so Drift stays quick.
-func reachable(base string) (ok, known bool) {
-	probe := reachProbe
-	return probed(base, func() bool { return probe(base) })
-}
-
-// probed is reachable for any probe, kept under key: its last answer, and
-// whether there is one, with a new one started in the background when
-// that is older than reachAge.
+// probed keeps a probe's last answer under key, with a new one started in
+// the background when it is older than reachAge.
 func probed(key string, probe func() bool) (ok, known bool) {
 	reach.Lock()
 	defer reach.Unlock()
@@ -250,52 +212,6 @@ func probedNow(key string, probe func() bool) bool {
 	reach.m[key] = reachAnswer{at: time.Now(), ok: ok}
 	reach.Unlock()
 	return ok
-}
-
-// offLoopback: base is an http(s) address on a host other than this
-// machine's loopback and the gateway's own.
-func offLoopback(base string) bool {
-	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return false
-	}
-	h := u.Hostname()
-	if h == "localhost" || sameHost(base, gateway.URL()) {
-		return false
-	}
-	ip := net.ParseIP(h)
-	return ip == nil || !ip.IsLoopback()
-}
-
-// pointedAt is the gateway's address in the agent's config: where it is
-// kept apart from gateway.URL (this machine's Codex), a WSL distro's way to
-// it, else "".
-func (a *Agent) pointedAt() string {
-	switch {
-	case a.reach != nil:
-		return a.reach()
-	case a.Gateway != nil:
-		return a.Gateway()
-	}
-	return ""
-}
-
-// unreachable is the drift of an agent pointed at an address off loopback
-// that doesn't answer from here while the gateway answers on loopback; nil
-// when it answers, isn't asked yet, or the gateway itself is down (then
-// nothing would, and that is no fault of the address).
-func (a *Agent) unreachable(on Field, now string) *Drift {
-	addr := a.pointedAt()
-	if !offLoopback(addr) {
-		return nil
-	}
-	ok, known := reachable(addr)
-	up, upKnown := reachable(gateway.URL())
-	if ok || !known || !up || !upKnown {
-		return nil
-	}
-	detail := a.Name + " is pointed at magpie at " + addr + ", where nothing answers from this computer, though magpie answers at " + gateway.URL() + "."
-	return &Drift{Kind: "unreachable", Field: on.Key, Now: now, Want: now, Addr: addr, Detail: detail}
 }
 
 // onAnotherMachine says base is an http(s) address whose host isn't this

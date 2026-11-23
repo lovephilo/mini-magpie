@@ -423,7 +423,7 @@ func TestAgentsViewKeepsTheRowPicked(t *testing.T) {
 		})
 	}
 	m := model{w: 120, agents: agents, hidden: len(agents),
-		values: make([]map[string]string, len(agents)), failover: make([]string, len(agents))}
+		values: make([]map[string]string, len(agents))}
 	for i := range m.values {
 		m.values[i] = map[string]string{"model": ""}
 	}

@@ -119,7 +119,7 @@ func serveInBackground() (int, string, error) {
 // connected says one of agents is connected to magpie.
 func connected(agents []*agent.Agent) bool {
 	for _, a := range agents {
-		if a.Routed != nil && a.Routed() {
+		if a.Wired() {
 			return true
 		}
 	}

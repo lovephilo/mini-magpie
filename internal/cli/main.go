@@ -640,25 +640,6 @@ func run(args []string) error {
 	if f := flagArg(args[1:]); f != "" {
 		return fmt.Errorf("unknown flag %s: nothing was changed\n\n%s", f, strings.TrimRight(agentHelp(a), "\n"))
 	}
-	if len(a.Fields) == 0 && a.Import != nil {
-		// `magpie cindy`: it takes magpie through its own link, confirmed there
-		if len(args) > 1 {
-			link := a.Import()
-			if link == "" {
-				// Lody takes only a gateway on this computer's loopback
-				return fmt.Errorf("%s takes magpie only at a loopback address, and the gateway is at %s: nothing was opened", a.Name, gateway.URL())
-			}
-			// handed over only when something here opens it, or nothing
-			// opens and nothing says so (sungt, 10-29)
-			openApp := func(u string) error { return appLink(u, func(u string) error { openInBrowser(u); return nil }) }
-			if err := openApp(link); err != nil {
-				return fmt.Errorf("%w. Open %s once or install it again, then run this again", err, a.Name)
-			}
-			fmt.Println(green.Render("✓"), bold.Render(a.Name), muted.Render("opened to add magpie — confirm it there"))
-			fmt.Println(muted.Render("  " + link))
-			return nil
-		}
-	}
 	switch len(args) {
 	case 1:
 		return list([]*agent.Agent{a}, true, -1)
@@ -671,13 +652,11 @@ func run(args []string) error {
 			}
 			return set(a, a.Fields[0].Key, "")
 		}
-		// `magpie codex model`: a field's name alone asks what it is set to,
-		// where it was set as the model (model = "model"). Claude Code's
-		// opus is a model's name as well as a tier's, and stays the model
-		if f := a.Field(args[1]); f != nil && !modelAlias(a, args[1]) {
+		// `magpie <agent> model`: a field's name alone asks what it is set to.
+		if f := a.Field(args[1]); f != nil {
 			return showField(a, f)
 		}
-		// `magpie codex xhigh`: a bare value that belongs to a non-model field
+		// `magpie <agent> xhigh`: a bare value that belongs to a non-model field
 		// (effort levels, for instance) is routed there; anything else is a model.
 		if f := fieldForValue(a, args[1]); f != nil {
 			return set(a, f.Key, args[1])
@@ -705,7 +684,7 @@ func set(a *agent.Agent, key, value string) error {
 	// a field's name is no value: magpie codex subagent effort ran Codex's
 	// subagents on a model called effort. Claude Code's opus is a model's
 	// name as well as a tier's
-	if g := a.Field(value); value != "" && g != nil && !modelAlias(a, value) {
+	if g := a.Field(value); value != "" && g != nil {
 		return fieldAsValue(a, f, g, value)
 	}
 	value, err := a.Spell(f.Key, value)
@@ -739,18 +718,12 @@ func set(a *agent.Agent, key, value string) error {
 	if wired && now != "" && !a.Wired() {
 		fmt.Println(muted.Render(fmt.Sprintf("  disconnected from magpie: %s is %s's own, sent to the endpoint it had before magpie; magpie %s <model> with one of magpie's models connects it again", now, a.Name, a.ID)))
 	}
-	if a.Notice != nil && (!f.Live || !wired && a.Wired()) {
+	if a.Notice != nil {
 		if n := a.Notice(); n != "" {
 			fmt.Println(muted.Render("  ↻ " + n))
 		}
 	}
 	return nil
-}
-
-// modelAlias says whether a word names the agent's model, in any case,
-// though a field goes by it too: Claude Code's opus, a tier's name as well
-func modelAlias(a *agent.Agent, w string) bool {
-	return slices.ContainsFunc(a.ModelAliases, func(m string) bool { return strings.EqualFold(m, w) })
 }
 
 // fieldAsValue refuses field g's name given as field f's value, for what
@@ -835,18 +808,7 @@ func goneDefault(id string, g agent.Gone, err error) error {
 
 func fieldForValue(a *agent.Agent, v string) *agent.Field {
 	vals := a.Values()
-	// the agent's suffix after a model (omp's ":max") aside: a role on the
-	// same model at that level offers it as typed, and would take it. A list
-	// of models no picker offers: it is for the model
-	if a.SplitSuffix != nil {
-		m, _, one := a.SplitSuffix(v)
-		if !one {
-			return nil
-		}
-		v = m
-	}
 	// a model stays with the model, even where other fields offer it too
-	// (Claude Code's opus/sonnet/haiku/fable)
 	for _, o := range a.Fields[0].Options(vals) {
 		if o.Value == v {
 			return nil
@@ -911,23 +873,6 @@ func list(agents []*agent.Agent, detectedOnly bool, dimFrom int) error {
 				r.name = faint.Render(a.Name) + " " + faint.Render("hidden")
 			}
 			r.vals = strings.Join(parts, label.Render("  ·  "))
-			// through magpie for account failover while not connected (#1385)
-			if said := a.FailoverSaid(); said != "" {
-				r.vals += label.Render("  ·  " + said)
-			}
-			if a.Import != nil {
-				// unknown reads as not added here: the line only offers the
-				// command, never says magpie is missing
-				added := false
-				if a.Added != nil {
-					added, _ = a.Added()
-				}
-				if added {
-					r.vals = value.Render("magpie added")
-				} else {
-					r.vals = label.Render("magpie "+a.ID+" add") + faint.Render("  to add magpie")
-				}
-			}
 		}
 		nameW = max(nameW, lipgloss.Width(r.name))
 		valW = max(valW, lipgloss.Width(r.vals))

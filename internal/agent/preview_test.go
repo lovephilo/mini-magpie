@@ -80,24 +80,6 @@ func TestMask(t *testing.T) {
 	}
 }
 
-func TestElapsed(t *testing.T) {
-	for in, want := range map[string]time.Duration{
-		"  01:02":     62 * time.Second,
-		"03:00:01":    3*time.Hour + time.Second,
-		"2-00:00:10":  48*time.Hour + 10*time.Second,
-		"10-23:59:59": 10*24*time.Hour + 23*time.Hour + 59*time.Minute + 59*time.Second,
-	} {
-		if got, ok := elapsed(in); !ok || got != want {
-			t.Errorf("elapsed(%q) = %s %v, want %s", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"", "x", "1:2:3:4", "a-01:02"} {
-		if _, ok := elapsed(in); ok {
-			t.Errorf("elapsed(%q) read", in)
-		}
-	}
-}
-
 // The process that disconnects on a copy takes as magpie's the providers
 // the magpie asking has on, also those it reads from another agent's
 // sign-in the copy doesn't hold (Codex's auth.json on Windows): a Claude Code
