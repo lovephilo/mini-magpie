@@ -21,11 +21,11 @@ import (
 )
 
 // Keys are the settings POST /api/settings saves from what it is sent, by
-// their JSON names, in the order `magpie settings list` shows them. Every
-// other field of settings.Settings is carried from the file (Merge), set
-// by a route of its own or kept by settings.Save. TestKeysAreWhatTheSaveWrites
-// fails when a field the save writes is missing here, or one here isn't
-// written.
+// their JSON names, in the order `magpie settings list` shows them. Keys is
+// the single source of truth for Merge: any field not listed here, and any
+// listed field omitted from the request body, is preserved from cur.
+// TestKeysAreWhatTheSaveWrites guards that Keys matches Settings and what
+// Merge accepts.
 var Keys = []string{
 	// Appearance
 	"theme", "accent", "colorblind", "reduceMotion", "noBird", "lang", "uiFont", "codeFont",
@@ -75,6 +75,28 @@ var Choices = map[string][]string{
 	"imageResolution": {"1K", "2K", "4K"},
 }
 
+var (
+	allFields   map[string]reflect.StructField
+	allowedKeys map[string]reflect.StructField
+)
+
+func init() {
+	t := reflect.TypeFor[settings.Settings]()
+	allFields = make(map[string]reflect.StructField, t.NumField())
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
+			allFields[name] = f
+		}
+	}
+	allowedKeys = make(map[string]reflect.StructField, len(Keys))
+	for _, k := range Keys {
+		if f, ok := allFields[k]; ok {
+			allowedKeys[k] = f
+		}
+	}
+}
+
 func ints(v []int) []string {
 	out := make([]string, len(v))
 	for i, n := range v {
@@ -86,14 +108,8 @@ func ints(v []int) []string {
 // Field is the struct field of settings.Settings saved under the JSON name
 // key, and whether there is one.
 func Field(key string) (reflect.StructField, bool) {
-	t := reflect.TypeFor[settings.Settings]()
-	for i := range t.NumField() {
-		f := t.Field(i)
-		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name == key {
-			return f, true
-		}
-	}
-	return reflect.StructField{}, false
+	f, ok := allFields[key]
+	return f, ok
 }
 
 // Value is key's value in s, as it is saved.
@@ -106,7 +122,10 @@ func Value(s settings.Settings, key string) (any, bool) {
 }
 
 // Known says whether key is one Apply saves.
-func Known(key string) bool { return slices.Contains(Keys, key) }
+func Known(key string) bool {
+	_, ok := allowedKeys[key]
+	return ok
+}
 
 // Body is what the Settings page sends to set key to value (its JSON) and
 // leave everything else as cur has it: cur whole, with key sent even when
@@ -155,283 +174,77 @@ func Apply(body []byte, web bool) (in, cur settings.Settings, err error) {
 	return in, cur, nil
 }
 
-// Merge is the settings body sets over cur: the page's own choices from
-// body, and everything else as cur has it. It writes nothing.
+// Merge applies the allowlisted Keys present in body as a patch over a deep
+// clone of cur. Every field outside Keys, and every key omitted from body,
+// is preserved from cur; each present allowlisted key replaces its field
+// cleanly (including nested structs and maps). It writes nothing.
 func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, error) {
-	var in settings.Settings
 	dec := json.NewDecoder(bytes.NewReader(body))
 	var raw json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
-		return in, err
-	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return in, err
+		return settings.Settings{}, err
 	}
 	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	// the Settings page sends its own choices; how the agents are
-	// arranged is the Agents page's, and the window's size its own; both stay as they are.
-	if _, sent := fields["currency"]; !sent {
-		in.Currency = cur.Currency
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return settings.Settings{}, err
 	}
+
+	in := cur.Clone()
+	in.TotalCurrency = "" // only used when reading legacy settings and backups
+	dst := reflect.ValueOf(&in).Elem()
+	for k, rawVal := range fields {
+		f, ok := allowedKeys[k]
+		if !ok {
+			continue
+		}
+		// Browser tabs use their own fonts and never overwrite the desktop's.
+		if web && (k == "uiFont" || k == "codeFont") {
+			continue
+		}
+		v := reflect.New(f.Type)
+		if err := json.Unmarshal(rawVal, v.Interface()); err != nil {
+			return settings.Settings{}, err
+		}
+		dst.FieldByIndex(f.Index).Set(v.Elem())
+	}
+
+	// Older pages sent memberModel instead of replyModel: apply a toggle
+	// relative to cur.ReplyModel == ReplyMember so an older page never
+	// overwrites a vendor choice it cannot display. memberModel itself is
+	// only written beside replyModel by settings.Save.
+	if _, sent := fields["replyModel"]; !sent {
+		if rawMember, sent := fields["memberModel"]; sent {
+			var member bool
+			if err := json.Unmarshal(rawMember, &member); err != nil {
+				return settings.Settings{}, err
+			}
+			if member != (cur.ReplyModel == settings.ReplyMember) {
+				in.ReplyModel = settings.ReplyAsked
+				if member {
+					in.ReplyModel = settings.ReplyMember
+				}
+			}
+		}
+	}
+	in.MemberModel = false
+
+	// Legacy singular fields: when an older caller sends only the singular
+	// key without its list successor, clear the list so settings.Save's
+	// normalization migrates the singular value.
+	if _, sent := fields["codexWarmAt"]; sent {
+		if _, listSent := fields["codexWarmAts"]; !listSent {
+			in.CodexWarmAts = nil
+		}
+	}
+	if _, sent := fields["trayUsage"]; sent {
+		if _, listSent := fields["trayUsages"]; !listSent {
+			in.TrayUsages = nil
+		}
+	}
+
 	if in.Currency != "" && !slices.Contains(settings.Currencies, in.Currency) {
 		return in, fmt.Errorf("currency must be one of %v, not %q", settings.Currencies, in.Currency)
 	}
-	in.TotalCurrency = "" // only used when reading legacy settings and backups
-	if _, sent := fields["trayCurrency"]; !sent {
-		in.TrayCurrency = cur.TrayCurrency
-	}
-	// Older pages do not send fonts. An explicit null restores the
-	// default, while an omitted field (or a browser save) preserves it.
-	if _, sent := fields["uiFont"]; !sent || web {
-		in.UIFont = cur.UIFont
-	}
-	if _, sent := fields["codeFont"]; !sent || web {
-		in.CodeFont = cur.CodeFont
-	}
-	// and pages from before it do not send how often a refusal is asked
-	// again, which null sets back to every one left
-	if _, sent := fields["refusalRetries"]; !sent {
-		in.RefusalRetries = cur.RefusalRetries
-	}
-	// nor the longest wait an agent is told (#5371)
-	if _, sent := fields["retryAfterCap"]; !sent {
-		in.RetryAfterCap = cur.RetryAfterCap
-	}
-	// nor whether updates download by themselves (#2296)
-	if _, sent := fields["noAutoDownload"]; !sent {
-		in.NoAutoDownload = cur.NoAutoDownload
-	}
-	// nor the update channel (ssharpcc on X)
-	if _, sent := fields["updateChannel"]; !sent {
-		in.UpdateChannel = cur.UpdateChannel
-	}
-	// nor whether the masked words match in any case
-	if _, sent := fields["redactWordsAnyCase"]; !sent {
-		in.RedactWordsAnyCase = cur.RedactWordsAnyCase
-	}
-	// nor whether they match only as whole words
-	if _, sent := fields["redactWordsWhole"]; !sent {
-		in.RedactWordsWhole = cur.RedactWordsWhole
-	}
-	// nor whether a key goes as a made-up one of its form
-	if _, sent := fields["redactShape"]; !sent {
-		in.RedactShape = cur.RedactShape
-	}
-	// nor how long an image is given to be drawn
-	// nor the video model, picked in its own row
-	if _, sent := fields["videoGen"]; !sent {
-		in.VideoGen = cur.VideoGen
-	}
-	if _, sent := fields["imageTimeout"]; !sent {
-		in.ImageTimeout = cur.ImageTimeout
-	}
-	// nor the resolution an image is drawn at
-	if _, sent := fields["imageResolution"]; !sent {
-		in.ImageResolution = cur.ImageResolution
-	}
-	// nor how long a routing group's classifier is given (#2934)
-	if _, sent := fields["classifyTimeout"]; !sent {
-		in.ClassifyTimeout = cur.ClassifyTimeout
-	}
-	// nor what every routing group does that says nothing of its own,
-	// which the Routing groups page sets (jiezhengj on Discord)
-	if _, sent := fields["groupSink"]; !sent {
-		in.GroupSink = cur.GroupSink
-	}
-	if _, sent := fields["groupFirstToken"]; !sent {
-		in.GroupFirstToken = cur.GroupFirstToken
-	}
-	if _, sent := fields["groupPatience"]; !sent {
-		in.GroupPatience = cur.GroupPatience
-	}
-	// nor whether animations are stilled (#3813)
-	if _, sent := fields["reduceMotion"]; !sent {
-		in.ReduceMotion = cur.ReduceMotion
-	}
-	// nor the accent colour, which pages before it never sent
-	if _, sent := fields["accent"]; !sent {
-		in.Accent = cur.Accent
-	}
-	// nor what this magpie is called, which pages before it never sent
-	// (starballl on X): a page that leaves it out keeps it
-	if _, sent := fields["name"]; !sent {
-		in.Name = cur.Name
-	}
-	// nor whether the loading bird is kept off
-	if _, sent := fields["noBird"]; !sent {
-		in.NoBird = cur.NoBird
-	}
-	// nor whether a Quit asks first while agents go through magpie
-	// (zhujiu on Discord), which the Quit question sets too
-	if _, sent := fields["quitNoAsk"]; !sent {
-		in.QuitNoAsk = cur.QuitNoAsk
-	}
-	// nor whether a quit puts the agents back as they were
-	if _, sent := fields["restoreOnQuit"]; !sent {
-		in.RestoreOnQuit = cur.RestoreOnQuit
-	}
-	// nor what a reply's model name says, which they sent as memberModel:
-	// a change of it is that, and else the name stays as it is (vendor
-	// too, which they can't show). memberModel itself is only ever
-	// written beside replyModel (settings' normal).
-	if _, sent := fields["replyModel"]; sent {
-		in.MemberModel = false
-	} else {
-		in.ReplyModel = cur.ReplyModel
-		if _, sent := fields["memberModel"]; sent && in.MemberModel != (cur.ReplyModel == settings.ReplyMember) {
-			in.ReplyModel = settings.ReplyAsked
-			if in.MemberModel {
-				in.ReplyModel = settings.ReplyMember
-			}
-		}
-		in.MemberModel = false
-	}
-	// nor whether a value masked for the first time is told (Must2333)
-	if _, sent := fields["maskAlert"]; !sent {
-		in.MaskAlert = cur.MaskAlert
-	}
-	in.AgentOrder, in.AgentsHidden, in.AgentsShown, in.AgentsHere = cur.AgentOrder, cur.AgentsHidden, cur.AgentsShown, cur.AgentsHere
-	in.Window, in.WindowMaximised, in.WindowAt = cur.Window, cur.WindowMaximised, cur.WindowAt // the window's own, as it was last resized and moved
-	in.OnTop = cur.OnTop                                                                       // and pinned on top, by its title bar's pin (window/ontop)
-	// and what other pages keep here: which models an agent is shown, and
-	// everything the user said of a model anywhere else in the app, set on
-	// its own. The per-model maps are carried whole rather than named one
-	// by one, so a map added later is not silently dropped here.
-	//
-	// HiddenModels, PickedModels and OrderedModels are the other way
-	// round — keyed by agent, not by "<provider>/<model>" — so they are
-	// not among them, and belong to the Agents page.
-	in.Visible, in.HiddenModels, in.OrderedModels = cur.Visible, cur.HiddenModels, cur.OrderedModels
-	in.PickedModels = cur.PickedModels       // "only models I pick" (#1337)
-	in.OwnModelsHidden = cur.OwnModelsHidden // an agent's own models left out (#1642)
-	in.FastPicks = cur.FastPicks             // switched in the agents' pickers (#954)
-	in.UltraPicks = cur.UltraPicks           // and sent Ultrafast (#1954)
-	in.AgentEfforts = cur.AgentEfforts       // picked in an agent's row (#1003)
-	in.PluginCheckins = cur.PluginCheckins   // set on its own (plugin-checkin)
-	in.PluginOptions = cur.PluginOptions     // set on its own (plugin-option)
-	in.CheckinOff = cur.CheckinOff           // set on its own (checkin-account)
-	settings.CarryPerModel(&in, &cur)
-	in.Wallpaper = cur.Wallpaper // set on its own (appearance/wallpaper)
-	in.LAN, in.LANKey = cur.LAN, cur.LANKey
-	in.LANKeyID = cur.LANKeyID
-	// Bark has its own route (bark); the page never sees its key
-	in.BarkServer, in.BarkKey, in.BarkDaily = cur.BarkServer, cur.BarkKey, cur.BarkDaily
-
-	in.Port = cur.Port                           // set on its own (port), which moves the gateway
-	in.CORSOrigins = cur.CORSOrigins             // set on its own (cors)
-	in.AllowIPs = cur.AllowIPs                   // set on its own (allowips)
-	in.MTLS = cur.MTLS                           // set on its own (mtls)
-	in.HTTPS = cur.HTTPS                         // set on its own (https)
-	in.FetchPrivate = cur.FetchPrivate           // in settings.json only
-	in.RouterNote = cur.RouterNote               // set on its own (the Library's servers/hub-note)
-	in.RouterAllTools = cur.RouterAllTools       // set on its own (the Library's servers/hub-tools)
-	in.RouterNoCode = cur.RouterNoCode           // set on its own (the Library's servers/hub-code)
-	in.GitHubToken = cur.GitHubToken             // set on its own (github-token), never sent to the page
-	in.ProxyCustom = cur.ProxyCustom             // set by settings.Save from the proxy, never by the page
-	in.PluginProxyCustom = cur.PluginProxyCustom // and plugin downloads' from theirs
-	in.UpdateProxyCustom = cur.UpdateProxyCustom // and updates'
-	in.ProxyNames = cur.ProxyNames
-	in.Proxies = cur.Proxies                           // set on its own (proxies), the password never sent to the page
-	in.RequestArchive = cur.RequestArchive             // the Gateway page's, set on its own
-	in.RequestArchiveMaxMB = cur.RequestArchiveMaxMB   // in settings.json only
-	in.RequestArchiveMB = cur.RequestArchiveMB         // in settings.json only
-	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
-	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
-	in.RedactModel = cur.RedactModel                   // set on its own (privacy-model)
-	in.RedactModelName = cur.RedactModelName           // set on its own (privacy-model)
-	in.RedactModelScore = cur.RedactModelScore         // set on its own (privacy-model)
-	in.RedactModelOff = cur.RedactModelOff             // set on its own (privacy-model)
-	in.RedactModelAuto = cur.RedactModelAuto           // set on its own (masking)
-	in.RedactModelDir = cur.RedactModelDir             // set on its own (privacy-model's folder)
-	in.RedactActions = cur.RedactActions               // set on their own (redact-actions)
-	in.RedactAllow = cur.RedactAllow                   // set on its own (redact-allow)
-	in.DisabledModels = cur.DisabledModels             // set on their own (disabled-models, #1867)
-	in.AgentTelemetryOff = cur.AgentTelemetryOff       // set on its own (agent-telemetry), which writes the agents' files
-	// the request archive on this computer: the archive's switch while no
-	// S3 bucket, and its size in settings.json only
-	in.RequestArchiveLocal, in.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB
-	// used or left is the Usage page's toggle as much as Settings', set on its own
-	in.QuotaLeft = cur.QuotaLeft
-	in.QuotaReads = cur.QuotaReads           // set on its own (quota-reads)
-	in.SearchAll = cur.SearchAll             // set on its own (search-all)
-	in.SearchCount = cur.SearchCount         // and so is this (search-count)
-	in.UsageOrder = cur.UsageOrder           // the Usage page's, dragged there
-	in.PluginPageOrder = cur.PluginPageOrder // the sidebar plugin pages, dragged there
-	// and what the tray panel's Allowances tab leaves out, set there
-	in.PanelUsageHidden = cur.PanelUsageHidden
-	// and the clients the Usage page's Agents list leaves out, set there
-	in.UsageAgentsHidden = cur.UsageAgentsHidden
-	// and the allowance cards the Usage page's Overview leaves out, set there
-	in.UsageCardsHidden = cur.UsageCardsHidden
-	// and the quota rows of a card it leaves out, set there too
-	in.UsageWindowsHidden = cur.UsageWindowsHidden
-	// and the names models' usage is counted under (magpie model alias)
-	in.UsageAliases = cur.UsageAliases
-	// and the clears of usage made on the Usage page
-	in.UsageCleared = cur.UsageCleared
-	// and the clients it counts as agents, set there too (#1958)
-	in.ClientAgents = cur.ClientAgents
-	// how agents' lists name models, set on its own for the agents to be told
-	in.PlainNames, in.PlainOwnNames = cur.PlainNames, cur.PlainOwnNames
-	in.AgentSuffix = cur.AgentSuffix   // and each agent's own (agent-suffix)
-	in.BareModelIDs = cur.BareModelIDs // set on its own (bare-ids)
-	in.BareModelIDsOnly = cur.BareModelIDsOnly
-	in.BusyLoad = cur.BusyLoad // and so is this (busy-load)
-	in.CodexAgentsV1 = cur.CodexAgentsV1
-	in.FullContext = cur.FullContext     // set on its own (full-context)
-	in.CompactAt = cur.CompactAt         // and so is the threshold
-	in.AgentCompacts = cur.AgentCompacts // and each agent's own (agent-compact)
-	in.AgentContexts = cur.AgentContexts // and the windows each is told (agent-contexts)
-	in.ContextCap = cur.ContextCap       // and the longest window of every model (context-cap)
-	in.ContextCapAll = cur.ContextCapAll // and whether it holds the user's own windows
-	// Codex's background compaction, set on its own (codex-async-compact)
-	in.CodexAsyncCompact, in.CodexAsyncCompactPercent = cur.CodexAsyncCompact, cur.CodexAsyncCompactPercent
-	// and the Get started card put away, from the card itself
-	in.GuideHidden = cur.GuideHidden
-
-	in.CodexTitles = cur.CodexTitles             // set on its own (codex-titles)
-	in.CodexDescriptions = cur.CodexDescriptions // set on its own (codex-descriptions)
-	in.CodexPredictions = cur.CodexPredictions   // and codex-predictions
-	in.CodexSuggestions = cur.CodexSuggestions   // and codex-suggestions
-	// and so is the model Codex's auto-review runs on (codex-auto-review)
-	in.CodexAutoReview = cur.CodexAutoReview
-	// and the model Codex's subagents are put on, set in its Agents row
-	in.CodexSubagentModel = cur.CodexSubagentModel
-	in.CodexOpen = cur.CodexOpen               // set on its own (codex-open)
-	in.CodexServiceTier = cur.CodexServiceTier // codex-service-tier
-	in.CodexClient = cur.CodexClient           // codex-client
-	// and the model Codex compacts on, set in its row
-	in.CodexCompactModel = cur.CodexCompactModel
-	// and the model for requests masking would change (redact-route)
-	in.RedactRouteTo = cur.RedactRouteTo
-	in.ChinaMirror = cur.ChinaMirror // the Plugins page's, set on its own
-	in.NPMRegistry = cur.NPMRegistry // and its npm registry
-	// which Codex accounts spend a reset by themselves, set on the Usage card
-	in.CodexAutoReset = cur.CodexAutoReset
-	in.CodexAutoResetOnly = cur.CodexAutoResetOnly // and at which of the two times
-	in.CodexResetLead = cur.CodexResetLead         // and how early before one expires (codex-reset-lead)
-	// and which of them spend their credits, set there too
-	in.CodexNoCredits = cur.CodexNoCredits
-	in.CodexCreditsLast = cur.CodexCreditsLast   // and which only after everything else
-	in.CodexCreditsFirst = cur.CodexCreditsFirst // and which before another account
-	// and each Codex account's own daily warm-up (codex-warm-at)
-	in.CodexWarmAtOf = cur.CodexWarmAtOf
-	// and the text size, which the keyboard changes too (text-size)
-	in.TextSize = cur.TextSize
-	// and the quick panel's shortcut, set on its own (panel-shortcut)
-	in.PanelShortcut = cur.PanelShortcut
-	// the Dock choice's reading, which the page never sets: the file's
-	// as read (settings.DockSettled), so a save from the page doesn't
-	// read its With window as an older file's Hide
-	in.DockSettled = cur.DockSettled
-	// the version the Update pill was hidden for, set from the pill
-	in.UpdateSkip = cur.UpdateSkip
-	// the GitHub mirror updates come through, set by magpie update mirror
-	in.UpdateMirror = cur.UpdateMirror
-	// gateway mode, set on its own (gateway-mode)
-	in.GatewayMode = cur.GatewayMode
-	in.NoAccountDiscovery = cur.NoAccountDiscovery // set on its own (account-discovery, or the CLI)
 	if v := strings.TrimSpace(in.Vision); v != "" && v != "off" && v != cur.Vision {
 		if _, _, ok := provider.Resolve(v); !ok {
 			return in, fmt.Errorf("no model %s to describe images", v)
@@ -444,12 +257,6 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	}
 	if v := strings.TrimSpace(in.VideoGen); v != "" && v != cur.VideoGen && gateway.VideomakerMissingOf(v) != "" {
 		return in, fmt.Errorf("no model %s to make videos", v)
-	}
-	// the searchers after the one named, set in their own row: a save
-	// that doesn't send them (prefsKeep has none) keeps them, and an
-	// empty list clears them
-	if in.SearcherThen == nil {
-		in.SearcherThen = cur.SearcherThen
 	}
 	for _, v := range append([]string{in.Searcher}, in.SearcherThen...) {
 		if v = strings.TrimSpace(v); v != "" && v != "off" && v != cur.Searcher && !slices.Contains(cur.SearcherThen, v) {

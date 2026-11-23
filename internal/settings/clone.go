@@ -2,14 +2,15 @@ package settings
 
 import "reflect"
 
-// clone is a deep copy of s: every map, slice and pointer it holds is its
-// own, so a caller changing what Load gave it changes nothing another
-// caller holds, nor the settings parse keeps for the file's bytes.
-func (s Settings) clone() Settings {
+// Clone returns a deep copy of s: every map, slice and pointer it holds is
+// its own, so changing the copy changes nothing the caller or cache holds.
+func (s Settings) Clone() Settings {
 	var out Settings
 	deepCopy(reflect.ValueOf(&out).Elem(), reflect.ValueOf(s))
 	return out
 }
+
+func (s Settings) clone() Settings { return s.Clone() }
 
 // deepCopy sets dst, a settable value of src's type, to a copy of src
 // sharing no map, slice or pointer with it. A nil map or slice stays nil

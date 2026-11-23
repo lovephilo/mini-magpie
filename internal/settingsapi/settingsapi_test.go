@@ -115,9 +115,6 @@ func TestKeysAreWhatTheSaveWrites(t *testing.T) {
 			written = append(written, key)
 		}
 	}
-	// settings.Save keeps the file's own: the page can send it, and it
-	// is never written by this save (SetSessionReads writes it)
-	written = slices.DeleteFunc(written, func(k string) bool { return k == "sessionReads" })
 	got, want := slices.Sorted(slices.Values(written)), slices.Sorted(slices.Values(Keys))
 	if !slices.Equal(got, want) {
 		t.Errorf("the save writes keys Keys doesn't name, or Keys names keys it doesn't write:\n only saved: %v\n only in Keys: %v",
@@ -392,5 +389,77 @@ func TestRedactModelDirIsNotASettingsSave(t *testing.T) {
 	}
 	if in.RedactModelDir != "/models" {
 		t.Errorf("a save changed the models folder: %q", in.RedactModelDir)
+	}
+}
+
+// Merge patches only allowlisted keys present in body: omitted allowlisted
+// keys stay untouched without sharing mutable maps/slices with cur, and
+// present nested structs or maps replace cur's whole value rather than
+// merging stale sub-keys into it.
+func TestMergePatchIsolationAndReplacement(t *testing.T) {
+	cur := settings.Defaults()
+	cur.Proxy = "http://127.0.0.1:7890"
+	cur.OTel = settings.OTel{
+		Enabled:  true,
+		Endpoint: "https://old.example",
+		Headers:  map[string]string{"Authorization": "Bearer old"},
+	}
+	cur.TrayWindows = map[string][]string{"codex": {"5h", "week"}}
+	cur.RedactKinds = map[string]bool{"email": true, "phone": true}
+	cur.SessionReads = &settings.SessionReads{Asked: true, All: true}
+
+	// Omitted allowlisted keys and non-allowlisted keys stay intact, cloned.
+	in, err := Merge([]byte(`{"theme":"dark","sessionReads":{"asked":false}}`), cur, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Theme != "dark" || in.Proxy != cur.Proxy || in.OTel.Endpoint != "https://old.example" {
+		t.Fatalf("omitted keys changed: %+v", in)
+	}
+	if in.SessionReads == nil || !in.SessionReads.Asked || !in.SessionReads.All {
+		t.Fatalf("non-allowlisted sessionReads changed: %+v", in.SessionReads)
+	}
+	// Mutating the merged copy must not leak back into cur.
+	in.TrayWindows["codex"][0] = "changed"
+	in.RedactKinds["email"] = false
+	if cur.TrayWindows["codex"][0] != "5h" || !cur.RedactKinds["email"] {
+		t.Fatal("Merge shared mutable map/slice state with cur")
+	}
+
+	// Present nested structs and maps replace cur's value completely.
+	replaced, err := Merge([]byte(`{"otel":{"enabled":true,"endpoint":"https://new.example"},"trayWindows":{"other":["5h"]},"redactKinds":{"email":false}}`), cur, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.OTel.Endpoint != "https://new.example" || len(replaced.OTel.Headers) != 0 {
+		t.Fatalf("otel merged stale headers: %+v", replaced.OTel)
+	}
+	if !reflect.DeepEqual(replaced.TrayWindows, map[string][]string{"other": {"5h"}}) {
+		t.Fatalf("trayWindows merged stale keys: %+v", replaced.TrayWindows)
+	}
+	if !reflect.DeepEqual(replaced.RedactKinds, map[string]bool{"email": false}) {
+		t.Fatalf("redactKinds merged stale keys: %+v", replaced.RedactKinds)
+	}
+}
+
+// Legacy callers that send only codexWarmAt or trayUsage (without their list
+// successors) still migrate through settings.Save's normalization.
+func TestMergeLegacySingularFallback(t *testing.T) {
+	home(t)
+	s := settings.Defaults()
+	s.CodexWarmAts = []string{"06:00", "12:00"}
+	s.TrayUsages = []string{"codex", "other"}
+	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Apply([]byte(`{"codexWarmAt":"08:00","trayUsage":"codex"}`), false); err != nil {
+		t.Fatal(err)
+	}
+	got := settings.Load()
+	if !slices.Equal(got.CodexWarmAts, []string{"08:00"}) || got.CodexWarmAt != "08:00" {
+		t.Fatalf("legacy codexWarmAt did not replace list: %v (%q)", got.CodexWarmAts, got.CodexWarmAt)
+	}
+	if !slices.Equal(got.TrayUsages, []string{"codex"}) || got.TrayUsage != "codex" {
+		t.Fatalf("legacy trayUsage did not replace list: %v (%q)", got.TrayUsages, got.TrayUsage)
 	}
 }
