@@ -2,8 +2,8 @@ package gateway
 
 import (
 	"sync/atomic"
-	"unsafe"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -33,30 +33,16 @@ func factsOf(proto provider.Protocol, body []byte) bodyFacts {
 	if len(body) < validMemoMin {
 		return readFacts(proto, body)
 	}
-	key := unsafe.SliceData(body)
-	heldBodies.Lock()
-	e, ok := heldBodies.facts[key]
-	heldBodies.Unlock()
-	if ok && e.n == len(body) && e.proto == proto {
-		return e.facts
+	if raw, ok := wirejson.HeldFact(body); ok {
+		if e, ok := raw.(heldFacts); ok && e.n == len(body) && e.proto == proto {
+			return e.facts
+		}
 	}
 	f := readFacts(proto, body)
-	heldBodies.Lock()
-	defer heldBodies.Unlock()
 	// only while body is held, whole: one released may be freed, and its
 	// memory given to another body that would read as this one. A body
 	// read in two protocols keeps the last.
-	if l := heldBodies.list.Load(); l != nil {
-		for _, b := range *l {
-			if unsafe.SliceData(b) == key && len(b) == len(body) {
-				if heldBodies.facts == nil {
-					heldBodies.facts = map[*byte]heldFacts{}
-				}
-				heldBodies.facts[key] = heldFacts{n: len(body), proto: proto, facts: f}
-				break
-			}
-		}
-	}
+	wirejson.StoreHeldFact(body, heldFacts{n: len(body), proto: proto, facts: f})
 	return f
 }
 

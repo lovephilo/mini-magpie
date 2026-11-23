@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -107,11 +108,8 @@ func TestHeldFactsGoWithTheirBody(t *testing.T) {
 	body := parseMemoBody(t.Name())
 	holdBody(ctx, body)
 	factsOf(provider.Anthropic, body)
-	key := unsafe.SliceData(body)
 	listed := func() bool {
-		heldBodies.Lock()
-		defer heldBodies.Unlock()
-		_, ok := heldBodies.facts[key]
+		_, ok := wirejson.HeldFact(body)
 		return ok
 	}
 	if !listed() {

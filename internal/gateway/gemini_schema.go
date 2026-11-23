@@ -84,7 +84,7 @@ func collectGeminiUntyped(body []byte, root, node gjson.Result, isRoot bool, ins
 	case node.IsObject():
 		if !node.Get("type").Exists() && node.Index > 0 && node.Index < len(body) && body[node.Index] == '{' {
 			if t := geminiSchemaType(root, node, isRoot); t != "" {
-				*ins = append(*ins, typeInsert{node.Index, `"` + t + `"`})
+				*ins = append(*ins, typeInsert{At: node.Index, Typ: `"` + t + `"`})
 			}
 		}
 		node.ForEach(func(key, v gjson.Result) bool {

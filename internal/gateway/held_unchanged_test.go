@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // heldWritten lists the held bodies found written in place when they were
@@ -23,7 +25,7 @@ var heldWritten struct {
 // against the bytes it was held with (checkHeldBody).
 func guardHeldBodies() {
 	seed := maphash.MakeSeed()
-	checkHeldBody = func(body []byte) func() {
+	wirejson.SetCheckHeldBody(func(body []byte) func() {
 		sum := maphash.Bytes(seed, body)
 		return func() {
 			if maphash.Bytes(seed, body) == sum {
@@ -33,7 +35,7 @@ func guardHeldBodies() {
 			heldWritten.bodies = append(heldWritten.bodies, string(body))
 			heldWritten.Unlock()
 		}
-	}
+	})
 }
 
 // heldWrittenAfter fails a run in which a held body was written in place.
@@ -53,7 +55,7 @@ func heldWrittenAfter(code int) int {
 // the bodies decodeJSON shares, and factsOf reads once, must stay as they
 // were read.
 func TestHeldBodyWrittenIsCaught(t *testing.T) {
-	if checkHeldBody == nil {
+	if !wirejson.HasCheckHeldBody() {
 		t.Fatal("TestMain left held bodies unchecked")
 	}
 	ctx, done := context.WithCancel(context.Background())
@@ -113,15 +115,4 @@ func waitHeldReleased(t *testing.T, body []byte) {
 	}
 }
 
-func sharesBodyListed(body []byte) bool {
-	l := heldBodies.list.Load()
-	if l == nil {
-		return false
-	}
-	for _, b := range *l {
-		if &b[0] == &body[0] {
-			return true
-		}
-	}
-	return false
-}
+func sharesBodyListed(body []byte) bool { return wirejson.IsHeldBody(body) }

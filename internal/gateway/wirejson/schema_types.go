@@ -1,4 +1,4 @@
-package gateway
+package wirejson
 
 import (
 	"bytes"
@@ -11,25 +11,25 @@ import (
 
 // withTypes is body with each insert's type written after its schema's
 // opening brace; a brace named twice gets it once.
-func withTypes(body []byte, ins []typeInsert) []byte {
+func withTypes(body []byte, ins []TypeInsert) []byte {
 	if len(ins) == 0 {
 		return body
 	}
-	sort.SliceStable(ins, func(i, j int) bool { return ins[i].at < ins[j].at })
+	sort.SliceStable(ins, func(i, j int) bool { return ins[i].At < ins[j].At })
 	var out bytes.Buffer
 	out.Grow(len(body) + len(ins)*24)
 	last := -1
 	for _, in := range ins {
-		if in.at == last {
+		if in.At == last {
 			continue
 		}
 		start := last + 1
-		out.Write(body[start : in.at+1])
-		out.WriteString(`"type":` + in.typ)
-		if !emptyObjectAt(body, in.at) {
+		out.Write(body[start : in.At+1])
+		out.WriteString(`"type":` + in.Typ)
+		if !emptyObjectAt(body, in.At) {
 			out.WriteByte(',')
 		}
-		last = in.at
+		last = in.At
 	}
 	out.Write(body[last+1:])
 	return out.Bytes()
@@ -50,9 +50,11 @@ func emptyObjectAt(body []byte, at int) bool {
 	return false
 }
 
-type typeInsert struct {
-	at  int    // the schema's opening brace
-	typ string // the type as JSON: "string", or ["string","null"]
+// TypeInsert describes a JSON Schema type field to insert immediately after
+// the opening brace at byte offset At.
+type TypeInsert struct {
+	At  int    // the schema's opening brace
+	Typ string // the type as JSON: "string", or ["string","null"]
 }
 
 // valuesType is the JSON Schema type all of vals have, "" when there are

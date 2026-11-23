@@ -1,4 +1,4 @@
-package gateway
+package wirejson
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/tidwall/gjson"
 )
 
@@ -93,8 +94,8 @@ func decodeJSONIn(data []byte, dst any, share bool) error {
 var heldBodies struct {
 	sync.Mutex
 	list atomic.Pointer[[][]byte]
-	// facts: a held body's bodyFacts, by the body's first byte (factsOf)
-	facts map[*byte]heldFacts
+	// facts: opaque per-body memoized metadata keyed by the body's first byte
+	facts map[*byte]any
 	// long: what longBody found of a held body, by its first byte
 	long map[*byte]heldLong
 }
@@ -139,8 +140,8 @@ func holdBody(ctx context.Context, body []byte) {
 	heldBodies.list.Store(&next)
 	heldBodies.Unlock()
 	var unchanged func()
-	if checkHeldBody != nil {
-		unchanged = checkHeldBody(body)
+	if fn, ok := checkHeldBody.Get(); ok {
+		unchanged = fn(body)
 	}
 	context.AfterFunc(ctx, func() {
 		if unchanged != nil {
@@ -166,7 +167,7 @@ func holdBody(ctx context.Context, body []byte) {
 // read from it is kept by it (factsOf): a body changed in place would
 // change them under their holders, or leave them saying what it no longer
 // does, so every route the tests serve checks it never is.
-var checkHeldBody func(body []byte) (released func())
+var checkHeldBody hook.Slot[func(body []byte) (released func())]
 
 // inHeldBody says whether raw lies within a body holdBody holds and is
 // at least 1/heldShareMost of it. A value kept past its request — a

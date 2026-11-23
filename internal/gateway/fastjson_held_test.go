@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -20,11 +21,11 @@ func sharesBody(part, whole []byte) bool {
 }
 
 // heldCount is how many bodies heldBodies lists now.
-func heldCount() int {
-	if l := heldBodies.list.Load(); l != nil {
-		return len(*l)
-	}
-	return 0
+func heldCount() int { return wirejson.HeldCount() }
+
+func memoBody(tag string) []byte {
+	return []byte(`{"model":"` + tag + `","messages":[{"role":"user","content":"` +
+		strings.Repeat("a long prompt ", 6000) + `"}]}`)
 }
 
 // A request's messages decoded as raw values, as each of its readers
