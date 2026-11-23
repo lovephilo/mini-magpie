@@ -121,4 +121,3 @@ func TestCheapestFirstIsAGroupsOnly(t *testing.T) {
 		t.Fatalf("the group didn't keep Cheapest first: %+v", gs)
 	}
 }
-

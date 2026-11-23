@@ -93,7 +93,7 @@ func TestLoopbackPorts(t *testing.T) {
 		"https://auth.huaweicloud.com/authui/login?site=intl&locale=en-us&service=" + url.QueryEscape("https://codearts.ap-southeast-1.huaweicloud.com/portal/authorize?theme=t&client_id=c&port=37093&code_challenge=x"): "37093",
 		"https://codearts.huaweicloud.com/portal/authorize?theme=t&client_id=c&port=37094&code_challenge=x":                                                                                                               "37094",
 		"https://zcode.z.ai/x?redirect_uri=https%3A%2F%2Fzcode.z.ai%2Fapp%2Foauth%2Flogin":                                                                                                                                "",
-		"https://github.com/login/device":                                                                                                                                                                                 "",
+		"https://github.com/login/device": "",
 	} {
 		if got := strings.Join(loopbackPorts(page), ","); got != want {
 			t.Errorf("loopbackPorts(%s) = %q, want %q", page, got, want)
