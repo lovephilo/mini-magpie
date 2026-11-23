@@ -188,15 +188,59 @@ hard compatibility invariants:
 - Removed `Dir()`-only imports of `internal/settings` in `browserext`,
   `mcpauth`, and `oidc` in favor of `appdir.Config()` (`2b864bef`).
 
-### Phase 2: Replace Global Mutable Hooks with Explicit Dependency Injection
-- Eliminate the 44 exported package-level mutable `func` variables wired via
-  `init()` in three incremental batches:
-  - **2A**: Infrastructure packages (`netproxy`, `settings`, `catalog`, `edit`).
-  - **2B**: `provider` <-> `gateway` / `usage` / `access` narrow port interfaces.
-  - **2C**: Introduce a single composition root (`internal/app`) wiring
-    `gateway.Server`, `gui.App`, `cli`, and `tui` via explicit `Deps`.
-- Add a static AST guard test forbidding new exported mutable package-level
-  `func` hooks under `internal/`.
+---
+
+## ADR-003: Concurrency-Safe `hook.Slot[F]` Ports & AST Guard for Cross-Package Callbacks
+
+- **Status**: Accepted (2026-11-24)
+- **Context**: mini-magpie had 44 exported package-level mutable `func` globals
+  (6 dead post-fork hooks removed in Phase 0.5, 38 active cross-package hooks).
+  Raw mutable `var Foo func(...)` globals suffered from three real issues:
+  1. Unsynchronized reads on hot HTTP/background goroutines racing against
+     writes at startup or in tests.
+  2. Manual `was := pkg.Foo; pkg.Foo = ...; t.Cleanup(...)` boilerplate across
+     dozens of tests, several of which leaked state by resetting to `nil`
+     instead of restoring the previous value.
+  3. Moving all `init()` wiring out of mid-layer packages (`usage`, `netproxy`,
+     `library`, `gateway`) into a top-level `internal/app` composition root
+     would break mid-layer unit/integration tests (`internal/gateway`,
+     `internal/provider`, `internal/library`) that cannot import a top-level
+     `internal/app` without introducing import cycles.
+- **Decision**:
+  1. Introduce a zero-dependency generic atomic slot `internal/hook.Slot[F]`
+     with lock-free `Get()`/`IsSet()` reads and `Set(fn) (restore func())` /
+     `Snapshot() (restore func())` writers.
+  2. Replace all **38** active cross-package exported mutable `func` globals
+     across `settings`, `netproxy`, `edit`, `catalog`, `provider`, `codexcat`,
+     `plugin`, `probelog`, `access`, `mcpauth`, `memory`, `gateway`, `agent`,
+     `usage`, `usageapi`, `library`, and `gui` with encapsulated atomic `Set*`
+     setters (preserving package-level `init()` self-registration where
+     mid-layer tests rely on linked-in collaborators, while keeping top-level
+     entrypoints wired in `internal/cli` and `internal/gui`).
+  3. Add a repository-wide AST guard test
+     (`internal/hook/no_mutable_func_globals_test.go`) forbidding any new
+     exported mutable package-level `func` globals under `internal/` or
+     `plugins/` (only 11 documented default-implemented test seams such as
+     clocks and paths remain allowlisted).
+- **Consequences**:
+  - Eliminates all 38 unsynchronized exported `func` globals and manual
+    save/restore test leaks with zero import-cycle churn.
+  - Any future contributor or agent attempting to add a new exported mutable
+    `func` global hits an immediate CI failure directing them to `hook.Slot[F]`.
+
+---
+
+### Phase 2: Replace Global Mutable Hooks with Explicit Port Slots *(Completed — see ADR-003)*
+- **2A** (`00435b75`): Replaced the 6 infrastructure mutable `func` globals
+  (`settings.SSHAddress`, `netproxy.HTTP1`, `edit.Mark`, `catalog.UserSame`,
+  `catalog.Forget`, `catalog.Changed`) with atomic setters and restore helpers.
+- **2B** (`1acdb5fa`): Introduced `internal/hook.Slot[F]` and replaced 18
+  mid-layer mutable `func` globals across `provider`, `codexcat`, `plugin`,
+  `probelog`, `access`, `mcpauth`, and `memory`.
+- **2C** (`bb8e4303`): Replaced the final 14 upper-layer mutable `func` globals
+  across `gateway`, `agent`, `usage`, `usageapi`, `library`, and `gui`, and
+  added the repository-wide static AST guard test
+  `internal/hook/no_mutable_func_globals_test.go`.
 
 ### Phase 3: Decompose God Packages (`internal/gateway` & `internal/provider`)
 - Split `internal/gateway` (~118k LOC) into cohesive internal subpackages
