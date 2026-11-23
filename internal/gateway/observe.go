@@ -94,8 +94,8 @@ func (o *observed) attempt(call Call, attempt Try, providerID, effort string, he
 				bodies.wholeOut = held.held.Bytes()
 				bodies.wholeOutCut = false
 			} else if capture.whole != nil {
-				bodies.wholeOutCut = capture.whole.cut()
-				if data, err := capture.whole.read(); err == nil {
+				bodies.wholeOutCut = capture.whole.Cut()
+				if data, err := capture.whole.Read(); err == nil {
 					bodies.wholeOut = data
 				}
 			}

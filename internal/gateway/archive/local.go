@@ -1,4 +1,4 @@
-package gateway
+package archive
 
 // The request archive on this computer (CyberCaius on Discord): while sync
 // has no S3 bucket for it, a call is kept in magpie's own folder, at
@@ -27,9 +27,9 @@ import (
 // ErrNotArchived is a name the archive on this computer has nothing at.
 var ErrNotArchived = errors.New("not in the archive on this computer")
 
-// LocalArchiveCap is how large the archive on this computer grows, in
+// LocalCap is how large the archive on this computer grows, in
 // bytes: settings' RequestArchiveLocalMB, a GiB unless set.
-func LocalArchiveCap() int64 {
+func LocalCap() int64 {
 	mb := settings.Shared().RequestArchiveLocalMB
 	if mb <= 0 {
 		mb = 1024
@@ -41,8 +41,8 @@ func LocalArchiveCap() int64 {
 // is, and Open to read a call back.
 type DiskArchive struct {
 	Dir string
-	// cap is the most it holds, in bytes; LocalArchiveCap when nil
-	cap func() int64
+	// Cap is the most it holds, in bytes; LocalCap when nil.
+	Cap func() int64
 
 	mu    sync.Mutex
 	total int64 // the folder's size as last counted, and added to since
@@ -54,9 +54,9 @@ var (
 	localArchives = map[string]*DiskArchive{}
 )
 
-// LocalArchive is the archive in magpie's folder: request-archive under
+// Local is the archive in magpie's folder: request-archive under
 // ~/.config/magpie, or a portable magpie's data folder.
-func LocalArchive() *DiskArchive {
+func Local() *DiskArchive {
 	dir := filepath.Join(settings.Dir(), "request-archive")
 	localMu.Lock()
 	defer localMu.Unlock()
@@ -68,7 +68,7 @@ func LocalArchive() *DiskArchive {
 	return d
 }
 
-// file is where name, "archive/<date>/<id>.json" as ArchiveName makes it,
+// file is where name, "archive/<date>/<id>.json" as Name makes it,
 // is kept; false for any other name.
 func (d *DiskArchive) file(name string) (string, bool) {
 	rest, ok := strings.CutPrefix(name, "archive/")
@@ -77,7 +77,7 @@ func (d *DiskArchive) file(name string) (string, bool) {
 	if !ok || !ok2 || !ok3 {
 		return "", false
 	}
-	if _, ok := ArchiveName(date, id); !ok {
+	if _, ok := Name(date, id); !ok {
 		return "", false
 	}
 	return filepath.Join(d.Dir, date, id+".json"), true
@@ -189,9 +189,9 @@ func (d *DiskArchive) added(n int64, kept string) {
 	} else {
 		d.total += n
 	}
-	most := LocalArchiveCap()
-	if d.cap != nil {
-		most = d.cap()
+	most := LocalCap()
+	if d.Cap != nil {
+		most = d.Cap()
 	}
 	if d.total <= most {
 		return

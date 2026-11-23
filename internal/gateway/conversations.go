@@ -70,12 +70,12 @@ func recordConversation(w http.ResponseWriter, r *http.Request, proto provider.P
 	body = leanImages(body, false)
 	input := append([]byte(nil), body[:min(len(body), conversationBodyMax)]...)
 	sink := &conversationWriter{captureResponseWriter: &captureResponseWriter{
-		ResponseWriter: w, full: &spool{limit: conversationBodyMax, pattern: "magpie-conversation-*"},
+		ResponseWriter: w, full: &spool{Limit: conversationBodyMax, Pattern: "magpie-conversation-*"},
 	}}
 	return sink, func() {
-		defer sink.full.discard()
-		cut := len(body) > conversationBodyMax || sink.full.cut()
-		output, err := sink.full.read()
+		defer sink.full.Discard()
+		cut := len(body) > conversationBodyMax || sink.full.Cut()
+		output, err := sink.full.Read()
 		if err != nil {
 			log.Printf("gateway conversation capture failed: %v", err)
 			return

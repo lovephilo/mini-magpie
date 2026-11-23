@@ -309,16 +309,16 @@ func (t *remoteTurn) refused() {
 // tee reads the reply as it is relayed; finish keeps the turn once it is
 // read, if it completed.
 func (t *remoteTurn) tee(rc io.ReadCloser, ctype string) (io.ReadCloser, func()) {
-	sp := &spool{limit: prevReplyMax, pattern: "magpie-remoteturn-*"}
+	sp := &spool{Limit: prevReplyMax, Pattern: "magpie-remoteturn-*"}
 	tr := &teeBody{ReadCloser: rc, sp: sp, ctype: ctype}
 	return tr, func() {
-		defer sp.discard()
+		defer sp.Discard()
 		tr.mu.Lock()
 		defer tr.mu.Unlock()
-		if sp.cut() {
+		if sp.Cut() {
 			return
 		}
-		reply, err := sp.read()
+		reply, err := sp.Read()
 		if err != nil || len(reply) == 0 {
 			return
 		}
@@ -344,7 +344,7 @@ type teeBody struct {
 func (b *teeBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	b.mu.Lock()
-	b.sp.add(p[:n])
+	b.sp.Add(p[:n])
 	b.mu.Unlock()
 	return n, err
 }

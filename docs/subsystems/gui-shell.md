@@ -694,7 +694,7 @@ sent upstream for the call, its method, address and headers, and the
 status, protocol, headers and time of its answer, or the error in place of
 one (`wireHeadersView` in plugins/usage/page.js; `headers` in
 `/api/gateway/call`, `Call.Headers`,
-[`wire_headers.go`](../../internal/gateway/wire_headers.go)). The client's
+[`archive/headers.go`](../../internal/gateway/archive/headers.go)). The client's
 are taken by `headerLogged` in `Handler()` for every request that isn't a
 GET, HEAD or OPTIONS; what goes upstream by `rpmTransport`, under
 `s.client`, as it is sent (so a header Go's transport adds itself,

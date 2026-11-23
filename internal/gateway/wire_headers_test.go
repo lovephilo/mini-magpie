@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	gwarchive "github.com/lovephilo/mini-magpie/internal/gateway/archive"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -94,15 +94,15 @@ func TestRecentCallHeadersEachTry(t *testing.T) {
 // past headerTriesMost, only counted; and a call whose context keeps no
 // log (magpie's own) keeps nothing.
 func TestPluginHandOffHeaders(t *testing.T) {
-	l := &headerLog{in: http.Header{"Cookie": {"a=b"}}}
+	l := gwarchive.NewHeaderLog(http.Header{"Cookie": {"a=b"}})
 	ctx := t.Context()
-	req := httptest.NewRequest("POST", "https://plugin.invalid/v1/messages", nil).WithContext(context.WithValue(ctx, headerLogKey{}, l))
+	req := httptest.NewRequest("POST", "https://plugin.invalid/v1/messages", nil).WithContext(gwarchive.WithHeaderLog(ctx, l))
 	req.Header.Set("X-Api-Key", "plugin-key-secret-123")
 	req.Header.Set("Anthropic-Version", "2023-06-01")
 	for range headerTriesMost + 3 {
 		provider.ObservePluginSend("cursor", req)(&http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}}, nil)
 	}
-	h := l.masked()
+	h := l.Masked()
 	if len(h.Upstream) != headerTriesMost || h.More != 3 {
 		t.Fatalf("%d kept, %d more", len(h.Upstream), h.More)
 	}

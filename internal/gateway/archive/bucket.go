@@ -1,4 +1,4 @@
-package gateway
+package archive
 
 // The request archive in the bucket is kept to a size, as the one on this
 // computer is (archive_local.go): RequestArchiveMB, a GiB unless set. Past
@@ -20,24 +20,17 @@ import (
 	"context"
 	"log"
 	"sort"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
-// archiveKeeper is a bucket that can be listed and removed from: the S3
-// sync's (davsync.Bucket).
-type archiveKeeper interface {
-	Each(ctx context.Context, prefix string, f func(name string, size int64)) error
-	Delete(ctx context.Context, name string) error
-	Where() string
-}
-
-// BucketArchiveCap is how large the archive in the bucket grows, in bytes:
+// BucketCap is how large the archive in the bucket grows, in bytes:
 // settings' RequestArchiveMB, a GiB unless set.
-func BucketArchiveCap() int64 {
+func BucketCap() int64 {
 	mb := settings.Shared().RequestArchiveMB
 	if mb <= 0 {
 		mb = 1024
@@ -55,40 +48,73 @@ var bucketKept struct {
 	during  map[string]int64 // calls uploaded while a pass runs, by name
 }
 
-// bucketCap is the size; a test's own when set.
-var bucketCap = BucketArchiveCap
+var bucketCapSlot hook.Slot[func() int64]
 
-// archiveFirstPrune is how long after the gateway starts the bucket is
-// first listed: once start's own work is done.
-var archiveFirstPrune = 2 * time.Minute
+func currentBucketCap() int64 {
+	if fn, ok := bucketCapSlot.Get(); ok {
+		return fn()
+	}
+	return BucketCap()
+}
 
-// KeepBucketArchiveBounded brings the archive in the bucket under its size
+// SetBucketCap overrides BucketCap for tests and returns a restore function.
+func SetBucketCap(fn func() int64) (restore func()) {
+	return bucketCapSlot.Set(fn)
+}
+
+const defaultFirstPrune = 2 * time.Minute
+
+var firstPruneOverride atomic.Int64 // 0 = default, < 0 = immediate (0s), > 0 = duration
+
+func currentFirstPrune() time.Duration {
+	v := firstPruneOverride.Load()
+	switch {
+	case v == 0:
+		return defaultFirstPrune
+	case v < 0:
+		return 0
+	default:
+		return time.Duration(v)
+	}
+}
+
+// SetFirstPruneDelay overrides the startup delay before KeepBucketBounded
+// first lists the bucket (pass 0 for immediate), returning a restore function.
+func SetFirstPruneDelay(d time.Duration) (restore func()) {
+	var enc int64
+	if d <= 0 {
+		enc = -1
+	} else {
+		enc = int64(d)
+	}
+	prev := firstPruneOverride.Swap(enc)
+	return func() { firstPruneOverride.Store(prev) }
+}
+
+// KeepBucketBounded brings the archive in the bucket under its size
 // once the serving magpie has started, for a bucket grown before the size
 // was kept: on or off, the archive's own objects past the size go.
-func KeepBucketArchiveBounded(ctx context.Context) {
-	t := time.NewTimer(archiveFirstPrune)
+func KeepBucketBounded(ctx context.Context) {
+	t := time.NewTimer(currentFirstPrune())
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
 		return
 	case <-t.C:
 	}
-	fn, ok := archiveBucket.Get()
-	if !ok {
-		return
-	}
-	b, ok := fn()
+	b, ok := Bucket()
 	if !ok || b == nil {
 		return
 	}
-	if k, ok := b.(archiveKeeper); ok {
+	if k, ok := b.(Keeper); ok {
 		pruneBucketArchive(ctx, k, "")
 	}
 }
 
-// bucketAdded counts n bytes just uploaded at kept, and starts a pass that
+// BucketAdded counts n bytes just uploaded at kept, and starts a pass that
 // removes the oldest calls when the count is past the size, or not known.
-func bucketAdded(k archiveKeeper, kept string, n int64) {
+// If pending is non-nil, any background prune pass is tracked on it.
+func BucketAdded(k Keeper, kept string, n int64, pending *sync.WaitGroup) {
 	bucketKept.mu.Lock()
 	if bucketKept.where != k.Where() {
 		bucketKept.where, bucketKept.known = k.Where(), false
@@ -102,7 +128,7 @@ func bucketAdded(k archiveKeeper, kept string, n int64) {
 	}
 	if bucketKept.known {
 		bucketKept.total += n
-		if bucketKept.total <= bucketCap() {
+		if bucketKept.total <= currentBucketCap() {
 			bucketKept.mu.Unlock()
 			return
 		}
@@ -110,9 +136,13 @@ func bucketAdded(k archiveKeeper, kept string, n int64) {
 	bucketKept.mu.Unlock()
 	// its own goroutine: a bucket of tens of thousands of calls takes a
 	// while to bring under the size, and uploads go on meanwhile
-	archivePending.Add(1)
+	if pending != nil {
+		pending.Add(1)
+	}
 	go func() {
-		defer archivePending.Done()
+		if pending != nil {
+			defer pending.Done()
+		}
 		pruneBucketArchive(context.Background(), k, kept)
 	}()
 }
@@ -124,7 +154,7 @@ func bucketAdded(k archiveKeeper, kept string, n int64) {
 // when that brings the count past the size. Before, any upload during a
 // pass ran another, which mostly listed a bucket the first had just
 // listed: on one CPU a LIST per three calls, not per tenth of the size.
-func pruneBucketArchive(ctx context.Context, k archiveKeeper, kept string) {
+func pruneBucketArchive(ctx context.Context, k Keeper, kept string) {
 	bucketKept.mu.Lock()
 	if bucketKept.pruning {
 		bucketKept.mu.Unlock()
@@ -136,7 +166,7 @@ func pruneBucketArchive(ctx context.Context, k archiveKeeper, kept string) {
 		total, listed, err := pruneBucketOnce(ctx, k, kept)
 		bucketKept.mu.Lock()
 		if err != nil {
-			log.Printf("request archive: keeping %s under %d MiB: %v", k.Where(), bucketCap()>>20, err)
+			log.Printf("request archive: keeping %s under %d MiB: %v", k.Where(), currentBucketCap()>>20, err)
 			// counted as known all the same, so a bucket that can't be
 			// listed is tried again only a tenth of the size later, not
 			// on every upload
@@ -150,7 +180,7 @@ func pruneBucketArchive(ctx context.Context, k archiveKeeper, kept string) {
 		}
 		bucketKept.during = map[string]int64{}
 		bucketKept.where, bucketKept.total, bucketKept.known = k.Where(), total, true
-		if !unlisted || total <= bucketCap() || err != nil || ctx.Err() != nil {
+		if !unlisted || total <= currentBucketCap() || err != nil || ctx.Err() != nil {
 			bucketKept.pruning, bucketKept.during = false, nil
 			bucketKept.mu.Unlock()
 			return
@@ -166,12 +196,12 @@ type bucketCall struct {
 
 // pruneBucketOnce is one pass: the archive's bytes after it, and the
 // calls its listing had.
-func pruneBucketOnce(ctx context.Context, k archiveKeeper, kept string) (int64, map[string]bool, error) {
+func pruneBucketOnce(ctx context.Context, k Keeper, kept string) (int64, map[string]bool, error) {
 	var calls []bucketCall
 	var total int64
 	listed := map[string]bool{}
 	err := k.Each(ctx, "archive/", func(name string, size int64) {
-		if !archiveObject(name) {
+		if !IsObject(name) {
 			return // not one magpie made: never counted, never removed
 		}
 		calls = append(calls, bucketCall{name, size})
@@ -181,7 +211,7 @@ func pruneBucketOnce(ctx context.Context, k archiveKeeper, kept string) (int64, 
 	if err != nil {
 		return total, listed, err
 	}
-	most := bucketCap()
+	most := currentBucketCap()
 	if total <= most {
 		return total, listed, nil
 	}
@@ -244,17 +274,4 @@ func pruneBucketOnce(ctx context.Context, k archiveKeeper, kept string) (int64, 
 		log.Printf("request archive: removed the %d oldest calls in %s, kept under %d MiB", len(gone), k.Where(), most>>20)
 	}
 	return total + back, listed, lastErr
-}
-
-// archiveObject says whether name, as the bucket lists it, is a call
-// magpie archived: "archive/<date>/<id>.json" as ArchiveName makes it.
-func archiveObject(name string) bool {
-	rest, ok := strings.CutPrefix(name, "archive/")
-	date, base, ok2 := strings.Cut(rest, "/")
-	id, ok3 := strings.CutSuffix(base, ".json")
-	if !ok || !ok2 || !ok3 {
-		return false
-	}
-	n, ok := ArchiveName(date, id)
-	return ok && n == name
 }

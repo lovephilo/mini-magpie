@@ -2471,7 +2471,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	holdBody(r.Context(), plain)
 	capture := &captureResponseWriter{ResponseWriter: w}
 	if wholeBodies {
-		capture.whole = &spool{limit: wholeBodyLimit, pattern: "magpie-whole-*"}
+		capture.whole = &spool{Limit: wholeBodyLimit, Pattern: "magpie-whole-*"}
 	}
 	w = capture
 	// the agent it is recorded as, the one on the computer it was passed
@@ -2525,8 +2525,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		call.ResponseBody = capture.body.text()
 		call.ResponseTruncated = capture.body.truncated
 		if capture.whole != nil {
-			call.wholeOutCut = capture.whole.cut()
-			if b, err := capture.whole.read(); err == nil {
+			call.wholeOutCut = capture.whole.Cut()
+			if b, err := capture.whole.Read(); err == nil {
 				call.wholeOut = b
 			}
 		}

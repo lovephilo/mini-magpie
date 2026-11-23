@@ -122,7 +122,7 @@ func TestArchiveNeverOnDiskUnasked(t *testing.T) {
 // under it; the call just kept stays, and a temporary file a write left an
 // hour ago goes.
 func TestLocalArchiveRemovesOldestPastItsSize(t *testing.T) {
-	d := &DiskArchive{Dir: t.TempDir(), cap: func() int64 { return 1000 }}
+	d := &DiskArchive{Dir: t.TempDir(), Cap: func() int64 { return 1000 }}
 	ctx := context.Background()
 	body := []byte(strings.Repeat("x", 200))
 	name := func(day, i int) string {

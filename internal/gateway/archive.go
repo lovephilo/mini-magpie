@@ -5,25 +5,14 @@ package gateway
 // taken out first — in the user's own S3 bucket, the one sync keeps its
 // backup in, at <prefix>/magpie/archive/<date>/<id>.json, or, while sync
 // has no bucket and RequestArchiveLocal is on, in the same file on this
-// computer (archive_local.go): the call's date,
-// in UTC, and an id of its own, sent back on the response as
-// X-Magpie-Archive-Id. The call, and its rows in the usage log, carry
-// "<date>/<id>", for the Gateway and Usage pages to read it back by.
-//
-// The bodies are kept whole, not as Recent calls has them (the first 256
-// KB), up to archiveLimit each (#447): the response is written to a
-// temporary file as it goes to the agent, and the request to one once it
-// is answered, so a call waiting for its upload holds no body in memory.
-//
-// The upload goes after the request, one at a time and never holding one
-// up: a queue of a few calls, and a call that finds it full is dropped,
-// with a line in the log, as is one the bucket refuses.
+// computer (archive/local.go): the call's date, in UTC, and an id of its own,
+// sent back on the response as X-Magpie-Archive-Id. The call, and its rows
+// in the usage log, carry "<date>/<id>", for the Gateway and Usage pages to
+// read it back by.
 
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -32,43 +21,69 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lovephilo/mini-magpie/internal/hook"
+	gwarchive "github.com/lovephilo/mini-magpie/internal/gateway/archive"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/redact"
-	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
-// Putter is a bucket the archive is written to.
-type Putter interface {
-	Put(ctx context.Context, name string, data []byte) error
+// Exported bridge aliases to internal/gateway/archive preserving the public
+// gateway archive and wire-header APIs.
+type (
+	Putter          = gwarchive.Putter
+	ArchivePart     = gwarchive.Part
+	DiskArchive     = gwarchive.DiskArchive
+	CallHeaders     = gwarchive.CallHeaders
+	UpstreamHeaders = gwarchive.UpstreamHeaders
+)
+
+type (
+	spool     = gwarchive.Spool
+	headerLog = gwarchive.HeaderLog
+)
+
+const (
+	ArchiveHeader   = gwarchive.Header
+	headerTriesMost = gwarchive.HeaderTriesMost
+)
+
+var ErrNotArchived = gwarchive.ErrNotArchived
+
+func SetArchiveBucket(fn func() (Putter, bool)) (restore func()) { return gwarchive.SetBucket(fn) }
+func ArchiveName(date, id string) (string, bool)                 { return gwarchive.Name(date, id) }
+func LocalArchiveCap() int64                                     { return gwarchive.LocalCap() }
+func LocalArchive() *DiskArchive                                 { return gwarchive.Local() }
+func BucketArchiveCap() int64                                    { return gwarchive.BucketCap() }
+func KeepBucketArchiveBounded(ctx context.Context)               { gwarchive.KeepBucketBounded(ctx) }
+
+func archiveLimit() int64                            { return gwarchive.Limit() }
+func archiveObject(name string) bool                 { return gwarchive.IsObject(name) }
+func headerLogged(h http.Handler) http.Handler       { return gwarchive.HeaderLogged(h) }
+func headerLogOf(ctx context.Context) *headerLog     { return gwarchive.HeaderLogOf(ctx) }
+func scrubHeaders(h http.Header) map[string][]string { return gwarchive.ScrubHeaders(h) }
+func scrubQuery(q string) string                     { return gwarchive.ScrubQuery(q) }
+func scrubURL(u *url.URL) string                     { return gwarchive.ScrubURL(u) }
+func upstreamBegins(req *http.Request, plugin string) func(*http.Response, error) {
+	return gwarchive.UpstreamBegins(req, plugin)
 }
 
-var archiveBucket hook.Slot[func() (Putter, bool)]
-
-// SetArchiveBucket installs the S3 archive bucket provider (wired by main)
-// and returns a function restoring the previous provider.
-func SetArchiveBucket(fn func() (Putter, bool)) (restore func()) {
-	return archiveBucket.Set(fn)
+func init() {
+	// a plugin's account sends through the plugin, past the gateway's
+	// transport (provider.Provider.Do)
+	provider.SetSendsThroughPlugin(func(id string, req *http.Request) func(*http.Response, error) {
+		return gwarchive.UpstreamBegins(req, id)
+	})
 }
 
-// ArchiveHeader carries a call's archive id on its response.
-const ArchiveHeader = "X-Magpie-Archive-Id"
+// Headers is c's headers both ways, masked, nil when none were kept (a
+// call from before this, or one magpie made for itself).
+func (c Call) Headers() *CallHeaders {
+	return c.headers.Masked()
+}
 
 // archiveQueue is how many calls wait for their upload at most: their
 // bodies wait in files, so only their headers are held, however fast calls
 // come.
 const archiveQueue = 16
-
-// archiveLimit is how much of each body the archive keeps, in bytes:
-// settings' RequestArchiveMaxMB, 32 MiB unless set, at most a GiB. A body
-// is read whole into memory once, for its secrets to be taken out, while
-// its call is uploaded, one call at a time.
-func archiveLimit() int64 {
-	mb := settings.Shared().RequestArchiveMaxMB
-	if mb <= 0 {
-		mb = 32
-	}
-	return int64(min(mb, 1024)) << 20
-}
 
 // wire is what an archived call keeps besides what Call has: the request's
 // method, path, headers and whole body, the response's, and where it goes.
@@ -83,49 +98,19 @@ type wire struct {
 	to           Putter
 }
 
-// archiveDest is where a call is archived, and false when it isn't: the S3
-// bucket sync is to while RequestArchive is on, or, with no bucket, this
-// computer's folder while RequestArchiveLocal is on (archive_local.go). A
-// bucket that goes away never sends calls to the disk in its place: that
-// takes the local switch, turned on at this computer.
-func archiveDest() (Putter, bool) {
-	s := settings.Load()
-	if !s.RequestArchive && !s.RequestArchiveLocal {
-		return nil, false // off, as it is unless turned on: sync's file isn't read
-	}
-	if fn, ok := archiveBucket.Get(); ok {
-		if b, ok := fn(); ok && b != nil {
-			return b, s.RequestArchive
-		}
-	}
-	if s.RequestArchiveLocal {
-		return LocalArchive(), true
-	}
-	return nil, false
-}
-
 // archiving is r's wire when the archive is on, nil otherwise: nothing is
 // kept, and nothing sent. body is the request's, as Recent calls has it
 // before the first 256 KB is cut from it.
 func archiving(r *http.Request, res *captureResponseWriter, start time.Time, body []byte) *wire {
-	to, ok := archiveDest()
+	to, ok := gwarchive.Dest()
 	if !ok {
 		return nil
 	}
-	name, id := archiveID(start)
+	name, id := gwarchive.NewID(start)
 	res.Header().Set(ArchiveHeader, id)
-	res.full = &spool{limit: archiveLimit()}
+	res.full = &spool{Limit: archiveLimit()}
 	return &wire{name: name, method: r.Method, path: r.URL.Path,
 		query: r.URL.RawQuery, req: r.Header.Clone(), body: body, res: res, to: to}
-}
-
-// archiveID is a new call's name in the archive, "<date>/<id>", and its
-// id: the date it began, in UTC, and an id of its own.
-func archiveID(start time.Time) (name, id string) {
-	b := make([]byte, 8)
-	rand.Read(b)
-	id = start.UTC().Format("150405") + "-" + hex.EncodeToString(b)
-	return start.UTC().Format("2006-01-02") + "/" + id, id
 }
 
 // archiveOwn keeps a call magpie made itself, which no client sent it
@@ -135,16 +120,16 @@ func archiveID(start time.Time) (name, id string) {
 // status, head and answer what came back. It is the name c is kept at,
 // "" with the archive off.
 func archiveOwn(c Call, sent *http.Request, body []byte, status int, head http.Header, answer []byte) string {
-	to, ok := archiveDest()
+	to, ok := gwarchive.Dest()
 	if !ok || sent == nil {
 		return ""
 	}
-	name, _ := archiveID(c.Time)
+	name, _ := gwarchive.NewID(c.Time)
 	c.Archive, c.Status, c.wire = name, status, nil
 	w := &wire{name: name, method: sent.Method, path: sent.URL.Path, query: sent.URL.RawQuery, req: sent.Header.Clone(), to: to}
-	req, res := &spool{limit: archiveLimit()}, &spool{limit: archiveLimit()}
-	req.add(body)
-	res.add(answer)
+	req, res := &spool{Limit: archiveLimit()}, &spool{Limit: archiveLimit()}
+	req.Add(body)
+	res.Add(answer)
 	if head == nil {
 		head = http.Header{}
 	}
@@ -165,23 +150,8 @@ func (c *Call) archiveName() string {
 // queue — a request that ended without being recorded.
 func discardArchive(res *captureResponseWriter) {
 	if res.full != nil {
-		res.full.discard()
+		res.full.Discard()
 	}
-}
-
-// ArchiveName is where the archive keeps the call named "<date>/<id>",
-// under the bucket's magpie folder; false for a name not of that shape,
-// which is never one magpie made.
-func ArchiveName(date, id string) (string, bool) {
-	if _, err := time.Parse("2006-01-02", date); err != nil || len(id) == 0 || len(id) > 64 {
-		return "", false
-	}
-	for _, c := range id {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '-') {
-			return "", false
-		}
-	}
-	return "archive/" + date + "/" + id + ".json", true
 }
 
 // Archived is a call as the archive keeps it.
@@ -191,27 +161,11 @@ type Archived struct {
 	Request  ArchivePart `json:"request"`
 	Response ArchivePart `json:"response"`
 	// Upstream: each request magpie sent upstream for it, its headers
-	// both ways (wire_headers.go), their secrets taken out; none in an
+	// both ways (archive/headers.go), their secrets taken out; none in an
 	// archive from before them
 	Upstream []UpstreamHeaders `json:"upstream,omitempty"`
 	// UpstreamMore: the upstream requests past those, not kept
 	UpstreamMore int `json:"upstreamMore,omitempty"`
-}
-
-// ArchivePart is one way of a call: the request, or the response.
-type ArchivePart struct {
-	Method  string              `json:"method,omitempty"`
-	Path    string              `json:"path,omitempty"`
-	Status  int                 `json:"status,omitempty"`
-	Headers map[string][]string `json:"headers"`
-	Body    string              `json:"body"`
-	// Size is the whole body's, in bytes, as the gateway had it, before
-	// its secrets were taken out; none in an archive from before #447
-	Size int64 `json:"size,omitempty"`
-	// Truncated: only the start of the body is kept — its first
-	// RequestArchiveMaxMB, or, in an archive from before #447 (no Size),
-	// its first 256 KB
-	Truncated bool `json:"truncated,omitempty"`
 }
 
 type archiveJob struct {
@@ -237,8 +191,8 @@ func archive(c Call) {
 	w := c.wire
 	// the response's file is the job's now, and the request's body goes
 	// to one, so nothing whole is held while the call waits
-	req := &spool{limit: archiveLimit()}
-	req.add(w.body)
+	req := &spool{Limit: archiveLimit()}
+	req.Add(w.body)
 	w.body = nil
 	res := w.res.full
 	w.res.full = nil
@@ -267,20 +221,20 @@ func queueArchive(j archiveJob) {
 	case archiveJobs <- j:
 	default:
 		archivePending.Done()
-		req.discard()
-		res.discard()
+		req.Discard()
+		res.Discard()
 		log.Printf("request archive: %s dropped: %d uploads already waiting", w.name, archiveQueue)
 	}
 }
 
 func upload(j archiveJob) {
-	defer j.req.discard()
-	defer j.res.discard()
+	defer j.req.Discard()
+	defer j.res.Discard()
 	c := j.c
 	c.wire = nil
 	c.RequestBody, c.ResponseBody = "", ""
-	reqBody, err1 := j.req.read()
-	resBody, err2 := j.res.read()
+	reqBody, err1 := j.req.Read()
+	resBody, err2 := j.res.Read()
 	if err := errors.Join(err1, err2); err != nil {
 		archiveFailed(j.w.name, err)
 		return
@@ -292,11 +246,11 @@ func upload(j archiveJob) {
 	}
 	a := Archived{ID: j.w.name, Call: c,
 		Request: ArchivePart{Method: j.w.method, Path: path, Headers: scrubHeaders(j.w.req),
-			Body: string(redact.ScrubJSON(reqBody)), Size: j.req.size, Truncated: j.req.cut()},
+			Body: string(redact.ScrubJSON(reqBody)), Size: j.req.Size(), Truncated: j.req.Cut()},
 		Response: ArchivePart{Status: c.Status, Headers: scrubHeaders(j.resHead),
-			Body: string(redact.ScrubJSON(resBody)), Size: j.res.size, Truncated: j.res.cut()},
+			Body: string(redact.ScrubJSON(resBody)), Size: j.res.Size(), Truncated: j.res.Cut()},
 	}
-	if h := j.c.headers.masked(); h != nil {
+	if h := j.c.headers.Masked(); h != nil {
 		a.Upstream, a.UpstreamMore = h.Upstream, h.More
 	}
 	// as it reads in the bucket: a query's & and a body's <tags> as they are
@@ -315,8 +269,8 @@ func upload(j archiveJob) {
 		archiveFailed(j.w.name, err)
 		return
 	}
-	if k, ok := j.w.to.(archiveKeeper); ok {
-		bucketAdded(k, "archive/"+j.w.name+".json", int64(buf.Len())) // kept under its size (archive_bucket.go)
+	if k, ok := j.w.to.(gwarchive.Keeper); ok {
+		gwarchive.BucketAdded(k, "archive/"+j.w.name+".json", int64(buf.Len()), &archivePending)
 	}
 	archiveMu.Lock()
 	archiveErr = ""
@@ -336,35 +290,4 @@ func ArchiveError() (string, time.Time) {
 	archiveMu.Lock()
 	defer archiveMu.Unlock()
 	return archiveErr, archiveErrAt
-}
-
-func scrubHeaders(h http.Header) map[string][]string {
-	out := make(map[string][]string, len(h))
-	for k, vs := range h {
-		s := make([]string, len(vs))
-		for i, v := range vs {
-			s[i] = redact.ScrubHeader(k, v)
-		}
-		out[k] = s
-	}
-	return out
-}
-
-// scrubQuery is a query string with the values of secret-named fields
-// (key=, access_token=) and any secret in the others taken out.
-func scrubQuery(q string) string {
-	vs, err := url.ParseQuery(q)
-	if err != nil {
-		return redact.Scrub(q)
-	}
-	for k, v := range vs {
-		for i := range v {
-			if redact.SecretName(k) {
-				v[i] = redact.Scrubbed
-			} else {
-				v[i] = redact.Scrub(v[i])
-			}
-		}
-	}
-	return vs.Encode()
 }

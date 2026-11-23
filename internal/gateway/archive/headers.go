@@ -1,4 +1,4 @@
-package gateway
+package archive
 
 // A call's headers, both ways (usrname1833 on Discord: 查看原始请求和原始响应的
 // http头, for debugging what a capture would show): the client's request
@@ -23,21 +23,25 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/redact"
 )
 
-// headerTriesMost is how many upstream requests a call keeps the headers
+// HeaderTriesMost is how many upstream requests a call keeps the headers
 // of: the first ones, then a count of the rest.
-const headerTriesMost = 8
+const HeaderTriesMost = 8
 
-// headerLog is one call's headers, as they went: the client's, and each
+// HeaderLog is one call's headers, as they went: the client's, and each
 // upstream request's.
-type headerLog struct {
+type HeaderLog struct {
 	mu    sync.Mutex
 	in    http.Header
 	tries []headerTry
 	more  int
+}
+
+// NewHeaderLog constructs a HeaderLog initialized with the client's request headers.
+func NewHeaderLog(in http.Header) *HeaderLog {
+	return &HeaderLog{in: in.Clone()}
 }
 
 type headerTry struct {
@@ -55,36 +59,41 @@ type headerTry struct {
 
 type headerLogKey struct{}
 
-// headerLogged gives each request a client makes of the gateway a log of
+// WithHeaderLog attaches l to ctx so UpstreamBegins records tries against it.
+func WithHeaderLog(ctx context.Context, l *HeaderLog) context.Context {
+	return context.WithValue(ctx, headerLogKey{}, l)
+}
+
+// HeaderLogged gives each request a client makes of the gateway a log of
 // its headers, the client's taken now, before a guard takes a key off
 // them. A GET (a model list, a page) has none: it is no call.
-func headerLogged(h http.Handler) http.Handler {
+func HeaderLogged(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 			h.ServeHTTP(w, r)
 			return
 		}
-		if _, ok := r.Context().Value(headerLogKey{}).(*headerLog); ok {
+		if _, ok := r.Context().Value(headerLogKey{}).(*HeaderLog); ok {
 			h.ServeHTTP(w, r) // a socket's turn, or one handed on inside
 			return
 		}
-		l := &headerLog{in: r.Header.Clone()}
-		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headerLogKey{}, l)))
+		l := NewHeaderLog(r.Header)
+		h.ServeHTTP(w, r.WithContext(WithHeaderLog(r.Context(), l)))
 	})
 }
 
-// headerLogOf is the log of the call ctx is for, nil when it keeps none.
-func headerLogOf(ctx context.Context) *headerLog {
-	l, _ := ctx.Value(headerLogKey{}).(*headerLog)
+// HeaderLogOf is the log of the call ctx is for, nil when it keeps none.
+func HeaderLogOf(ctx context.Context) *HeaderLog {
+	l, _ := ctx.Value(headerLogKey{}).(*HeaderLog)
 	return l
 }
 
-// upstreamBegins notes req, about to go out for the call its context is
+// UpstreamBegins notes req, about to go out for the call its context is
 // for, and is to be told what came back for it. plugin names the plugin
 // it is handed to, "" for one sent to its address. Its headers are taken
 // now, as they go, before a transport under it can add to them.
-func upstreamBegins(req *http.Request, plugin string) func(*http.Response, error) {
-	l := headerLogOf(req.Context())
+func UpstreamBegins(req *http.Request, plugin string) func(*http.Response, error) {
+	l := HeaderLogOf(req.Context())
 	if l == nil {
 		return func(*http.Response, error) {}
 	}
@@ -104,20 +113,12 @@ func upstreamBegins(req *http.Request, plugin string) func(*http.Response, error
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if len(l.tries) >= headerTriesMost {
+		if len(l.tries) >= HeaderTriesMost {
 			l.more++
 			return
 		}
 		l.tries = append(l.tries, t)
 	}
-}
-
-func init() {
-	// a plugin's account sends through the plugin, past the gateway's
-	// transport (provider.Provider.Do)
-	provider.SetSendsThroughPlugin(func(id string, req *http.Request) func(*http.Response, error) {
-		return upstreamBegins(req, id)
-	})
 }
 
 // CallHeaders is a call's headers both ways, every secret taken out.
@@ -146,13 +147,9 @@ type UpstreamHeaders struct {
 	Error    string              `json:"error,omitempty"`
 }
 
-// Headers is c's headers both ways, masked, nil when none were kept (a
-// call from before this, or one magpie made for itself).
-func (c Call) Headers() *CallHeaders {
-	return c.headers.masked()
-}
-
-func (l *headerLog) masked() *CallHeaders {
+// Masked returns the call's headers both ways with all secrets scrubbed, or
+// nil when l is nil.
+func (l *HeaderLog) Masked() *CallHeaders {
 	if l == nil {
 		return nil
 	}
@@ -162,21 +159,53 @@ func (l *headerLog) masked() *CallHeaders {
 	l.mu.Unlock()
 	// kept as each was answered: shown as each went
 	slices.SortStableFunc(tries, func(a, b headerTry) int { return a.start.Compare(b.start) })
-	out := &CallHeaders{Request: scrubHeaders(l.in), Upstream: make([]UpstreamHeaders, 0, len(tries)), More: more}
+	out := &CallHeaders{Request: ScrubHeaders(l.in), Upstream: make([]UpstreamHeaders, 0, len(tries)), More: more}
 	for _, t := range tries {
-		u := UpstreamHeaders{Method: t.method, URL: scrubURL(t.url), Plugin: t.plugin, Request: scrubHeaders(t.sent),
+		u := UpstreamHeaders{Method: t.method, URL: ScrubURL(t.url), Plugin: t.plugin, Request: ScrubHeaders(t.sent),
 			Millis: t.took.Milliseconds(), Status: t.status, Proto: t.proto, Error: redact.Scrub(t.err)}
 		if t.got != nil {
-			u.Response = scrubHeaders(t.got)
+			u.Response = ScrubHeaders(t.got)
 		}
 		out.Upstream = append(out.Upstream, u)
 	}
 	return out
 }
 
+// ScrubHeaders scrubs secrets from all values in h.
+func ScrubHeaders(h http.Header) map[string][]string {
+	out := make(map[string][]string, len(h))
+	for k, vs := range h {
+		s := make([]string, len(vs))
+		for i, v := range vs {
+			s[i] = redact.ScrubHeader(k, v)
+		}
+		out[k] = s
+	}
+	return out
+}
+
+// ScrubQuery returns a query string with the values of secret-named fields
+// (key=, access_token=) and any secret in the others scrubbed.
+func ScrubQuery(q string) string {
+	vs, err := url.ParseQuery(q)
+	if err != nil {
+		return redact.Scrub(q)
+	}
+	for k, v := range vs {
+		for i := range v {
+			if redact.SecretName(k) {
+				v[i] = redact.Scrubbed
+			} else {
+				v[i] = redact.Scrub(v[i])
+			}
+		}
+	}
+	return vs.Encode()
+}
+
 // scrubURL is an address with what may be a secret in it taken out: a
 // password, a key= in its query, a key in its path.
-func scrubURL(u *url.URL) string {
+func ScrubURL(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
@@ -184,7 +213,7 @@ func scrubURL(u *url.URL) string {
 	c.User = nil
 	c.Path, c.RawPath = redact.Scrub(c.Path), ""
 	if c.RawQuery != "" {
-		c.RawQuery = scrubQuery(c.RawQuery)
+		c.RawQuery = ScrubQuery(c.RawQuery)
 	}
 	c.Fragment, c.RawFragment = "", ""
 	return c.String()

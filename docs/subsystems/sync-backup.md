@@ -528,7 +528,7 @@ switch that anyone with the file and the passphrase can use those accounts.
 - The request archive goes to S3 only when sync has a bucket. Its objects are
   separate from the encrypted setup and usage files. In the bucket it is kept
   to `RequestArchiveMB` (1 GiB unless set; synced, as every computer writes
-  the one bucket) by `gateway/archive_bucket.go`: the oldest calls past it
+  the one bucket) by `gateway/archive/bucket.go`: the oldest calls past it
   are removed, down to a tenth under it. Only names of `ArchiveName`'s shape
   under `<prefix>/magpie/archive/` are counted or removed, never the backup,
   usage or another key. The serving magpie lists the archive once, two

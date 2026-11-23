@@ -390,14 +390,14 @@ func previousResponse(w http.ResponseWriter, r *http.Request, from provider.Prot
 		r = r.WithContext(context.WithValue(r.Context(), prevAskKey{}, ask))
 	}
 	sink := &conversationWriter{captureResponseWriter: &captureResponseWriter{
-		ResponseWriter: w, full: &spool{limit: prevReplyMax, pattern: "magpie-prevresp-*"},
+		ResponseWriter: w, full: &spool{Limit: prevReplyMax, Pattern: "magpie-prevresp-*"},
 	}}
 	return sink, r, body, func() {
-		defer sink.full.discard()
-		if sink.status != 0 && sink.status != http.StatusOK || sink.full.cut() {
+		defer sink.full.Discard()
+		if sink.status != 0 && sink.status != http.StatusOK || sink.full.Cut() {
 			return
 		}
-		reply, err := sink.full.read()
+		reply, err := sink.full.Read()
 		if err != nil || len(reply) == 0 {
 			return
 		}
