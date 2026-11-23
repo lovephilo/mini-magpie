@@ -120,7 +120,7 @@ available. See [usagealias.go](../../internal/provider/usagealias.go),
 The Usage page can clear its figures (CrazyMouse_TT on X): a model's row's
 "…" has "Clear usage…", and "Clear all usage…" sits under the lists. Each
 asks first, then `POST /api/usage/clear` adds a mark to `usageCleared` in
-settings.json ([`settings.ClearUsage`](../../internal/settings/settings.go)):
+settings.json ([`settings.ClearUsage`](../../internal/settings/usage.go)):
 a provider and model as the Models list names them (the alias, the
 provider's shown id), or neither for everything, and the time in Unix
 milliseconds. usage.jsonl is never rewritten. The usage pages leave out

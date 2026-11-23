@@ -24,9 +24,9 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
 	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/filelock"
-	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // GitHub is GitHub Actions' issuer, a rule's when it names none.
@@ -63,7 +63,7 @@ func (r Rule) Lifetime() time.Duration { return time.Duration(r.TTL) * time.Seco
 var mu = filelock.Mutex{Path: func() string { return Path() + ".lock" }}
 
 // Path is the rules' file.
-func Path() string { return filepath.Join(settings.Dir(), "oidc-rules.json") }
+func Path() string { return filepath.Join(appdir.Config(), "oidc-rules.json") }
 
 // load reads the rules; a file that can't be read or parsed is an error,
 // never "no rules" read as something else.

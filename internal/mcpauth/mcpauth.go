@@ -38,12 +38,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/appdir"
 	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/filelock"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/redact"
-	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/steady"
 )
 
@@ -162,7 +162,7 @@ type Record struct {
 // run from a terminal checks or renames a server.
 var fileMu = filelock.Mutex{Path: func() string { return path() + ".lock" }}
 
-func path() string { return filepath.Join(settings.Dir(), "mcp-signins.json") }
+func path() string { return filepath.Join(appdir.Config(), "mcp-signins.json") }
 
 func load() map[string]*Record {
 	m, _ := read()

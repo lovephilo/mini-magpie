@@ -37,7 +37,7 @@ clone a working tree or synchronize arbitrary files.
 ## What stays on each computer
 
 The settings part carries the user's preferences, but not what is only about
-one computer. [`Settings.KeepOwn`](../../internal/settings/settings.go) puts
+one computer. [`Settings.KeepOwn`](../../internal/settings/keepown.go) puts
 those back from this computer's settings whenever a sync, a join, a Restore,
 an Undo or a backup file brings settings in, and `hashes` blanks them, so
 changing one is no change to push. They are: the window's size, whether it

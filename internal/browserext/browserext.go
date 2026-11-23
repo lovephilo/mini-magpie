@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
 )
 
 // ID is the extension's ID in every Chromium browser, fixed by the public
@@ -138,7 +138,7 @@ func Dir() string {
 
 // OldDir is where v0.1.2442 wrote it, a hidden folder no one could find;
 // a browser that loaded it from there keeps it.
-func OldDir() string { return filepath.Join(settings.Dir(), "browser-extension") }
+func OldDir() string { return filepath.Join(appdir.Config(), "browser-extension") }
 
 // Refresh writes this magpie's extension over every folder an older one
 // was written to, so a browser that reloads it gets this version. A folder
