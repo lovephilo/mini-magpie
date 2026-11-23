@@ -21,7 +21,7 @@ import (
 
 // magpie quota --json and GET /v1/magpie/quotas tell the same whole as the
 // Usage page (#2333).
-func init() { provider.ReckonHolds = WithWindowHolds }
+func init() { provider.SetReckonHolds(WithWindowHolds) }
 
 // WithWindowHolds is qs with each window's Holds reckoned from the log, as
 // it stood at now. qs itself, which the caller may share, is left as it is.

@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/fx"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // OwnBalance is a key's balance as the user typed it: USD left at At, or,
@@ -234,10 +235,13 @@ type ExpiringLeft struct {
 	Ends  time.Time `json:"ends"`
 }
 
-// KeySpent is usage.KeySpent, which package usage sets: what the calls
-// magpie sent on the key keyID from start on cost, in USD. nil (a test
-// of this package alone) counts nothing.
-var KeySpent func(keyID string, start time.Time) float64
+var keySpent hook.Slot[func(keyID string, start time.Time) float64]
+
+// SetKeySpent installs the callback (wired by internal/usage) that sums the
+// tracked USD spend on keyID since start, returning a restore function.
+func SetKeySpent(fn func(keyID string, start time.Time) float64) (restore func()) {
+	return keySpent.Set(fn)
+}
 
 // ownNow is the clock a balance typed is counted by: when it was typed,
 // and which refill is the last.
@@ -278,10 +282,11 @@ func (p Provider) OwnBalanceEstimate(keyID string) (BalanceEstimate, bool) {
 		e.Next = &next
 	}
 	spent := func(start time.Time) float64 {
-		if KeySpent == nil || !start.Before(now) {
+		fn, ok := keySpent.Get()
+		if !ok || !start.Before(now) {
 			return 0
 		}
-		return KeySpent(keyID, start)
+		return fn(keyID, start)
 	}
 	e.Spent = spent(e.From)
 	// the spend in the balance's currency; false while it can't be told

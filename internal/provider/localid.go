@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -303,18 +304,22 @@ func setModelID(ref, id string) (string, bool, error) {
 	if err := settings.Save(s); err != nil {
 		return "", false, err
 	}
-	if ModelMoved != nil {
-		if err := ModelMoved(p.ID+"/"+cur, p.ID+"/"+id); err != nil {
+	if fn, ok := modelMoved.Get(); ok {
+		if err := fn(p.ID+"/"+cur, p.ID+"/"+id); err != nil {
 			return replaced, true, err
 		}
 	}
 	return replaced, true, nil
 }
 
-// ModelMoved, when set, gives what another package keeps of a provider's
-// model ("<provider>/<model>") the id it is listed by now (SetModelID): the
-// gateway keys' models (access), which this package can't reach.
-var ModelMoved func(from, to string) error
+var modelMoved hook.Slot[func(from, to string) error]
+
+// SetModelMoved installs the callback notified when a provider's model id is
+// renamed (wired by internal/access for gateway key scopes), returning a
+// restore function.
+func SetModelMoved(fn func(from, to string) error) (restore func()) {
+	return modelMoved.Set(fn)
+}
 
 // moveModelRefs gives every ref the providers file keeps to the provider
 // pid's model from as to: its picks, those set aside and listed when

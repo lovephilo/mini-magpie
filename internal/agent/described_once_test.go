@@ -14,9 +14,7 @@ import (
 func TestListsAskVisionOnce(t *testing.T) {
 	syncHome(t)
 	var asked int
-	was := provider.Described
-	provider.Described = func() bool { asked++; return true }
-	t.Cleanup(func() { provider.Described = was })
+	t.Cleanup(provider.SetDescribed(func() bool { asked++; return true }))
 	if err := provider.Save(provider.Provider{ID: "oa", Name: "OA", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"gpt-5.5"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +27,7 @@ func TestListsAskVisionOnce(t *testing.T) {
 	if n := asked; n != 1 {
 		t.Errorf("%d agents' lists asked Vision %d times, want once", len(agents), n)
 	}
-	provider.Described = func() bool { asked++; return false }
+	provider.SetDescribed(func() bool { asked++; return false })
 	if err := provider.Save(provider.Provider{ID: "oa", Name: "OA", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"gpt-5.5", "gpt-5.4"}}); err != nil {
 		t.Fatal(err)
 	}

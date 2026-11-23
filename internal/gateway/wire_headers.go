@@ -115,9 +115,9 @@ func upstreamBegins(req *http.Request, plugin string) func(*http.Response, error
 func init() {
 	// a plugin's account sends through the plugin, past the gateway's
 	// transport (provider.Provider.Do)
-	provider.SendsThroughPlugin = func(id string, req *http.Request) func(*http.Response, error) {
+	provider.SetSendsThroughPlugin(func(id string, req *http.Request) func(*http.Response, error) {
 		return upstreamBegins(req, id)
-	}
+	})
 }
 
 // CallHeaders is a call's headers both ways, every secret taken out.

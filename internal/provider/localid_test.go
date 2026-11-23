@@ -187,9 +187,7 @@ func TestModelIDMovesTheUsersRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 	var moved [][2]string
-	old := ModelMoved
-	ModelMoved = func(from, to string) error { moved = append(moved, [2]string{from, to}); return nil }
-	t.Cleanup(func() { ModelMoved = old })
+	t.Cleanup(SetModelMoved(func(from, to string) error { moved = append(moved, [2]string{from, to}); return nil }))
 
 	setID(t, "relay-a/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash")
 

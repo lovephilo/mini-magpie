@@ -147,8 +147,8 @@ func writeCards(w http.ResponseWriter, r *http.Request, s *quotaScope) {
 	// here, which the other magpie can't (linkaww on Discord: a Docker
 	// magpie's Codex card had none on the computer reading it). A held key
 	// is told none, as in quotas.
-	if s == nil && provider.ReckonHolds != nil {
-		cs = provider.ReckonHolds(cs, time.Now())
+	if s == nil {
+		cs = provider.ApplyReckonHolds(cs, time.Now())
 	}
 	// with what routing reads of each window, so the other magpie can
 	// weigh this one by them (#6708)

@@ -49,8 +49,7 @@ import (
 var remoteHubs = provider.RemoteHubs
 
 func init() {
-	provider.RemoteHubAsk = bridgeWanted
-	provider.RemoteHubFound = func(id string) {
+	provider.SetRemoteHub(bridgeWanted, func(id string) {
 		if changed, err := adoptBridge(id); err != nil {
 			log.Printf("library: giving a Remote magpie's MCP router a server: %v", err)
 		} else if changed {
@@ -58,7 +57,7 @@ func init() {
 				log.Printf("library: syncing after a Remote magpie's MCP router: %v", err)
 			}
 		}
-	}
+	})
 }
 
 // bridgeURL is the address of the router of the magpie at root.

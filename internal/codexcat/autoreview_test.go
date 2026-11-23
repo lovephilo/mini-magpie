@@ -118,9 +118,7 @@ func TestCodexAutoReviewFollowsTheSession(t *testing.T) {
 func TestCodexAutoReviewOnAFreePlan(t *testing.T) {
 	v1Home(t, `{"etag":"W/\"a\"","models":[{"slug":"gpt-6","base_instructions":"x"},{"slug":"gpt-8","base_instructions":"x","auto_review_model_override":"codex-auto-review"}]}`)
 	plan := "free"
-	was := SignInPlan
-	SignInPlan = func() string { return plan }
-	t.Cleanup(func() { SignInPlan = was })
+	t.Cleanup(SetSignInPlan(func() string { return plan }))
 	ms := []catalog.Model{
 		{ID: "codex/gpt-6", Name: "GPT-6 · Codex"},
 		{ID: "codex/gpt-8", Name: "GPT-8 · Codex"},

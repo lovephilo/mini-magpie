@@ -22,18 +22,16 @@ func TestRemoteMagpieCardsCarryTheirWholes(t *testing.T) {
 	t.Setenv("MAGPIE_ADDR", "")
 	provider.ForgetBalances()
 	t.Cleanup(provider.ForgetBalances)
-	was := provider.ReckonHolds
-	t.Cleanup(func() { provider.ReckonHolds = was })
 	// the reckoning itself is usage's (window_holds_test.go): here, each
 	// card is marked as reckoned
-	provider.ReckonHolds = func(qs []provider.SubscriptionQuota, now time.Time) []provider.SubscriptionQuota {
+	t.Cleanup(provider.SetReckonHolds(func(qs []provider.SubscriptionQuota, now time.Time) []provider.SubscriptionQuota {
 		out := make([]provider.SubscriptionQuota, len(qs))
 		for i, q := range qs {
 			q.Windows = append(append([]provider.QuotaWindow(nil), q.Windows...), provider.QuotaWindow{Name: "Weekly", Used: 2, HoldsWhy: provider.HoldsLow})
 			out[i] = q
 		}
 		return out
-	}
+	}))
 	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"data":{"total_available":6000000}}`))
 	}))

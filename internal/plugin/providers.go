@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/steady"
@@ -473,25 +474,32 @@ func refreshProvidersInBackground(ctx context.Context, epoch uint64) {
 	}
 }
 
-// ProxyFor is the proxy choice (netproxy.With's) of the provider's
-// account at key, or of the provider for key "": set by the providers
-// magpie keeps, which know them.
-var ProxyFor func(provider, key string) string
+var (
+	proxyFor   hook.Slot[func(provider, key string) string]
+	listingOff hook.Slot[func() []string]
+)
 
-// ListingOff is the plugin providers (by the plugin's own id) switched off
-// in magpie: set by the providers magpie keeps, which know them. A
-// listing asks none of them their models (ChangQiu on Discord): Off means no request
-// goes to the provider, and a models hook asks its vendor, renewing the
-// sign-in first.
-var ListingOff func() []string
+// SetProxyFor installs the callback (wired by internal/provider) returning
+// the proxy choice for a plugin provider or account key, returning a restore
+// function.
+func SetProxyFor(fn func(provider, key string) string) (restore func()) {
+	return proxyFor.Set(fn)
+}
+
+// SetListingOff installs the callback (wired by internal/provider) returning
+// plugin provider IDs switched off in magpie so model listing skips them,
+// returning a restore function.
+func SetListingOff(fn func() []string) (restore func()) {
+	return listingOff.Set(fn)
+}
 
 // listingArgs is what a providers call is given: the proxies each list is
 // asked through, and the providers not to ask (ListingOff), which keep the
 // list they told last.
 func listingArgs() map[string]any {
 	args := map[string]any{"proxies": listingProxies()}
-	if ListingOff != nil {
-		if off := ListingOff(); len(off) > 0 {
+	if fn, ok := listingOff.Get(); ok {
+		if off := fn(); len(off) > 0 {
 			args["off"] = off
 		}
 	}
@@ -504,15 +512,16 @@ func listingArgs() map[string]any {
 // is too.
 func listingProxies() map[string]map[string]string {
 	out := map[string]map[string]string{}
-	if ProxyFor == nil {
+	fn, ok := proxyFor.Get()
+	if !ok {
 		return out
 	}
 	for k := range authRaw() {
 		id := ProviderOf(k)
 		if out[id] == nil {
-			out[id] = map[string]string{"": forHost(ProxyFor(id, ""))}
+			out[id] = map[string]string{"": forHost(fn(id, ""))}
 		}
-		out[id][k] = forHost(ProxyFor(id, k))
+		out[id][k] = forHost(fn(id, k))
 	}
 	return out
 }

@@ -30,9 +30,9 @@ func TestProbeRowsListedNotCounted(t *testing.T) {
 	t.Cleanup(Observe(spy))
 	now := time.Now().Add(-time.Hour)
 	Append(Record{Time: now, Agent: "claude", Provider: "anthropic", Model: "claude-opus-5-5", Input: 1000, Output: 100, Status: 200})
-	probelog.Sink(probelog.Row{Time: now.Add(time.Second), Kind: probelog.KindTest, Provider: "relay", Account: "me", Model: "gpt-9",
+	probelog.Record(probelog.Row{Time: now.Add(time.Second), Kind: probelog.KindTest, Provider: "relay", Account: "me", Model: "gpt-9",
 		Host: "relay.example", Endpoint: "/v1/chat/completions", Status: 401, Millis: 120, Error: strings.Repeat("页", 400)})
-	probelog.Sink(probelog.Row{Time: now.Add(2 * time.Second), Kind: probelog.KindList, Provider: "relay", Host: "relay.example", Endpoint: "GET /v1/models", Status: 502, Millis: 30, Error: "bad gateway"})
+	probelog.Record(probelog.Row{Time: now.Add(2 * time.Second), Kind: probelog.KindList, Provider: "relay", Host: "relay.example", Endpoint: "GET /v1/models", Status: 502, Millis: 30, Error: "bad gateway"})
 
 	page := QueryPage(All, Filter{}, 0, 50)
 	if page.Total != 3 || len(page.Rows) != 3 {
@@ -102,11 +102,11 @@ func TestAnsweredModelListIsNoRow(t *testing.T) {
 		return probelog.Row{Time: now.Add(at), Kind: probelog.KindList, Provider: "remote", Host: "10.0.0.2:3425",
 			Endpoint: "GET /v1/models", Status: status, Millis: 757, Error: err}
 	}
-	probelog.Sink(list(time.Second, 200, ""))
-	probelog.Sink(list(2*time.Second, 304, ""))
-	probelog.Sink(list(3*time.Second, 503, "upstream down"))
-	probelog.Sink(list(4*time.Second, 0, "dial tcp 10.0.0.2:3425: connection refused"))
-	probelog.Sink(probelog.Row{Time: now.Add(5 * time.Second), Kind: probelog.KindTest, Provider: "remote", Host: "10.0.0.2:3425",
+	probelog.Record(list(time.Second, 200, ""))
+	probelog.Record(list(2*time.Second, 304, ""))
+	probelog.Record(list(3*time.Second, 503, "upstream down"))
+	probelog.Record(list(4*time.Second, 0, "dial tcp 10.0.0.2:3425: connection refused"))
+	probelog.Record(probelog.Row{Time: now.Add(5 * time.Second), Kind: probelog.KindTest, Provider: "remote", Host: "10.0.0.2:3425",
 		Endpoint: "/v1/chat/completions", Model: "m", Status: 200, Millis: 900})
 	// a log written before: its answered lists are left out as it is read
 	Append(Record{Time: now.Add(6 * time.Second), Agent: "magpie", Provider: "remote", Host: "10.0.0.2:3425",

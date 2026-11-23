@@ -3,6 +3,8 @@ package provider
 import (
 	"strings"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // ImageLane is the name of a ChatGPT account's image window (QuotaWindow.Lane).
@@ -17,15 +19,22 @@ import (
 // stayed 0 on an account that had drawn.
 const ImageLane = "images"
 
-// ImageRest is, set by the gateway, when the image model of the ChatGPT
-// account user (as its usage is read, Account.UsageAgent) is back, while the
-// vendor's refusal keeps it resting; false when it is not.
-var ImageRest func(agent, user string, now time.Time) (time.Time, bool)
+var (
+	imageRest  hook.Slot[func(agent, user string, now time.Time) (time.Time, bool)]
+	imageHeard hook.Slot[func(agent, user string, now time.Time) (CodexLimit, bool)]
+)
 
-// ImageHeard is, set by the gateway, the image window the ChatGPT account
-// user's last reply of the images API told, while it has not renewed;
-// false when none told one.
-var ImageHeard func(agent, user string, now time.Time) (CodexLimit, bool)
+// SetImageRest installs the gateway callback reporting when a resting
+// ChatGPT account's image model comes back, returning a restore function.
+func SetImageRest(fn func(agent, user string, now time.Time) (time.Time, bool)) (restore func()) {
+	return imageRest.Set(fn)
+}
+
+// SetImageHeard installs the gateway callback reporting the last image window
+// heard from the images API for a ChatGPT account, returning a restore function.
+func SetImageHeard(fn func(agent, user string, now time.Time) (CodexLimit, bool)) (restore func()) {
+	return imageHeard.Set(fn)
+}
 
 // WithImageLane is qs with a row for the image allowance added to each
 // ChatGPT account's card that was read: Text and Aside, so no share is told
@@ -47,10 +56,10 @@ func WithImageLane(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
 			}
 		}
 		w := QuotaWindow{Name: "Image generation", Lane: ImageLane, Text: true, Aside: true, Display: "Unknown"}
-		if ImageHeard != nil {
+		if fn, ok := imageHeard.Get(); ok {
 			// the window the last drawing's reply told: its renewal, and
 			// used up when it said so; "Available" while it was not
-			if l, ok := ImageHeard("codex", strings.ToLower(q.User), now); ok {
+			if l, ok := fn("codex", strings.ToLower(q.User), now); ok {
 				until := l.Resets
 				w.Display, w.ResetsAt, w.ResetSecs = "Available", &until, int64(until.Sub(now)/time.Second)
 				if l.Used >= 100 {
@@ -58,8 +67,8 @@ func WithImageLane(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
 				}
 			}
 		}
-		if ImageRest != nil {
-			if until, ok := ImageRest("codex", strings.ToLower(q.User), now); ok {
+		if fn, ok := imageRest.Get(); ok {
+			if until, ok := fn("codex", strings.ToLower(q.User), now); ok {
 				w.Display, w.ResetsAt, w.ResetSecs = "Used up", &until, int64(until.Sub(now)/time.Second)
 			}
 		}

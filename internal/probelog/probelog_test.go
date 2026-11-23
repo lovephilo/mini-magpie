@@ -12,9 +12,7 @@ import (
 func catch(t *testing.T) *[]Row {
 	t.Helper()
 	var rows []Row
-	old := Sink
-	Sink = func(r Row) { rows = append(rows, r) }
-	t.Cleanup(func() { Sink = old })
+	t.Cleanup(SetSink(func(r Row) { rows = append(rows, r) }))
 	return &rows
 }
 

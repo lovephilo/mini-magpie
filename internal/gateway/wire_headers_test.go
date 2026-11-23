@@ -100,7 +100,7 @@ func TestPluginHandOffHeaders(t *testing.T) {
 	req.Header.Set("X-Api-Key", "plugin-key-secret-123")
 	req.Header.Set("Anthropic-Version", "2023-06-01")
 	for range headerTriesMost + 3 {
-		provider.SendsThroughPlugin("cursor", req)(&http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}}, nil)
+		provider.ObservePluginSend("cursor", req)(&http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}}, nil)
 	}
 	h := l.masked()
 	if len(h.Upstream) != headerTriesMost || h.More != 3 {
@@ -113,7 +113,7 @@ func TestPluginHandOffHeaders(t *testing.T) {
 	}
 	// none kept for a request with no log
 	bare := httptest.NewRequest("POST", "https://plugin.invalid/v1/messages", nil)
-	provider.SendsThroughPlugin("cursor", bare)(nil, io.EOF)
+	provider.ObservePluginSend("cursor", bare)(nil, io.EOF)
 	if (Call{}).Headers() != nil {
 		t.Error("a call with no log has headers")
 	}

@@ -21,15 +21,15 @@ import (
 // given as it is, and the agent signs in itself as before.
 
 func init() {
-	mcpauth.Changed = func(string) { _, _ = Sync() }
+	mcpauth.SetChanged(func(string) { _, _ = Sync() })
 	// an agent beyond loopback is given a relayed server, or the MCP hub,
 	// with the LAN key (through, hubServerFor), which is the one there is
 	// no longer
-	access.LANChanged = func() {
+	access.SetLANChanged(func() {
 		if relaysAny() || (theHub{}).On() {
 			_, _ = Sync()
 		}
-	}
+	})
 }
 
 // relaysAny says whether any of the library's servers is given through the

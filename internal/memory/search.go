@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // Query is what a search asks for. Scopes are the scopes searched (none:
@@ -25,11 +27,13 @@ type Hit struct {
 	Score float64 `json:"score"`
 }
 
-// Semantic, when set (memembed, with search by meaning switched on), is
-// how near in meaning each memory of pool is to text, a cosine, for the
-// ones it has read; nil when it can't say (switched off, the model not
-// there, or failing), and the search is by words alone.
-var Semantic func(text string, pool []*Memory) map[string]float64
+var semantic hook.Slot[func(text string, pool []*Memory) map[string]float64]
+
+// SetSemantic installs the semantic similarity scorer (wired by
+// internal/memembed) and returns a function restoring the previous scorer.
+func SetSemantic(fn func(text string, pool []*Memory) map[string]float64) (restore func()) {
+	return semantic.Set(fn)
+}
 
 // A memory counts as meaning what was searched for at a cosine of Near
 // or more, and Within of the nearest. Over 97 real memories and 16
@@ -120,8 +124,8 @@ func search(all []*Memory, q Query) []Hit {
 	}
 	out := wordHits(pool, text)
 	var sims map[string]float64
-	if Semantic != nil {
-		sims = Semantic(text, pool)
+	if fn, ok := semantic.Get(); ok {
+		sims = fn(text, pool)
 	}
 	if sims != nil {
 		out = fuse(pool, out, sims)

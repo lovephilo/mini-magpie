@@ -492,4 +492,4 @@ func similar(text string, pool []*memory.Memory) map[string]float64 {
 // inline is how many memories not read yet a search reads itself.
 const inline = 16
 
-func init() { memory.Semantic = similar }
+func init() { memory.SetSemantic(similar) }

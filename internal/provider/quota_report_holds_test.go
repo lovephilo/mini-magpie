@@ -11,15 +11,13 @@ import (
 // tell each window's whole as the Usage page's card does, reckoned once
 // over every card, and say why where it isn't told.
 func TestQuotaReportTellsWindowHolds(t *testing.T) {
-	was := ReckonHolds
-	t.Cleanup(func() { ReckonHolds = was })
 	calls, seen := 0, 0
-	ReckonHolds = func(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
+	t.Cleanup(SetReckonHolds(func(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
 		calls++
 		seen = len(qs)
 		out := make([]SubscriptionQuota, len(qs))
 		for i, q := range qs {
-			q.Windows = append([]QuotaWindow(nil), q.Windows...)
+			q.Windows = append(q.Windows[:0:0], q.Windows...)
 			for j := range q.Windows {
 				switch q.Windows[j].Name {
 				case "5 hours":
@@ -31,7 +29,7 @@ func TestQuotaReportTellsWindowHolds(t *testing.T) {
 			out[i] = q
 		}
 		return out
-	}
+	}))
 	subs := []SubscriptionQuota{{Provider: "codex", User: "sam@example.com", Windows: []QuotaWindow{{Name: "5 hours", Used: 20}, {Name: "7 days", Used: 3}}}}
 	plans := []SubscriptionQuota{{Provider: "glm", User: "Key", Windows: []QuotaWindow{{Name: "Monthly", Used: 9}}}}
 	balances := []SubscriptionQuota{{Provider: "deepseek", Balance: "$5.00"}}
@@ -60,7 +58,7 @@ func TestQuotaReportTellsWindowHolds(t *testing.T) {
 	}
 
 	// where usage isn't linked in, no whole and no reason
-	ReckonHolds = nil
+	SetReckonHolds(nil)
 	if r := quotaReport(subs, nil, nil, time.Now()); r[0].Windows[0].Holds != nil || r[0].Windows[1].HoldsWhy != "" {
 		t.Fatalf("told without a reckoner: %+v", r[0].Windows)
 	}

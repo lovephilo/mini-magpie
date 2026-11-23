@@ -10,7 +10,7 @@ import (
 // listed by (provider.SetModelID): the key's own "<provider>/<model>"
 // moves to the new id with the model, as the provider's picks and the
 // routing groups' refs do, so the user's limit keeps meaning that model.
-func init() { provider.ModelMoved = MoveModel }
+func init() { provider.SetModelMoved(MoveModel) }
 
 // MoveModel gives every key's models that name from ("<provider>/<model>",
 // letter case aside) to instead. A pattern ("relay/*") is the user's own

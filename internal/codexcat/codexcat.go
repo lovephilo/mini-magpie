@@ -22,6 +22,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/catalog"
 	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -1089,10 +1090,23 @@ func unstamp(e map[string]any, was string) {
 // own are left as OpenAI gave them, so the review runs on the session's
 // model.
 
-// SignInPlan is the plan of the ChatGPT account this machine's Codex is
-// signed in to, as its ID token names it ("free", "plus", "pro" …), ""
-// when it is unknown or Codex isn't signed in (provider.CodexSignInPlan).
-var SignInPlan func() string
+var signInPlan hook.Slot[func() string]
+
+// SetSignInPlan installs the callback (wired by internal/provider) that
+// returns the plan name of the local Codex ChatGPT account ("free", "plus",
+// "pro", ...), returning a restore function.
+func SetSignInPlan(fn func() string) (restore func()) {
+	return signInPlan.Set(fn)
+}
+
+// CurrentSignInPlan returns the plan name from the installed SignInPlan
+// callback, or "" when unset.
+func CurrentSignInPlan() string {
+	if fn, ok := signInPlan.Get(); ok {
+		return fn()
+	}
+	return ""
+}
 
 // AutoReviewModel is the auto-review setting in effect:
 // settings.CodexAutoReview, but with nothing picked and Codex signed in
@@ -1104,7 +1118,7 @@ var SignInPlan func() string
 // side calls do. A plan magpie can't read keeps Codex's pick.
 func AutoReviewModel() string {
 	v := settings.Shared().CodexAutoReview
-	if v == "" && SignInPlan != nil && strings.EqualFold(strings.TrimSpace(SignInPlan()), "free") {
+	if v == "" && strings.EqualFold(strings.TrimSpace(CurrentSignInPlan()), "free") {
 		return settings.CodexAutoReviewSession
 	}
 	return v

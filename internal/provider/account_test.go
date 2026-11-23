@@ -456,7 +456,7 @@ func TestCodexSignInPlan(t *testing.T) {
 	if got := CodexSignInPlan(); got != "pro" {
 		t.Fatalf("plan %q", got)
 	}
-	if codexcat.SignInPlan == nil || codexcat.SignInPlan() != "pro" {
+	if codexcat.CurrentSignInPlan() != "pro" {
 		t.Fatal("codexcat doesn't read the sign-in's plan")
 	}
 	os.Remove(filepath.Join(home, ".codex", "auth.json"))

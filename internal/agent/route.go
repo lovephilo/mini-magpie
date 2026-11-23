@@ -468,7 +468,7 @@ func buildModels(agent string) []catalog.Model {
 // magpie allocated in 37 minutes for the same answer a dozen times over.
 func describedNow() bool {
 	return builtSeen.shared("", func() []bool {
-		return []bool{provider.Described != nil && provider.Described()}
+		return []bool{provider.IsDescribed()}
 	})[0]
 }
 

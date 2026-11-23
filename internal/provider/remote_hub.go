@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // A Remote magpie's MCP router (treeman_26897 on Discord): the other
@@ -17,13 +19,35 @@ import (
 // list of its models, fetched, asks it once the library would give it a
 // server.
 
-// RemoteHubAsk, set by the library, is whether it would give the router of
-// the Remote magpie id a server; RemoteHubFound is called once that magpie
-// says it serves one. Nil, nothing is asked.
 var (
-	RemoteHubAsk   func(id string) bool
-	RemoteHubFound func(id string)
+	remoteHubAsk   hook.Slot[func(id string) bool]
+	remoteHubFound hook.Slot[func(id string)]
 )
+
+// SetRemoteHub installs the library callbacks that decide whether a Remote
+// magpie should be probed for an MCP router and react when one is found,
+// returning a function restoring both previous callbacks.
+func SetRemoteHub(ask func(id string) bool, found func(id string)) (restore func()) {
+	rAsk := remoteHubAsk.Set(ask)
+	rFound := remoteHubFound.Set(found)
+	return func() {
+		rAsk()
+		rFound()
+	}
+}
+
+// ShouldAskRemoteHub queries the registered RemoteHubAsk predicate (false if unset).
+func ShouldAskRemoteHub(id string) bool {
+	fn, ok := remoteHubAsk.Get()
+	return ok && fn(id)
+}
+
+// NoteRemoteHubFound invokes the registered RemoteHubFound callback if set.
+func NoteRemoteHubFound(id string) {
+	if fn, ok := remoteHubFound.Get(); ok {
+		fn(id)
+	}
+}
 
 // RemoteHubWait is how long a Remote magpie's info is waited for.
 var RemoteHubWait = 5 * time.Second
@@ -58,8 +82,9 @@ func RemoteHubs() ([]RemoteHub, error) {
 // noteRemoteHub asks the Remote magpie p, its models just listed, whether
 // it serves its router, once the library would give it a server.
 func noteRemoteHub(ctx context.Context, p Provider) {
-	ask, found := RemoteHubAsk, RemoteHubFound
-	if !p.IsRemoteMagpie() || p.SelfAnswered() || p.Key == "" || p.Anthropic == "" || ask == nil || found == nil || !ask(p.ID) {
+	ask, hasAsk := remoteHubAsk.Get()
+	found, hasFound := remoteHubFound.Get()
+	if !p.IsRemoteMagpie() || p.SelfAnswered() || p.Key == "" || p.Anthropic == "" || !hasAsk || !hasFound || !ask(p.ID) {
 		return
 	}
 	b, err := remoteBody(ctx, p, "GET", "/v1", RemoteHubWait)

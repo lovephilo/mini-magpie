@@ -51,7 +51,7 @@ var (
 )
 
 func init() {
-	plugin.ToolsNoted = func() {
+	plugin.SetToolsNoted(func() {
 		if changed, err := adoptPluginTools(); err != nil {
 			log.Printf("library: giving plugin tools a server: %v", err)
 		} else if changed {
@@ -59,7 +59,7 @@ func init() {
 				log.Printf("library: syncing after plugin tools: %v", err)
 			}
 		}
-	}
+	})
 }
 
 // pluginURL is the address of the plugin's tools at the gateway at base.

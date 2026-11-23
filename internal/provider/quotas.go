@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // Quotas is what is left everywhere magpie can ask: the signed-in
@@ -157,11 +159,26 @@ type QuotaSpan struct {
 	HoldsWhy string       `json:"holdsWhy,omitempty"`
 }
 
-// ReckonHolds is usage.WithWindowHolds, which package usage sets: it reads
-// the usage log, which this package can't import. QuotaReport,
-// KeptQuotaReport and RefreshReport tell each window's whole by it, as the
-// Usage page does (#2333); nil, where usage isn't linked in, leaves it out.
-var ReckonHolds func(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota
+var reckonHolds hook.Slot[func(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota]
+
+// SetReckonHolds installs the callback (wired by internal/usage) that annotates
+// quota cards with window-hold estimates from the usage ledger, returning a
+// restore function.
+func SetReckonHolds(fn func(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota) (restore func()) {
+	return reckonHolds.Set(fn)
+}
+
+// HasReckonHolds reports whether a window-hold annotator is installed.
+func HasReckonHolds() bool { return reckonHolds.IsSet() }
+
+// ApplyReckonHolds runs the registered window-hold annotator if set, or
+// returns qs unchanged.
+func ApplyReckonHolds(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
+	if fn, ok := reckonHolds.Get(); ok {
+		return fn(qs, now)
+	}
+	return qs
+}
 
 // QuotaReport is Quotas as Quota, the reset times made absolute from now.
 func QuotaReport(ctx context.Context, now time.Time) []Quota {
@@ -189,8 +206,8 @@ func KeptQuotaReport(now time.Time) []Quota {
 
 // quotaReport assembles the cards from readings the tests feed directly.
 func quotaReport(subs, plans, balances []SubscriptionQuota, now time.Time) []Quota {
-	if ReckonHolds != nil { // one pass over the log for every card
-		all := ReckonHolds(slices.Concat(subs, plans, balances), now)
+	if HasReckonHolds() { // one pass over the log for every card
+		all := ApplyReckonHolds(slices.Concat(subs, plans, balances), now)
 		ns, np := len(subs), len(plans)
 		subs, plans, balances = all[:ns], all[ns:ns+np], all[ns+np:]
 	}

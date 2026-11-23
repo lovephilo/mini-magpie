@@ -27,9 +27,7 @@ func TestOffPluginProviderAskedNoModels(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("FAKE_MODELS", srv.URL+"/models")
-	was := ListingOff
-	t.Cleanup(func() { ListingOff = was })
-	ListingOff = nil
+	t.Cleanup(SetListingOff(nil))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	abs, _ := filepath.Abs("testdata/fake/index.js")
@@ -56,7 +54,7 @@ func TestOffPluginProviderAskedNoModels(t *testing.T) {
 		t.Fatal("switched on, the vendor was never asked: the test asks nothing")
 	}
 
-	ListingOff = func() []string { return []string{"fakeco"} }
+	SetListingOff(func() []string { return []string{"fakeco"} })
 	name.Store("newer")
 	before := hits.Load()
 	ps, err = Providers(ctx)
@@ -67,7 +65,7 @@ func TestOffPluginProviderAskedNoModels(t *testing.T) {
 		t.Fatalf("switched off, the list told last went: %+v, %v", ps, err)
 	}
 
-	ListingOff = nil
+	SetListingOff(nil)
 	if ps, err = Providers(ctx); err != nil || !has(ps, "fake-newer") || hits.Load() == before {
 		t.Fatalf("switched on again, Providers = %+v, %v (hits %d)", ps, err, hits.Load())
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-func init() { provider.ImageRest = imageRestOf }
+func init() { provider.SetImageRest(imageRestOf) }
 
 // imageRestOf is when the ChatGPT account user draws again, as the refusal
 // that rested its image model said (restDrawer; usage_limit_reached's

@@ -23,7 +23,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-func init() { provider.PluginAgentGoing = UnwirePlugin }
+func init() { provider.SetPluginAgentGoing(UnwirePlugin) }
 
 // UnwirePlugin puts back the agent's config before its plugin is turned
 // off or removed. When the module is gone, restore from the saved values.

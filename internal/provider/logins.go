@@ -669,7 +669,7 @@ func CodexSignInPlan() string {
 	return l.Plan
 }
 
-func init() { codexcat.SignInPlan = CodexSignInPlan }
+func init() { codexcat.SetSignInPlan(CodexSignInPlan) }
 
 // codexLoginIn is the ChatGPT account Codex is signed in to in its folder
 // home, as Codex keeps it there (auth.json, or the keychain item named by

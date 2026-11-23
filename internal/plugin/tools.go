@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/steady"
@@ -114,15 +115,18 @@ func noteTools(loaded []Loaded) {
 		log.Printf("plugin tools: noting them: %v", err)
 		return
 	}
-	if f := ToolsNoted; f != nil {
+	if f, ok := toolsNoted.Get(); ok {
 		go f()
 	}
 }
 
-// ToolsNoted is called once the note of which plugins give tools has
-// changed: the library gives a plugin that gives tools a server of its
-// own then (library/plugin_tools.go), which can't be imported here.
-var ToolsNoted func()
+var toolsNoted hook.Slot[func()]
+
+// SetToolsNoted installs the callback (wired by internal/library) notified
+// when the recorded plugin tool set changes, returning a restore function.
+func SetToolsNoted(fn func()) (restore func()) {
+	return toolsNoted.Set(fn)
+}
 
 // ReadList is plugins.json, or an error when it couldn't be read or
 // parsed: the plugins installed are then unknown, never none. No file is

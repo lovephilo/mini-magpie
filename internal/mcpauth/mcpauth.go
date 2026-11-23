@@ -41,6 +41,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/appdir"
 	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/filelock"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/redact"
@@ -57,9 +58,19 @@ func proxied() http.RoundTripper {
 	return netproxy.Dispatch(t)
 }
 
-// Changed is called when a server is signed in or out, for the library to
-// give the agents its new address.
-var Changed func(name string)
+var changedFn hook.Slot[func(name string)]
+
+// SetChanged installs the callback notified when an MCP server is signed in
+// or out (wired by internal/library), returning a restore function.
+func SetChanged(fn func(name string)) (restore func()) {
+	return changedFn.Set(fn)
+}
+
+func notifyChanged(name string) {
+	if fn, ok := changedFn.Get(); ok {
+		fn(name)
+	}
+}
 
 // renewLead is how long before it runs out a token is renewed.
 var renewLead = 2 * time.Minute
@@ -281,8 +292,8 @@ func SignOut(name string) error {
 		delete(m, name)
 		return had
 	})
-	if err == nil && had && Changed != nil {
-		Changed(name)
+	if err == nil && had {
+		notifyChanged(name)
 	}
 	return err
 }
@@ -398,9 +409,7 @@ func Use(name, id string) error {
 	if !found {
 		return ErrNoAccount
 	}
-	if Changed != nil {
-		Changed(name)
-	}
+	notifyChanged(name)
 	return nil
 }
 
@@ -442,9 +451,7 @@ func RemoveAccount(name, id string) error {
 	if !found {
 		return ErrNoAccount
 	}
-	if Changed != nil {
-		Changed(name)
-	}
+	notifyChanged(name)
 	return nil
 }
 
@@ -1236,9 +1243,7 @@ func (f *flow) keep(name string, r Record, add *string) error {
 	}
 	// The commit won over cancellation; give the agents the new address
 	// outside the flow's lock, before saying the sign-in is done.
-	if Changed != nil {
-		Changed(name)
-	}
+	notifyChanged(name)
 	f.end(State{State: "done"})
 	return nil
 }

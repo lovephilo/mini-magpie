@@ -69,8 +69,8 @@ func TestAutoVisionPassesOverOneOut(t *testing.T) {
 		t.Fatalf("AutoVision = %q with cheap out of quota", m)
 	}
 	restAs(t, failCredit, "dear")
-	if m := AutoVision(); m != "cheap/eye" || !provider.Described() {
-		t.Fatalf("AutoVision = %q, described %v, with every one out", m, provider.Described())
+	if m := AutoVision(); m != "cheap/eye" || !provider.IsDescribed() {
+		t.Fatalf("AutoVision = %q, described %v, with every one out", m, provider.IsDescribed())
 	}
 	if _, ready := autoVision(); ready {
 		t.Fatal("a pick out of allowance said to be ready")

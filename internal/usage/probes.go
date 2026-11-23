@@ -119,7 +119,7 @@ func eachProbe(blocks []*rowChunk, since time.Time, f func(r Record, off int64))
 }
 
 func init() {
-	probelog.Sink = func(p probelog.Row) {
+	probelog.SetSink(func(p probelog.Row) {
 		r := Record{Time: p.Time, Agent: "magpie", Provider: p.Provider, ProviderAccount: p.Account,
 			Host: p.Host, Model: p.Model, Requested: p.Model, Status: p.Status, Millis: p.Millis,
 			Error: clipProbeError(p.Error), Endpoint: p.Endpoint, Kind: p.Kind, Source: SourceProbe}
@@ -127,7 +127,7 @@ func init() {
 			return
 		}
 		Append(r)
-	}
+	})
 }
 
 // quietProbe is a request of magpie's own the request log leaves out: a

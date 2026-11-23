@@ -50,10 +50,10 @@ func TestRemoteHubNoted(t *testing.T) {
 	}
 	want := true
 	var found []string
-	oldA, oldF := RemoteHubAsk, RemoteHubFound
-	t.Cleanup(func() { RemoteHubAsk, RemoteHubFound = oldA, oldF })
-	RemoteHubAsk = func(string) bool { return want }
-	RemoteHubFound = func(id string) { found = append(found, id) }
+	t.Cleanup(SetRemoteHub(
+		func(string) bool { return want },
+		func(id string) { found = append(found, id) },
+	))
 	fetch := func() {
 		t.Helper()
 		p, err := Find(id)

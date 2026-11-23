@@ -8,9 +8,7 @@ import (
 // WithImageLane adds the image row to a read ChatGPT account's card only,
 // once, and says unknown, never a share, when nothing was heard.
 func TestWithImageLaneOnlyReadCodexCards(t *testing.T) {
-	was := ImageRest
-	t.Cleanup(func() { ImageRest = was })
-	ImageRest = nil
+	t.Cleanup(SetImageRest(nil))
 	now := time.Now()
 	win := []QuotaWindow{{Name: "5 hours", Used: 100}}
 	in := []SubscriptionQuota{
@@ -29,9 +27,9 @@ func TestWithImageLaneOnlyReadCodexCards(t *testing.T) {
 		}
 	}
 	until := now.Add(time.Hour)
-	ImageRest = func(agent, user string, _ time.Time) (time.Time, bool) {
+	SetImageRest(func(agent, user string, _ time.Time) (time.Time, bool) {
 		return until, agent == "codex" && user == "a@x.com"
-	}
+	})
 	if w := WithImageLane(in, now)[0].Windows[1]; w.ResetsAt == nil || !w.ResetsAt.Equal(until) || w.ResetSecs != 3600 {
 		t.Fatalf("row = %+v", w)
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 	"github.com/lovephilo/mini-magpie/internal/probelog"
@@ -910,7 +911,7 @@ func notePluginSaid(pp plugin.Provider, account, said string, status int) {
 func init() {
 	// a plugin's model list is asked through the proxy of the account it
 	// is the list of, as a built-in's is fetched through the account's
-	plugin.ProxyFor = func(id, key string) string {
+	plugin.SetProxyFor(func(id, key string) string {
 		mid := PluginID(id)
 		if key == "" {
 			return ProxyOf(mid)
@@ -921,10 +922,10 @@ func init() {
 			}
 		}
 		return ProxyOf(mid)
-	}
+	})
 	// a plugin provider switched off in magpie isn't asked its models:
 	// Off means no request goes to it (ChangQiu on Discord)
-	plugin.ListingOff = pluginsOff
+	plugin.SetListingOff(pluginsOff)
 	// a models hook saying its account's sign-in expired marks it, as a
 	// built-in whose model list the vendor refused marked the account
 	plugin.OnSignIn(func(id, account, said string) {
@@ -1022,18 +1023,31 @@ func (p Provider) Do(client *http.Client, req *http.Request) (*http.Response, er
 	return p.do(client, req)
 }
 
-// SendsThroughPlugin, set by the gateway, is told of each request handed
-// to a plugin's account, which goes past the gateway's own transport, as
-// it goes, and what came back for it: the call's headers both ways, for
-// Recent calls (gateway's wire_headers.go).
-var SendsThroughPlugin func(id string, req *http.Request) func(*http.Response, error)
+var sendsThroughPlugin hook.Slot[func(id string, req *http.Request) func(*http.Response, error)]
+
+// SetSendsThroughPlugin installs the gateway observer notified for requests
+// sent directly through a plugin account's transport, returning a restore
+// function.
+func SetSendsThroughPlugin(fn func(id string, req *http.Request) func(*http.Response, error)) (restore func()) {
+	return sendsThroughPlugin.Set(fn)
+}
+
+// ObservePluginSend invokes the registered plugin-send observer, returning a
+// no-op completion callback if none is installed.
+func ObservePluginSend(id string, req *http.Request) func(*http.Response, error) {
+	if fn, ok := sendsThroughPlugin.Get(); ok {
+		return fn(id, req)
+	}
+	return func(*http.Response, error) {}
+}
 
 func (p Provider) do(client *http.Client, req *http.Request) (*http.Response, error) {
 	if p.Account != nil && p.Account.transport != nil {
-		if SendsThroughPlugin == nil {
+		fn, ok := sendsThroughPlugin.Get()
+		if !ok {
 			return p.Account.transport(req)
 		}
-		done := SendsThroughPlugin(p.ID, req)
+		done := fn(p.ID, req)
 		res, err := p.Account.transport(req)
 		done(res, err)
 		return res, err
@@ -1063,16 +1077,22 @@ func pluginsOff() []string {
 	return out
 }
 
-// PluginAgentGoing, set by internal/agent, takes magpie out of the config
-// of the agent the plugin spec adds and puts back what the user had.
-var PluginAgentGoing func(spec string) error
+var pluginAgentGoing hook.Slot[func(spec string) error]
+
+// SetPluginAgentGoing installs the callback (wired by internal/agent) that
+// unwires an agent provided by a plugin being removed or disabled, returning
+// a restore function.
+func SetPluginAgentGoing(fn func(spec string) error) (restore func()) {
+	return pluginAgentGoing.Set(fn)
+}
 
 func agentGoing(name, left string) error {
 	spec := installedSpec(name)
-	if spec == "" || PluginAgentGoing == nil {
+	fn, ok := pluginAgentGoing.Get()
+	if spec == "" || !ok {
 		return nil
 	}
-	if err := PluginAgentGoing(spec); err != nil {
+	if err := fn(spec); err != nil {
 		return fmt.Errorf("%s is left %s: magpie couldn't put back its agent's config as it was (%w); switch the agent off magpie first", name, left, err)
 	}
 	return nil

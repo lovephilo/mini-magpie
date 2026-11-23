@@ -57,14 +57,14 @@ func TestRemoteMagpieRouterIsAServer(t *testing.T) {
 	ok(t)(SaveServer("", *fake))
 	ok(t)(SetMCPHub(true))
 
-	if provider.RemoteHubAsk("home") {
+	if provider.ShouldAskRemoteHub("home") {
 		t.Fatal("a Remote magpie whose switch is off is asked")
 	}
 	ok(t)(SetRemoteMCP("home", true))
-	if !provider.RemoteHubAsk("home") {
+	if !provider.ShouldAskRemoteHub("home") {
 		t.Fatal("a Remote magpie switched on, not offered yet, isn't asked")
 	}
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	l := loaded(t)
 	s := l.server("home-magpie")
 	if s == nil {
@@ -74,7 +74,7 @@ func TestRemoteMagpieRouterIsAServer(t *testing.T) {
 		s.Headers["Authorization"] != "Bearer k1" || !slices.Equal(s.Agents, []string{"claude"}) {
 		t.Fatalf("the Remote magpie's server: %+v", s)
 	}
-	if provider.RemoteHubAsk("home") {
+	if provider.ShouldAskRemoteHub("home") {
 		t.Error("a Remote magpie offered once is asked again")
 	}
 
@@ -141,12 +141,12 @@ func TestRemoteMagpieRouterOfferedOnce(t *testing.T) {
 	// the user's own at that magpie's router: none beside it
 	ok(t)(SaveServer("", Server{Name: "office", Transport: "http", URL: "http://192.168.1.9:3425" + gateway.HubMCPPath + "claude"}))
 	ok(t)(SetRemoteMCP("home", true))
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if l := loaded(t); len(l.MCP) != 1 || !slices.Contains(l.BridgesOffered, "home") {
 		t.Fatalf("beside the user's own: %+v, offered %v", l.MCP, l.BridgesOffered)
 	}
 	ok(t)(RemoveServer("office"))
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if has("home") {
 		t.Fatal("offered once already, added after the user's own was removed")
 	}
@@ -158,12 +158,12 @@ func TestRemoteMagpieRouterOfferedOnce(t *testing.T) {
 		t.Fatal("the provider removed, still offered")
 	}
 	f.hs = []provider.RemoteHub{home}
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if has("home") || RemoteMCPOn()["home"] {
 		t.Fatal("the provider added again, its switch on")
 	}
 	ok(t)(SetRemoteMCP("home", true))
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if !has("home") {
 		t.Fatal("the provider added again and switched on, no server")
 	}
@@ -174,18 +174,18 @@ func TestRemoteMagpieRouterOfferedOnce(t *testing.T) {
 	ok(t)(ServerAgents("home", []string{"claude"}))
 	ok(t)(ServerAgents("home", nil))
 	ok(t)(Sync())
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if a := loaded(t).server("home").Agents; len(a) != 0 {
 		t.Errorf("switched off, on for %v", a)
 	}
 	// removed by the user: not back
 	ok(t)(RemoveServer("home"))
 	ok(t)(Sync())
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if has("home") {
 		t.Fatal("a server the user removed came back")
 	}
-	if RemoteMCPOn()["home"] || provider.RemoteHubAsk("home") {
+	if RemoteMCPOn()["home"] || provider.ShouldAskRemoteHub("home") {
 		t.Fatal("its server removed in the Library, the switch is still on")
 	}
 
@@ -194,7 +194,7 @@ func TestRemoteMagpieRouterOfferedOnce(t *testing.T) {
 	ok(t)(Sync())
 	f.hs = []provider.RemoteHub{home}
 	ok(t)(SetRemoteMCP("home", true))
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	f.err = errors.New("unreadable")
 	f.hs = nil
 	ok(t)(Sync())
@@ -211,7 +211,7 @@ func TestRemoteMagpieRouterOfferedOnce(t *testing.T) {
 	}
 
 	// a provider being tried in the editor, not saved: nothing
-	provider.RemoteHubFound("nope")
+	provider.NoteRemoteHubFound("nope")
 	if l := loaded(t); len(l.MCP) != 0 || len(l.BridgesOffered) != 0 {
 		t.Fatalf("a provider not saved: %+v, offered %v", l.MCP, l.BridgesOffered)
 	}
@@ -221,8 +221,8 @@ func TestRemoteMagpieRouterOfferedOnce(t *testing.T) {
 	f.hs = []provider.RemoteHub{{ID: "m", Name: "magpie", Root: "http://10.0.0.2:3425", Key: "k"}, {ID: "x", Name: "!!", Root: "http://10.0.0.3:3425", Key: "k"}}
 	ok(t)(SetRemoteMCP("m", true))
 	ok(t)(SetRemoteMCP("x", true))
-	provider.RemoteHubFound("m")
-	provider.RemoteHubFound("x")
+	provider.NoteRemoteHubFound("m")
+	provider.NoteRemoteHubFound("x")
 	l := loaded(t)
 	if s := l.server("magpie-remote-2"); s == nil || s.Bridge != "m" {
 		t.Errorf("a Remote magpie called magpie: %+v", l.MCP)
@@ -243,10 +243,10 @@ func TestRemoteMagpieMCPIsOptIn(t *testing.T) {
 	f := fakeRemoteHubs(t, provider.RemoteHub{ID: "home", Name: "Home", Root: "http://192.168.1.9:3425", Key: "k"})
 	has := func() bool { t.Helper(); return loaded(t).server("home") != nil }
 
-	if provider.RemoteHubAsk("home") || RemoteMCPOn()["home"] {
+	if provider.ShouldAskRemoteHub("home") || RemoteMCPOn()["home"] {
 		t.Fatal("switched off, asked")
 	}
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if has() {
 		t.Fatal("switched off, given a server")
 	}
@@ -254,16 +254,16 @@ func TestRemoteMagpieMCPIsOptIn(t *testing.T) {
 	if !RemoteMCPOn()["home"] {
 		t.Fatal("switched on, read as off")
 	}
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if !has() {
 		t.Fatal("switched on, no server")
 	}
 	ok(t)(SetRemoteMCP("home", false))
-	if has() || RemoteMCPOn()["home"] || provider.RemoteHubAsk("home") {
+	if has() || RemoteMCPOn()["home"] || provider.ShouldAskRemoteHub("home") {
 		t.Fatal("switched off, its server kept")
 	}
 	ok(t)(SetRemoteMCP("home", true))
-	provider.RemoteHubFound("home")
+	provider.NoteRemoteHubFound("home")
 	if !has() {
 		t.Fatal("switched on again, not offered again")
 	}
@@ -291,7 +291,7 @@ func TestRemoteMagpieMCPFollowsRename(t *testing.T) {
 	hubSandbox(t)
 	f := fakeRemoteHubs(t, provider.RemoteHub{ID: "remote-magpie", Name: "Remote magpie", Root: "http://192.168.1.9:3425", Key: "k"})
 	ok(t)(SetRemoteMCP("remote-magpie", true))
-	provider.RemoteHubFound("remote-magpie")
+	provider.NoteRemoteHubFound("remote-magpie")
 	if s := loaded(t).server("remote-magpie"); s == nil || s.Bridge != "remote-magpie" {
 		t.Fatalf("no server: %+v", loaded(t).MCP)
 	}
@@ -312,7 +312,7 @@ func TestRemoteMagpieMCPFollowsRename(t *testing.T) {
 		if !slices.Equal(l.BridgesOn, []string{to.ID}) || !slices.Equal(l.BridgesOffered, []string{to.ID}) {
 			t.Fatalf("renamed %s: on %v, offered %v", to.ID, l.BridgesOn, l.BridgesOffered)
 		}
-		if provider.RemoteHubAsk(to.ID) {
+		if provider.ShouldAskRemoteHub(to.ID) {
 			t.Errorf("renamed %s, offered again", to.ID)
 		}
 	}

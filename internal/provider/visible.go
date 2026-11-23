@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -51,15 +52,23 @@ func Shows(names []string, e Entry) bool {
 	return false
 }
 
-// Described is set by the gateway: whether an image sent to a model that
-// can't see is described to it by one that can (Settings › Vision). Agents
-// are then told every model takes images; told a model is text-only, they
-// turn the user's image away before magpie is asked (Codex: "does not
-// support image input").
-var Described func() bool
+var describedFn hook.Slot[func() bool]
 
-// described is Described, false before the gateway sets it.
-func described() bool { return Described != nil && Described() }
+// SetDescribed installs the gateway predicate reporting whether images sent to
+// text-only models are described by a vision model, returning a restore
+// function.
+func SetDescribed(fn func() bool) (restore func()) {
+	return describedFn.Set(fn)
+}
+
+// IsDescribed reports whether image description fallback is currently active.
+func IsDescribed() bool {
+	fn, ok := describedFn.Get()
+	return ok && fn()
+}
+
+// described is IsDescribed, kept for package-internal callers.
+func described() bool { return IsDescribed() }
 
 // CatalogFor is the catalog as agent is shown it, and what is kept from it
 // (none when its lists aren't narrowed): its visibility's, less the models

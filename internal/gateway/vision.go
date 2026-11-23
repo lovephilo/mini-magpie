@@ -30,12 +30,12 @@ import (
 // Agents are told a model that can't see takes images while one that can
 // describes them to it.
 func init() {
-	provider.Described = func() bool {
+	provider.SetDescribed(func() bool {
 		// whether one sees, not which account a request goes to
 		defer provider.Unwaited()()
 		_, ok := seer()
 		return ok
-	}
+	})
 }
 
 // VisionAgent is the User-Agent of the descriptions magpie asks for.

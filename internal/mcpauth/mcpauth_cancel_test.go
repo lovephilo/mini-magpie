@@ -55,12 +55,13 @@ func TestCanceledMCPCallbackDoesNotSave(t *testing.T) {
 				entered: make(chan struct{}),
 				release: make(chan struct{}),
 			}
-			oldClient, oldChanged := mcpauth.Client, mcpauth.Changed
+			oldClient := mcpauth.Client
 			mcpauth.Client = &http.Client{Transport: h}
 			var changed atomic.Int32
-			mcpauth.Changed = func(string) { changed.Add(1) }
+			restoreChanged := mcpauth.SetChanged(func(string) { changed.Add(1) })
 			t.Cleanup(func() {
-				mcpauth.Client, mcpauth.Changed = oldClient, oldChanged
+				mcpauth.Client = oldClient
+				restoreChanged()
 			})
 			st, err := mcpauth.Start(t.Context(), "demo", f.URL)
 			if err != nil {

@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // The kinds a row is written under, as the request log's "Called for"
@@ -42,8 +44,20 @@ type Row struct {
 	Error    string
 }
 
-// Sink takes each row; nil writes nothing. usage sets it to its log.
-var Sink func(Row)
+var sink hook.Slot[func(Row)]
+
+// SetSink installs the callback (wired by internal/usage) that records each
+// probe row, returning a function restoring the previous sink.
+func SetSink(fn func(Row)) (restore func()) {
+	return sink.Set(fn)
+}
+
+// Record passes r directly to the registered probe sink, if one is installed.
+func Record(r Row) {
+	if fn, ok := sink.Get(); ok {
+		fn(r)
+	}
+}
 
 type meta struct {
 	kind, provider, account, model string
@@ -109,7 +123,8 @@ func Pending(ctx context.Context) bool {
 // err. Nothing is written for a ctx with no mark.
 func Note(ctx context.Context, u, method string, start time.Time, status int, err error) {
 	m, ok := from(ctx)
-	if !ok || m.kind == "" || Sink == nil {
+	fn, hasSink := sink.Get()
+	if !ok || m.kind == "" || !hasSink {
 		return
 	}
 	host, path := split(u)
@@ -127,7 +142,7 @@ func Note(ctx context.Context, u, method string, start time.Time, status int, er
 	if r.Provider == "" {
 		r.Provider = "magpie" // never "": the log reads that as turned away
 	}
-	Sink(r)
+	fn(r)
 }
 
 // NoteResult writes down one request that isn't sent through an HTTP
@@ -135,7 +150,8 @@ func Note(ctx context.Context, u, method string, start time.Time, status int, er
 // test), from what came of it.
 func NoteResult(ctx context.Context, endpoint string, start time.Time, status int, errText string) {
 	m, ok := from(ctx)
-	if !ok || m.kind == "" || Sink == nil {
+	fn, hasSink := sink.Get()
+	if !ok || m.kind == "" || !hasSink {
 		return
 	}
 	r := Row{Time: start, Kind: m.kind, Provider: m.provider, Account: m.account, Model: m.model,
@@ -143,7 +159,7 @@ func NoteResult(ctx context.Context, endpoint string, start time.Time, status in
 	if r.Provider == "" {
 		r.Provider = "magpie"
 	}
-	Sink(r)
+	fn(r)
 }
 
 func split(u string) (host, path string) {

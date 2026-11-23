@@ -400,10 +400,10 @@ func TestQuotaReportsReckonByTheLog(t *testing.T) {
 	for _, ago := range []time.Duration{8 * 24 * time.Hour, time.Hour} {
 		Append(Record{Time: now.Add(-ago), Agent: "codex", Provider: "codex", ProviderAccount: "sam@example.com", Model: "gpt-5.5", Input: 4000, Output: 1000, Status: 200})
 	}
-	if provider.ReckonHolds == nil {
+	if !provider.HasReckonHolds() {
 		t.Fatal("provider.ReckonHolds isn't set: the quota reports tell no whole")
 	}
-	qs := provider.ReckonHolds([]provider.SubscriptionQuota{{Provider: "codex", User: "sam@example.com", Windows: []provider.QuotaWindow{
+	qs := provider.ApplyReckonHolds([]provider.SubscriptionQuota{{Provider: "codex", User: "sam@example.com", Windows: []provider.QuotaWindow{
 		{Name: "5 hours", Used: 10, ResetsAt: &reset, Span: 5 * time.Hour},
 		{Name: "7 days", Used: 2, ResetsAt: &reset, Span: 7 * 24 * time.Hour},
 	}}}, now)

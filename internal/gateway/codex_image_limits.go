@@ -67,7 +67,7 @@ var codexImageHeard = struct {
 	m map[string]provider.CodexLimit
 }{m: map[string]provider.CodexLimit{}}
 
-func init() { provider.ImageHeard = imageHeardOf }
+func init() { provider.SetImageHeard(imageHeardOf) }
 
 // heardCodexImage keeps the image window h tells of p's ChatGPT account.
 func heardCodexImage(p provider.Provider, h http.Header) {
