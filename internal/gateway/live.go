@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -47,7 +48,7 @@ func liveBegin(f *inflight, model string, from provider.Protocol) *liveRow {
 	f.mu.Lock()
 	tr, curves := f.tr, f.curves
 	f.mu.Unlock()
-	l := &liveRow{f: f, tr: tr, curves: curves, model: model, counter: liveContentCounter{proto: from}}
+	l := &liveRow{f: f, tr: tr, curves: curves, model: model, counter: stream.NewContentCounter(from)}
 	f.live.Store(l)
 	return l
 }
@@ -70,9 +71,9 @@ func (l *liveRow) observe(p []byte) {
 	if !commentOnly(p) {
 		l.contentAt = time.Now().UnixMilli()
 	}
-	was := l.counter.total
-	l.counter.add(p)
-	bytes, contentAt, content := l.bytes, l.contentAt, l.counter.total
+	was := l.counter.Total()
+	l.counter.Add(p)
+	bytes, contentAt, content := l.bytes, l.contentAt, l.counter.Total()
 	provider, model := l.provider, l.model
 	l.mu.Unlock()
 	l.curves.add(l.f.agent, l.f.session, provider, model, content-was)
@@ -93,26 +94,6 @@ func (l *liveRow) tell(bytes, contentAt int64, provider, model string, content i
 	l.tr.liveBytes(rt, bytes, contentAt, liveRates.estimate(provider, model, content))
 }
 
-// commentOnly reports whether p holds SSE comment lines and blank lines
-// only, at least one comment: the gateway's keepalive. It allocates
-// nothing, as it runs on every write.
-func commentOnly(p []byte) bool {
-	saw, start := false, true
-	for _, c := range p {
-		switch {
-		case c == '\n':
-			start = true
-		case c == '\r' && start:
-		case start:
-			if c != ':' {
-				return false
-			}
-			saw, start = true, false
-		}
-	}
-	return saw
-}
-
 // totals are the row's bytes, content bytes and last content time.
 func (l *liveRow) totals() (bytes, content, contentAt int64) {
 	if l == nil {
@@ -120,7 +101,7 @@ func (l *liveRow) totals() (bytes, content, contentAt int64) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.bytes, l.counter.total, l.contentAt
+	return l.bytes, l.counter.Total(), l.contentAt
 }
 
 // routed names the provider and model of the try about to answer: after a
@@ -152,8 +133,8 @@ func (l *liveRow) finish(failed bool, output int) {
 		return
 	}
 	l.ended = true
-	l.counter.flush()
-	sse, content := l.counter.sse, l.counter.total
+	l.counter.Flush()
+	sse, content := l.counter.IsSSE(), l.counter.Total()
 	bytes, contentAt, provider, model := l.bytes, l.contentAt, l.provider, l.model
 	l.mu.Unlock()
 	if sse && !failed && output > 0 {

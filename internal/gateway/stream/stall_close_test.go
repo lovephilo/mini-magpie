@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func TestStalledBodyRetryWaitsForConnectionClose(t *testing.T) {
 	var calls atomic.Int32
 	retried := make(chan struct{})
 	retryErr := errors.New("retry reached a new connection")
-	g := stallGuard{next: stallCloseTransport(func(r *http.Request) (*http.Response, error) {
+	g := StallGuard{Next: stallCloseTransport(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
 		if calls.Add(1) > 1 {
 			close(retried)

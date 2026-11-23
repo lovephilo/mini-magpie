@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 import (
 	"context"
@@ -10,10 +10,11 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// bodyStall is how long the sending of a request body may make no
+// DefaultBodyStall is how long the sending of a request body may make no
 // progress before that try is given up on: the time between one read of
 // the body finishing and the next beginning, which is when the transport
 // writes what it read, and, over HTTP/2, waits for the vendor's flow
@@ -26,32 +27,54 @@ import (
 // counted: the clock runs while the transport holds a chunk, not while
 // the body produces one. A body going out slowly still moves a chunk
 // (16KB to 1MB) well within this, down to about 200 bytes a second.
-var bodyStall = 90 * time.Second
+const DefaultBodyStall = 90 * time.Second
 
-// stalledWords mark errUploadStalled in a failure's message.
-const stalledWords = "request body stalled"
+var bodyStallOverride atomic.Int64
 
-// errUploadStalled is a try ended because its body's sending made no
-// progress for bodyStall. The vendor never had the whole request, so
-// nothing was done for it and no account is at fault (failure).
-type errUploadStalled struct{ after time.Duration }
-
-func (e errUploadStalled) Error() string {
-	return fmt.Sprintf("%s: nothing more could be sent for %s, as the vendor's connection stopped taking data (its flow-control window stayed shut); the connection was dropped, and the vendor never had the whole request", stalledWords, e.after.Round(time.Millisecond))
+// BodyStall returns the active upload body stall timeout.
+func BodyStall() time.Duration {
+	if d := time.Duration(bodyStallOverride.Load()); d > 0 {
+		return d
+	}
+	return DefaultBodyStall
 }
 
-// stallGuard bounds every request's body sending (bodyStall): a try whose
+// SetBodyStall overrides the upload body stall timeout (pass <= 0 to restore
+// DefaultBodyStall) and returns a restore function.
+func SetBodyStall(d time.Duration) (restore func()) {
+	prev := bodyStallOverride.Swap(int64(d))
+	return func() { bodyStallOverride.Store(prev) }
+}
+
+// StalledWords mark ErrUploadStalled in a failure's message.
+const StalledWords = "request body stalled"
+
+// ErrUploadStalled is a try ended because its body's sending made no
+// progress for BodyStall. The vendor never had the whole request, so
+// nothing was done for it and no account is at fault (failure).
+type ErrUploadStalled struct{ After time.Duration }
+
+func (e ErrUploadStalled) Error() string {
+	return fmt.Sprintf("%s: nothing more could be sent for %s, as the vendor's connection stopped taking data (its flow-control window stayed shut); the connection was dropped, and the vendor never had the whole request", StalledWords, e.After.Round(time.Millisecond))
+}
+
+// StallGuard bounds every request's body sending (BodyStall): a try whose
 // body makes no progress is cancelled, the connection it was on is closed
 // so no request is put on it again, and the request is sent once more on
 // a new connection when its body can be had again (GetBody), else it ends
-// with errUploadStalled. It never limits the wait for a reply: a long
+// with ErrUploadStalled. It never limits the wait for a reply: a long
 // stream, or a vendor that thinks, is the header wait's and the
 // connection health check's.
-type stallGuard struct{ next http.RoundTripper }
+type StallGuard struct{ Next http.RoundTripper }
 
-func (g stallGuard) RoundTrip(r *http.Request) (*http.Response, error) {
+// NewStallGuard wraps next with a StallGuard.
+func NewStallGuard(next http.RoundTripper) StallGuard {
+	return StallGuard{Next: next}
+}
+
+func (g StallGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 	res, err := g.try(r)
-	stalled, ok := err.(errUploadStalled)
+	stalled, ok := err.(ErrUploadStalled)
 	if !ok || r.GetBody == nil {
 		return res, err
 	}
@@ -77,20 +100,21 @@ func (g stallGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, stalled
 }
 
-func (g stallGuard) try(r *http.Request) (*http.Response, error) {
+func (g StallGuard) try(r *http.Request) (*http.Response, error) {
 	if r.Body == nil || r.Body == http.NoBody {
-		return g.next.RoundTrip(r)
+		return g.Next.RoundTrip(r)
 	}
+	stall := BodyStall()
 	ctx, cancel := context.WithCancelCause(r.Context())
 	// Go's transports send a request again on another connection (a kept
 	// one found closed) with a body from GetBody, which must be watched as
 	// this one is, or a retried send is not bounded
-	st := &stallTry{}
+	st := &stallTry{after: stall}
 	dropped := make(chan struct{})
 	var dropOnce sync.Once
 	st.onStall = func() {
 		dropOnce.Do(func() {
-			cancel(errUploadStalled{after: bodyStall})
+			cancel(ErrUploadStalled{After: stall})
 			st.dropConn()
 			close(dropped)
 		})
@@ -108,12 +132,12 @@ func (g stallGuard) try(r *http.Request) (*http.Response, error) {
 			return st.watch(rc), nil
 		}
 	}
-	res, err := g.next.RoundTrip(out)
+	res, err := g.Next.RoundTrip(out)
 	if err != nil {
 		st.stop()
 		cause := context.Cause(ctx)
 		cancel(nil)
-		if s, ok := cause.(errUploadStalled); ok {
+		if s, ok := cause.(ErrUploadStalled); ok {
 			// Cancellation wakes RoundTrip before the timer has finished
 			// closing the connection. Do not retry through that live socket.
 			<-dropped
@@ -143,6 +167,7 @@ func (c *cancelOnClose) Close() error {
 // stallTry is one try's watch over its body, or bodies, as a transport
 // may take a new one from GetBody, and over the connection it is on.
 type stallTry struct {
+	after   time.Duration
 	onStall func()
 
 	mu   sync.Mutex
@@ -151,7 +176,7 @@ type stallTry struct {
 }
 
 func (st *stallTry) watch(rc io.ReadCloser) *stallBody {
-	b := &stallBody{ReadCloser: rc, after: bodyStall, st: st}
+	b := &stallBody{ReadCloser: rc, after: st.after, st: st}
 	st.mu.Lock()
 	old := st.cur
 	st.cur = b
@@ -249,9 +274,9 @@ func (b *stallBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// CloseIdleConnections is next's, where it keeps any.
-func (g stallGuard) CloseIdleConnections() {
-	if c, ok := g.next.(interface{ CloseIdleConnections() }); ok {
+// CloseIdleConnections is Next's, where it keeps any.
+func (g StallGuard) CloseIdleConnections() {
+	if c, ok := g.Next.(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
 }

@@ -1148,7 +1148,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 				}
 				try.TTFT, try.FirstText = fromTry(ttft), fromTry(text)
 				try.FirstReasoning = fromTry(first.reasoningMs())
-				try.Net = nt.timing(try.Start, 0)
+				try.Net = nt.Timing(try.Start, 0)
 				t.ReasoningHidden = first.hidesReasoning(provider.Responses, uu.Reasoning)
 				try.ReasoningHidden = t.ReasoningHidden
 				t.Done, t.Status, t.Error, t.Millis, t.Tokens = true, status, msg, ms, tokens
@@ -1192,7 +1192,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			try := &t.Tries[len(t.Tries)-1]
 			try.Done, try.Status, try.Error, try.Fail = true, status, msg, failOther
 			try.Millis, try.Again = time.Since(try.Start).Milliseconds(), wait.Milliseconds()
-			try.Net = nt.timing(try.Start, 0)
+			try.Net = nt.Timing(try.Start, 0)
 		})
 		servedProvider, servedAccount := codexServed(base, r.Header, on)
 		rec := usage.Record{RouteID: tr.ID, Time: began, Agent: callerOf(r).agent, Provider: servedProvider, Host: provider.HostOf(base),
@@ -1255,7 +1255,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			// a request asked again within the try (a reset spent, a
 			// dropped one, an item taken out) is its Before
 			var asking, asked, wrote atomic.Int64
-			traced := httptrace.WithClientTrace(attempt, nt.hooks(&asking, &asked, &wrote))
+			traced := httptrace.WithClientTrace(attempt, nt.Hooks(&asking, &asked, &wrote))
 			ctx := provider.ViaSignedIn(traced, "codex")
 			if on != nil {
 				ctx = on.Via(traced)

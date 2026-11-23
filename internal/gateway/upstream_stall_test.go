@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
 )
 
 // starvingVendor is an HTTP/2 vendor that has a small stream window and
@@ -45,9 +47,7 @@ func TestBodyStalledByFlowControlIsGivenUp(t *testing.T) {
 	var hits atomic.Int32
 	vendor := starvingVendor(t, &hits)
 	trustVendor(t, vendor)
-	was := bodyStall
-	bodyStall = 400 * time.Millisecond
-	t.Cleanup(func() { bodyStall = was })
+	t.Cleanup(stream.SetBodyStall(400 * time.Millisecond))
 	s := New()
 	t.Cleanup(s.client.CloseIdleConnections)
 	body := []byte(`{"messages":[{"role":"user","content":"` + strings.Repeat("a", 512<<10) + `"}]}`)
@@ -96,9 +96,7 @@ func TestBodySlowButMovingIsNotCut(t *testing.T) {
 		fmt.Fprintf(w, "%d", n)
 	})
 	quickPings(t, vendor)
-	was := bodyStall
-	bodyStall = 20 * time.Second
-	t.Cleanup(func() { bodyStall = was })
+	t.Cleanup(stream.SetBodyStall(20 * time.Second))
 	s := New()
 	t.Cleanup(s.client.CloseIdleConnections)
 	body := bytes.Repeat([]byte("a"), 256<<10)
@@ -116,75 +114,12 @@ func TestBodySlowButMovingIsNotCut(t *testing.T) {
 	}
 }
 
-// The clock runs while the transport holds a chunk, not while the body
-// makes one, and stops at the body's end.
-func TestStallBodyClock(t *testing.T) {
-	const after = 30 * time.Millisecond
-	t.Run("a slow source is not a stall", func(t *testing.T) {
-		fired := make(chan struct{}, 1)
-		pr, pw := io.Pipe()
-		b := &stallBody{ReadCloser: pr, after: after, onStall: func() { fired <- struct{}{} }}
-		defer b.Close()
-		go func() {
-			for range 3 {
-				time.Sleep(3 * after)
-				pw.Write([]byte("x"))
-			}
-			pw.Close()
-		}()
-		// reads taking 3x the bound each: the clock only runs between them
-		buf := make([]byte, 1)
-		for {
-			if _, err := b.Read(buf); err != nil {
-				break
-			}
-			// consumed at once
-		}
-		select {
-		case <-fired:
-			t.Fatal("a source that was slow to make its chunks counted as a stall")
-		case <-time.After(4 * after):
-		}
-	})
-	t.Run("a held chunk is a stall", func(t *testing.T) {
-		fired := make(chan struct{}, 1)
-		b := &stallBody{ReadCloser: io.NopCloser(strings.NewReader("abcdef")), after: after, onStall: func() { fired <- struct{}{} }}
-		defer b.Close()
-		if _, err := b.Read(make([]byte, 2)); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-fired:
-		case <-time.After(30 * time.Second):
-			t.Fatal("a chunk the sender held never ended the try")
-		}
-	})
-	t.Run("the end of the body stops it", func(t *testing.T) {
-		fired := make(chan struct{}, 1)
-		b := &stallBody{ReadCloser: io.NopCloser(strings.NewReader("ab")), after: after, onStall: func() { fired <- struct{}{} }}
-		defer b.Close()
-		buf := make([]byte, 8)
-		for {
-			if _, err := b.Read(buf); err != nil {
-				break
-			}
-		}
-		select {
-		case <-fired:
-			t.Fatal("a body read to its end was cut afterwards")
-		case <-time.After(4 * after):
-		}
-	})
-}
-
 // The MCP relay's client is a sender of request bodies over HTTP/2 too: a
 // remote MCP server that never opens its window is given up the same way.
 func TestMCPRelayBodyStalledIsGivenUp(t *testing.T) {
 	var hits atomic.Int32
 	vendor := starvingVendor(t, &hits)
-	was := bodyStall
-	bodyStall = 400 * time.Millisecond
-	t.Cleanup(func() { bodyStall = was })
+	t.Cleanup(stream.SetBodyStall(400 * time.Millisecond))
 	pool := x509.NewCertPool()
 	pool.AddCert(vendor.Certificate())
 	c := &http.Client{Transport: mcpTransport(&tls.Config{RootCAs: pool, ServerName: "127.0.0.1"})}

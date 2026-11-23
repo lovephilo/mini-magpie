@@ -30,7 +30,7 @@ func mcpTransport(tc *tls.Config) http.RoundTripper {
 	t.TLSClientConfig = tc
 	t.Proxy = netproxy.Func
 	t.ResponseHeaderTimeout = 2 * time.Minute
-	return stallGuard{netproxy.Dispatch(t)}
+	return newStallGuard(netproxy.Dispatch(t))
 }
 
 // mcpHop are the headers a relay doesn't pass on.

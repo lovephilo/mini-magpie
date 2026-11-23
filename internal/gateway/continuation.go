@@ -592,7 +592,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 	alive := func() {
 		// the provider's keepalives aren't events to translate: while it
 		// is heard from, the client hears from magpie (#436)
-		if failed == "" && sw.quiet() >= keepaliveGap {
+		if failed == "" && sw.Quiet() >= keepaliveGap {
 			enc.keepalive()
 		}
 	}
@@ -673,7 +673,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				// written for another candidate to answer still
 				var wmu sync.Mutex
 				heard, stopKeep := keepThroughSilence(keepaliveEvery, &wmu, func() {
-					if failed == "" && !cut && !relooped && sw.quiet() >= keepaliveEvery/2 {
+					if failed == "" && !cut && !relooped && sw.Quiet() >= keepaliveEvery/2 {
 						enc.keepalive()
 					}
 				})

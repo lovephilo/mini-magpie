@@ -86,7 +86,7 @@ func TestTryTellsWhereItsTimeWent(t *testing.T) {
 // no timing, rather than one made of nothing.
 func TestTryNetWithoutARequest(t *testing.T) {
 	var n netTrace
-	if got := n.timing(time.Now(), 0); got != nil {
+	if got := n.Timing(time.Now(), 0); got != nil {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -124,23 +125,23 @@ func TestContentBytesPerProtocol(t *testing.T) {
 
 // A stream cut into writes of any size counts the same as written whole.
 func TestContentCounterSurvivesSplitWrites(t *testing.T) {
-	stream := string(liveChatEvent("hello")) + ": keepalive\n" + string(liveChatEvent(" wörld")) + "data: [DONE]\n\n"
-	for _, size := range []int{1, 2, 3, 7, 13, len(stream)} {
-		c := &liveContentCounter{proto: provider.Chat}
-		for i := 0; i < len(stream); i += size {
-			c.add([]byte(stream[i:min(i+size, len(stream))]))
+	streamBody := string(liveChatEvent("hello")) + ": keepalive\n" + string(liveChatEvent(" wörld")) + "data: [DONE]\n\n"
+	for _, size := range []int{1, 2, 3, 7, 13, len(streamBody)} {
+		c := stream.NewContentCounter(provider.Chat)
+		for i := 0; i < len(streamBody); i += size {
+			c.Add([]byte(streamBody[i:min(i+size, len(streamBody))]))
 		}
-		c.flush()
-		if c.total != 12 {
-			t.Errorf("written in %d-byte pieces: %d content bytes, want 12", size, c.total)
+		c.Flush()
+		if c.Total() != 12 {
+			t.Errorf("written in %d-byte pieces: %d content bytes, want 12", size, c.Total())
 		}
 	}
 	// a stream ending without its blank line still counts its last event
-	c := &liveContentCounter{proto: provider.Chat}
-	c.add([]byte(strings.TrimSuffix(string(liveChatEvent("abc")), "\n\n")))
-	c.flush()
-	if c.total != 3 {
-		t.Errorf("a last event without its blank line: %d, want 3", c.total)
+	c := stream.NewContentCounter(provider.Chat)
+	c.Add([]byte(strings.TrimSuffix(string(liveChatEvent("abc")), "\n\n")))
+	c.Flush()
+	if c.Total() != 3 {
+		t.Errorf("a last event without its blank line: %d, want 3", c.Total())
 	}
 }
 
@@ -152,32 +153,13 @@ func TestContentCounterLeavesAWholeReply(t *testing.T) {
 		live := liveFor(nil, provider.Chat)
 		live.routed("vendor", "m")
 		live.observe([]byte(`{"choices":[{"message":{"content":"pong"}}],"usage":{"completion_tokens":2}}`))
-		if live.counter.sse || len(live.counter.part) != 0 || len(live.counter.data) != 0 {
-			t.Fatalf("a whole reply was read as a stream or held: %+v", live.counter)
+		if live.counter.IsSSE() || live.counter.Total() != 0 {
+			t.Fatalf("a whole reply was read as a stream or counted: %+v", live.counter)
 		}
 		live.finish(false, 2)
 	}
 	if got := liveRates.estimate("vendor", "m", 100); got != 0 {
 		t.Fatalf("whole replies were learned from: estimate %d", got)
-	}
-}
-
-// A line longer than liveLineMost is passed over, not held.
-func TestContentCounterDropsAnEndlessLine(t *testing.T) {
-	c := &liveContentCounter{proto: provider.Chat}
-	c.add([]byte("data: \""))
-	chunk := []byte(strings.Repeat("x", 64<<10))
-	for i := 0; i < 2*liveLineMost/len(chunk); i++ {
-		c.add(chunk)
-	}
-	if len(c.part) > liveLineMost {
-		t.Fatalf("held %d bytes of one line", len(c.part))
-	}
-	c.add([]byte("\"\n\n"))
-	c.add(liveChatEvent("ok"))
-	c.flush()
-	if c.total != 2 {
-		t.Fatalf("after an endless line: %d content bytes, want 2", c.total)
 	}
 }
 

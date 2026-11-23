@@ -4177,7 +4177,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// sending the body, and before that magpie's (#1532); and each
 			// step of its way out, for the Routing page to say whose time
 			// a slow turn was (TryNet)
-			ctx = httptrace.WithClientTrace(ctx, nt.hooks(&asking, &asked, &wrote))
+			ctx = httptrace.WithClientTrace(ctx, nt.Hooks(&asking, &asked, &wrote))
 			// the headers of its vendor's reply the provider passes on go
 			// with the try's own, to the agent if it is the one it gets
 			// (#4145)
@@ -4379,7 +4379,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		ended = time.Now()
 		try := Try{ID: c.rest, Model: c.model, Effort: wentAt, Picked: picked, Fixed: fixed, RuleEffort: ruled, MappedFrom: mappedFrom, Fast: fast, Start: began, Done: true, Status: call.Status, Millis: ended.Sub(began).Milliseconds(), Error: call.Error, Queued: queued,
 			Served: call.Usage.Served, Upstream: call.Usage.Upstream, Tier: wentTier, TierServed: call.Usage.Tier,
-			Net: nt.timing(began, queued), SentBy: sentBy(c.p)}
+			Net: nt.Timing(began, queued), SentBy: sentBy(c.p)}
 		if resetFirst != nil {
 			// the reset spent for it before it was asked
 			try.Reset, resetFirst = resetFirst, nil
@@ -9322,7 +9322,7 @@ func relayEvents(events <-chan Event, sw *sseWriter, enc streamEncoder, see func
 				return
 			}
 		case <-tick.C:
-			if time.Since(last) < keepaliveLongest && sw.quiet() >= keepaliveEvery/2 {
+			if time.Since(last) < keepaliveLongest && sw.Quiet() >= keepaliveEvery/2 {
 				enc.keepalive()
 			}
 		}
@@ -10180,7 +10180,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // it alive (keepAlive), where a status can no longer be said.
 func failTo(w http.ResponseWriter, a *keptAlive, proto provider.Protocol, status int, msg string) int {
 	if a != nil && !a.sent && a.compactsInStream(status, msg) {
-		newSSEWriter(w).begin()
+		newSSEWriter(w).Begin()
 		a.sent = true
 	}
 	if a == nil || !a.sent {
@@ -10197,8 +10197,7 @@ func failTo(w http.ResponseWriter, a *keptAlive, proto provider.Protocol, status
 // from cutLoop (#3792): with none, fx took Chat's first chunk for a broken
 // one and stopped there (#3728).
 func streamError(w http.ResponseWriter, proto provider.Protocol, model string, status int, msg string) {
-	sw := newSSEWriter(w)
-	sw.begun = true
+	sw := newBegunSSEWriter(w)
 	text := saysPassing(status, saysBusy(status, msg))
 	ev := Event{Kind: KError, Text: text, Status: status}
 	overflow := tooLong(status, msg)

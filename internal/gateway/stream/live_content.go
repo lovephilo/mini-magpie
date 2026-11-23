@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 import (
 	"bytes"
@@ -20,12 +20,12 @@ import (
 // it. An event is decoded and dropped; only its content's length stays.
 // What isn't known counts 0.
 
-// liveLineMost is the longest SSE line kept across writes: one longer is
+// LiveLineMost is the longest SSE line kept across writes: one longer is
 // not counted rather than held.
-const liveLineMost = 1 << 20
+const LiveLineMost = 1 << 20
 
-// liveContentCounter counts a reply's content bytes, event by event.
-type liveContentCounter struct {
+// ContentCounter counts a reply's content bytes, event by event.
+type ContentCounter struct {
 	proto provider.Protocol
 	// known: the first write said whether this is a stream (sse)
 	known, sse bool
@@ -38,9 +38,21 @@ type liveContentCounter struct {
 	total int64
 }
 
-// add reads one write, line by line. A whole write's lines are read in
+// NewContentCounter returns a ContentCounter for replies in proto's wire shape.
+func NewContentCounter(proto provider.Protocol) ContentCounter {
+	return ContentCounter{proto: proto}
+}
+
+// Total returns the counted content bytes so far.
+func (c *ContentCounter) Total() int64 { return c.total }
+
+// IsSSE reports whether the observed reply began as an SSE stream rather than
+// a whole JSON body.
+func (c *ContentCounter) IsSSE() bool { return c.sse }
+
+// Add reads one write, line by line. A whole write's lines are read in
 // place; only a line a write cuts is copied, to be joined with the next.
-func (c *liveContentCounter) add(p []byte) {
+func (c *ContentCounter) Add(p []byte) {
 	if !c.known {
 		i := 0
 		for i < len(p) && (p[i] == ' ' || p[i] == '\r' || p[i] == '\n' || p[i] == '\t') {
@@ -58,7 +70,7 @@ func (c *liveContentCounter) add(p []byte) {
 	for len(p) > 0 {
 		i := bytes.IndexByte(p, '\n')
 		if i < 0 {
-			if !c.skip && len(c.part)+len(p) <= liveLineMost {
+			if !c.skip && len(c.part)+len(p) <= LiveLineMost {
 				c.part = append(c.part, p...)
 			} else {
 				c.part, c.skip = c.part[:0], true
@@ -72,7 +84,7 @@ func (c *liveContentCounter) add(p []byte) {
 			continue
 		}
 		if len(c.part) > 0 {
-			if len(c.part)+len(line) > liveLineMost {
+			if len(c.part)+len(line) > LiveLineMost {
 				c.part = c.part[:0]
 				continue
 			}
@@ -85,7 +97,7 @@ func (c *liveContentCounter) add(p []byte) {
 }
 
 // line reads one SSE line: a blank one ends the event.
-func (c *liveContentCounter) line(line []byte) {
+func (c *ContentCounter) line(line []byte) {
 	if len(line) == 0 {
 		c.event()
 		return
@@ -95,7 +107,7 @@ func (c *liveContentCounter) line(line []byte) {
 		return
 	}
 	rest = bytes.TrimPrefix(rest, []byte{' '})
-	if len(c.data)+len(rest)+1 > liveLineMost {
+	if len(c.data)+len(rest)+1 > LiveLineMost {
 		c.data = c.data[:0]
 		return
 	}
@@ -106,15 +118,15 @@ func (c *liveContentCounter) line(line []byte) {
 }
 
 // event counts the event read, and forgets it.
-func (c *liveContentCounter) event() {
+func (c *ContentCounter) event() {
 	if len(c.data) > 0 {
-		c.total += int64(liveContentOf(c.proto, bytes.TrimSpace(c.data)))
+		c.total += int64(ContentOf(c.proto, bytes.TrimSpace(c.data)))
 		c.data = c.data[:0]
 	}
 }
 
-// flush counts what the stream ended without a blank line after.
-func (c *liveContentCounter) flush() {
+// Flush counts what the stream ended without a blank line after.
+func (c *ContentCounter) Flush() {
 	if !c.sse {
 		return
 	}
@@ -126,8 +138,8 @@ func (c *liveContentCounter) flush() {
 	c.data = nil
 }
 
-// liveContentOf is the content bytes of one event, read by its protocol.
-func liveContentOf(proto provider.Protocol, b []byte) int {
+// ContentOf is the content bytes of one event, read by its protocol.
+func ContentOf(proto provider.Protocol, b []byte) int {
 	if len(b) == 0 || b[0] != '{' {
 		return 0
 	}

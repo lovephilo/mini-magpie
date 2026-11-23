@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 import (
 	"crypto/tls"
@@ -53,18 +53,18 @@ type netCycle struct {
 	reused                                          bool
 }
 
-// netTrace keeps a try's requests' times: its hooks run on the client's
+// NetTrace keeps a try's requests' times: its hooks run on the client's
 // goroutines, the resolver's and dialer's among them.
-type netTrace struct {
+type NetTrace struct {
 	mu        sync.Mutex
 	first     time.Time // the first request's GetConn
 	asks      int
 	cur, last netCycle // the one going out, the last one written
 }
 
-// hooks are the try's client trace: the times above, and asking, asked
+// Hooks are the try's client trace: the times above, and asking, asked
 // and wrote as the usage record's split has them (#1532).
-func (n *netTrace) hooks(asking, asked, wrote *atomic.Int64) *httptrace.ClientTrace {
+func (n *NetTrace) Hooks(asking, asked, wrote *atomic.Int64) *httptrace.ClientTrace {
 	at := func(f func(c *netCycle, now time.Time)) {
 		now := time.Now()
 		n.mu.Lock()
@@ -131,9 +131,9 @@ func (n *netTrace) hooks(asking, asked, wrote *atomic.Int64) *httptrace.ClientTr
 	}
 }
 
-// timing is the try's TryNet, from its Start, its time queued for a
+// Timing is the try's TryNet, from its Start, its time queued for a
 // slot (ms) taken out of its own; nil when no request of it was written.
-func (n *netTrace) timing(began time.Time, queued int64) *TryNet {
+func (n *NetTrace) Timing(began time.Time, queued int64) *TryNet {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	c := n.last
@@ -144,7 +144,7 @@ func (n *netTrace) timing(began time.Time, queued int64) *TryNet {
 		if a.IsZero() || b.IsZero() || b.Before(a) {
 			return 0
 		}
-		return tenth(b.Sub(a))
+		return Tenth(b.Sub(a))
 	}
 	t := &TryNet{Asks: n.asks, Reused: c.reused}
 	t.Own = max(span(began, n.first)-float64(queued), 0)
@@ -167,15 +167,15 @@ func (n *netTrace) timing(began time.Time, queued int64) *TryNet {
 	return t
 }
 
-// sentBy identifies plugin fetches whose timing runs in the plugin host.
-func sentBy(p provider.Provider) string {
+// SentBy identifies plugin fetches whose timing runs in the plugin host.
+func SentBy(p provider.Provider) string {
 	if p.IsPlugin() {
 		return "plugin"
 	}
 	return ""
 }
 
-// tenth is d in ms, to a tenth.
-func tenth(d time.Duration) float64 {
+// Tenth is d in ms, to a tenth.
+func Tenth(d time.Duration) float64 {
 	return math.Round(float64(d)/float64(time.Millisecond)*10) / 10
 }

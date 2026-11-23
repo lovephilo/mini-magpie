@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 import (
 	"bytes"
@@ -21,16 +21,16 @@ import (
 // decoders, a relayed stream's sniffer and held-stream scan, and the
 // client a stream is relayed to as it came.
 
-// bareLimit is how much of a bare JSON value is held while its lines come:
+// BareLimit is how much of a bare JSON value is held while its lines come:
 // past it, it is no error object, and goes on as it came.
-const bareLimit = 1 << 20
+const BareLimit = 1 << 20
 
-// bareErrors is r with every line that is a JSON error object of its own
+// BareErrors is r with every line that is a JSON error object of its own
 // (bareError) written as a data event. Lines that start anything else go
 // on as they come, a line not yet ended included; only a line that may
 // be such an object is held, until it ends (Google writes its errors
 // pretty-printed elsewhere, so the lines after it too, until they parse).
-func bareErrors(r io.Reader) io.Reader {
+func BareErrors(r io.Reader) io.Reader {
 	return &bareErrorReader{r: r, blank: true}
 }
 
@@ -139,7 +139,7 @@ func (b *bareErrorReader) judge(eof bool) {
 func (b *bareErrorReader) settle() {
 	t := bytes.TrimSpace(b.bare)
 	if !json.Valid(t) {
-		if len(b.bare) > bareLimit {
+		if len(b.bare) > BareLimit {
 			b.release()
 		}
 		return
@@ -215,4 +215,10 @@ func bareError(t []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return one.Bytes(), true
+}
+
+// carries says whether a JSON value is present and not null.
+func carries(raw []byte) bool {
+	s := bytes.TrimSpace(raw)
+	return len(s) > 0 && string(s) != "null"
 }

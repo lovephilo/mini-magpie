@@ -754,7 +754,7 @@ func (e *geminiEncoder) chunk(parts []map[string]any, finish string, usage map[s
 	if usage != nil {
 		msg["usageMetadata"] = usage
 	}
-	e.w.event("", msg)
+	e.w.Event("", msg)
 }
 
 // keepalive sends nothing: Google's SDK takes a stream's "data: " lines
@@ -774,7 +774,7 @@ func (e *geminiEncoder) start(ev Event) {
 	if ev.Model != "" {
 		e.model = ev.Model
 	}
-	e.w.begin()
+	e.w.Begin()
 }
 
 // flushTool sends the function call that was being assembled.
@@ -819,11 +819,11 @@ func (e *geminiEncoder) event(ev Event) {
 		// what a search found, where Gemini's googleSearch tells it
 		e.flushTool()
 		if g := grounding([]Part{{Kind: Search, Text: ev.Text, Hits: ev.Hits}}); g != nil {
-			e.w.event("", map[string]any{"candidates": []map[string]any{{"content": map[string]any{"role": "model", "parts": []map[string]any{}},
+			e.w.Event("", map[string]any{"candidates": []map[string]any{{"content": map[string]any{"role": "model", "parts": []map[string]any{}},
 				"index": 0, "groundingMetadata": g}}, "modelVersion": e.model, "responseId": e.id})
 		}
 	case KError:
-		e.w.event("", map[string]any{"error": map[string]any{"code": 502, "message": ev.Text, "status": "UNAVAILABLE"}})
+		e.w.Event("", map[string]any{"error": map[string]any{"code": 502, "message": ev.Text, "status": "UNAVAILABLE"}})
 	}
 	e.col.add(ev)
 }

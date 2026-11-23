@@ -66,7 +66,7 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 		see := func(ev Event) {
 			switch ev.Kind {
 			case KAlive:
-				if sw.quiet() >= keepaliveGap {
+				if sw.Quiet() >= keepaliveGap {
 					enc.keepalive()
 				}
 				return

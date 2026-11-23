@@ -2154,7 +2154,7 @@ func (e *responsesEncoder) write(typ string, fields map[string]any) {
 	fields["type"] = typ
 	fields["sequence_number"] = e.seq
 	e.seq++
-	e.w.event(typ, fields)
+	e.w.Event(typ, fields)
 }
 
 // release sends the waiting message's events, the message given phase

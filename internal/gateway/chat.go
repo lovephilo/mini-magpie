@@ -1706,7 +1706,7 @@ func (e *chatEncoder) chunk(delta map[string]any, finish any, usage any) {
 		}
 		choices = append(choices, map[string]any{"index": 0, "delta": delta, "finish_reason": finish})
 	}
-	e.w.event("", map[string]any{"id": e.id, "object": "chat.completion.chunk", "created": e.created,
+	e.w.Event("", map[string]any{"id": e.id, "object": "chat.completion.chunk", "created": e.created,
 		"model": e.model, "choices": choices, "usage": usage})
 }
 
@@ -1767,14 +1767,14 @@ func (e *chatEncoder) event(ev Event) {
 			failed["code"] = ev.Code // preserve the upstream error type, including refusals
 		}
 		saidError(failed, ev.Said)
-		e.w.event("", map[string]any{"error": failed})
+		e.w.Event("", map[string]any{"error": failed})
 	}
 	e.col.add(ev)
 }
 
 // keepalive is an SSE comment, as OpenAI-compatible servers keep a Chat
 // Completions stream alive; its readers skip one.
-func (e *chatEncoder) keepalive() { e.w.comment("keepalive") }
+func (e *chatEncoder) keepalive() { e.w.Comment("keepalive") }
 
 func (e *chatEncoder) finish() {
 	if !e.started {
@@ -1783,7 +1783,7 @@ func (e *chatEncoder) finish() {
 	res := e.col.finish()
 	e.chunk(nil, stopToChat(res.Stop), nil)
 	e.chunk(nil, nil, res.Usage.chat())
-	e.w.event("", "[DONE]")
+	e.w.Event("", "[DONE]")
 }
 
 // renderChat is the non-streaming reply.

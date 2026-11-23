@@ -20,10 +20,9 @@ func wholeAsStream(w http.ResponseWriter, proto provider.Protocol, b []byte) boo
 	if events == nil {
 		return false
 	}
-	sw := newSSEWriter(w)
-	sw.begun = true // the 200 and its headers went out with the keepalives
+	sw := newBegunSSEWriter(w) // the 200 and its headers went out with the keepalives
 	for _, e := range events {
-		sw.event(e.name, e.data)
+		sw.Event(e.name, e.data)
 	}
 	return true
 }

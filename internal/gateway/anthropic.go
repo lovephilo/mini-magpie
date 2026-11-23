@@ -1674,7 +1674,7 @@ func (e *anthropicEncoder) start(ev Event) {
 	if model == "" {
 		model = e.model
 	}
-	e.w.event("message_start", map[string]any{"type": "message_start", "message": map[string]any{
+	e.w.Event("message_start", map[string]any{"type": "message_start", "message": map[string]any{
 		"id": id, "type": "message", "role": "assistant", "model": model, "content": []any{},
 		"stop_reason": nil, "stop_sequence": nil, "usage": ev.Usage.anthropic()}})
 }
@@ -1684,10 +1684,10 @@ func (e *anthropicEncoder) close() {
 		return
 	}
 	if e.open == ToolCall && !e.args {
-		e.w.event("content_block_delta", map[string]any{"type": "content_block_delta", "index": e.index,
+		e.w.Event("content_block_delta", map[string]any{"type": "content_block_delta", "index": e.index,
 			"delta": map[string]any{"type": "input_json_delta", "partial_json": "{}"}})
 	}
-	e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
+	e.w.Event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 	e.index++
 	e.open = ""
 }
@@ -1699,7 +1699,7 @@ func (e *anthropicEncoder) openBlock(k Kind, block map[string]any) {
 	e.close()
 	e.args, e.fresh = false, false
 	block["type"] = map[Kind]string{Text: "text", Thinking: "thinking", ToolCall: "tool_use"}[k]
-	e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": block})
+	e.w.Event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": block})
 	e.open = k
 }
 
@@ -1718,7 +1718,7 @@ func (e *anthropicEncoder) thinking() {
 }
 
 func (e *anthropicEncoder) delta(d map[string]any) {
-	e.w.event("content_block_delta", map[string]any{"type": "content_block_delta", "index": e.index, "delta": d})
+	e.w.Event("content_block_delta", map[string]any{"type": "content_block_delta", "index": e.index, "delta": d})
 }
 
 // sayCited says a line of text after a search (citer): a line that cites
@@ -1803,8 +1803,8 @@ func (e *anthropicEncoder) event(ev Event) {
 			// a redacted_thinking block, whole as Anthropic wrote it
 			e.close()
 			e.fresh = false
-			e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": json.RawMessage(ev.Text)})
-			e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
+			e.w.Event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": json.RawMessage(ev.Text)})
+			e.w.Event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 			e.index++
 		}
 	case KToolStart:
@@ -1824,15 +1824,15 @@ func (e *anthropicEncoder) event(ev Event) {
 		e.close()
 		id := "srvtoolu_" + newID()
 		query, _ := json.Marshal(map[string]string{"query": ev.Text})
-		e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
+		e.w.Event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
 			"content_block": map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]any{}}})
 		e.delta(map[string]any{"type": "input_json_delta", "partial_json": string(query)})
-		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
+		e.w.Event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 		e.index++
-		e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
+		e.w.Event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
 			"content_block": searchResultBlock(id, ev.Hits)})
 		e.cite.hits = append(e.cite.hits, ev.Hits...)
-		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
+		e.w.Event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 		e.index++
 	case KError:
 		e.close()
@@ -1846,7 +1846,7 @@ func (e *anthropicEncoder) event(ev Event) {
 			failed["code"] = ev.Code // preserve the upstream error type, including refusals
 		}
 		saidError(failed, ev.Said)
-		e.w.event("error", map[string]any{"type": "error", "error": failed})
+		e.w.Event("error", map[string]any{"type": "error", "error": failed})
 	}
 	e.col.add(ev)
 }
@@ -1859,11 +1859,11 @@ func (e *anthropicEncoder) event(ev Event) {
 // message_start"), and Anthropic sends none.
 func (e *anthropicEncoder) keepalive() {
 	if !e.started || !e.pinged.IsZero() && time.Since(e.pinged) < pingEvery {
-		e.w.comment("keepalive")
+		e.w.Comment("keepalive")
 		return
 	}
 	e.pinged = time.Now()
-	e.w.event("ping", map[string]any{"type": "ping"})
+	e.w.Event("ping", map[string]any{"type": "ping"})
 }
 
 func (e *anthropicEncoder) finish() {
@@ -1880,10 +1880,10 @@ func (e *anthropicEncoder) finish() {
 	if len(res.StopDetails) > 0 {
 		delta["stop_details"] = res.StopDetails
 	}
-	e.w.event("message_delta", map[string]any{"type": "message_delta",
+	e.w.Event("message_delta", map[string]any{"type": "message_delta",
 		"delta": delta,
 		"usage": res.Usage.anthropic()})
-	e.w.event("message_stop", map[string]any{"type": "message_stop"})
+	e.w.Event("message_stop", map[string]any{"type": "message_stop"})
 }
 
 // renderAnthropic is the non-streaming reply.
