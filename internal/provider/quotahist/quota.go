@@ -86,11 +86,17 @@ type History struct {
 // Table is the persisted quota-history map: account ("provider|user") → window → points.
 type Table map[string]map[string][]Point
 
-// WindowSample carries the subset of a window reading needed for quota history.
+// WindowSample carries the subset of a window reading needed for quota and
+// daily-credit histories.
 type WindowSample struct {
 	Name      string
 	LineName  string
 	Used      float64
+	Amount    float64
+	Limit     float64
+	Unit      string
+	Display   string
+	Aside     bool
 	Unlimited bool
 	Text      bool
 	NoShare   bool

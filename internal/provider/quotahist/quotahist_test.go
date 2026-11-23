@@ -81,3 +81,32 @@ func TestBalanceNumberCurrenciesAndTrend(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteAndQueryDailyCredits(t *testing.T) {
+	dir := t.TempDir()
+	day1 := time.Date(2026, 10, 1, 10, 0, 0, 0, time.Local)
+	day2 := time.Date(2026, 10, 2, 10, 0, 0, 0, time.Local)
+	card := func(used float64) CardSample {
+		return CardSample{
+			Provider: "workbuddy",
+			User:     "alice",
+			Windows: []WindowSample{{
+				Name:   "Credits",
+				Amount: used,
+				Limit:  1000,
+				Unit:   "credits",
+			}},
+		}
+	}
+	NoteDailyCredits(dir, []CardSample{card(100)}, day1)
+	NoteDailyCredits(dir, []CardSample{card(125.5)}, day1.Add(time.Hour))
+	NoteDailyCredits(dir, []CardSample{card(160)}, day2)
+
+	got := DailyCreditsFor(dir, []CardSample{card(160)}, day2)
+	if len(got) != 1 || len(got[0]) != 1 || len(got[0][0].Days) != 2 {
+		t.Fatalf("DailyCreditsFor = %+v", got)
+	}
+	if got[0][0].Days[0].Used != 25.5 || got[0][0].Days[1].Used != 34.5 {
+		t.Fatalf("days = %+v, want 25.5 and 34.5", got[0][0].Days)
+	}
+}

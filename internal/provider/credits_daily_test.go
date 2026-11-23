@@ -73,11 +73,11 @@ func TestDailyCredits(t *testing.T) {
 
 	cards := []SubscriptionQuota{wbCard("workbuddy", "李雷", 70, 5600), wbCard("workbuddy-ai", "138****5678", 18, 3000), shareCard("cursor", "x", 50)}
 	got := withDailyCredits(cards, day(5, 13))
-	want := &DailyCredits{Since: "2026-10-01", Days: []DayCredits{{"2026-10-01", 30.25}, {"2026-10-02", 30}, {"2026-10-03", 6}, {"2026-10-05", 60}}, Window: "Credits"}
+	want := &DailyCredits{Since: "2026-10-01", Days: []DayCredits{{Day: "2026-10-01", Used: 30.25}, {Day: "2026-10-02", Used: 30}, {Day: "2026-10-03", Used: 6}, {Day: "2026-10-05", Used: 60}}, Window: "Credits"}
 	if d := dailyOf(t, got, "李雷"); !reflect.DeepEqual(d, want) {
 		t.Errorf("WorkBuddy's days: %+v, want %+v", d, want)
 	}
-	want = &DailyCredits{Since: "2026-10-04", Days: []DayCredits{{"2026-10-04", 8}}, Window: "Credits"}
+	want = &DailyCredits{Since: "2026-10-04", Days: []DayCredits{{Day: "2026-10-04", Used: 8}}, Window: "Credits"}
 	if d := dailyOf(t, got, "138****5678"); !reflect.DeepEqual(d, want) {
 		t.Errorf("WorkBuddy AI's days: %+v, want %+v", d, want)
 	}

@@ -1,4 +1,4 @@
-package provider
+package quotahist
 
 // How many of its credits an account used each day (#568, #3321). A
 // vendor's meter tells only what the cycle has used so far against what it
@@ -100,7 +100,8 @@ type creditsAccount struct {
 // each reads it afresh, so another magpie's (the CLI's) is kept too.
 var creditsMu sync.Mutex
 
-func creditsPath() string { return filepath.Join(filepath.Dir(Path()), "credits-daily.json") }
+// CreditsPath returns the credits-daily.json path under dir.
+func CreditsPath(dir string) string { return filepath.Join(dir, "credits-daily.json") }
 
 func parseCredits(b []byte) (map[string]*creditsAccount, error) {
 	accts := map[string]*creditsAccount{}
@@ -201,7 +202,7 @@ func displayCredits(d string) (used, total float64, unit string, ok bool) {
 
 // creditOf is w as a credits window, when it is one: a count of used
 // against granted, in credits or money.
-func creditOf(w QuotaWindow) (creditWindow, bool) {
+func creditOf(w WindowSample) (creditWindow, bool) {
 	if w.Unlimited || w.Text || w.Family != "" {
 		return creditWindow{}, false
 	}
@@ -246,7 +247,7 @@ func creditOf(w QuotaWindow) (creditWindow, bool) {
 // Those set aside are among them: whether one is a pool of its own or the
 // breakdown of another is told by what each reading used (see
 // noteDailyCredits), not by its being set aside.
-func creditWindows(q SubscriptionQuota) []creditWindow {
+func creditWindows(q CardSample) []creditWindow {
 	if q.Error != "" || q.AsOf != nil {
 		return nil // a reading kept from before isn't a new one
 	}
@@ -270,22 +271,22 @@ func creditWindows(q SubscriptionQuota) []creditWindow {
 	return all
 }
 
-func creditsKey(q SubscriptionQuota, window string) string {
+func creditsKey(q CardSample, window string) string {
 	return q.Provider + "|" + strings.ToLower(q.User) + "|" + window
 }
 
 // creditsOldKey is where an account's credits were kept before #3321,
 // WorkBuddy's alone, its one Credits window's.
-func creditsOldKey(q SubscriptionQuota) string {
+func creditsOldKey(q CardSample) string {
 	return q.Provider + "|" + strings.ToLower(q.User)
 }
 
-// noteDailyCredits keeps the readings of the credits windows among qs,
-// made at now, and counts what each used since its last.
-func noteDailyCredits(qs []SubscriptionQuota, now time.Time) {
+// NoteDailyCredits keeps the readings of the credits windows among qs under
+// dir, made at now, and counts what each used since its last.
+func NoteDailyCredits(dir string, qs []CardSample, now time.Time) {
 	creditsMu.Lock()
 	defer creditsMu.Unlock()
-	path := creditsPath()
+	path := CreditsPath(dir)
 	accts := map[string]*creditsAccount{}
 	if b, err := os.ReadFile(path); err == nil {
 		accts, _ = parseCredits(b)
@@ -415,20 +416,21 @@ func poolsOfWhole(ws []creditWindow) map[string]bool {
 	return out
 }
 
-// withDailyCredits gives each card in qs the days of its credits windows,
-// as kept: Daily the first's, MoreDaily the rest's.
-func withDailyCredits(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
-	if !slices.ContainsFunc(qs, func(q SubscriptionQuota) bool { return slices.ContainsFunc(q.Windows, isCreditWindow) }) {
-		return qs
+// DailyCreditsFor returns the per-card daily credit series for qs under dir
+// (first element is primary Daily, remaining elements are MoreDaily), or nil
+// if no card carries a credit window or the file cannot be read.
+func DailyCreditsFor(dir string, qs []CardSample, now time.Time) [][]*DailyCredits {
+	if !slices.ContainsFunc(qs, func(q CardSample) bool { return slices.ContainsFunc(q.Windows, isCreditWindow) }) {
+		return nil
 	}
 	// read only: the parse is shared until the file changes
-	accts, err := filememo.Read("credits-daily", creditsPath(), parseCredits)
+	accts, err := filememo.Read("credits-daily", CreditsPath(dir), parseCredits)
 	if err != nil {
-		return qs
+		return nil
 	}
 	cut := now.Local().AddDate(0, 0, -creditsShown).Format("2006-01-02")
-	out := slices.Clone(qs)
-	for i, q := range out {
+	out := make([][]*DailyCredits, len(qs))
+	for i, q := range qs {
 		var all []*DailyCredits
 		var ws []creditWindow
 		for _, w := range q.Windows {
@@ -464,14 +466,9 @@ func withDailyCredits(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota
 			slices.SortFunc(d.Days, func(x, y DayCredits) int { return strings.Compare(x.Day, y.Day) })
 			all = append(all, d)
 		}
-		if len(all) > 0 {
-			out[i].Daily = all[0]
-		}
-		if len(all) > 1 {
-			out[i].MoreDaily = all[1:]
-		}
+		out[i] = all
 	}
 	return out
 }
 
-func isCreditWindow(w QuotaWindow) bool { _, ok := creditOf(w); return ok }
+func isCreditWindow(w WindowSample) bool { _, ok := creditOf(w); return ok }

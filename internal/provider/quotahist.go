@@ -2,19 +2,22 @@ package provider
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/provider/quotahist"
 )
 
 // Package bridge to internal/provider/quotahist preserving the public provider
-// quota/balance history and BalanceNumber APIs.
+// quota/balance/daily-credits history and BalanceNumber APIs.
 type (
 	QuotaPoint   = quotahist.Point
 	QuotaLine    = quotahist.Line
 	QuotaHistory = quotahist.History
 	BalancePoint = quotahist.BalancePoint
 	BalanceTrend = quotahist.BalanceTrend
+	DailyCredits = quotahist.DailyCredits
+	DayCredits   = quotahist.DayCredits
 )
 
 type (
@@ -28,6 +31,7 @@ const balanceHistGap = quotahist.BalanceHistGap
 func histDir() string                                      { return filepath.Dir(Path()) }
 func quotaHistPath() string                                { return quotahist.QuotaPath(histDir()) }
 func balanceHistPath() string                              { return quotahist.BalancePath(histDir()) }
+func creditsPath() string                                  { return quotahist.CreditsPath(histDir()) }
 func quotaHistKey(provider, user string) string            { return quotahist.Key(provider, user) }
 func newCycle(a, b QuotaPoint) bool                        { return quotahist.NewCycle(a, b) }
 func addPoint(pts []QuotaPoint, n QuotaPoint) []QuotaPoint { return quotahist.AddPoint(pts, n) }
@@ -69,6 +73,11 @@ func windowSample(w QuotaWindow) quotahist.WindowSample {
 		Name:      w.Name,
 		LineName:  w.LineName(),
 		Used:      w.Used,
+		Amount:    w.Amount,
+		Limit:     w.Limit,
+		Unit:      w.Unit,
+		Display:   w.Display,
+		Aside:     w.Aside,
 		Unlimited: w.Unlimited,
 		Text:      w.Text,
 		NoShare:   w.noShare,
@@ -79,11 +88,7 @@ func windowSample(w QuotaWindow) quotahist.WindowSample {
 	}
 }
 
-func pointOf(w QuotaWindow, at, now time.Time) (QuotaPoint, bool) {
-	return quotahist.PointOf(windowSample(w), at, now)
-}
-
-func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
+func cardSamples(qs []SubscriptionQuota) []quotahist.CardSample {
 	samples := make([]quotahist.CardSample, len(qs))
 	for i, q := range qs {
 		ws := make([]quotahist.WindowSample, len(q.Windows))
@@ -99,7 +104,36 @@ func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
 			Windows:  ws,
 		}
 	}
-	quotahist.NoteQuota(histDir(), samples, now)
+	return samples
+}
+
+func pointOf(w QuotaWindow, at, now time.Time) (QuotaPoint, bool) {
+	return quotahist.PointOf(windowSample(w), at, now)
+}
+
+func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
+	quotahist.NoteQuota(histDir(), cardSamples(qs), now)
+}
+
+func noteDailyCredits(qs []SubscriptionQuota, now time.Time) {
+	quotahist.NoteDailyCredits(histDir(), cardSamples(qs), now)
+}
+
+func withDailyCredits(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota {
+	all := quotahist.DailyCreditsFor(histDir(), cardSamples(qs), now)
+	if all == nil {
+		return qs
+	}
+	out := slices.Clone(qs)
+	for i, ds := range all {
+		if len(ds) > 0 {
+			out[i].Daily = ds[0]
+		}
+		if len(ds) > 1 {
+			out[i].MoreDaily = ds[1:]
+		}
+	}
+	return out
 }
 
 func noteBalanceHistory(qs []SubscriptionQuota, now time.Time) {

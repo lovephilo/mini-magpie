@@ -78,7 +78,13 @@ func TestCreditWindowShapes(t *testing.T) {
 		t.Helper()
 		noteDailyCredits([]SubscriptionQuota{q}, now)
 		b, _ := os.ReadFile(creditsPath())
-		accts, _ := parseCredits(b)
+		var accts map[string]*struct {
+			Last struct {
+				Used  float64 `json:"used"`
+				Total float64 `json:"total"`
+			} `json:"last"`
+		}
+		_ = json.Unmarshal(b, &accts)
 		a := accts[q.Provider+"|u|"+q.Windows[0].Name]
 		if (a != nil) != ok {
 			t.Errorf("%s: counted %v, want %v", who, a != nil, ok)
@@ -140,10 +146,10 @@ func TestDailyCreditsEveryVendor(t *testing.T) {
 
 	got := withDailyCredits([]SubscriptionQuota{trae(40), qoder(160, 20), codearts(50, 50), design(15, 235)}, day(2, 12))
 	want := map[string][]*DailyCredits{
-		"Moxuan":   {{Since: "2026-10-01", Days: []DayCredits{{"2026-10-01", 78.52}, {"2026-10-02", 35}}, Window: "Credits"}},
-		"me@x.com": {{Since: "2026-10-01", Days: []DayCredits{{"2026-10-01", 30}, {"2026-10-02", 30}}, Window: "Credits"}, {Since: "2026-10-01", Days: []DayCredits{{"2026-10-01", 20}}, Window: "Add-on credits"}},
-		"hw":       {{Since: "2026-10-01", Days: []DayCredits{{"2026-10-01", 300}, {"2026-10-02", 50}}, Window: "总积分"}},
-		"d":        {{Since: "2026-10-01", Days: []DayCredits{{"2026-10-01", 20}, {"2026-10-02", 15}}, Window: "Week"}},
+		"Moxuan":   {{Since: "2026-10-01", Days: []DayCredits{{Day: "2026-10-01", Used: 78.52}, {Day: "2026-10-02", Used: 35}}, Window: "Credits"}},
+		"me@x.com": {{Since: "2026-10-01", Days: []DayCredits{{Day: "2026-10-01", Used: 30}, {Day: "2026-10-02", Used: 30}}, Window: "Credits"}, {Since: "2026-10-01", Days: []DayCredits{{Day: "2026-10-01", Used: 20}}, Window: "Add-on credits"}},
+		"hw":       {{Since: "2026-10-01", Days: []DayCredits{{Day: "2026-10-01", Used: 300}, {Day: "2026-10-02", Used: 50}}, Window: "总积分"}},
+		"d":        {{Since: "2026-10-01", Days: []DayCredits{{Day: "2026-10-01", Used: 20}, {Day: "2026-10-02", Used: 15}}, Window: "Week"}},
 	}
 	for _, q := range got {
 		all := append([]*DailyCredits{q.Daily}, q.MoreDaily...)
@@ -186,12 +192,12 @@ func TestDailyCreditsKeptBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := wbCard("workbuddy", "李雷", 130.25, 5600)
-	want := &DailyCredits{Since: "2026-09-20", Days: []DayCredits{{"2026-09-20", 12.5}, {"2026-10-01", 30.25}}, Window: "Credits"}
+	want := &DailyCredits{Since: "2026-09-20", Days: []DayCredits{{Day: "2026-09-20", Used: 12.5}, {Day: "2026-10-01", Used: 30.25}}, Window: "Credits"}
 	if d := withDailyCredits([]SubscriptionQuota{card}, day(2, 9))[0].Daily; !reflect.DeepEqual(d, want) {
 		t.Errorf("before a new reading: %+v, want %+v", d, want)
 	}
 	noteDailyCredits([]SubscriptionQuota{wbCard("workbuddy", "李雷", 140.25, 5600)}, day(2, 10))
-	want.Days = append(want.Days, DayCredits{"2026-10-02", 10})
+	want.Days = append(want.Days, DayCredits{Day: "2026-10-02", Used: 10})
 	if d := withDailyCredits([]SubscriptionQuota{card}, day(2, 11))[0].Daily; !reflect.DeepEqual(d, want) {
 		t.Errorf("after: %+v, want %+v", d, want)
 	}

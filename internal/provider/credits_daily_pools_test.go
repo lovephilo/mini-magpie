@@ -48,12 +48,12 @@ func TestDailyCreditsPoolSetAside(t *testing.T) {
 	got := withDailyCredits([]SubscriptionQuota{wb(500, 300.5, true), kiro(50, 30)}, day(2, 16))
 	want := map[string][]*DailyCredits{
 		"jiabubu": {
-			{Since: "2026-11-01", Days: []DayCredits{{"2026-11-02", 500}}, Window: "Credits"},
-			{Since: "2026-11-01", Days: []DayCredits{{"2026-11-01", 8.5}, {"2026-11-02", 10}}, Window: "Extra credits"},
+			{Since: "2026-11-01", Days: []DayCredits{{Day: "2026-11-02", Used: 500}}, Window: "Credits"},
+			{Since: "2026-11-01", Days: []DayCredits{{Day: "2026-11-01", Used: 8.5}, {Day: "2026-11-02", Used: 10}}, Window: "Extra credits"},
 		},
 		"k": {
 			{Since: "2026-11-01", Days: []DayCredits{}, Window: "Credits"},
-			{Since: "2026-11-01", Days: []DayCredits{{"2026-11-01", 12}, {"2026-11-02", 18}}, Window: "Bonus credits"},
+			{Since: "2026-11-01", Days: []DayCredits{{Day: "2026-11-01", Used: 12}, {Day: "2026-11-02", Used: 18}}, Window: "Bonus credits"},
 		},
 	}
 	for _, q := range got {
