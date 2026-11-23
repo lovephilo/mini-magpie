@@ -66,34 +66,33 @@ var codexListTags struct {
 	sync.Mutex
 	stamp codexListStamp
 	at    time.Time
-	of    map[string]string
+	tag   string
+	ok    bool
 }
 
 // codexListTag is buildCodexListTag's, built again only when its stamp
 // moved or codexListTagFor went by.
-func codexListTag(kind string) string {
+func codexListTag() string {
 	st := codexListStampNow()
 	now := time.Now()
 	codexListTags.Lock()
 	if codexListTags.stamp != st || now.Sub(codexListTags.at) >= codexListTagFor {
-		codexListTags.stamp, codexListTags.at, codexListTags.of = st, now, nil
+		codexListTags.stamp, codexListTags.at, codexListTags.tag, codexListTags.ok = st, now, "", false
 	}
-	if tag, ok := codexListTags.of[kind]; ok {
+	if codexListTags.ok {
+		tag := codexListTags.tag
 		codexListTags.Unlock()
 		return tag
 	}
 	codexListTags.Unlock()
 	// built from what is there after st was taken: never older than st
-	tag := buildCodexListTag(kind)
+	tag := buildCodexListTag()
 	if !st.settled(now) {
 		return tag
 	}
 	codexListTags.Lock()
 	if codexListTags.stamp == st {
-		if codexListTags.of == nil {
-			codexListTags.of = map[string]string{}
-		}
-		codexListTags.of[kind] = tag
+		codexListTags.tag, codexListTags.ok = tag, true
 	}
 	codexListTags.Unlock()
 	return tag

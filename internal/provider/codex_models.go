@@ -781,26 +781,18 @@ func CodexOrder() (map[string]int, bool) {
 // the account's own taken out of it, the order they are in, the windows set on them, the auto-review model, and whether its OpenAI models say
 // multi-agent V1 (settings.CodexAgentsV1), so any of them changing has
 // Codex ask for the list again.
-func CodexListTag() string { return codexListTag("") }
-
-// CodexOwnListTag names the list a Codex that reaches magpie for account
-// failover alone is handed, its own models without magpie's (#1385). Neither
-// it nor CodexListTag's is a part of the other, so Codex asks again when it
-// moves from one list to the other; a V1 list's mark stays in front.
-func CodexOwnListTag() string { return codexListTag("own") }
+func CodexListTag() string { return codexListTag() }
 
 // buildCodexListTag is codexListTag built afresh from the catalog.
-func buildCodexListTag(kind string) string {
+func buildCodexListTag() string {
 	ms := CodexListed()
 	// and a ChatGPT account's own models, listed by magpie's id where the
 	// sign-in's list lacks them (CodexListedBeside): another account on
 	// gaining or losing one has Codex ask for the list again
-	if kind != "own" {
-		shown, _ := CatalogFor("codex")
-		for _, e := range shown {
-			if CodexOwn(e) {
-				ms = append(ms, catalog.Model{ID: "+" + e.ID})
-			}
+	shown, _ := CatalogFor("codex")
+	for _, e := range shown {
+		if CodexOwn(e) {
+			ms = append(ms, catalog.Model{ID: "+" + e.ID})
 		}
 	}
 	// and Codex's own models left out of its list (OwnModelsHidden)
@@ -844,7 +836,7 @@ func buildCodexListTag(kind string) string {
 	if v := codexcat.NewSessionEffort(); v != "" {
 		ms = append(ms, catalog.Model{ID: "~effort:" + v})
 	}
-	return codexcat.PolicyTag(kind + codexcat.Tag(ms))
+	return codexcat.PolicyTag(codexcat.Tag(ms))
 }
 
 // CodexNativePicked is the set of the ChatGPT account's own model slugs the

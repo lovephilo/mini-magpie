@@ -85,24 +85,23 @@ func measure(f func()) (allocs, bytes float64) {
 // from changed, it is kept.
 func TestCodexListTagKeptWhileNothingChanged(t *testing.T) {
 	listTagHome(t)
-	want := buildCodexListTag("")
-	wantOwn := buildCodexListTag("own")
-	if CodexListTag() != want || CodexOwnListTag() != wantOwn {
+	want := buildCodexListTag()
+	if CodexListTag() != want {
 		t.Fatal("the tag isn't the one built afresh")
 	}
-	n, by := measure(func() { CodexListTag(); CodexOwnListTag() })
-	t.Logf("CodexListTag and CodexOwnListTag: %.0f allocs, %.0f bytes a call", n, by)
+	n, by := measure(func() { CodexListTag() })
+	t.Logf("CodexListTag: %.0f allocs, %.0f bytes a call", n, by)
 	if n > 200 {
-		t.Errorf("with nothing changed, the tags took %.0f allocations (%.0f bytes) a call: the catalog built again", n, by)
+		t.Errorf("with nothing changed, the tag took %.0f allocations (%.0f bytes) a call: the catalog built again", n, by)
 	}
 	release := Hold()
-	n, by = measure(func() { CodexListTag(); CodexOwnListTag() })
+	n, by = measure(func() { CodexListTag() })
 	release()
 	t.Logf("held: %.0f allocs, %.0f bytes a call", n, by)
 	if n > 200 {
-		t.Errorf("held, the tags took %.0f allocations (%.0f bytes) a call", n, by)
+		t.Errorf("held, the tag took %.0f allocations (%.0f bytes) a call", n, by)
 	}
-	if CodexListTag() != want || CodexOwnListTag() != wantOwn {
+	if CodexListTag() != want {
 		t.Fatal("the kept tag isn't the one built afresh")
 	}
 }
@@ -123,7 +122,7 @@ func TestCodexListTagFollowsChanges(t *testing.T) {
 		if got == before {
 			t.Errorf("%s: the tag stayed %s", name, got)
 		}
-		if want := buildCodexListTag(""); got != want {
+		if want := buildCodexListTag(); got != want {
 			t.Errorf("%s: the tag is %s, built afresh %s", name, got, want)
 		}
 	}

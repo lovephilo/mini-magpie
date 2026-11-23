@@ -2554,7 +2554,7 @@ func codexMerged(own []any, cached bool) []any {
 	// magpie's alone. The model Codex is set to and the ones magpie serves
 	// stay; a hidden job (codex-auto-review) stays as it does above
 	// (iiiiiimone on X: the switch left Codex's picker as it was)
-	if out := provider.CodexOwnLeftOut(codexModelNow()); out != nil {
+	if out := provider.CodexOwnLeftOut(""); out != nil {
 		kept := own[:0]
 		for _, m := range own {
 			o, _ := m.(map[string]any)
@@ -2596,12 +2596,7 @@ func codexMerged(own []any, cached bool) []any {
 			codexcat.AutoReview(o, autoReview)
 		}
 	}
-	// a Codex here for account failover alone, not connected to magpie,
-	// keeps to its own models (#1385: 62 of magpie's were in its list)
-	var ms []catalog.Model
-	if !codexOwnOnly() {
-		ms = provider.CodexListedBeside(backend)
-	}
+	ms := provider.CodexListedBeside(backend)
 	// Codex's own, as the user left them in its list, and a ChatGPT
 	// account's that the sign-in's list lacks
 	mine := make(map[string]bool, len(own))
@@ -2637,30 +2632,8 @@ func modelsEtag(h http.Header) {
 	}
 }
 
-// CodexOwnOnly reports whether the Codex asking for its model list at
-// CodexPath reaches magpie for account failover alone, not connected to
-// it (agent.CodexOwnOnly): it is then handed only its own models (#1385).
-// Set by main; nil, every Codex gets magpie's models too.
-var CodexOwnOnly func() bool
-
-// CodexModelNow is the model this machine's Codex is set to
-// (agent.CodexModelNow); nil, none.
-var CodexModelNow func() string
-
-func codexModelNow() string {
-	if CodexModelNow == nil {
-		return ""
-	}
-	return CodexModelNow()
-}
-
-func codexOwnOnly() bool { return CodexOwnOnly != nil && CodexOwnOnly() }
-
 // codexListTag is the tag of the list codexModels hands out now.
 func codexListTag() string {
-	if codexOwnOnly() {
-		return provider.CodexOwnListTag()
-	}
 	// with the models Codex used, which codexcat.Fit brings to the top
 	tag := provider.CodexListTag()
 	if used := usage.CodexUsed(); len(used) > 0 {

@@ -89,9 +89,6 @@ func codexRuns(r *http.Request) bool {
 	return fromCodex(r.Header) || agentOf(r) == "codex" || codexTurnHeaders(r.Header)
 }
 
-// StandIn supplies a configured model for an unserved request.
-var StandIn func(agent, model string) string
-
 // SetToGroup reports whether magpie set one of agent's fields to the
 // routing group gid ("group/<id>"): the user picked that found group for
 // the agent, so a bare model's name it asks for by (#750) stays on the
@@ -154,23 +151,9 @@ func wiresOf(ctx context.Context) map[string]string {
 
 // Reasons for a model move recorded in ModelMove.Why.
 const (
-	movedStandIn   = "stand-in"   // a model magpie doesn't serve: the one the agent's config names
 	movedCodexTurn = "codex-turn" // Codex's memory or auto-review call: its last turn's model
 	movedPrivacy   = "privacy"    // a request masking would change: Settings › Privacy's model for it
 )
-
-// standIn is StandIn's model for one magpie shows no entry for: not a
-// catalog id or model, nor a ready provider's "provider/model".
-func standIn(agent, asked string) string {
-	if StandIn == nil || !unserved(asked) {
-		return ""
-	}
-	m := StandIn(agent, asked)
-	if m == asked {
-		return ""
-	}
-	return m
-}
 
 // unserved: magpie shows no entry for the model — not a catalog id or
 // model, nor the "provider/model" of a provider that is on (a routing
@@ -2572,18 +2555,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			moved = &ModelMove{To: to, Why: why}
 		}
 	}
-	// a stand-in that is a tier at an effort of its own ("<model>:<level>",
-	// #536) is that model at that level, as were it asked for so
-	at := func(m string) string {
-		m, e := askedAt(m)
-		if askedEffort == "" {
-			askedEffort = e
-		}
-		return m
-	}
 	// a name that is a routing group's — its id or name bare, or Codex's
-	// spelling of a group's model (#750) — is that group, as asked for or
-	// as an agent's config names its stand-in
+	// spelling of a group's model (#750) — is that group
 	grouped := func(m string) string {
 		if id, ok := ownFirst(r, agent, m); ok {
 			// a bare name the agent's own subscription serves: there,
@@ -2602,13 +2575,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	}
 	if g := grouped(asked); g != asked {
 		asked = g
-	} else if m := standIn(agent, asked); m != "" {
-		// Codex's config on a group by its bare name (model = "my-group",
-		// or gpt-6.1-sol for group/auto-gpt-6-1-sol): its turns reached the
-		// group, and its auto-review's codex-auto-review, stood in for by
-		// that same name, went on unresolved, a 404 (Adam on Discord)
-		asked = grouped(at(m))
-		move(m, movedStandIn)
 	}
 	if m, why := s.codexMemoryStandIn(r, call.Agent, agent, call.Kind, asked, body); m != "" {
 		asked = m

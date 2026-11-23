@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -391,28 +390,6 @@ type Agent struct {
 // puts there under the same name.
 func (a *Agent) binsOwn(bin string) bool {
 	return bin != "" && (a.binNot == nil || !a.binNot(bin))
-}
-
-// Running reports whether a process whose command line matches any pattern
-// (an extended regexp, as for pgrep -f) is alive. Windows can't be asked
-// what runs, so anything may be: every caller is the advice an agent's own
-// lists need after magpie changed what it reads at start ("restart Codex",
-// "open a new dsh session"), and a Windows that answered no here dropped
-// that advice silently — a model picked in magpie looked like it had done
-// nothing at all. claudeRunning and Pencil's own check already say they
-// can't be told, and say yes for the same reason. A var so tests can say
-// what runs, as claudeRunning is: magpie's own CLI tests printed "restart
-// the Codex app" on a Mac with Codex open, and on every Windows.
-var Running = func(patterns ...string) bool {
-	if runtime.GOOS == "windows" {
-		return len(patterns) > 0
-	}
-	for _, pat := range patterns {
-		if err := proc.Command("pgrep", "-f", pat).Run(); err == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // SharedName is the agent's name over what it keeps where another app of

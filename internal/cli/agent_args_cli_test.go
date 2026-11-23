@@ -23,9 +23,6 @@ import (
 func cliHome(t *testing.T) {
 	t.Helper()
 	groupsHome(t)
-	was := agent.Running
-	agent.Running = func(...string) bool { return false }
-	t.Cleanup(func() { agent.Running = was })
 	home := os.Getenv("HOME")
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))

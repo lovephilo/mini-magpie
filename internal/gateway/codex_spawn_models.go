@@ -353,7 +353,7 @@ func spawnChoices(r *http.Request, lead string, codexPath bool) []spawnChoice {
 		for _, o := range owns {
 			out = append(out, o.spawnChoice)
 		}
-		if sealed || codexOwnOnly() {
+		if sealed {
 			return out
 		}
 		// and a ChatGPT account's own the sign-in's list lacks, by
