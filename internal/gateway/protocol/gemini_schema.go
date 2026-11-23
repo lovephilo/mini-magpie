@@ -1,9 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // geminiToolTypes is body with a type written into each schema of its
@@ -38,19 +40,23 @@ import (
 // Gemini API and Code Assist requests carry schemas in
 // parametersJsonSchema. This pass reads the tool fields in Chat,
 // Responses and Messages bodies.
-func geminiToolTypes(body []byte) []byte {
-	if !geminiNamed(gjson.GetBytes(body, "model").String()) {
+// GeminiToolTypes rewrites a request body for Gemini models so every untyped
+// tool parameter schema carries a Vertex-compatible type, after stripping
+// boolean schemas / x- keywords (GeminiSchemaShapes) and running an optional
+// rewriteFree pass (e.g. geminiFreeObjects).
+func GeminiToolTypes(body []byte, rewriteFree func([]byte) []byte) []byte {
+	if !GeminiNamed(gjson.GetBytes(body, "model").String()) {
 		return body
 	}
-	body = geminiSchemaShapes(body)
-	// an object of any fields, which Gemini's Schema can't say, as JSON
-	// text in a string (gemini_free_objects.go, #7363)
-	body = geminiFreeObjects(body)
+	body = GeminiSchemaShapes(body)
+	if rewriteFree != nil {
+		body = rewriteFree(body)
+	}
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.IsArray() || tools.Index <= 0 {
 		return body
 	}
-	var ins []typeInsert
+	var ins []wirejson.TypeInsert
 	tools.ForEach(func(_, tool gjson.Result) bool {
 		for _, at := range []string{"function.parameters", "parameters", "input_schema"} {
 			if root := tool.Get(at); root.IsObject() {
@@ -59,13 +65,13 @@ func geminiToolTypes(body []byte) []byte {
 		}
 		return true
 	})
-	return withTypes(body, ins)
+	return wirejson.WithTypes(body, ins)
 }
 
-// geminiNamed is whether a model id names a Gemini model: gemini-…, or
+// GeminiNamed reports whether a model id names a Gemini model: gemini-…, or
 // a relay's or router's vendor/gemini-… (google/gemini-3.8-flash,
 // vertex_ai/gemini-…).
-func geminiNamed(id string) bool {
+func GeminiNamed(id string) bool {
 	if i := strings.LastIndexByte(id, '/'); i >= 0 {
 		id = id[i+1:]
 	}
@@ -74,7 +80,7 @@ func geminiNamed(id string) bool {
 
 // collectGeminiUntyped adds, for node and each schema under it that has no
 // type, where it opens and the type Vertex is told.
-func collectGeminiUntyped(body []byte, root, node gjson.Result, isRoot bool, ins *[]typeInsert) {
+func collectGeminiUntyped(body []byte, root, node gjson.Result, isRoot bool, ins *[]wirejson.TypeInsert) {
 	switch {
 	case node.IsArray():
 		node.ForEach(func(_, v gjson.Result) bool {
@@ -84,7 +90,7 @@ func collectGeminiUntyped(body []byte, root, node gjson.Result, isRoot bool, ins
 	case node.IsObject():
 		if !node.Get("type").Exists() && node.Index > 0 && node.Index < len(body) && body[node.Index] == '{' {
 			if t := geminiSchemaType(root, node, isRoot); t != "" {
-				*ins = append(*ins, typeInsert{At: node.Index, Typ: `"` + t + `"`})
+				*ins = append(*ins, wirejson.TypeInsert{At: node.Index, Typ: `"` + t + `"`})
 			}
 		}
 		node.ForEach(func(key, v gjson.Result) bool {
@@ -105,7 +111,7 @@ func collectGeminiUntyped(body []byte, root, node gjson.Result, isRoot bool, ins
 // geminiSchemaType is the one type an untyped schema s is given for
 // Vertex, "" when it is left as it came.
 func geminiSchemaType(root, s gjson.Result, isRoot bool) string {
-	if t := keywordType(s); t == "object" || t == "array" {
+	if t := wirejson.KeywordType(s); t == "object" || t == "array" {
 		// properties or items say it before its values do: a schema
 		// with items and a string enum given "string" went to Google
 		// with items on a string, and Antigravity turned the whole turn
@@ -124,9 +130,9 @@ func geminiSchemaType(root, s gjson.Result, isRoot bool) string {
 				rest = append(rest, v)
 			}
 		}
-		return valuesType(rest)
+		return wirejson.ValuesType(rest)
 	}
-	ts := schemaTypes(root, s, 0)
+	ts := wirejson.SchemaTypes(root, s, 0)
 	delete(ts, "null")
 	if ts["integer"] && ts["number"] {
 		delete(ts, "integer")
@@ -154,7 +160,7 @@ func geminiSchemaType(root, s gjson.Result, isRoot bool) string {
 		case d.IsArray():
 			return "array"
 		}
-		if t := valuesType([]gjson.Result{d}); t != "" {
+		if t := wirejson.ValuesType([]gjson.Result{d}); t != "" {
 			return t
 		}
 	}
@@ -181,7 +187,9 @@ func geminiSchemaType(root, s gjson.Result, isRoot bool) string {
 //
 // A schema with neither goes byte for byte as it came; one with either is
 // written again in its own order.
-func geminiSchemaShapes(body []byte) []byte {
+// GeminiSchemaShapes strips boolean schemas and x- extension keywords from
+// tool schemas so Vertex/Gemini Schema validation accepts them.
+func GeminiSchemaShapes(body []byte) []byte {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.IsArray() {
 		return body

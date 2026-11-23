@@ -1,4 +1,7 @@
-package gateway
+// Package protocol provides cross-API wire-protocol transformations shared by
+// the gateway: whole-reply-to-SSE conversion, structured-output format
+// translation, citation offset filtering, and Gemini tool schema shaping.
+package protocol
 
 import (
 	"bytes"
@@ -6,44 +9,47 @@ import (
 	"maps"
 	"net/http"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-// wholeAsStream writes a reply its vendor gave whole, in proto's own shape,
+// WholeAsStream writes a reply its vendor gave whole, in proto's own shape,
 // as proto's stream: the agent asked for a stream, and has the stream's
 // headers already from keepAlive, so a whole reply can no longer go to it
 // as one. Every item, block and part goes out as the vendor wrote it, in
 // the events that stream it. It reports false, writing nothing, for a body
 // that isn't such a reply.
-func wholeAsStream(w http.ResponseWriter, proto provider.Protocol, b []byte) bool {
-	events := wholeEvents(proto, b)
+func WholeAsStream(w http.ResponseWriter, proto provider.Protocol, b []byte) bool {
+	events := WholeEvents(proto, b)
 	if events == nil {
 		return false
 	}
-	sw := newBegunSSEWriter(w) // the 200 and its headers went out with the keepalives
+	sw := stream.NewBegunWriter(w) // the 200 and its headers went out with the keepalives
 	for _, e := range events {
-		sw.Event(e.name, e.data)
+		sw.Event(e.Name, e.Data)
 	}
 	return true
 }
 
-// wholeEvents are the events of proto's stream that say the whole reply
+// WholeEvents are the events of proto's stream that say the whole reply
 // b, or nil for a body that isn't one.
-func wholeEvents(proto provider.Protocol, b []byte) []wholeEvent {
+func WholeEvents(proto provider.Protocol, b []byte) []WholeEvent {
 	switch proto {
 	case provider.Chat:
-		return chatWholeEvents(b)
+		return ChatWholeEvents(b)
 	case provider.Responses:
-		return responsesWholeEvents(b)
+		return ResponsesWholeEvents(b)
 	case provider.Anthropic:
-		return anthropicWholeEvents(b)
+		return AnthropicWholeEvents(b)
 	}
 	return nil
 }
 
-type wholeEvent struct {
-	name string
-	data any
+// WholeEvent is one SSE event synthesized from a whole JSON reply.
+type WholeEvent struct {
+	Name string
+	Data any
 }
 
 // obj is a JSON object read with its values as the vendor wrote them.
@@ -60,19 +66,19 @@ func str(m obj, k string) string {
 	return s
 }
 
-// aName says whether raw is a JSON string: a call name a client's shape
+// IsToolName reports whether raw is a JSON string: a call name a client's shape
 // check takes, empty or not. No name, null and any other kind are not
 // (#1475): a client that checks the shape of every frame refuses the
 // whole reply for one.
-func aName(r json.RawMessage) bool {
+func IsToolName(r json.RawMessage) bool {
 	t := bytes.TrimSpace(r)
 	return len(t) > 0 && t[0] == '"'
 }
 
-// chatWholeEvents streams a chat.completion as its chunks: each choice's
+// ChatWholeEvents streams a chat.completion as its chunks: each choice's
 // message as one delta, its tool calls numbered as a stream numbers them,
 // then its finish reason with the usage, then [DONE].
-func chatWholeEvents(b []byte) []wholeEvent {
+func ChatWholeEvents(b []byte) []WholeEvent {
 	var v obj
 	if json.Unmarshal(b, &v) != nil {
 		return nil
@@ -113,7 +119,7 @@ func chatWholeEvents(b []byte) []wholeEvent {
 			var kept []obj
 			for _, call := range calls {
 				var fn obj
-				if json.Unmarshal(call["function"], &fn) != nil || !aName(fn["name"]) {
+				if json.Unmarshal(call["function"], &fn) != nil || !IsToolName(fn["name"]) {
 					// a call naming no function in a string runs nowhere
 					// and no client can read (#1475): dropped, as a written
 					// block naming no offered tool is
@@ -150,16 +156,16 @@ func chatWholeEvents(b []byte) []wholeEvent {
 		}
 		ends = append(ends, obj{"index": index, "delta": raw(obj{}), "finish_reason": finish})
 	}
-	return []wholeEvent{{"", chunk(deltas, nil)}, {"", chunk(ends, v["usage"])}, {"", "[DONE]"}}
+	return []WholeEvent{{Name: "", Data: chunk(deltas, nil)}, {Name: "", Data: chunk(ends, v["usage"])}, {Name: "", Data: "[DONE]"}}
 }
 
-// responsesWholeEvents streams a Responses response object: created and
+// ResponsesWholeEvents streams a Responses response object: created and
 // in progress with no output, each output item added, its text (with its
 // citations), refusal, reasoning summary or arguments as deltas and their
 // ends, the item done
 // as the vendor wrote it, then the response completed (or incomplete, or
 // failed) whole.
-func responsesWholeEvents(b []byte) []wholeEvent {
+func ResponsesWholeEvents(b []byte) []WholeEvent {
 	var v obj
 	if json.Unmarshal(b, &v) != nil || str(v, "object") != "response" {
 		return nil
@@ -168,15 +174,15 @@ func responsesWholeEvents(b []byte) []wholeEvent {
 	if json.Unmarshal(v["output"], &output) != nil {
 		return nil
 	}
-	if dropOffsetlessCitations(output) {
+	if DropOffsetlessCitations(output) {
 		v["output"] = raw(output)
 	}
-	var events []wholeEvent
+	var events []WholeEvent
 	seq := 0
 	send := func(typ string, fields obj) {
 		fields["type"], fields["sequence_number"] = raw(typ), raw(seq)
 		seq++
-		events = append(events, wholeEvent{typ, fields})
+		events = append(events, WholeEvent{Name: typ, Data: fields})
 	}
 	begun := maps.Clone(v)
 	begun["status"], begun["output"] = raw("in_progress"), raw([]any{})
@@ -273,7 +279,7 @@ func responsesWholeEvents(b []byte) []wholeEvent {
 // text's citations and text, a thinking's thought and signature, a tool
 // call's input — or whole for a block that streams none, then the stop
 // reason with the usage.
-func anthropicWholeEvents(b []byte) []wholeEvent {
+func AnthropicWholeEvents(b []byte) []WholeEvent {
 	var v obj
 	if json.Unmarshal(b, &v) != nil || str(v, "type") != "message" {
 		return nil
@@ -282,10 +288,10 @@ func anthropicWholeEvents(b []byte) []wholeEvent {
 	if json.Unmarshal(v["content"], &content) != nil {
 		return nil
 	}
-	var events []wholeEvent
+	var events []WholeEvent
 	send := func(typ string, fields obj) {
 		fields["type"] = raw(typ)
-		events = append(events, wholeEvent{typ, fields})
+		events = append(events, WholeEvent{Name: typ, Data: fields})
 	}
 	start := maps.Clone(v)
 	start["content"], start["stop_reason"], start["stop_sequence"] = raw([]any{}), raw(nil), raw(nil)
@@ -363,17 +369,12 @@ func orNull(r json.RawMessage) json.RawMessage {
 	return r
 }
 
-// dropOffsetlessCitations takes, from a whole reply's message items, the
+// DropOffsetlessCitations takes, from a whole reply's message items, the
 // output_text annotations that lack the offsets OpenAI's schema wants on
 // every annotation — another vendor's Responses endpoint writes its
 // citations so (Volcengine Ark's url_citation, #4921) — and reports
-// whether it took any. What magpie hands a client must be something it
-// could send again (#2855): the client stores the reply and replays it,
-// and where that schema holds the replay is refused whole, every turn of
-// the thread after ("Missing required parameter:
-// 'input[n].content[m].annotations[k].start_index'"). The text goes as it
-// came; so does a citation that carries its offsets.
-func dropOffsetlessCitations(output []obj) bool {
+// whether it took any.
+func DropOffsetlessCitations(output []obj) bool {
 	dropped := false
 	for _, item := range output {
 		if str(item, "type") != "message" {
@@ -395,7 +396,7 @@ func dropOffsetlessCitations(output []obj) bool {
 			kept := notes[:0]
 			partDropped := false
 			for _, a := range notes {
-				if annotationLacksOffsets(a) {
+				if AnnotationLacksOffsets(a) {
 					partDropped = true
 					continue
 				}
@@ -414,17 +415,15 @@ func dropOffsetlessCitations(output []obj) bool {
 	return dropped
 }
 
-// annotationLacksOffsets is whether a, an output_text annotation of a
+// AnnotationLacksOffsets reports whether a, an output_text annotation of a
 // kind OpenAI's schema wants a start and end index of (url_citation,
-// container_file_citation), lacks either, as absent or null. A
-// file_citation or file_path places itself by its one index and is kept
-// as it came; one that isn't an object lacks nothing magpie can read.
-func annotationLacksOffsets(a json.RawMessage) bool {
+// container_file_citation), lacks either, as absent or null.
+func AnnotationLacksOffsets(a json.RawMessage) bool {
 	var note map[string]json.RawMessage
 	if json.Unmarshal(a, &note) != nil || note == nil {
 		return false
 	}
-	switch t, _ := stringBytes(note["type"]); string(t) {
+	switch t, _ := wirejson.StringBytes(note["type"]); string(t) {
 	case "url_citation", "container_file_citation":
 	default:
 		return false

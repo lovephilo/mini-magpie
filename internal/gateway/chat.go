@@ -690,7 +690,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 		}
 	}
 	if r.Format != nil {
-		out["response_format"] = r.Format.chat()
+		out["response_format"] = r.Format.Chat()
 	}
 	b, _ := marshalBody(out, "messages")
 	return b

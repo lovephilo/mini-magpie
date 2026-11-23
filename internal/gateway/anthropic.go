@@ -951,7 +951,7 @@ func buildAnthropic(r *Request, model string) []byte {
 // upstream's (outputEffortAt).
 func anthropicBody(r *Request, model, host string, replay bool) []byte {
 	r = responseInstructions(r)
-	if r.Format != nil && r.Format.schema() == nil {
+	if r.Format != nil && r.Format.JSONSchema() == nil {
 		// output_config.format takes a schema only: any JSON object is
 		// asked for in words
 		r = r.inSystem()
@@ -1125,7 +1125,7 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 	} else if r.TopP != nil {
 		out["top_p"] = *r.TopP
 	}
-	if s := r.Format.schema(); len(s) > 0 {
+	if s := r.Format.JSONSchema(); len(s) > 0 {
 		oc, _ := out["output_config"].(map[string]any)
 		if oc == nil {
 			oc = map[string]any{}

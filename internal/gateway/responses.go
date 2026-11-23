@@ -1483,7 +1483,7 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 		text := map[string]any{}
 		decodeJSON(r.Text, &text)
 		if r.Format != nil {
-			text["format"] = r.Format.responses()
+			text["format"] = r.Format.Responses()
 		}
 		out["text"] = text
 	}

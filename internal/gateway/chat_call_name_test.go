@@ -110,7 +110,7 @@ func TestNamelessCallWholeAsStreamDropped(t *testing.T) {
 	var sawToolCalls, saidNull bool
 	var finish string
 	for _, e := range chatWholeEvents([]byte(up)) {
-		b, _ := json.Marshal(e.data)
+		b, _ := json.Marshal(e.Data)
 		s := string(b)
 		if strings.Contains(s, `"name":null`) || strings.Contains(s, `"name":`) && !strings.Contains(s, `"name":"`) {
 			saidNull = true
@@ -149,10 +149,10 @@ func TestNamelessCallBesideAGoodOneWholeAsStream(t *testing.T) {
 		} `json:"function"`
 	}
 	for _, e := range chatWholeEvents([]byte(up)) {
-		if _, done := e.data.(string); done {
+		if _, done := e.Data.(string); done {
 			continue // [DONE]
 		}
-		b, _ := json.Marshal(e.data)
+		b, _ := json.Marshal(e.Data)
 		var ch struct {
 			Choices []struct {
 				Delta struct {

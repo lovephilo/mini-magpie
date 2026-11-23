@@ -244,7 +244,7 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 	if r.Format != nil {
 		// the answer as JSON, of the client's schema when it gave one
 		gen["responseMimeType"] = "application/json"
-		if sc := r.Format.schema(); len(sc) > 0 {
+		if sc := r.Format.JSONSchema(); len(sc) > 0 {
 			gen["responseJsonSchema"] = sc
 		}
 	}
