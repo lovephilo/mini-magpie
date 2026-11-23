@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // codexSideRequest is one of the Codex app's hidden side turns as it sends

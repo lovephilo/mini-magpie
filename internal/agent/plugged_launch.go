@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yetone/magpie/internal/agentplug"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // launchSpec is how a plugin's agent is started: its id, which `magpie

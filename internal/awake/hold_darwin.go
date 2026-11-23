@@ -4,7 +4,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/yetone/magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/proc"
 )
 
 // takeHold runs caffeinate -i, which keeps the Mac from idle sleep while it

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/agentenv"
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/sessions"
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 const (

@@ -16,10 +16,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yetone/magpie/internal/middleware"
-	"github.com/yetone/magpie/internal/plugin"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/middleware"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // A gateway middleware sees an agent's request before routing and its

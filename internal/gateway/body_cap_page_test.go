@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // nginx502 is the page an nginx in front of a relay serves when what it

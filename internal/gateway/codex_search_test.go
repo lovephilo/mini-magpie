@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // codexSearchBody is the SearchRequest Codex's web.run sends, as its own

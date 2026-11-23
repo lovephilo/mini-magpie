@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // ysicing_01858 on Discord, three accounts under Use before expiry: one at

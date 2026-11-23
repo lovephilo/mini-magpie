@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // Many keys at once (361 on Discord: a provider added with hundreds of

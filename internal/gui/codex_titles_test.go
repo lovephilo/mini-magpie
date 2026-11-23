@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agentenv"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Settings' Codex thread titles (#705) is set on its own: off, a model

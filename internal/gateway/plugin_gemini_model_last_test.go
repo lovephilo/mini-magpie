@@ -15,8 +15,8 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/yetone/magpie/internal/plugin"
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 // issue1533 reproduces the reported compaction with the plugin's model id.

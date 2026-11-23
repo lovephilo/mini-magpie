@@ -3,8 +3,8 @@ package agent
 import (
 	"testing"
 
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // #6778 (larryhaonlp): DSH's Xhigh reached agy-cli/gemini-4-hydrogen, on

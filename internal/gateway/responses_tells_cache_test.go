@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // The usage bodies from the two APIs for the same prompt (#1578).

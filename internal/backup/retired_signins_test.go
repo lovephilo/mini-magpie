@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Restoring supported accounts must not discard the fields of retired

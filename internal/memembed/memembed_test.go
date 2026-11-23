@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/yetone/magpie/internal/memory"
-	"github.com/yetone/magpie/internal/pii/guard"
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/memory"
+	"github.com/lovephilo/mini-magpie/internal/pii/guard"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 func TestMain(m *testing.M) { testenv.Main(m) }

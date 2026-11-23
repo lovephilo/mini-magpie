@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/proc"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // npxRun is an `npx -y <spec> args…` line: the package and its arguments.

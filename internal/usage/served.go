@@ -6,8 +6,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // Which model answered: a vendor may serve a request with another model

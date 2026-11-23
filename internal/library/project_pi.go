@@ -13,7 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/jsonc"
 
-	"github.com/yetone/magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 )
 
 // A project's Pi packages (#7249, jinpwng on X): entries of `packages` in the

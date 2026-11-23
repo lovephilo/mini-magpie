@@ -17,7 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // FaviconFor finds the site behind a provider's base URL and keeps its icon

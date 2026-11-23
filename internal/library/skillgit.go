@@ -22,8 +22,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/proc"
 )
 
 // gitPath is where git is, "" when it isn't here; a variable for tests.

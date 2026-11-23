@@ -11,8 +11,8 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // A request passed on to another computer's magpie (a Remote magpie

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // Agent configurations use the sharing key at a LAN address and

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/agentplug"
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // Target is where one agent keeps each of the three: an empty path is

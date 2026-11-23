@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // A save from the Settings page keeps how the file's Dock choice is read,

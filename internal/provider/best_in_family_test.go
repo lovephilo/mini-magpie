@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/yetone/magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
 )
 
 // Best in family (Steven on Discord): with nothing picked, only the newest

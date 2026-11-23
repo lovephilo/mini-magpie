@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/agentenv"
-	"github.com/yetone/magpie/internal/agentplug"
-	"github.com/yetone/magpie/internal/library"
-	"github.com/yetone/magpie/internal/plugin"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 // sandbox is a home with Pi and no other agent installed.

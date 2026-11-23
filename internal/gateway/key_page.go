@@ -4,11 +4,11 @@ import (
 	_ "embed"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/budget"
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/budget"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // KeyPagePath is the page a gateway key's holder opens in a browser at the

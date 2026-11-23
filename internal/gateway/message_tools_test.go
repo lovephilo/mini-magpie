@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/tidwall/gjson"
-	"github.com/yetone/magpie/internal/provider"
 )
 
 // piAddedTool is Pi 1.2.0's own Chat request for the turn after an

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/masking"
-	"github.com/yetone/magpie/internal/pii"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/masking"
+	"github.com/lovephilo/mini-magpie/internal/pii"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // privacyModelJSON is Settings → Privacy's local masking model: whether it

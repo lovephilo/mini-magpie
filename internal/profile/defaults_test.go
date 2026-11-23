@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/agent"
 )
 
 // Empty values mean Pi's default. Snapshots keep them through a save and load.

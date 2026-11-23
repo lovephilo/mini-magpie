@@ -28,9 +28,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/filememo"
-	"github.com/yetone/magpie/internal/lastgood"
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/lastgood"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 const (

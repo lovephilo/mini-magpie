@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 const cpuUsage = `usage: magpie cpu [<file>] [--seconds N]

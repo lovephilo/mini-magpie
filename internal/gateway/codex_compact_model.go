@@ -4,7 +4,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // codexCompactTo is the model a Codex compaction that magpie makes (the

@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Short-lived keys (xazaj on X, moving off an enterprise LLM gateway: an

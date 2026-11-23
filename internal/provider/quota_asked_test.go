@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/netproxy"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/netproxy"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // dialsOut has magpie's own requests go as netproxy.Install has them, and

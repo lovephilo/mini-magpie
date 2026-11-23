@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/plugin"
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 // setProxies gives subscription id a proxy of its own, and its accounts

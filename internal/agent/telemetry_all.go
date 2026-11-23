@@ -26,7 +26,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // telemetryAllMu keeps the switch for every agent and an agent's own row

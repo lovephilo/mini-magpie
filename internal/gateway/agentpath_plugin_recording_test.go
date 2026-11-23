@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/sessions"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // A legacy explicit client path may now name an installed plugin's alias.

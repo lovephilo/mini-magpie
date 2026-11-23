@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/library"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // dateLibrary puts the library's files at at: changed("library") reads

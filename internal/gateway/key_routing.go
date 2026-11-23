@@ -1,8 +1,8 @@
 package gateway
 
 import (
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // keyRouted is g as a request with who's gateway key routes it: by the

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // SearchAPI is a web search API the user gave magpie a key to.

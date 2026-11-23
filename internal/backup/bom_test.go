@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yetone/magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 )
 
 // A backup file an editor saved over with a byte order mark (a Windows

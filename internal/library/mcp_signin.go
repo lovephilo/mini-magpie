@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/mcpauth"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/mcpauth"
 )
 
 // A remote server that asks for an OAuth sign-in is signed in to once, in

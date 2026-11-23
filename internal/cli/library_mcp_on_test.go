@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/yetone/magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/library"
 )
 
 // magpie library mcp off|on <name> (swang20201 on X): off takes the

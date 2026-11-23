@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // #200: switching a provider off moves Pi off its model, to the

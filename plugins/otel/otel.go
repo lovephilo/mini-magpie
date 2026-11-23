@@ -9,10 +9,10 @@
 package otel
 
 import (
-	"github.com/yetone/magpie/internal/otlp"
-	"github.com/yetone/magpie/internal/pluginrt"
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/otlp"
+	"github.com/lovephilo/mini-magpie/internal/pluginrt"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 func init() {

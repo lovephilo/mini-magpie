@@ -31,10 +31,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/filelock"
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/steady"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/filelock"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/steady"
 )
 
 // LeaveOutSelf is whether a Remote magpie found to be this magpie is left

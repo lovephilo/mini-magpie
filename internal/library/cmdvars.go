@@ -31,7 +31,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // cmdVar is a variable in a command or an arg: ${NAME}, $NAME, or

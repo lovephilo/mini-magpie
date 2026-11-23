@@ -34,7 +34,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // Options says what to mask.

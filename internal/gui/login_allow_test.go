@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/autostart"
+	"github.com/lovephilo/mini-magpie/internal/autostart"
 )
 
 type importWindows struct {

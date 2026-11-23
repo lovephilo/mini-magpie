@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/probelog"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/probelog"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // ledgerSpy is an Observer that only counts the rows Append hands it.

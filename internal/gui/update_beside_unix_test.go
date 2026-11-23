@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // gaubeebangeel on X: an agent magpie serves runs `magpie update` at 4am.

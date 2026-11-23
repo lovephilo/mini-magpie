@@ -16,8 +16,8 @@ import (
 
 	"github.com/MoeForge/moejs"
 
-	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/gwmw"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/gwmw"
 )
 
 // account is what onAccount, and ctx.account after it, are told of the

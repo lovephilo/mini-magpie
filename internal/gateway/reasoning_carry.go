@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // A Responses upstream's sealed reasoning across a client of another API

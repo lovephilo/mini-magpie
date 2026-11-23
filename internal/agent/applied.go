@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/filememo"
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/lastgood"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/lastgood"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // An agent's config is a file anyone can write: another switcher, an

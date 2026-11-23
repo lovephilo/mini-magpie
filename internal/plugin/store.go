@@ -34,16 +34,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yetone/magpie/internal/edit"
-	"github.com/yetone/magpie/internal/filelock"
-	"github.com/yetone/magpie/internal/filememo"
-	"github.com/yetone/magpie/internal/lastgood"
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/netproxy"
-	"github.com/yetone/magpie/internal/proc"
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/steady"
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/filelock"
+	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/lastgood"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/netproxy"
+	"github.com/lovephilo/mini-magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/steady"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // Entry is one plugin the user added.

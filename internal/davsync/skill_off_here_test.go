@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/library"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // A skill turned off on one computer (hanslin1666 on Discord) stays off

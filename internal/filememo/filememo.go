@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yetone/magpie/internal/steady"
+	"github.com/lovephilo/mini-magpie/internal/steady"
 )
 
 type entry struct {

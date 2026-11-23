@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // computerUseShots are n distinct w×h JPEG screenshots as data URLs: a

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
 )
 
 // A remote magpie whose picks leave one of its models out: a routing group

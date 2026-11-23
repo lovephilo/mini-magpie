@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // Rule is one the user added (Settings → Privacy) for a secret magpie's own

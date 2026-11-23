@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/yetone/magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
 )
 
 // A relay can report which protocols serve each model. The user can

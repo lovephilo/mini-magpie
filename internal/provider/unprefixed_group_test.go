@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/yetone/magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
 )
 
 // unprefixedHome is a sandbox HOME with the model names and canonical IDs

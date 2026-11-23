@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/yetone/magpie/internal/backup"
-	"github.com/yetone/magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/backup"
+	"github.com/lovephilo/mini-magpie/internal/library"
 )
 
 // A saved hook and its historical assignment sync to the second computer's

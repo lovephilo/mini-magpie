@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/netproxy"
-	"github.com/yetone/magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/netproxy"
+	"github.com/lovephilo/mini-magpie/internal/proc"
 )
 
 // agentCLI describes a plugin's required CLI and its installer. native

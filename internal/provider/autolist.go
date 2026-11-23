@@ -32,8 +32,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/beat"
-	"github.com/yetone/magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/beat"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
 )
 
 // MinRefreshEvery is the shortest RefreshEvery: a vendor's list changes

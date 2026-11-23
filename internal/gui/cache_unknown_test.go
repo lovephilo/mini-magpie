@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 func TestContextUnknownCacheIsNotAMiss(t *testing.T) {

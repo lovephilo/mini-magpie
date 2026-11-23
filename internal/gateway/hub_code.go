@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/coderun"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/coderun"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // The router's code mode: one tool, run_code, runs a script that calls the

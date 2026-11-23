@@ -22,14 +22,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/autostart"
-	"github.com/yetone/magpie/internal/daemon"
-	"github.com/yetone/magpie/internal/library"
-	"github.com/yetone/magpie/internal/pii"
-	"github.com/yetone/magpie/internal/proc"
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/autostart"
+	"github.com/lovephilo/mini-magpie/internal/daemon"
+	"github.com/lovephilo/mini-magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/pii"
+	"github.com/lovephilo/mini-magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // Done is one thing uninstalling did, or couldn't.

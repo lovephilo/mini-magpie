@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 const workerAsk = `{"type":"message","role":"user","content":[{"type":"input_text","text":"go on"}]}`

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/memdistill"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/memdistill"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // distillView is the Memory tab's "learn from conversations" row: the

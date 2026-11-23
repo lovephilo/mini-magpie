@@ -3,7 +3,7 @@ package provider
 import (
 	"net/url"
 
-	"github.com/yetone/magpie/internal/netproxy"
+	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
 
 func init() { netproxy.HTTP1 = codexBackend }

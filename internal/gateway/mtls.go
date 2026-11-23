@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/mtls"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/mtls"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // mTLS (hhdaxia on X, #5596): with Settings → Network and sharing →

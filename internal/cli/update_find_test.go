@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // ljlwlcz on X: the first update from a magpie older than gateway.json

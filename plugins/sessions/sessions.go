@@ -5,8 +5,8 @@
 package sessions
 
 import (
-	"github.com/yetone/magpie/internal/pluginrt"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/pluginrt"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 func init() {

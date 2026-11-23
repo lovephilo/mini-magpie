@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // The AUR's magpie-bin installs /usr/bin/magpie, and with pkexec there

@@ -3,7 +3,7 @@ package gateway
 import (
 	"slices"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 func cacheMark1h() map[string]string {

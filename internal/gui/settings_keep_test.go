@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agentenv"
-	"github.com/yetone/magpie/internal/redact"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/redact"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 func TestSettingsSaveKeepsCorruptFile(t *testing.T) {

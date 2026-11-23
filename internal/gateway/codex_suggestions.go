@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // movedCodexSuggestions is the reason Codex's prompt suggestions went on

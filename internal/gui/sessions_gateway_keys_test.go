@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/yetone/magpie/internal/sessions"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // linkaww on Discord, a magpie in Docker in gateway mode: Usage › Sessions

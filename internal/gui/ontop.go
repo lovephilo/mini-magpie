@@ -5,7 +5,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // The main window's pin keeps it above other apps' windows, for Usage or

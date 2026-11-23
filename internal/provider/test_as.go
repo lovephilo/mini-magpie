@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/yetone/magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/filememo"
 )
 
 // ClientCodex is the client a relay test can use.

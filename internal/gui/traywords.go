@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // pageWords are the page's own translations (assets/i18n.js's I18N) in

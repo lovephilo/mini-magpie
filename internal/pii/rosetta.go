@@ -1,6 +1,6 @@
 package pii
 
-import "github.com/yetone/magpie/internal/rosetta"
+import "github.com/lovephilo/mini-magpie/internal/rosetta"
 
 // translated says magpie runs under Rosetta: an Intel build on Apple
 // silicon. Tests replace it.

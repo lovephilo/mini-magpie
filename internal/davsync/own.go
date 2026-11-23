@@ -5,9 +5,9 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/backup"
-	"github.com/yetone/magpie/internal/profile"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/backup"
+	"github.com/lovephilo/mini-magpie/internal/profile"
 )
 
 // An agent's field that sync wrote over a value picked on this computer,

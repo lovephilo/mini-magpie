@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/yetone/magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
 )
 
 // The heatmap's settled days are kept on disk between runs (heat-v1.json).

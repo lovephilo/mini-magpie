@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/daemon"
+	"github.com/lovephilo/mini-magpie/internal/daemon"
 )
 
 // The terminal quitting with a connected agent hands the gateway to

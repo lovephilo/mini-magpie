@@ -109,9 +109,9 @@ import (
 	"time"
 
 	"github.com/MoeForge/moejs"
-	"github.com/yetone/magpie/internal/jsmod"
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/jsmod"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // Formats are the config files an agent plugin's file may be, by the

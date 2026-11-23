@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/memdistill"
+	"github.com/lovephilo/mini-magpie/internal/memory"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/tidwall/gjson"
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/memdistill"
-	"github.com/yetone/magpie/internal/memory"
-	"github.com/yetone/magpie/internal/provider"
 )
 
 // Conversations are read into memory through the gateway this process

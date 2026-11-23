@@ -24,9 +24,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/probelog"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/probelog"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // JevLatest is the Jev a decision provider is asked with when the user

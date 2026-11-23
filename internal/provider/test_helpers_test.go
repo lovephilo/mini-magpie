@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 func FromPresetKey(t *testing.T, id, key string) Provider {

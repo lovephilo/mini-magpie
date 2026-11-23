@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // Google AI Studio's plugin (@dorokuma/magpie-gemini-web 0.15.3,

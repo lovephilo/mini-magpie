@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yetone/magpie/internal/mcpauth/mcpauthtest"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/mcpauth/mcpauthtest"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // identityHeaders are what a proxy or tunnel in front of magpie says of

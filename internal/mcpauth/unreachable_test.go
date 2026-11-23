@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/yetone/magpie/internal/mcpauth"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/mcpauth"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // dropper accepts each connection, reads the request's first bytes and

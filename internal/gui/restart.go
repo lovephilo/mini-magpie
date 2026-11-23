@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // A restart of magpie as it is, asked for from the tray menu or Settings'

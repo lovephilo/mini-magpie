@@ -1,7 +1,7 @@
 package usageapi
 
 import (
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // The request feed as GET /v1/magpie/usage/requests?cursor= tells it

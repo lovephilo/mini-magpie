@@ -1,7 +1,7 @@
 package agent
 
 import (
-	"github.com/yetone/magpie/internal/proc"
+	"github.com/lovephilo/mini-magpie/internal/proc"
 )
 
 // Rescan forgets what was found of the agents on this machine a while ago,

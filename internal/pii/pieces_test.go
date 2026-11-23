@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/yetone/magpie/internal/redact"
+	"github.com/lovephilo/mini-magpie/internal/redact"
 )
 
 // alices are where each "Alice" in t is, as the stand-in finds them.

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/agent"
 )
 
 // tuiWords is every word the TUI hands tr or trf, read from its source:

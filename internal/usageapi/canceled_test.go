@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // TestLedgerTellsCanceledRows: the Requests page reads a request its agent

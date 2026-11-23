@@ -3,7 +3,7 @@ package provider
 import (
 	"testing"
 
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // A Claude model through the Copilot plugin goes to Copilot's

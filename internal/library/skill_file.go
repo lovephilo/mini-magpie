@@ -21,7 +21,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/yetone/magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 )
 
 const (

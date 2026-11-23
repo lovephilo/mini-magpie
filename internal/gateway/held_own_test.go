@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // wilsonxuuuu on X: Codex's requests for a remote magpie's auto group
@@ -106,7 +106,7 @@ func TestHeldReportSaysWhereItStood(t *testing.T) {
 func TestHeldOfFindsItsGoroutine(t *testing.T) {
 	dump := "goroutine 12 [running]:\nmain.x(0x1)\n\t/a.go:1 +0x2\n\n" +
 		"goroutine 1 [sync.Mutex.Lock, 2 minutes]:\nsync.(*Mutex).Lock(...)\n\t/go/sync/mutex.go:90\n" +
-		"github.com/yetone/magpie/internal/gateway.(*Server).pick(0xc000123, {0x10, 0x2})\n\t/m/internal/gateway/x.go:7 +0x1c\n" +
+		"github.com/lovephilo/mini-magpie/internal/gateway.(*Server).pick(0xc000123, {0x10, 0x2})\n\t/m/internal/gateway/x.go:7 +0x1c\n" +
 		"created by net/http.(*Server).Serve in goroutine 9\n\t/go/net/http/server.go:3 +0x5\n"
 	got := heldOf(dump, 1)
 	if got.at != "gateway.(*Server).pick (sync.Mutex.Lock, 2 minutes)" {

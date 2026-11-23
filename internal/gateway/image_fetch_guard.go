@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yetone/magpie/internal/netguard"
-	"github.com/yetone/magpie/internal/netproxy"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/netguard"
+	"github.com/lovephilo/mini-magpie/internal/netproxy"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // A URL magpie didn't choose itself is downloaded only from public

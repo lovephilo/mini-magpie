@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/pii"
-	"github.com/yetone/magpie/internal/redact"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/pii"
+	"github.com/lovephilo/mini-magpie/internal/redact"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // The local masking model is on only once it is on disk: turned on where

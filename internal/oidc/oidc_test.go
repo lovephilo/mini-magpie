@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/oidc"
-	"github.com/yetone/magpie/internal/oidc/oidctest"
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/oidc"
+	"github.com/lovephilo/mini-magpie/internal/oidc/oidctest"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 func TestMain(m *testing.M) { testenv.Main(m) }

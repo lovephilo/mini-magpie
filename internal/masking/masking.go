@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/gwmw"
-	"github.com/yetone/magpie/internal/pii"
-	"github.com/yetone/magpie/internal/redact"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/gwmw"
+	"github.com/lovephilo/mini-magpie/internal/pii"
+	"github.com/lovephilo/mini-magpie/internal/redact"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Masker masks as the settings say, read on each call.

@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/yetone/magpie/internal/uninstall"
+	"github.com/lovephilo/mini-magpie/internal/uninstall"
 )
 
 // fakeUninstall puts fakes in for what Settings › Uninstall magpie does,

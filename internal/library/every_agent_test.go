@@ -3,7 +3,7 @@ package library
 import (
 	"testing"
 
-	"github.com/yetone/magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/agent"
 )
 
 // noLibrary records why a built-in agent has no Library target.

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/access"
 )
 
 // joinRoutes: Settings → Local network → Join with a password (EV_John_Liu

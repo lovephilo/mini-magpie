@@ -18,8 +18,8 @@ package provider
 
 import (
 	"fmt"
-	"github.com/yetone/magpie/internal/dayzone"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/dayzone"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 	"math"
 	"strconv"
 	"strings"

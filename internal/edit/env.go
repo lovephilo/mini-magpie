@@ -3,7 +3,7 @@ package edit
 import (
 	"strings"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // dotenv files (KEY=value per line) as Gemini CLI reads from ~/.gemini/.env.

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/probelog"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/probelog"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // logLines appends n calls from the i-th on to the log, as a gateway that

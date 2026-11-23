@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
 )
 
 const pagedOnceThenAgain = `{"data":[` +

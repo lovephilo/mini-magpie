@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/fonts"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/fonts"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // onFonts updates existing webviews even while the other one has focus.

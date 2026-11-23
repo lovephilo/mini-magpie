@@ -7,7 +7,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // Stored is the providers as providers.json keeps them: keys included,

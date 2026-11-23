@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // A request magpie holds too long before routing it is stopped with a 504
@@ -211,7 +211,7 @@ type heldStack struct {
 const heldOwnMost = 64 << 20
 
 // heldModule is magpie's own functions' prefix.
-const heldModule = "github.com/yetone/magpie/internal/"
+const heldModule = "github.com/lovephilo/mini-magpie/internal/"
 
 // heldArgs is a frame's argument words, and heldPC its pc offset: values,
 // which a report never holds.

@@ -4,8 +4,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/yetone/magpie/internal/edit"
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // MarkWritten has every TOML, YAML and dotenv line magpie writes that

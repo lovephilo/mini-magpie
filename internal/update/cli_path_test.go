@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/testenv"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 // Settings' Command line (PAMI on Discord): which magpie each shell runs,

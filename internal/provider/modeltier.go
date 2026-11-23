@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // ModelTier is the tier the user gave provider pid's model, "" for none. It

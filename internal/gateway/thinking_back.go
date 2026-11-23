@@ -5,8 +5,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // thinkingBackRefusal is DeepSeek's model asking for an earlier turn's

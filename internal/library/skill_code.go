@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yetone/magpie/internal/coderun"
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/coderun"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // A skill with code: a code.js beside its SKILL.md whose default export is

@@ -35,7 +35,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 var (

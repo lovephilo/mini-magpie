@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yetone/magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 )
 
 // Project is a folder of the user's whose agents get some of the library's

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // kindDecision is the kind of model OpenAI's Decisions API is asked of

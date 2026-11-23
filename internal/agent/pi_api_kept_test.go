@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yetone/magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 )
 
 // xiaomanweiman on X: providers.magpie.api in Pi's models.json was always

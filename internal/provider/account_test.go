@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/codexcat"
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/codexcat"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // fakeJWT is a token whose payload is the given claims; nobody checks the

@@ -5,8 +5,8 @@ import (
 	"log"
 	"sync/atomic"
 
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // A fresh install of the Stable channel's version stays on Stable

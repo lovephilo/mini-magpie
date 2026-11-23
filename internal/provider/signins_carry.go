@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/lastgood"
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/lastgood"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // SignIns are the sign-ins a backup carries.

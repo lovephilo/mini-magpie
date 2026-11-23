@@ -19,8 +19,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // hubCard is what the router last learnt of one server, for the server as

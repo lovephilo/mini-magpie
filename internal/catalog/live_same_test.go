@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/filememo"
 )
 
 // A list fetched again as it was (an account's, each 45 minutes) moves only

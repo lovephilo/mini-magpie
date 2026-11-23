@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 
-	_ "github.com/yetone/magpie/internal/sqlitedb"
+	_ "github.com/lovephilo/mini-magpie/internal/sqlitedb"
 )
 
 // OpenReadOnly opens a SQLite database without writing to it and waits for active writes.

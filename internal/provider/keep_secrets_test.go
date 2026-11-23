@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
 )
 
 func keepSecretsHome(t *testing.T) {

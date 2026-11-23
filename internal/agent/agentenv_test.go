@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
 )
 
 // readsEnv matches literal environment lookups for agent and client paths.

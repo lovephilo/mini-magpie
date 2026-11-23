@@ -25,7 +25,7 @@ import (
 	"runtime/pprof"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // GoroutinesPath is where the gateway answers a goroutine dump.

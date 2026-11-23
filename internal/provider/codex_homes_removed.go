@@ -17,7 +17,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/yetone/magpie/internal/lastgood"
+	"github.com/lovephilo/mini-magpie/internal/lastgood"
 )
 
 // codexAsideMu guards the record's file.

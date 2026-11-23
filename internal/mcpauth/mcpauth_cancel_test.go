@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/yetone/magpie/internal/mcpauth"
-	"github.com/yetone/magpie/internal/mcpauth/mcpauthtest"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/mcpauth"
+	"github.com/lovephilo/mini-magpie/internal/mcpauth/mcpauthtest"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 type heldTokenResponse struct {

@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/mtls"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/mtls"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 const httpsUsage = `usage: magpie https [on|off|import <cert.pem> [<key.pem>…]|remove|ca [--out <folder>]]

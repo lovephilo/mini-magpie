@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/netproxy"
+	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
 
 // socksTo is a SOCKS5 proxy that carries every connection to addr,

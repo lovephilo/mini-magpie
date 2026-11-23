@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/memory"
-	"github.com/yetone/magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/memory"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
 )
 
 // sandbox points distill.json and memory.json at the test's own files,

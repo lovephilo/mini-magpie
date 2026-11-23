@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
 )
 
 func TestRestoreOldSessionWithAdditionalData(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	magpieusage "github.com/yetone/magpie/internal/usage"
+	magpieusage "github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // The model-wide command must price historical calls whose provider is gone,

@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/yetone/magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/access"
 )
 
 type classifyResult struct {

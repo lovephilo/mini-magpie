@@ -14,7 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/yetone/magpie/internal/pii/guard/coreml"
+	"github.com/lovephilo/mini-magpie/internal/pii/guard/coreml"
 )
 
 // labels are the model's BIO tags, by output index (its labels.json).

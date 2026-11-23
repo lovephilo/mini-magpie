@@ -3,8 +3,8 @@ package agent
 import (
 	"strings"
 
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // keyAt selects the gateway's local token or the key for LAN sharing.

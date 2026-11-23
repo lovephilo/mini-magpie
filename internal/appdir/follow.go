@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/agentenv"
 )
 
 // An agent's variable (agentenv.Vars) on Windows is read as a process

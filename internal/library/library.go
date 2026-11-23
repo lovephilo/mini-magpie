@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/capre"
-	"github.com/yetone/magpie/internal/edit"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/capre"
+	"github.com/lovephilo/mini-magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Library is library.json: what magpie keeps, and which agents get it.

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // retryCapped bounds the Retry-After an agent is told, when Settings'

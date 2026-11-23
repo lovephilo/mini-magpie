@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yetone/magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/agentplug"
 )
 
 // A skill given to an Agent plugin that declares ~/.agents/skills is also

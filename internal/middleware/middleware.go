@@ -26,9 +26,9 @@ import (
 	"time"
 
 	"github.com/MoeForge/moejs"
-	"github.com/yetone/magpie/internal/filememo"
-	"github.com/yetone/magpie/internal/jsmod"
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/jsmod"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // How long a hook may run before it is stopped and its input kept as it

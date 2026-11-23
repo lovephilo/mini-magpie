@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yetone/magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
 )
 
 // The session files' chunks are kept on disk between runs (requests-v1.bin).

@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // OoopsHh on X: an OpenAI key's GPT-6 Astra had Fast and no Ultrafast. OpenAI's

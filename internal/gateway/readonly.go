@@ -4,8 +4,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // A read-only gateway key (access.Key.ReadOnly) reads this magpie's stats

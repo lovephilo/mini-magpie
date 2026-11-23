@@ -15,7 +15,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // browserNeed is a package that starts Chrome on its own: the option that

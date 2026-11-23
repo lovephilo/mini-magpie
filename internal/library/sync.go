@@ -7,9 +7,9 @@ import (
 	"os"
 	"slices"
 
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/mcpauth"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/mcpauth"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Result is what a change did to the agents.

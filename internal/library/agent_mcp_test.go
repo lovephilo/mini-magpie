@@ -8,7 +8,7 @@ import (
 
 	toml "github.com/pelletier/go-toml/v2"
 
-	"github.com/yetone/magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/agentplug"
 )
 
 // EUPH on Discord: MCP servers couldn't be given to agents that have a

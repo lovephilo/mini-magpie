@@ -3,7 +3,7 @@ package agent
 import (
 	_ "embed"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // openCodeModelList is the models of magpie's block (its "models", an

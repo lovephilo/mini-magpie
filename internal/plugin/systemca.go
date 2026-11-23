@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
 )
 
 // caEnv has Bun trust what this machine trusts. Bun checks TLS against

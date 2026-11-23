@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // gathers is whether a request to p on proto that asked for one body is

@@ -5,10 +5,10 @@ package main
 import (
 	_ "embed"
 
-	"github.com/yetone/magpie/internal/cli"
-	"github.com/yetone/magpie/internal/notices"
+	"github.com/lovephilo/mini-magpie/internal/cli"
+	"github.com/lovephilo/mini-magpie/internal/notices"
 	// the built-in plugins, registered with the runtime (internal/pluginrt)
-	_ "github.com/yetone/magpie/plugins/all"
+	_ "github.com/lovephilo/mini-magpie/plugins/all"
 )
 
 // version is set at build time: -ldflags "-X main.version=…" (Makefile,

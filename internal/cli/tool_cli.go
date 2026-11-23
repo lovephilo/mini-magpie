@@ -25,9 +25,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/imagemcp"
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/imagemcp"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 const toolUsage = `usage:

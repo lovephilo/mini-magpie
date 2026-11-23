@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/redact"
+	"github.com/lovephilo/mini-magpie/internal/redact"
 )
 
 // fakeReader is a backend whose model finds "Alice" wherever it is, and

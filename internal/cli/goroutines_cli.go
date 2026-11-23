@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 const goroutinesUsage = `usage: magpie goroutines [<file>]

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/yetone/magpie/internal/backup"
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/backup"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // SetupPrefix begins a sync setup copied as text (WJaunita45604 on X: one

@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/yetone/magpie/internal/lazyre"
-	"github.com/yetone/magpie/internal/plugin"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
 // A plugin's page is framed with sandbox="allow-scripts", so its origin is

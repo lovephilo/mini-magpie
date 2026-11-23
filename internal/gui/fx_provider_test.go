@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/fx"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/fx"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 func TestFXAndTrayCurrency(t *testing.T) {

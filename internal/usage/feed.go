@@ -40,7 +40,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // FeedKeep is how long a tombstone is kept, and so how long a client may be

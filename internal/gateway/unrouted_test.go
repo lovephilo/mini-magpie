@@ -13,8 +13,8 @@ import (
 	"time"
 	"weak"
 
-	"github.com/yetone/magpie/internal/gwmw"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/gwmw"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // unroutedLimits sets when a request held before routing shows, and when

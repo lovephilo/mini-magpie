@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 )
 
 // The protocol Pi asks magpie's models on, picked in Pi's row

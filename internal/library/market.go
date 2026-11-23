@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yetone/magpie/internal/appdir"
-	"github.com/yetone/magpie/internal/iconproxy"
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/iconproxy"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // The market is where the page finds MCP servers and skills to add in one

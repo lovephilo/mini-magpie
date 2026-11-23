@@ -1,6 +1,6 @@
 package agent
 
-import "github.com/yetone/magpie/internal/proc"
+import "github.com/lovephilo/mini-magpie/internal/proc"
 
 func (a *Agent) cliHeld() (held, known bool) {
 	if a.Bin != "" && (a.binsOwn(binAt(a.Bin)) || a.binsOwn(proc.FindTool(a.Bin))) {

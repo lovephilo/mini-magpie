@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // A local server from an older configuration keeps its protocol paths when

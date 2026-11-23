@@ -9,8 +9,8 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/filememo"
 	"github.com/tidwall/jsonc"
-	"github.com/yetone/magpie/internal/filememo"
 	"gopkg.in/yaml.v3"
 )
 

@@ -3,8 +3,8 @@ package gui
 import (
 	"log"
 
-	"github.com/yetone/magpie/internal/agent"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/agent"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Settings › General › Put agents back when quitting (tudjam17795 on X:

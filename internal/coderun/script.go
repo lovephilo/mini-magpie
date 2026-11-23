@@ -25,7 +25,7 @@ import (
 
 	"github.com/dop251/goja"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // Limits are what one script may do.

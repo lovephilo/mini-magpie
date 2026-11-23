@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yetone/magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
 // gatewayFreeEvery is how often magpie serve, waiting for the gateway's

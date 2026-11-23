@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
 // Crypto wallet secrets, masked with the other secrets (Options.Secrets):

@@ -11,10 +11,10 @@
 package budget
 
 import (
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/budget"
-	"github.com/yetone/magpie/internal/gwbudget"
-	"github.com/yetone/magpie/internal/pluginrt"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/budget"
+	"github.com/lovephilo/mini-magpie/internal/gwbudget"
+	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 )
 
 func init() {

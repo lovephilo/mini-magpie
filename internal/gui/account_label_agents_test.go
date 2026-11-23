@@ -3,7 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 func TestChatGPTAccountLabelIsIndependentOfAgentPlugin(t *testing.T) {

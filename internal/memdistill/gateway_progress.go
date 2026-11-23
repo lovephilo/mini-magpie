@@ -7,8 +7,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/yetone/magpie/internal/sessions"
-	"github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 // initializeGatewayProgress carries old session marks forward conservatively:

@@ -1,9 +1,9 @@
 package access
 
 import (
-	"github.com/yetone/magpie/internal/dayzone"
-	"github.com/yetone/magpie/internal/provider"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/dayzone"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 
 	"errors"
 	"fmt"

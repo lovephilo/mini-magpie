@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yetone/magpie/internal/pii/guard/coreml"
+	"github.com/lovephilo/mini-magpie/internal/pii/guard/coreml"
 )
 
 // half rounds as numpy's astype(float16) does, which made the sha256 in

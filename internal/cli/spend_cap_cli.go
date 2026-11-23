@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/yetone/magpie/internal/provider"
-	stats "github.com/yetone/magpie/internal/usage"
+	"github.com/lovephilo/mini-magpie/internal/provider"
+	stats "github.com/lovephilo/mini-magpie/internal/usage"
 )
 
 const spendCapUsage = "magpie provider spend-cap <id> [key [usd [day|month|total]|off]]"

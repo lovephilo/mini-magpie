@@ -3,8 +3,8 @@ package gui
 import (
 	"fmt"
 
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/uilang"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/uilang"
 )
 
 // trayZh is the tray menu in Chinese; the page has its own words

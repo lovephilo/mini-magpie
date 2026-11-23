@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/yetone/magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/library"
 )
 
 // libraryNativeCmd lists packages installed in Pi's own settings.

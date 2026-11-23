@@ -3,7 +3,7 @@ package usage
 import (
 	"time"
 
-	"github.com/yetone/magpie/internal/sessions"
+	"github.com/lovephilo/mini-magpie/internal/sessions"
 )
 
 // GatewayRecordingSource is an original recording identity and its last

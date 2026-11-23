@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/yetone/magpie/internal/settings"
-	"github.com/yetone/magpie/internal/update"
+	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
 // whatsNew shows what changed once magpie runs a newer release than it last

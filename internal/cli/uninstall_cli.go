@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/yetone/magpie/internal/daemon"
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/uninstall"
+	"github.com/lovephilo/mini-magpie/internal/daemon"
+	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/uninstall"
 )
 
 const uninstallUsage = "usage: magpie uninstall [--yes] [--keep-data]"

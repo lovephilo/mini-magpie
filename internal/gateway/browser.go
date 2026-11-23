@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/yetone/magpie/internal/access"
-	"github.com/yetone/magpie/internal/browserext"
-	"github.com/yetone/magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/browserext"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 // Magpie Browser: the agents magpie serves use the user's own browser,

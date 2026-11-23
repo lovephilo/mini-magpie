@@ -3,7 +3,7 @@ package sessions
 import (
 	"testing"
 
-	"github.com/yetone/magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // A pass's prices look each model's provider up among all of them, and

@@ -48,9 +48,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yetone/magpie/internal/catalog"
-	"github.com/yetone/magpie/internal/dirent"
-	"github.com/yetone/magpie/internal/lastgood"
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/dirent"
+	"github.com/lovephilo/mini-magpie/internal/lastgood"
 )
 
 // loginSwitchEvery is how often the account each agent is on is looked at.
