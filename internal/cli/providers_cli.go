@@ -23,7 +23,6 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
-	"github.com/lovephilo/mini-magpie/internal/stats"
 )
 
 var amber = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#F2B544"})
@@ -1563,7 +1562,6 @@ func advertisedURL() string {
 // serve: `magpie serve` — the gateway alone, in the foreground.
 func serve() error {
 	s := gateway.New()
-	go stats.Run(version, "serve")
 	catalog.Seed()         // the shipped copy, when models.dev can't be reached
 	go catalog.KeepFresh() // new models' prices, in a gateway left running
 	// a signed-in account's list exists only at its vendor: asked for here

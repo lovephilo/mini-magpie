@@ -25,7 +25,6 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/omarchy"
 	"github.com/lovephilo/mini-magpie/internal/proc"
 	"github.com/lovephilo/mini-magpie/internal/settings"
-	"github.com/lovephilo/mini-magpie/internal/stats"
 	"github.com/lovephilo/mini-magpie/internal/update"
 )
 
@@ -347,7 +346,6 @@ func Run(version string, showMain bool, link string) error {
 	// the app has started (applyZoom)
 	h.textSize.Store(int64(settings.Shared().TextSize))
 	zoom := h.zoom()
-	go stats.Run(version, "app")
 	handler := devShell(h)
 	ownPage := handler == nil
 	var gw *gateway.Server

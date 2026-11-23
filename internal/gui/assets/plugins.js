@@ -1761,8 +1761,6 @@
     if (!local) link("npm", "https://www.npmjs.com/package/" + l.package);
     link(l.github ? "GitHub" : t("Source"), l.npm?.repository);
     if (l.npm?.homepage && l.npm.homepage !== l.npm.repository && !l.npm.homepage.startsWith(l.npm.repository + "#")) link(t("Homepage"), l.npm.homepage);
-    const like = local ? null : window.pmCounts?.like(l.package, () => { const e = entryOf(l.package); return !!e && !e.off; });
-    if (like) links.append(like);
     main.append(links);
     if (l.github) {
       const w = el("p", "pm-note warn");

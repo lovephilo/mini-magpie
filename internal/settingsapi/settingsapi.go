@@ -40,7 +40,7 @@ var Keys = []string{
 	"proxy", "pluginProxy", "updateProxy", "updateSource",
 	// privacy
 	"redact", "redactPersonal", "redactKinds", "redactWords", "redactWordsAnyCase", "redactWordsWhole", "redactShape",
-	"noStats", "noUsageStats", "otel",
+	"otel",
 	// warm-ups and check-ins
 	"codexWarmup", "codexWarmAt", "codexWarmAts",
 	"checkinAt",

@@ -14,7 +14,6 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/gateway"
 	"github.com/lovephilo/mini-magpie/internal/gui"
 	"github.com/lovephilo/mini-magpie/internal/proc"
-	"github.com/lovephilo/mini-magpie/internal/stats"
 )
 
 // webAddr is where `magpie web` listens unless told: beside the gateway.
@@ -246,7 +245,6 @@ func serveCmd(args []string) error {
 	if web == "" {
 		return serve()
 	}
-	go stats.Run(version, "serve")
 	// the models a Remote magpie's agents are on, as the app follows them
 	go agent.KeepFollowingRemote(context.Background(), 30*time.Second)
 	w, err := gui.StartWeb(web, version)
