@@ -115,35 +115,78 @@ hard compatibility invariants:
 
 ---
 
+## ADR-002: Flat `Settings` Struct with Domain-File Decomposition & Allowlisted Merge-Patch
+
+- **Status**: Accepted (2026-11-24)
+- **Context**: Phase 1 originally proposed splitting `internal/settings.Settings`
+  into anonymously embedded domain sub-structs. A codebase-wide audit found:
+  1. Go forbids promoted fields in composite struct literals (`Settings{Theme: "dark"}`),
+     which would break **495 non-empty `Settings{...}` literals across 195 test files**
+     and force every future developer and coding agent to memorize which embedded
+     sub-struct owns each field.
+  2. Embedding sub-structs inside `package settings` does **not** reduce package
+     import fan-in (all 33 importing packages still import `internal/settings`),
+     whereas 3 packages (`browserext`, `mcpauth`, `oidc`) imported all of
+     `internal/settings` solely for `settings.Dir()` (a 1-line wrapper around
+     `appdir.Config()`).
+  3. The real change-amplification trap was `settingsapi.Merge`, which decoded
+     into a zero-value `Settings` and manually carried over ~160 fields, plus the
+     3,098-line `internal/settings/settings.go` god file mixing schema, storage,
+     per-model logic, sync ownership, mutators, normalization, and usage clears.
+- **Decision**:
+  1. Keep `settings.Settings` as a **flat Go struct** (preserving 100% JSON
+     byte-compatibility and idiomatic Go composite-literal DX/AX).
+  2. Decompose `internal/settings/settings.go` into cohesive domain files
+     (`settings.go`, `store.go`, `models.go`, `mutators.go`, `normalize.go`,
+     `usage.go`, `keepown.go`, alongside existing `allowips.go`, `bark.go`,
+     `clone.go`, `masking.go`, `name.go`, `origins.go`, `otel.go`, `proxies.go`,
+     `sameas.go`).
+  3. Replace manual carry-over in `internal/settingsapi.Merge` with allowlisted
+     **Clone-and-Patch** over `cur.Clone()` using `settingsapi.Keys` as the single
+     source of truth (decoding each present allowlisted key into a fresh zero
+     value so nested structs/maps replace cleanly).
+  4. Trim `Dir()`-only imports of `internal/settings` to `appdir.Config()`, and
+     defer consumer-side decoupling of actual config reads to Phase 2's narrow
+     port interfaces (avoiding duplicate field-copying view structs).
+- **Consequences**:
+  - Eliminates ~240 lines of manual carry-over boilerplate and makes silent
+    settings-wiping on `POST /api/settings` structurally impossible for new fields.
+  - Zero test literal churn across 195 test files; zero risk of field-move
+    breakage across sub-struct boundaries.
+  - Reduces `internal/settings` non-test import fan-in from 33 to 30 packages,
+    with deeper decoupling arriving naturally via Phase 2 port interfaces.
+
+---
+
 ## Phased Architectural Evolution Plan
 
-### Phase 0: Independent Identity & Post-Fork Hygiene
-- **0.1 Docs & CI hygiene**: Land this roadmap/ADR, fix broken README icons,
-  clean stale `site/public` references, update issue links, and ensure CI runs
-  on both `main` and `master`.
-- **0.2 Go module migration**: Rename `github.com/yetone/magpie` to
-  `github.com/lovephilo/mini-magpie` across `go.mod`, Go imports, `Makefile`,
-  `build/pkg-shards.sh`, `internal/proc/listener.go`, `internal/gateway/held_report.go`,
-  and `internal/otlp/otel_wire.go` (preserving external PII asset URLs and
-  plugin wire contracts).
-- **0.3 Remove PostHog & write telemetry**: Strip PostHog client, daily
-  reporting loops, write-side plugin reports/likes, and obsolete telemetry
-  privacy toggles while keeping read-only Discover stats (`stats.PluginCounts`).
-- **0.4 Switch updater & repo links to `lovephilo/mini-magpie`**: Retarget
-  `internal/update` to `lovephilo/mini-magpie` GitHub Releases matching
-  `release.yml` artifact naming, and update GUI/CLI repository & issue links.
-- **0.5 Prune verified dead post-fork code**: Remove unused fields on
-  `agent.Agent` (never assigned by Pi or `agentplug`), orphaned global hooks
-  whose writers were deleted in `d92e26b`, and retired frontend fragments such
-  as `ompadvisor.js`.
+### Phase 0: Independent Identity & Post-Fork Hygiene *(Completed)*
+- **0.1 Docs & CI hygiene**: Landed this roadmap/ADR (`d8f7152f`), fixed broken
+  README icons, cleaned stale `site/public` references, removed upstream
+  partner presets (`afc311d1`), and ensured CI runs on `main` and `master`.
+- **0.2 Go module migration**: Renamed `github.com/yetone/magpie` to
+  `github.com/lovephilo/mini-magpie` across the repository (`9aab7e82`).
+- **0.3 Remove PostHog & write telemetry**: Stripped PostHog client, write
+  reporting/likes, and obsolete privacy toggles while preserving read-only
+  Discover stats (`e0eebf02`).
+- **0.4 Switch updater & repo links to `lovephilo/mini-magpie`**: Retargeted
+  `internal/update`, release notes, and repo links (`14dc26d8`).
+- **0.5 Prune verified dead post-fork code**: Removed orphaned global hooks
+  (`3d81551e`), 34 unused `agent.Agent` fields and dead wiring helpers
+  (`b7c9f0ac`), and retired `ompadvisor.js`/`kimisub.js` frontend modules
+  (`986b4194`).
 
-### Phase 1: Decompose the `Settings` Configuration Hub
-- Split the 212-field flat `internal/settings.Settings` struct into cohesive
-  domain structs embedded anonymously so on-disk `settings.json`, backups, and
-  WebDAV sync remain 100% JSON byte-compatible.
-- Expose narrow read views to consumers to reduce the 34-package fan-in.
-- Replace manual field carry-over in `POST /api/settings` with explicit merge
-  patch semantics while keeping `internal/gui/settings_keep_test.go` green.
+### Phase 1: Decompose the `Settings` Configuration Hub *(Completed — see ADR-002)*
+- Replaced manual field carry-over in `POST /api/settings` (`settingsapi.Merge`)
+  with allowlisted Clone-and-Patch over `Settings.Clone()` using `settingsapi.Keys`
+  as the single source of truth (`cc7d950c`), keeping `settings_keep_test.go`
+  and `TestKeysAreWhatTheSaveWrites` green.
+- Decomposed the 3,098-line `internal/settings/settings.go` into cohesive
+  domain files (`settings.go`, `store.go`, `models.go`, `mutators.go`,
+  `normalize.go`, `usage.go`, `keepown.go`) while preserving flat struct DX/AX
+  and 100% JSON compatibility (`2b864bef`).
+- Removed `Dir()`-only imports of `internal/settings` in `browserext`,
+  `mcpauth`, and `oidc` in favor of `appdir.Config()` (`2b864bef`).
 
 ### Phase 2: Replace Global Mutable Hooks with Explicit Dependency Injection
 - Eliminate the 44 exported package-level mutable `func` variables wired via
