@@ -93,7 +93,7 @@ type heldValue struct {
 }
 
 func init() {
-	catalog.Forget = Changed
+	catalog.SetForget(Changed)
 	// a plugin's sign-in saved or renewed, a plugin added, and the models
 	// a plugin lists once the host has answered: the catalog may be
 	// another, so the model lists agents keep in their own files follow,

@@ -228,9 +228,7 @@ func TestDispatchHTTP1(t *testing.T) {
 	pool.AddCert(srv.Certificate())
 	d := Dispatch(&http.Transport{Proxy: Func, ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{RootCAs: pool}}).(*dispatch)
 	t.Cleanup(d.CloseIdleConnections)
-	was := HTTP1
-	HTTP1 = func(u *url.URL) bool { return strings.HasPrefix(u.Path, "/h1") }
-	t.Cleanup(func() { HTTP1 = was })
+	t.Cleanup(SetHTTP1Matcher(func(u *url.URL) bool { return strings.HasPrefix(u.Path, "/h1") }))
 	for _, c := range []struct {
 		path   string
 		choice string

@@ -151,11 +151,12 @@ func TestHoldKeptUntilAWrite(t *testing.T) {
 // is looked at.
 func TestHeldGoesWithAPluginChange(t *testing.T) {
 	plugin.Told()
-	forget, changed := catalog.Forget, catalog.Changed
-	catalog.Forget, catalog.Changed = nil, nil
+	restoreForget := catalog.SetForget(nil)
+	restoreChanged := catalog.SetChanged(nil)
 	t.Cleanup(func() {
 		plugin.Told()
-		catalog.Forget, catalog.Changed = forget, changed
+		restoreForget()
+		restoreChanged()
 	})
 	defer Hold()()
 	n := 0

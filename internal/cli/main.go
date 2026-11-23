@@ -291,7 +291,7 @@ var tuiStop = tui.StopGateway
 // in files of their own are brought up to date behind the save, which
 // answers without waiting for every agent's files to be written (on
 // Windows, half a second for each one another program holds open).
-func syncAgentsOnChange() { catalog.Changed = agent.SyncCatalogSoon }
+func syncAgentsOnChange() { catalog.SetChanged(agent.SyncCatalogSoon) }
 
 // startUp brings the files magpie and its agents keep up to what this
 // magpie reads, before a command that may read them; a var so a test can
@@ -344,14 +344,14 @@ func run(args []string) error {
 	// a command that saved a provider or a group ends with the agents'
 	// files written, which its save no longer waits for; and a test's run
 	// leaves catalog.Changed as it found it
-	was := catalog.Changed
+	restoreChanged := catalog.SnapshotChanged()
 	// a command that does its work and ends asks no plugin for its list
 	// in the background: that ask started a plugin host the command left
 	// behind as it exited, beside the running gateway's (#7146)
 	listed := plugin.ListInBackground(servesPages(args))
 	defer func() {
 		agent.SyncCatalogSettled()
-		catalog.Changed = was
+		restoreChanged()
 		plugin.ListInBackground(listed)
 	}()
 	// what a shell's agy, or another agent's function, runs

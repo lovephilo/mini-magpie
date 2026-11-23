@@ -891,9 +891,7 @@ func Reset() {
 	mdev, images, inputs, windows, outputs, efforts, thinks, names, listed, canonical, labs, normal = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	wholes = nil
 	loadMu.Unlock()
-	if Forget != nil {
-		Forget()
-	}
+	ForgetHeld()
 }
 
 // resets counts Reset's calls: a catalog read again because it may have
@@ -1884,23 +1882,31 @@ func lookupBy[T any](b string, get func(string) (T, bool), spellings, user bool)
 	return zero, false
 }
 
-// UserSame, when set, is the model the user said a model of this bare id
-// (lowercase, without a vendor's prefix) is the same as, by the id any
-// vendor spells it with (settings' ModelSameAs; the settings package sets
-// it). A model models.dev lists by its very id is that model; one it
-// doesn't is looked up as the model the user named, before any guess of
-// magpie's (renamed, normalFor): a relay's rename no rule can read,
-// "ds.4.1(WB)" for deepseek-v4.1-flash (pinmmis on X), has that model's
-// window, reply limit, levels and images.
-var UserSame func(bare string) (string, bool)
+var userSameFn atomic.Pointer[func(bare string) (string, bool)]
 
-// userSame is UserSame's answer for b, as a bare id, when user is true
+// SetUserSame installs the user-defined bare model alias resolver (settings'
+// ModelSameAs, wired by internal/settings) and returns a function restoring
+// the previous resolver.
+func SetUserSame(fn func(bare string) (string, bool)) (restore func()) {
+	var next *func(bare string) (string, bool)
+	if fn != nil {
+		next = &fn
+	}
+	prev := userSameFn.Swap(next)
+	return func() { userSameFn.Store(prev) }
+}
+
+// userSame is the user-alias answer for b, as a bare id, when user is true
 // and it names a model other than b.
 func userSame(b string, user bool) (string, bool) {
-	if !user || UserSame == nil {
+	if !user {
 		return "", false
 	}
-	s, ok := UserSame(b)
+	fn := userSameFn.Load()
+	if fn == nil {
+		return "", false
+	}
+	s, ok := (*fn)(b)
 	if s = bareID(strings.TrimSpace(s)); !ok || s == "" || s == b {
 		return "", false
 	}

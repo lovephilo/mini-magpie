@@ -700,8 +700,6 @@ func saveOwn(s Settings, recording, reads bool) error {
 		return err
 	}
 	// a request holding the catalog holds the settings too: it sees these
-	if catalog.Forget != nil {
-		catalog.Forget()
-	}
+	catalog.ForgetHeld()
 	return nil
 }

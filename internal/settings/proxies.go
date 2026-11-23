@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // NamedProxy is a proxy the user keeps once, by name, and picks wherever a
@@ -44,10 +45,19 @@ func IsSSHAddress(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "ssh://")
 }
 
-// SSHAddress is the address an SSH proxy is reached by: a SOCKS5 proxy
-// on loopback in front of the SSH connection. netproxy sets it; nil means
-// nothing in this program can carry an SSH proxy.
-var SSHAddress func(NamedProxy) (string, error)
+var sshAddress atomic.Pointer[func(NamedProxy) (string, error)]
+
+// SetSSHResolver installs the callback that resolves an ssh:// NamedProxy
+// into a local loopback SOCKS5 address (wired by internal/netproxy) and
+// returns a function that restores the previous resolver.
+func SetSSHResolver(fn func(NamedProxy) (string, error)) (restore func()) {
+	var next *func(NamedProxy) (string, error)
+	if fn != nil {
+		next = &fn
+	}
+	prev := sshAddress.Swap(next)
+	return func() { sshAddress.Store(prev) }
+}
 
 // KeepSecretsOf has p keep old's password and key where it was sent none:
 // what a sync or an edit that left them blank does.
@@ -85,10 +95,11 @@ func ProxyID(choice string) string {
 // shown or logged: netproxy.Redact is what a line of text may carry.
 func (p NamedProxy) Address() (string, error) {
 	if p.IsSSH() {
-		if SSHAddress == nil {
+		fn := sshAddress.Load()
+		if fn == nil {
 			return "", fmt.Errorf("proxy %q is an SSH server, which this program can't carry", p.Name)
 		}
-		return SSHAddress(p)
+		return (*fn)(p)
 	}
 	u, err := url.Parse(withScheme(strings.TrimSpace(p.URL)))
 	if err != nil || u.Host == "" {

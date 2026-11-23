@@ -23,8 +23,8 @@ import (
 func TestPluginSignInReachesPiModels(t *testing.T) {
 	home := syncHome(t)
 	t.Setenv("MAGPIE_BUN", "")
-	catalog.Changed = SyncCatalog
-	t.Cleanup(func() { plugin.Told(); catalog.Changed = nil })
+	restoreChanged := catalog.SetChanged(SyncCatalog)
+	t.Cleanup(func() { plugin.Told(); restoreChanged() })
 	if err := provider.Save(provider.Provider{ID: "deepseek", Name: "DeepSeek", Chat: "https://api.deepseek.com/v1", Key: "k", Models: []string{"pro"}}); err != nil {
 		t.Fatal(err)
 	}

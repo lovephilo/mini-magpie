@@ -22,9 +22,8 @@ func TestLiveSavedAgainSameTellsNoAgent(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	changed, forgot := 0, 0
-	oldC, oldF := Changed, Forget
-	Changed, Forget = func() { changed++ }, func() { forgot++ }
-	defer func() { Changed, Forget = oldC, oldF }()
+	defer SetChanged(func() { changed++ })()
+	defer SetForget(func() { forgot++ })()
 
 	a := []Model{{ID: "gpt-a", Context: 200000}, {ID: "gpt-b"}}
 	save := func(ms []Model, asked string) {

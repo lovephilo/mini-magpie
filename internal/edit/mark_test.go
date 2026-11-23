@@ -10,7 +10,7 @@ import (
 // the gateway's
 func marking(t *testing.T) {
 	t.Helper()
-	Mark = func(table, key, value string) string {
+	t.Cleanup(SetMarker(func(table, key, value string) string {
 		if strings.Contains(value, ":3425") {
 			if table != "" {
 				return "T " + table
@@ -18,8 +18,7 @@ func marking(t *testing.T) {
 			return "N"
 		}
 		return ""
-	}
-	t.Cleanup(func() { Mark = nil })
+	}))
 }
 
 func TestMarkTOML(t *testing.T) {

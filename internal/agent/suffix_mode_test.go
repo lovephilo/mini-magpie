@@ -22,8 +22,7 @@ func TestSuffixModesReachAgentFiles(t *testing.T) {
 	writeFile(t, piModels, `{"providers":{"magpie":{"name":"magpie","models":[]}}}`)
 	writeFile(t, filepath.Join(home, ".pi", "agent", "settings.json"), `{"defaultProvider":"magpie","defaultModel":"relay/glm-4.6"}`)
 	setUpInMagpie("pi")
-	catalog.Changed = SyncCatalog
-	t.Cleanup(func() { catalog.Changed = nil })
+	t.Cleanup(catalog.SetChanged(SyncCatalog))
 	if err := provider.SetModelName("relay/glm-4.6", "GLM 5.3"); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +69,7 @@ func TestAgentSuffixReachesItsFileAlone(t *testing.T) {
 	writeFile(t, piModels, `{"providers":{"magpie":{"name":"magpie","models":[]}}}`)
 	writeFile(t, filepath.Join(home, ".pi", "agent", "settings.json"), `{"defaultProvider":"magpie","defaultModel":"relay/glm-5"}`)
 	setUpInMagpie("pi")
-	catalog.Changed = SyncCatalog
-	t.Cleanup(func() { catalog.Changed = nil })
+	t.Cleanup(catalog.SetChanged(SyncCatalog))
 
 	piName := func() string {
 		var p struct {

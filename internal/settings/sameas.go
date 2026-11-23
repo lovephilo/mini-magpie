@@ -14,7 +14,7 @@ import (
 // (ModelSameAs) for every spec it gives of a model it doesn't list by its
 // own id: the window, the reply limit, the levels and images (pinmmis on
 // X: a relay's model renamed "ds.4.1(WB)" had none of deepseek-v4.1-flash's).
-func init() { catalog.UserSame = sameAsBare }
+func init() { catalog.SetUserSame(sameAsBare) }
 
 // sameMemo is the bare-id index of the ModelSameAs map last read, kept
 // while Shared hands out that same map.

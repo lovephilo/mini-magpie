@@ -35,8 +35,7 @@ func TestLimitsReachTheAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	told := 0
-	catalog.Changed = func() { told++ }
-	t.Cleanup(func() { catalog.Changed = nil })
+	t.Cleanup(catalog.SetChanged(func() { told++ }))
 
 	// once, not twice: the two paths reach the agents differently — a reply
 	// limit saves the settings file and tells them itself, a window saves
@@ -414,8 +413,7 @@ func TestLimitsTellTheAgentsOnlyOfALimitThatMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	told := 0
-	catalog.Changed = func() { told++ }
-	t.Cleanup(func() { catalog.Changed = nil })
+	t.Cleanup(catalog.SetChanged(func() { told++ }))
 
 	key, dropped, err := DropModelOutput("relay/sol")
 	if err != nil {

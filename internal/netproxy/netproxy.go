@@ -20,6 +20,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/probelog"
@@ -197,11 +198,25 @@ func forChoice(c string) (*url.URL, error) {
 	return Parse(c)
 }
 
-// HTTP1 says a request to u goes over HTTP/1.1 only, whatever its
-// transport offers. internal/provider sets it to the ChatGPT backend's
-// host, which Codex itself speaks HTTP/1.1 to; nil leaves every request to
-// its transport.
-var HTTP1 func(u *url.URL) bool
+var http1Matcher atomic.Pointer[func(*url.URL) bool]
+
+// SetHTTP1Matcher installs a predicate matching URLs that must go over
+// HTTP/1.1 only, regardless of transport ALPN negotiation (internal/provider
+// wires the ChatGPT backend host), and returns a function restoring the
+// previous matcher.
+func SetHTTP1Matcher(fn func(*url.URL) bool) (restore func()) {
+	var next *func(*url.URL) bool
+	if fn != nil {
+		next = &fn
+	}
+	prev := http1Matcher.Swap(next)
+	return func() { http1Matcher.Store(prev) }
+}
+
+func isHTTP1(u *url.URL) bool {
+	fn := http1Matcher.Load()
+	return fn != nil && (*fn)(u)
+}
 
 // Dispatch is a RoundTripper sending a request through base, unless its
 // context names a provider's own proxy (With): then through a clone of
@@ -252,7 +267,7 @@ func (d *dispatch) RoundTrip(req *http.Request) (*http.Response, error) {
 	if d.moved() {
 		d.CloseIdleConnections()
 	}
-	r := route{choice: Resolve(choiceOf(req.Context())), h1: HTTP1 != nil && HTTP1(req.URL) || http1Asked(req) || overHTTP1(req.Context()) || h2BrokenFor(req), unchecked: uncheckedHost(req), client: clientRoute(req), resolve: resolveRoute(req)}
+	r := route{choice: Resolve(choiceOf(req.Context())), h1: isHTTP1(req.URL) || http1Asked(req) || overHTTP1(req.Context()) || h2BrokenFor(req), unchecked: uncheckedHost(req), client: clientRoute(req), resolve: resolveRoute(req)}
 	t := d.base
 	if r != (route{}) {
 		t = d.transport(r)

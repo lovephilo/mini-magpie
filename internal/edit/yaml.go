@@ -475,7 +475,7 @@ func writeYAML(path string, root *yaml.Node) error {
 	}
 	orig, _ := Read(path)
 	out := buf.Bytes()
-	if Mark != nil {
+	if hasMarker() {
 		lines := splitLines(string(out))
 		out = []byte(strings.Join(MarkYAMLLines(lines, string(orig)), "\n"))
 	}

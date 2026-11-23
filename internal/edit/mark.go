@@ -2,26 +2,26 @@ package edit
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Mark, when set, is the note a line magpie writes into an agent's TOML,
-// YAML or dotenv config gets, as a comment line of its own just above it:
-// what wrote it and how to undo it, for someone reading the file after
-// magpie is gone (Jevik_AI on X: a Codex config left pointing at a gateway
-// that no longer ran). table is the TOML table or the YAML mapping's
-// dotted path the key is in, "" at the top level; value is the value as
-// read. "" leaves the line without a note. JSON has no comments, so
-// nothing is marked there. Set by main, so a test of an agent's exact
-// bytes sees none.
-//
-// A note goes on a line this write adds or changes, and stays on one that
-// had it; a line of the user's own that magpie leaves as it is gets none.
-// It is a line of its own, never a comment after the value: an agent that
-// reads its config line by line (Grok App's providers.rs) takes the rest
-// of a line for the value, but skips a line that starts with #.
-var Mark func(table, key, value string) string
+var marker atomic.Pointer[func(table, key, value string) string]
+
+// SetMarker installs the note callback for lines magpie writes into an
+// agent's TOML, YAML or dotenv config (as a comment line above the written
+// line) and returns a function restoring the previous marker.
+func SetMarker(fn func(table, key, value string) string) (restore func()) {
+	var next *func(table, key, value string) string
+	if fn != nil {
+		next = &fn
+	}
+	prev := marker.Swap(next)
+	return func() { marker.Store(prev) }
+}
+
+func hasMarker() bool { return marker.Load() != nil }
 
 // MarkTag starts every note: a comment line that starts with it is
 // magpie's, and is written again, or taken out, with the line under it.
@@ -30,10 +30,11 @@ const MarkTag = "magpie: "
 const markComment = "# " + MarkTag
 
 func noteOf(table, key, value string) string {
-	if Mark == nil {
+	fn := marker.Load()
+	if fn == nil {
 		return ""
 	}
-	return Mark(table, key, value)
+	return (*fn)(table, key, value)
 }
 
 // IsNote says whether line is one of magpie's notes.
@@ -99,7 +100,7 @@ func withNotes(lines []string, orig string, note map[int]string) []string {
 // markTOML puts Mark's notes over lines' one-line scalar keys. A file that
 // doesn't parse is left as it is, for writeTOML to refuse.
 func markTOML(lines []string, orig string) []string {
-	if Mark == nil {
+	if !hasMarker() {
 		return lines
 	}
 	bare := withoutNotes(lines)
@@ -129,7 +130,7 @@ func markTOML(lines []string, orig string) []string {
 // in a block mapping, at the line's indent. Should a note change what the
 // file reads as, none is added.
 func MarkYAMLLines(lines []string, orig string) []string {
-	if Mark == nil {
+	if !hasMarker() {
 		return lines
 	}
 	bare := withoutNotes(lines)
@@ -181,7 +182,7 @@ func MarkYAMLLines(lines []string, orig string) []string {
 // a value at an unquoted #, but some don't, so a note never shares the
 // value's line.
 func markEnv(lines []string, orig string) []string {
-	if Mark == nil {
+	if !hasMarker() {
 		return lines
 	}
 	bare := withoutNotes(lines)

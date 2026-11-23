@@ -14,7 +14,7 @@ import (
 // longer ran, after magpie's folders were deleted by hand, failed every
 // turn with nothing in its config naming magpie (Jevik_AI on X). Set by
 // main; tests of an agent's exact bytes run without it.
-func MarkWritten() { edit.Mark = lineNote }
+func MarkWritten() { edit.SetMarker(lineNote) }
 
 const undo = "Disconnect in magpie or `magpie uninstall` undoes it"
 

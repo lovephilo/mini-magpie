@@ -6,7 +6,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
 
-func init() { netproxy.HTTP1 = codexBackend }
+func init() { netproxy.SetHTTP1Matcher(codexBackend) }
 
 // codexBackend says u is on the ChatGPT backend (CodexBase's host), which
 // every transport netproxy.Dispatch makes speaks HTTP/1.1 to: the

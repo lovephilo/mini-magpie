@@ -23,8 +23,7 @@ func TestSaveUnchangedTellsNoAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	told := 0
-	catalog.Changed = func() { told++ }
-	t.Cleanup(func() { catalog.Changed = nil })
+	t.Cleanup(catalog.SetChanged(func() { told++ }))
 
 	if err := Save(in); err != nil {
 		t.Fatal(err)

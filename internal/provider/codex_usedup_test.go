@@ -11,9 +11,8 @@ import (
 // the account is out; the same state again is not.
 func TestNoteCodexUsedUp(t *testing.T) {
 	told := 0
-	was := catalog.Changed
-	catalog.Changed = func() { told++ }
-	t.Cleanup(func() { catalog.Changed = was; codexWasUsedUp.Store(false) })
+	restoreChanged := catalog.SetChanged(func() { told++ })
+	t.Cleanup(func() { restoreChanged(); codexWasUsedUp.Store(false) })
 	codexWasUsedUp.Store(false)
 	for i, c := range []struct {
 		now  bool

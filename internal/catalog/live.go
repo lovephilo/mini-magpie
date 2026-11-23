@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/appdir"
@@ -509,24 +510,59 @@ func liveSince(provider string, models []Model, now time.Time) map[string]time.T
 	return out
 }
 
-// Changed, when set, is told that the models magpie offers may be others
-// now: a provider added, edited or removed, a vendor's list fetched anew.
-// The agent package sets it, to bring the model lists agents keep in files
-// of their own up to date.
-var Changed func()
+var (
+	changedFn atomic.Pointer[func()]
+	forgetFn  atomic.Pointer[func()]
+)
 
-// Forget, when set, is told so first: the provider package drops the
-// catalog a request holds (provider.Hold).
-var Forget func()
+// SetChanged installs the callback notified when available models change
+// (wired to agent.SyncCatalogSoon by the CLI/GUI entrypoint) and returns a
+// function restoring the previous callback.
+func SetChanged(fn func()) (restore func()) {
+	var next *func()
+	if fn != nil {
+		next = &fn
+	}
+	prev := changedFn.Swap(next)
+	return func() { changedFn.Store(prev) }
+}
 
-// Touched tells Forget and Changed, if set.
+// SnapshotChanged captures the current Changed callback without modifying it
+// and returns a function that restores that snapshot.
+func SnapshotChanged() (restore func()) {
+	prev := changedFn.Load()
+	return func() { changedFn.Store(prev) }
+}
+
+// SetForget installs the callback notified before Changed so internal/provider
+// drops any request-held catalog snapshot, returning a restore function.
+func SetForget(fn func()) (restore func()) {
+	var next *func()
+	if fn != nil {
+		next = &fn
+	}
+	prev := forgetFn.Swap(next)
+	return func() { forgetFn.Store(prev) }
+}
+
+// ForgetHeld notifies the registered Forget callback, if any.
+func ForgetHeld() {
+	if fn := forgetFn.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// NotifyChanged notifies the registered Changed callback, if any.
+func NotifyChanged() {
+	if fn := changedFn.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// Touched notifies ForgetHeld and then NotifyChanged.
 func Touched() {
-	if Forget != nil {
-		Forget()
-	}
-	if Changed != nil {
-		Changed()
-	}
+	ForgetHeld()
+	NotifyChanged()
 }
 
 // Fetch asks an endpoint for its models. base is an API base URL of any

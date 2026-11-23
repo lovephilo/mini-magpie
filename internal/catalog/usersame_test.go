@@ -25,9 +25,7 @@ const userSameCatalog = `{
 
 func withUserSame(t *testing.T, same map[string]string) {
 	t.Helper()
-	was := UserSame
-	UserSame = func(b string) (string, bool) { v, ok := same[b]; return v, ok }
-	t.Cleanup(func() { UserSame = was })
+	t.Cleanup(SetUserSame(func(b string) (string, bool) { v, ok := same[b]; return v, ok }))
 }
 
 func TestUserSameGivesTheSpecs(t *testing.T) {

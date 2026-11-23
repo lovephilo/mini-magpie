@@ -23,9 +23,7 @@ func modelsHome(t *testing.T) string {
 	}
 	catalogFile := filepath.Join(h, ".pi", "agent", "models.json")
 	setModel(t, "pi", "magpie/relay/m1")
-	was := catalog.Changed
-	catalog.Changed = agent.SyncCatalog
-	t.Cleanup(func() { catalog.Changed = was })
+	t.Cleanup(catalog.SetChanged(agent.SyncCatalog))
 	catalog.Touched()
 	return catalogFile
 }

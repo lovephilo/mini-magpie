@@ -36,7 +36,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
-func init() { settings.SSHAddress = sshAddress }
+func init() { settings.SetSSHResolver(sshAddress) }
 
 // SSHTimeout bounds an SSH login: the TCP connection, the handshake and
 // the authentication together.

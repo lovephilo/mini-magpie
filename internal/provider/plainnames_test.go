@@ -18,8 +18,7 @@ import (
 func TestPlainNames(t *testing.T) {
 	prefsHome(t)
 	touched := 0
-	catalog.Changed = func() { touched++ }
-	t.Cleanup(func() { catalog.Changed = nil })
+	t.Cleanup(catalog.SetChanged(func() { touched++ }))
 	if err := SetModelName("a/sol", "My Sol"); err != nil {
 		t.Fatal(err)
 	}
