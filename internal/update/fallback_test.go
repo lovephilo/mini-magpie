@@ -214,3 +214,50 @@ func TestFeedFilesGetTheirGitHubAddress(t *testing.T) {
 		t.Fatalf("b, c: %+v %+v", rel.Assets["b"], rel.Assets["c"])
 	}
 }
+
+// By default (empty siteFeed and no signingKey configured), Latest reads
+// lovephilo/mini-magpie's GitHub release directly and verifies assets by
+// SHA256SUMS without contacting any external site feed.
+func TestDefaultLatestUsesMiniMagpieGitHubReleases(t *testing.T) {
+	body := []byte("mini-magpie binary")
+	asset := BinaryAsset()
+	sum := sha256.Sum256(body)
+	sums := hex.EncodeToString(sum[:]) + "  " + asset + "\n"
+	tag := "v0.2.0"
+	dl := "/lovephilo/mini-magpie/releases/download/" + tag + "/"
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/lovephilo/mini-magpie/releases/latest":
+			fmt.Fprintf(rw, `{"tag_name":%q,"body":"mini notes","html_url":"https://github.com/lovephilo/mini-magpie/releases/tag/%s","assets":[{"name":%q,"size":%d,"url":%q}]}`,
+				tag, tag, asset, len(body), r.Host+"/assets/1")
+		case dl + "SHA256SUMS":
+			rw.Write([]byte(sums))
+		case dl + asset:
+			rw.Write(body)
+		default:
+			http.NotFound(rw, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	oldWeb, oldAPI, oldFeed, oldKey := githubWeb, githubAPI, siteFeed, signingKey
+	githubWeb, githubAPI, siteFeed, signingKey = srv.URL, srv.URL, "", ""
+	t.Cleanup(func() { githubWeb, githubAPI, siteFeed, signingKey = oldWeb, oldAPI, oldFeed, oldKey })
+	t.Setenv("MAGPIE_UPDATE_FEED", "")
+	stableFor(t, "")
+	quickRetries(t)
+
+	rel, err := Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Version != "0.2.0" || rel.Notes != "mini notes" || rel.Assets[asset].SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("unexpected release: %+v", rel)
+	}
+	staged, err := stageBinaryFor(context.Background(), rel.Assets[asset], filepath.Join(t.TempDir(), "magpie"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(staged); string(b) != string(body) {
+		t.Fatalf("staged %q", b)
+	}
+}

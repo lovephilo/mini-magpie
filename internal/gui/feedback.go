@@ -13,9 +13,9 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/rosetta"
 )
 
-// FeedbackURL is the post on X where users reply with feedback; Settings ›
+// FeedbackURL is where users file bug reports and feedback; Settings ›
 // About's Report a problem opens it after copying the facts below.
-const FeedbackURL = "https://x.com/magpie_router/status/2119861020978188499"
+const FeedbackURL = "https://github.com/lovephilo/mini-magpie/issues"
 
 var osVersionRE = lazyre.New(`\d+(\.\d+)+`)
 

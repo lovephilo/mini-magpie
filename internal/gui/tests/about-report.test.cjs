@@ -15,7 +15,7 @@ const words = {
   de: ["Problem melden", "Angaben kopiert. Fügen Sie sie in Ihre Antwort ein"],
 };
 const block = "magpie 0.1.9\nOS: macOS 26.2\nArch: arm64\nOpened in: app";
-const post = "https://x.com/magpie_router/status/2119861020978188499";
+const post = "https://github.com/lovephilo/mini-magpie/issues";
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of Object.keys(words)) {

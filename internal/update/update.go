@@ -40,8 +40,8 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/source"
 )
 
-// Site is magpie's home; its /api/latest is the update feed.
-const Site = "https://usemagpie.ai"
+// Site is mini-magpie's project home on GitHub.
+const Site = "https://github.com/lovephilo/mini-magpie"
 
 // Feed is where the newest release is described. MAGPIE_UPDATE_FEED points
 // it elsewhere, for testing an update against a local server.
@@ -148,6 +148,9 @@ func LatestEvery(ctx context.Context, lang string) (*Release, error) {
 // when it is Stable's version (the site's Stable download). Only the site
 // knows it, so a failed feed is never answered from GitHub.
 func LatestStable(ctx context.Context) (*Release, error) {
+	if Feed() == "" {
+		return githubLatest(ctx, "")
+	}
 	u, err := url.Parse(Feed())
 	if err != nil {
 		return nil, err
@@ -159,7 +162,7 @@ func LatestStable(ctx context.Context) (*Release, error) {
 }
 
 func latestAt(ctx context.Context, feed, lang string) (*Release, error) {
-	if githubOnly() {
+	if feed == "" || githubOnly() {
 		return githubLatest(ctx, lang)
 	}
 	if !fallsBack(ctx) {

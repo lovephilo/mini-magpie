@@ -34,24 +34,50 @@ func attestFixture(t *testing.T) []byte {
 }
 
 // attestServer answers the attestation API with body (status code), counts
-// the asks and points the updater at it.
+// the asks and points the updater at it. Because the recorded Sigstore bundle
+// fixture was signed for yetone/magpie-releases, attestServer aligns attestID
+// with the fixture's repo for verifier tests.
 func attestServer(t *testing.T, code int, body []byte) *int32 {
 	t.Helper()
 	var asks int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&asks, 1)
-		if !strings.HasPrefix(r.URL.Path, "/repos/yetone/magpie-releases/attestations/sha256:") {
+		if !strings.HasPrefix(r.URL.Path, "/repos/"+attestRepo+"/attestations/sha256:") {
 			t.Errorf("asked %s", r.URL.Path)
 		}
 		w.WriteHeader(code)
 		w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
-	old := attestAPI
+	oldAPI, oldID := attestAPI, attestID
 	attestAPI = srv.URL
-	t.Cleanup(func() { attestAPI = old })
+	attestID = struct{ SAN, Issuer, Repo string }{
+		SAN:    `^https://github\.com/yetone/magpie-releases/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9A-Za-z.+-]+)$`,
+		Issuer: "https://token.actions.githubusercontent.com",
+		Repo:   "https://github.com/yetone/magpie-releases",
+	}
+	t.Cleanup(func() { attestAPI, attestID = oldAPI, oldID })
 	t.Setenv("MAGPIE_UPDATE_FEED", "")
 	return &asks
+}
+
+// Under mini-magpie's default attestID (lovephilo/mini-magpie), an upstream
+// yetone/magpie-releases Sigstore bundle is rejected.
+func TestAttestationRejectsUpstreamBundleUnderDefaultIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/repos/lovephilo/mini-magpie/attestations/sha256:") {
+			t.Errorf("asked %s", r.URL.Path)
+		}
+		w.Write(attestFixture(t))
+	}))
+	t.Cleanup(srv.Close)
+	oldAPI := attestAPI
+	attestAPI = srv.URL
+	t.Cleanup(func() { attestAPI = oldAPI })
+	t.Setenv("MAGPIE_UPDATE_FEED", "")
+	if err := attestation(context.Background(), Asset{SHA256: attestedSums}); !errors.Is(err, errUnattested) {
+		t.Fatalf("expected upstream bundle rejection under mini-magpie identity, got %v", err)
+	}
 }
 
 func logged(t *testing.T) *bytes.Buffer {

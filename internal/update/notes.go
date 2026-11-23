@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/settings"
+	"github.com/lovephilo/mini-magpie/internal/source"
 )
 
 // Note is one release's notes, as the app shows them after an update.
@@ -25,19 +27,16 @@ type Note struct {
 	Pending bool `json:"pending,omitempty"`
 }
 
-// NotesFeed is where the notes of past releases are listed: beside the
-// update feed, on magpie's site. MAGPIE_NOTES_FEED points it elsewhere.
+// NotesFeed is an optional release notes feed URL (MAGPIE_NOTES_FEED).
+// Empty by default so mini-magpie reads release notes directly from
+// lovephilo/mini-magpie on GitHub without contacting upstream usemagpie.ai.
 func NotesFeed() string {
-	if f := os.Getenv("MAGPIE_NOTES_FEED"); f != "" {
-		return f
-	}
-	return Site + "/api/notes"
+	return os.Getenv("MAGPIE_NOTES_FEED")
 }
 
-// ReleasePage is version's page on GitHub, where its notes are when the
-// site can't give them (#661).
+// ReleasePage is version's page on GitHub.
 func ReleasePage(version string) string {
-	return "https://github.com/yetone/magpie-releases/releases/tag/v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
+	return "https://github.com/" + releaseRepo + "/releases/tag/v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
 }
 
 // NotesBetween asks the site for the notes of every release after after
@@ -80,12 +79,17 @@ func NotesBack(ctx context.Context, upto string, n int, lang string) ([]Note, er
 	return Back(notes, upto, n), nil
 }
 
-// askNotes is the site's list for q, each release's notes in lang.
+// askNotes returns release notes for q in lang, from MAGPIE_NOTES_FEED when
+// set or directly from lovephilo/mini-magpie GitHub Releases by default.
 func askNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
+	feed := NotesFeed()
+	if feed == "" {
+		return askGitHubNotes(ctx, lang)
+	}
 	if lang != "" {
 		q.Set("lang", lang)
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", NotesFeed()+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", feed+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +111,43 @@ func askNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
 		out.Releases[i].Notes = InLang(out.Releases[i].Notes, lang)
 	}
 	return out.Releases, nil
+}
+
+func askGitHubNotes(ctx context.Context, lang string) ([]Note, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/repos/%s/releases?per_page=100", githubAPI, releaseRepo), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	res, err := source.Do(client, req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("release notes: %s", res.Status)
+	}
+	var gh []struct {
+		Tag   string `json:"tag_name"`
+		Body  string `json:"body"`
+		URL   string `json:"html_url"`
+		Draft bool   `json:"draft"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&gh); err != nil {
+		return nil, fmt.Errorf("release notes: %w", err)
+	}
+	out := make([]Note, 0, len(gh))
+	for _, r := range gh {
+		if r.Draft {
+			continue
+		}
+		v := strings.TrimPrefix(strings.TrimSpace(r.Tag), "v")
+		if parse(v) == nil {
+			continue
+		}
+		out = append(out, Note{Version: v, Notes: InLang(r.Body, lang), URL: r.URL})
+	}
+	return out, nil
 }
 
 // zhMarker is where a release's notes turn from English to Chinese: the
@@ -132,7 +173,7 @@ func InLang(md, lang string) string {
 
 // withLang adds lang to a feed's address, as ?lang= (or &lang=).
 func withLang(feed, lang string) string {
-	if lang == "" {
+	if feed == "" || lang == "" {
 		return feed
 	}
 	u, err := url.Parse(feed)
@@ -192,7 +233,7 @@ func Stable() bool { return Channel() == settings.UpdateStable }
 // and feed as it is on every version.
 func withChannel(feed string) string {
 	ch := Channel()
-	if ch == "" {
+	if feed == "" || ch == "" {
 		return feed
 	}
 	u, err := url.Parse(feed)

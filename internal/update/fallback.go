@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,16 +30,17 @@ import (
 // The Stable channel is the site's choice (a release a week), which
 // GitHub can't give: on Stable a failed feed stays a failed feed.
 
-// releaseRepo is where releases are published.
-const releaseRepo = "yetone/magpie-releases"
+// releaseRepo is where mini-magpie releases are published.
+const releaseRepo = "lovephilo/mini-magpie"
 
-// feedWait is how long the feed has to answer when GitHub stands behind
-// it: a network that drops usemagpie.ai's packets would otherwise hold
-// the check for the client's ten minutes. A var for tests.
+// feedWait is how long a custom feed has to answer when GitHub stands behind
+// it. A var for tests.
 var feedWait = 20 * time.Second
 
-// siteFeed is the default feed; a var for tests.
-var siteFeed = Site + "/api/latest"
+// siteFeed is an optional update feed URL; empty by default so mini-magpie
+// reads releases directly from lovephilo/mini-magpie on GitHub without
+// contacting upstream usemagpie.ai. Tests may set this to a fake feed server.
+var siteFeed = ""
 
 // maxSmall bounds SHA256SUMS and its signature.
 const maxSmall = 1 << 20
@@ -68,22 +70,25 @@ func githubLatest(ctx context.Context, lang string) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	sig, err := githubFile(ctx, base+"SHA256SUMS.sig", files["SHA256SUMS.sig"].api)
-	if err != nil {
-		return nil, fmt.Errorf("%s has no signature: %w", tag, err)
-	}
 	rel := &Release{
 		Version: strings.TrimPrefix(tag, "v"),
 		Notes:   InLang(notes, lang),
 		URL:     page,
 		Assets:  map[string]Asset{},
-		Signed:  &Signed{Sums: sums, Sig: strings.TrimSpace(sig)},
 	}
 	if parse(rel.Version) == nil {
 		return nil, fmt.Errorf("GitHub's release tag %q is no version", tag)
 	}
-	// the names come from the signed list; verify() drops any other and
-	// gives each file its hash
+	if strings.TrimSpace(signingKey) != "" {
+		sig, err := githubFile(ctx, base+"SHA256SUMS.sig", files["SHA256SUMS.sig"].api)
+		if err != nil {
+			return nil, fmt.Errorf("%s has no signature: %w", tag, err)
+		}
+		rel.Signed = &Signed{Sums: sums, Sig: strings.TrimSpace(sig)}
+	}
+	// Populate release assets from SHA256SUMS; when a signing key is
+	// configured, rel.verify() checks SHA256SUMS.sig and sets every hash
+	// from the signed list.
 	for _, line := range strings.Split(sums, "\n") {
 		f := strings.Fields(line)
 		if len(f) != 2 {
@@ -94,7 +99,14 @@ func githubLatest(ctx context.Context, lang string) (*Release, error) {
 			continue
 		}
 		u := base + url.PathEscape(name)
-		rel.Assets[name] = Asset{URL: u, GitHub: u, API: files[name].api, Size: files[name].size}
+		a := Asset{URL: u, GitHub: u, API: files[name].api, Size: files[name].size}
+		if rel.Signed == nil {
+			if b, err := hex.DecodeString(f[0]); err != nil || len(b) != 32 {
+				continue
+			}
+			a.SHA256 = strings.ToLower(f[0])
+		}
+		rel.Assets[name] = a
 	}
 	if err := rel.verify(); err != nil {
 		return nil, err

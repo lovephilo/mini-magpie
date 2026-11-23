@@ -106,8 +106,13 @@ func TestSignedByOtherKeyRefused(t *testing.T) {
 }
 
 // Before the first signed release, no signature is asked for; a bad one
-// there is still refused.
+// there is still refused. When a signing key is configured, releases from
+// firstSigned onward must carry a valid signature.
 func TestUnsignedEraNeedsNoSignature(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	was := signingKey
+	signingKey = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { signingKey = was })
 	t.Setenv("MAGPIE_UPDATE_FEED", "")
 	old := &Release{Version: "0.1.3000", Assets: map[string]Asset{"a": {SHA256: "ab"}}}
 	if err := old.verify(); err != nil {
@@ -125,18 +130,28 @@ func TestUnsignedEraNeedsNoSignature(t *testing.T) {
 	}
 }
 
-// The embedded key is the one release CI signs with: a sample signed by
-// the private key (UPDATE_SIGNING_KEY) with openssl, as the workflow does.
-func TestEmbeddedKeyVerifiesCIsSignature(t *testing.T) {
-	pub, _ := base64.StdEncoding.DecodeString(signingKey)
+// mini-magpie does not embed upstream's signing key: default signingKey is
+// empty, and an upstream-signed payload is rejected when verified against a
+// configured key.
+func TestUpstreamSigningKeyNotEmbedded(t *testing.T) {
+	if signingKey != "" {
+		t.Fatalf("expected empty default signingKey, got %q", signingKey)
+	}
 	msg, err := os.ReadFile("testdata/signed-sample.msg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile("testdata/signed-sample.sig")
-	sig, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
-	if !ed25519.Verify(pub, msg, sig) {
-		t.Fatal("the embedded key does not verify CI's signature")
+	b, err := os.ReadFile("testdata/signed-sample.sig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _, _ := ed25519.GenerateKey(nil)
+	if ed25519.Verify(pub, msg, sig) {
+		t.Fatal("fresh key verified upstream sample")
 	}
 }
 

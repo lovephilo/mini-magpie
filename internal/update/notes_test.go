@@ -206,3 +206,29 @@ func TestNotesBack(t *testing.T) {
 		t.Error("no error offline")
 	}
 }
+
+func TestAskNotesReadsMiniMagpieGitHubReleasesByDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/lovephilo/mini-magpie/releases" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.Write([]byte(`[
+			{"tag_name":"v0.2.1","body":"- newer\n<!-- lang:zh -->\n- 更新","html_url":"https://github.com/lovephilo/mini-magpie/releases/tag/v0.2.1","draft":false},
+			{"tag_name":"v0.2.0","body":"- base","html_url":"https://github.com/lovephilo/mini-magpie/releases/tag/v0.2.0","draft":false},
+			{"tag_name":"v0.2.2","body":"- draft","html_url":"https://github.com/lovephilo/mini-magpie/releases/tag/v0.2.2","draft":true}
+		]`))
+	}))
+	t.Cleanup(srv.Close)
+	oldAPI := githubAPI
+	githubAPI = srv.URL
+	t.Cleanup(func() { githubAPI = oldAPI })
+	t.Setenv("MAGPIE_NOTES_FEED", "")
+
+	got, err := NotesBetween(context.Background(), "0.2.0", "0.2.1", "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Version != "0.2.1" || got[0].Notes != "- 更新" || got[0].URL != ReleasePage("0.2.1") {
+		t.Fatalf("got %+v", got)
+	}
+}

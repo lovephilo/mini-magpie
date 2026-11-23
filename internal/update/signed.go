@@ -26,11 +26,13 @@ import (
 // (and the first update into the signed era, taken by a binary that has no
 // key yet) are checked by SHA-256 from the feed as before.
 
-// signingKey is the public half (base64, raw 32 bytes) of the release
-// signing key. A var for tests.
-var signingKey = "3XuYQEohIRDF+zxGQry1iXGZ1cfKYFX3vsST6GSSbYQ="
+// signingKey is the base64-encoded raw 32-byte ed25519 public key used to
+// verify signed releases when configured (for example via build ldflags).
+// Empty by default so mini-magpie never trusts upstream's signing key.
+var signingKey = ""
 
-// firstSigned is the first release published with a SHA256SUMS.sig.
+// firstSigned is the first release version that requires a signature when
+// signingKey is configured.
 const firstSigned = "0.1.3862"
 
 // Signed is a release's SHA256SUMS as published and its ed25519 signature
@@ -41,11 +43,10 @@ type Signed struct {
 }
 
 // signedRequired reports whether version must carry a valid signature.
-// MAGPIE_UPDATE_FEED, which points updates at a server of one's own for
-// testing, lifts the requirement (that server can't sign with our key); a
-// signature it does give is still checked.
+// Unconfigured builds (signingKey == "") and MAGPIE_UPDATE_FEED test feeds
+// lift the requirement; a signature present on a release is still verified.
 func signedRequired(version string) bool {
-	if os.Getenv("MAGPIE_UPDATE_FEED") != "" {
+	if strings.TrimSpace(signingKey) == "" || os.Getenv("MAGPIE_UPDATE_FEED") != "" {
 		return false
 	}
 	return !Newer(firstSigned, version)
