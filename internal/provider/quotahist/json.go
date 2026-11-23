@@ -1,4 +1,4 @@
-package provider
+package quotahist
 
 import (
 	"encoding/json"
@@ -21,7 +21,7 @@ var quotaHistBuf []byte
 // without a value of its own for each point; ok is false for what
 // json.Marshal would refuse (a NaN, a year past 9999), which the caller
 // leaves to it.
-func appendQuotaHist(b []byte, h quotaHist) ([]byte, bool) {
+func appendQuotaHist(b []byte, h Table) ([]byte, bool) {
 	if h == nil {
 		return append(b, "null"...), true
 	}
@@ -66,7 +66,7 @@ func appendQuotaHist(b []byte, h quotaHist) ([]byte, bool) {
 	return append(b, '}'), true
 }
 
-func appendQuotaPoint(b []byte, p QuotaPoint) ([]byte, bool) {
+func appendQuotaPoint(b []byte, p Point) ([]byte, bool) {
 	var ok bool
 	b = append(b, `{"at":`...)
 	if b, ok = appendJSONTime(b, p.At); !ok {
@@ -141,7 +141,7 @@ func appendJSONString(b []byte, s string) []byte {
 
 // marshalQuotaHist is h as the file holds it, in quotaHistBuf; under
 // quotaHistMu. What it gives is overwritten by the next call.
-func marshalQuotaHist(h quotaHist) ([]byte, error) {
+func marshalQuotaHist(h Table) ([]byte, error) {
 	b, ok := appendQuotaHist(quotaHistBuf[:0], h)
 	if !ok {
 		return json.Marshal(h)

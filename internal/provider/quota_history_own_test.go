@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/quotahist"
 	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
@@ -21,12 +22,7 @@ func TestQuotaHistoryWrittenNotReadAgain(t *testing.T) {
 	r5, rw := t0.Add(3*time.Hour), t0.Add(4*24*time.Hour)
 	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
 	reads := 0
-	oldRead := readQuotaHist
-	readQuotaHist = func() quotaHist {
-		reads++
-		return oldRead()
-	}
-	t.Cleanup(func() { readQuotaHist = oldRead })
+	t.Cleanup(quotahist.SetOnQuotaRead(func() { reads++ }))
 
 	noteQuotaHistory([]SubscriptionQuota{histCard("A@x.com", 10, r5, 40, rw)}, at(0))
 	for m := 10; m <= 60; m += 10 {

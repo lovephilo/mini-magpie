@@ -13,15 +13,12 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -201,32 +198,6 @@ func sameRun(was, now *time.Time) bool {
 	}
 	d := was.Sub(*now)
 	return d < alertSameRun && d > -alertSameRun
-}
-
-var balanceNum = lazyre.New(`-?\d[\d,]*(?:\.\d+)?`)
-
-// BalanceNumber is the amount a balance as a vendor tells it holds: "$12.34",
-// "¥1,024.50", "CNY 8", "12.3k credits". A share ("45%"), or text with no
-// number, is none.
-func BalanceNumber(s string) (float64, bool) {
-	if strings.Contains(s, "%") {
-		return 0, false
-	}
-	loc := balanceNum.FindStringIndex(s)
-	if loc == nil {
-		return 0, false
-	}
-	n, err := strconv.ParseFloat(strings.ReplaceAll(s[loc[0]:loc[1]], ",", ""), 64)
-	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0, false
-	}
-	switch rest := strings.TrimSpace(s[loc[1]:]); {
-	case strings.HasPrefix(rest, "k") || strings.HasPrefix(rest, "K"):
-		n *= 1e3
-	case strings.HasPrefix(rest, "M"):
-		n *= 1e6
-	}
-	return n, true
 }
 
 func quotaAlertPath() string { return filepath.Join(filepath.Dir(Path()), "usage-alerts.json") }

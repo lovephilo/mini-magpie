@@ -19,6 +19,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/quotahist"
 )
 
 // balanceMove is a balance's latest change: from one amount to another,
@@ -70,9 +72,7 @@ func sharesAccountBalance(q SubscriptionQuota) bool {
 func sharedBalanceHist(cards []SubscriptionQuota) balanceHist {
 	for _, q := range cards {
 		if sharesAccountBalance(q) {
-			balanceHistMu.Lock()
-			defer balanceHistMu.Unlock()
-			return balanceHistShared() // shareBalances only reads it
+			return quotahist.SharedBalance(histDir()) // shareBalances only reads it
 		}
 	}
 	return nil

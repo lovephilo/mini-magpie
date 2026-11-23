@@ -30,6 +30,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/provider/quotahist"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -519,42 +520,6 @@ func foldHistories(folds [][]int, ps []Provider) {
 		}
 		return to, true
 	}
-	balanceHistMu.Lock()
-	if _, err := os.Stat(balanceHistPath()); err == nil {
-		h := readBalanceHist()
-		changed := false
-		for k, pts := range h {
-			if to, ok := moved(k); ok {
-				delete(h, k)
-				h[to] = append(h[to], pts...)
-				changed = true
-			}
-		}
-		if changed {
-			writeBalanceHist(h)
-		}
-	}
-	balanceHistMu.Unlock()
-	quotaHistMu.Lock()
-	if _, err := os.Stat(quotaHistPath()); err == nil {
-		h := heldQuotaHist()
-		changed := false
-		for k, lines := range h {
-			if to, ok := moved(k); ok {
-				delete(h, k)
-				if h[to] == nil {
-					h[to] = lines
-				} else {
-					for w, pts := range lines {
-						h[to][w] = append(h[to][w], pts...)
-					}
-				}
-				changed = true
-			}
-		}
-		if changed {
-			writeQuotaHist(h)
-		}
-	}
-	quotaHistMu.Unlock()
+	quotahist.RenameBalanceKeys(histDir(), moved)
+	quotahist.RenameQuotaKeys(histDir(), moved)
 }

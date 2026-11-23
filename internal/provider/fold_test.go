@@ -65,9 +65,7 @@ func TestFoldCopies(t *testing.T) {
 	if err := settings.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	balanceHistMu.Lock()
 	writeBalanceHist(balanceHist{"nvidia-2|": {{At: time.Now(), Amount: 5}}, "nvidia|": {{At: time.Now(), Amount: 7}}})
-	balanceHistMu.Unlock()
 
 	n, err := FoldCopies()
 	if err != nil || n != 3 {

@@ -91,7 +91,6 @@ func TestKeysOfOneAccountShareItsBalance(t *testing.T) {
 	// and new-api's two read $8.80, the other account $8.39 already: the
 	// next reading has the three moved together
 	before := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	balanceHistMu.Lock()
 	bh := balanceHist{}
 	for _, k := range []string{"site|1-A031-Pro", "site|2-S009-Plus", "site|3-S010-Team-2", "site|quota", "panel|t1", "panel|t2"} {
 		p, u, _ := strings.Cut(k, "|")
@@ -99,7 +98,6 @@ func TestKeysOfOneAccountShareItsBalance(t *testing.T) {
 	}
 	bh[quotaHistKey("site", "other")] = []BalancePoint{{At: before.Add(-time.Hour), Amount: 8.39}, {At: before, Amount: 8.39}}
 	writeBalanceHist(bh)
-	balanceHistMu.Unlock()
 	ForgetBalances()
 	want := "site|1-A031-Pro|$8.39|1-A031-Pro\nsite|2-S009-Plus|$8.39|1-A031-Pro\nsite|3-S010-Team-2|$8.39|1-A031-Pro\nsite|other|$8.39|\nsite|quota|$8.39|\npanel|t1|$8.39|\npanel|t2|$8.39|"
 	if got := shared(); got != want {

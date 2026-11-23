@@ -1,4 +1,4 @@
-package provider
+package quotahist
 
 // A key's balance over time (TJHHHH on Discord): each balance magpie reads
 // anyway (KeyBalances, a minute apart at most while something asks) is kept
@@ -36,7 +36,9 @@ import (
 const (
 	balanceHistKept = 45 * 24 * time.Hour
 	balanceHistMax  = 4000
-	balanceHistGap  = 5 * time.Minute
+	// BalanceHistGap is the minimum spacing between consecutive balance points.
+	BalanceHistGap = 5 * time.Minute
+	balanceHistGap = BalanceHistGap
 	// the points a trend is drawn from, and fitted over
 	balanceShowSpan = 14 * 24 * time.Hour
 	balanceFitSpan  = 7 * 24 * time.Hour
@@ -69,55 +71,136 @@ type BalanceTrend struct {
 	Currency string `json:"currency,omitempty"`
 }
 
-// balanceHist is the file: key ("provider|user") → points.
-type balanceHist map[string][]BalancePoint
+// BalanceTable is the persisted balance-history map: key ("provider|user") → points.
+type BalanceTable map[string][]BalancePoint
+
+// BalanceSample carries the subset of a card needed to record and project its balance trend.
+type BalanceSample struct {
+	Provider        string
+	User            string
+	Error           string
+	AsOf            *time.Time
+	ReadAt          *time.Time
+	Balance         string
+	HasBalanceParts bool
+	HasEstimate     bool
+}
 
 var balanceHistMu sync.Mutex
 
-func balanceHistPath() string { return filepath.Join(filepath.Dir(Path()), "balance-history.json") }
+// BalancePath returns the balance-history.json path under dir.
+func BalancePath(dir string) string { return filepath.Join(dir, "balance-history.json") }
 
 // balanceHistShared is the file as last parsed, while it is unchanged
 // (filememo): every usage read gives each balance its trend from it, and
 // the file runs to hundreds of KB. It is shared: never changed.
-func balanceHistShared() balanceHist {
-	h, err := filememo.Read("balance-history", balanceHistPath(), func(b []byte) (balanceHist, error) {
-		h := balanceHist{}
+func balanceHistShared(path string) BalanceTable {
+	h, err := filememo.Read("balance-history", path, func(b []byte) (BalanceTable, error) {
+		h := BalanceTable{}
 		if json.Unmarshal(b, &h) != nil || h == nil {
-			return balanceHist{}, nil
+			return BalanceTable{}, nil
 		}
 		return h, nil
 	})
 	if err != nil || h == nil {
-		return balanceHist{}
+		return BalanceTable{}
 	}
 	return h
 }
 
-// readBalanceHist is the file for a caller to change and write: a copy of
-// balanceHistShared, each key's points its own.
-func readBalanceHist() balanceHist {
-	h := balanceHistShared()
-	out := make(balanceHist, len(h))
+// SharedBalance returns a read-only view of the memoized balance history under
+// dir, synchronized under balanceHistMu. Callers must not mutate the returned map.
+func SharedBalance(dir string) BalanceTable {
+	balanceHistMu.Lock()
+	defer balanceHistMu.Unlock()
+	return balanceHistShared(BalancePath(dir))
+}
+
+// RenameBalanceKeys remaps keys in balance-history.json under dir atomically
+// under balanceHistMu (used when folding single-key providers).
+func RenameBalanceKeys(dir string, remap func(key string) (string, bool)) {
+	balanceHistMu.Lock()
+	defer balanceHistMu.Unlock()
+	if _, err := os.Stat(BalancePath(dir)); err != nil {
+		return
+	}
+	h := readBalanceLocked(dir)
+	changed := false
+	for k, pts := range h {
+		if to, ok := remap(k); ok {
+			delete(h, k)
+			h[to] = append(h[to], pts...)
+			changed = true
+		}
+	}
+	if changed {
+		writeBalanceLocked(dir, h)
+	}
+}
+
+// ReadBalance returns a mutable copy of the balance history file under dir.
+func ReadBalance(dir string) BalanceTable {
+	balanceHistMu.Lock()
+	defer balanceHistMu.Unlock()
+	return readBalanceLocked(dir)
+}
+
+func readBalanceLocked(dir string) BalanceTable {
+	h := balanceHistShared(BalancePath(dir))
+	out := make(BalanceTable, len(h))
 	for k, pts := range h {
 		out[k] = slices.Clone(pts)
 	}
 	return out
 }
 
-func writeBalanceHist(h balanceHist) {
+// WriteBalance persists h to balance-history.json under dir.
+func WriteBalance(dir string, h BalanceTable) {
+	balanceHistMu.Lock()
+	defer balanceHistMu.Unlock()
+	writeBalanceLocked(dir, h)
+}
+
+func writeBalanceLocked(dir string, h BalanceTable) {
 	b, err := json.Marshal(h)
 	if err != nil {
 		return
 	}
-	path := balanceHistPath()
-	// readBalanceHist reads a file that doesn't parse as no history: it is
+	path := BalancePath(dir)
+	// ReadBalance reads a file that doesn't parse as no history: it is
 	// kept aside before it is written over, and not written over when it
 	// can't be
-	if lastgood.KeepUnparsed(path, lastgood.Into[balanceHist]) != nil {
+	if lastgood.KeepUnparsed(path, lastgood.Into[BalanceTable]) != nil {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	_ = writeFileAtomic(path, b)
+}
+
+var balanceNum = lazyre.New(`-?\d[\d,]*(?:\.\d+)?`)
+
+// BalanceNumber is the amount a balance as a vendor tells it holds: "$12.34",
+// "¥1,024.50", "CNY 8", "12.3k credits". A share ("45%"), or text with no
+// number, is none.
+func BalanceNumber(s string) (float64, bool) {
+	if strings.Contains(s, "%") {
+		return 0, false
+	}
+	loc := balanceNum.FindStringIndex(s)
+	if loc == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(strings.ReplaceAll(s[loc[0]:loc[1]], ",", ""), 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, false
+	}
+	switch rest := strings.TrimSpace(s[loc[1]:]); {
+	case strings.HasPrefix(rest, "k") || strings.HasPrefix(rest, "K"):
+		n *= 1e3
+	case strings.HasPrefix(rest, "M"):
+		n *= 1e6
+	}
+	return n, true
 }
 
 // addBalancePoint puts n after pts, the last moved to it when near, or in
@@ -142,9 +225,9 @@ func addBalancePoint(pts []BalancePoint, n BalancePoint) []BalancePoint {
 // balancePointsOf is the points q's balance makes, by the key each is kept
 // under, if it is one to keep: one under the card's key, or, told in
 // several currencies, one for each under the card's key and the currency.
-func balancePointsOf(q SubscriptionQuota, now time.Time) map[string]BalancePoint {
+func balancePointsOf(q BalanceSample, now time.Time) map[string]BalancePoint {
 	// an estimate counted down from a balance typed is no reading
-	if q.Error != "" || q.AsOf != nil || q.Estimate != nil || q.Provider == "" || q.Balance == "" || len(q.BalanceParts) > 0 {
+	if q.Error != "" || q.AsOf != nil || q.HasEstimate || q.Provider == "" || q.Balance == "" || q.HasBalanceParts {
 		return nil
 	}
 	at := now
@@ -152,11 +235,11 @@ func balancePointsOf(q SubscriptionQuota, now time.Time) map[string]BalancePoint
 		at = *q.ReadAt
 	}
 	at = at.UTC().Truncate(time.Second)
-	key := quotaHistKey(q.Provider, q.User)
-	if cs := balanceCurrencies(q.Balance); cs != nil {
+	key := Key(q.Provider, q.User)
+	if cs := BalanceCurrencies(q.Balance); cs != nil {
 		out := map[string]BalancePoint{}
 		for _, c := range cs {
-			out[currencyHistKey(key, c.Sign)] = BalancePoint{At: at, Amount: c.N}
+			out[CurrencyKey(key, c.Sign)] = BalancePoint{At: at, Amount: c.N}
 		}
 		return out
 	}
@@ -167,25 +250,25 @@ func balancePointsOf(q SubscriptionQuota, now time.Time) map[string]BalancePoint
 	return map[string]BalancePoint{key: {At: at, Amount: n}}
 }
 
-// currencyAmount is one amount of a balance told in several currencies:
+// CurrencyAmount is one amount of a balance told in several currencies:
 // its sign as shown ("$", "CNY ") and its number.
-type currencyAmount struct {
+type CurrencyAmount struct {
 	Sign string
 	N    float64
 }
 
 var currencyPart = lazyre.New(`^([^\d-]+?)(-?\d[\d,]*(?:\.\d+)?)$`)
 
-// balanceCurrencies is a balance's amounts when it is told in several
+// BalanceCurrencies is a balance's amounts when it is told in several
 // currencies, each a sign and a number, apart by " · " ("$11.12 · ¥-0.05"),
 // in the order shown; nil for one amount,
 // or for anything else ("$3 · 2 keys", the same sign twice).
-func balanceCurrencies(s string) []currencyAmount {
+func BalanceCurrencies(s string) []CurrencyAmount {
 	parts := strings.Split(s, " · ")
 	if len(parts) < 2 {
 		return nil
 	}
-	var out []currencyAmount
+	var out []CurrencyAmount
 	seen := map[string]bool{}
 	for _, p := range parts {
 		m := currencyPart.FindStringSubmatch(strings.TrimSpace(p))
@@ -198,28 +281,28 @@ func balanceCurrencies(s string) []currencyAmount {
 			return nil
 		}
 		seen[sign] = true
-		out = append(out, currencyAmount{m[1], n})
+		out = append(out, CurrencyAmount{Sign: m[1], N: n})
 	}
 	return out
 }
 
-// currencyHistKey is where one currency of a card's balance is kept.
-func currencyHistKey(key, sign string) string { return key + "|" + strings.TrimSpace(sign) }
+// CurrencyKey is where one currency of a card's balance is kept.
+func CurrencyKey(key, sign string) string { return key + "|" + strings.TrimSpace(sign) }
 
-// noteBalanceHistory keeps the balance each card among qs tells, and gives
-// every card with a balance its trend, on qs itself. A balance estimated
-// from one typed (Estimate) is neither kept nor given one.
-func noteBalanceHistory(qs []SubscriptionQuota, now time.Time) {
+// NoteBalance records each card's balance under dir and returns a parallel
+// slice of computed BalanceTrend pointers (nil for cards with no trend).
+func NoteBalance(dir string, qs []BalanceSample, now time.Time) []*BalanceTrend {
 	balanceHistMu.Lock()
 	defer balanceHistMu.Unlock()
-	var h balanceHist
+	path := BalancePath(dir)
+	var h BalanceTable
 	changed := false
 	for _, q := range qs {
 		pts := balancePointsOf(q, now)
 		if len(pts) > 0 && h == nil {
-			h = readBalanceHist()
+			h = readBalanceLocked(dir)
 		}
-		if card := quotaHistKey(q.Provider, q.User); len(pts) > 1 && len(h[card]) > 0 {
+		if card := Key(q.Provider, q.User); len(pts) > 1 && len(h[card]) > 0 {
 			// the card's own line, kept before its currencies were told
 			// apart, took whichever came first in a read and can't be
 			// split again: it goes
@@ -254,29 +337,32 @@ func noteBalanceHistory(qs []SubscriptionQuota, now time.Time) {
 				h[key] = slices.Clip(pts)
 			}
 		}
-		writeBalanceHist(h)
+		writeBalanceLocked(dir, h)
 	}
+	trends := make([]*BalanceTrend, len(qs))
 	for i, q := range qs {
-		if q.Balance == "" || len(q.BalanceParts) > 0 || q.Estimate != nil {
+		if q.Balance == "" || q.HasBalanceParts || q.HasEstimate {
 			continue
 		}
 		if h == nil {
-			h = balanceHistShared() // read only from here on
+			h = balanceHistShared(path) // read only from here on
 		}
-		key := quotaHistKey(q.Provider, q.User)
-		cs := balanceCurrencies(q.Balance)
+		key := Key(q.Provider, q.User)
+		cs := BalanceCurrencies(q.Balance)
 		if cs != nil {
-			key = currencyHistKey(key, cs[0].Sign)
+			key = CurrencyKey(key, cs[0].Sign)
 		}
-		qs[i].BalanceTrend = balanceTrend(h[key], now)
-		if cs != nil && qs[i].BalanceTrend != nil {
-			qs[i].BalanceTrend.Currency = cs[0].Sign
+		trends[i] = ComputeBalanceTrend(h[key], now)
+		if cs != nil && trends[i] != nil {
+			trends[i].Currency = cs[0].Sign
 		}
 	}
+	return trends
 }
 
-// balanceTrend is pts' trend at now, nil with fewer than two points shown.
-func balanceTrend(pts []BalancePoint, now time.Time) *BalanceTrend {
+// ComputeBalanceTrend computes pts' burn-rate trend at now, returning nil
+// when fewer than two points fall within balanceShowSpan.
+func ComputeBalanceTrend(pts []BalancePoint, now time.Time) *BalanceTrend {
 	i, _ := slices.BinarySearchFunc(pts, now.Add(-balanceShowSpan), func(p BalancePoint, t time.Time) int { return p.At.Compare(t) })
 	shown := slices.Clone(pts[i:])
 	if len(shown) < 2 {
@@ -325,32 +411,3 @@ func balanceTrend(pts []BalancePoint, now time.Time) *BalanceTrend {
 }
 
 func round4(v float64) float64 { return math.Round(v*1e4) / 1e4 }
-
-// noteCardHistory keeps what an account's cards among qs tell over time:
-// each window's share (noteQuotaHistory) and, for a card that tells a
-// balance and no window, its balance, with the trend set on that card as
-// KeyBalances sets it on a key's. A plugin's account told by a balance
-// alone (Raccoon's credits when its bills don't add up to the balance)
-// had no curve on the Usage page, where every other card has one
-// (corddis_114 on Discord). A card with windows keeps its windows' curve
-// alone.
-func noteCardHistory(qs []SubscriptionQuota, now time.Time) {
-	noteQuotaHistory(qs, now)
-	var idx []int
-	for i, q := range qs {
-		if q.Balance != "" && len(q.Windows) == 0 && len(q.BalanceParts) == 0 {
-			idx = append(idx, i)
-		}
-	}
-	if len(idx) == 0 {
-		return
-	}
-	sub := make([]SubscriptionQuota, len(idx))
-	for j, i := range idx {
-		sub[j] = qs[i]
-	}
-	noteBalanceHistory(sub, now)
-	for j, i := range idx {
-		qs[i].BalanceTrend = sub[j].BalanceTrend
-	}
-}

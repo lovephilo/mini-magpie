@@ -1,4 +1,6 @@
-package provider
+// Package quotahist records and merges per-account rolling quota histories
+// and key balance burn-rate trends on disk.
+package quotahist
 
 // What was left of each window over time (#651): each reading of an
 // account's windows that magpie makes anyway (the subscriptions', a minute
@@ -11,33 +13,38 @@ package provider
 // the figures only — no token, no prompt, nothing else of the vendor's. A
 // reading kept from before (AsOf) or failed isn't a new one; a window with no
 // limit, or one told as its text alone, has nothing to draw — aside is for
-// routing. Points come at least
-// quotaHistGap apart within a cycle (a nearer one moves the last instead),
-// and a run of the same figure is its first and last point only. A cycle
-// ends where the window starts again: its reset passed, or moved further
-// than the time between two readings (a rolling window's moves with it).
-// A fixed deadline's refill also starts a cycle, even if the reset stays.
-// Points older than quotaHistKept go, and a window keeps quotaHistMax.
+// routing. Points come at least quotaHistGap apart within a cycle (a nearer
+// one moves the last instead), and a run of the same figure is its first and
+// last point only. A cycle ends where the window starts again: its reset
+// passed, or moved further than the time between two readings (a rolling
+// window's moves with it). A fixed deadline's refill also starts a cycle,
+// even if the reset stays. Points older than quotaHistKept go, and a window
+// keeps quotaHistMax.
 //
 // Other computers' points come in through the usage sync (davsync), merged
-// by MergeQuotaHistory: the union of both, sorted, a point within
-// quotaHistSame of the next one dropped for it.
+// by MergeQuota: the union of both, sorted, a point within quotaHistSame of
+// the next one dropped for it.
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/filememo"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/steady"
 )
 
 const (
@@ -50,9 +57,9 @@ const (
 	quotaHistSlack = 5 * time.Minute
 )
 
-// QuotaPoint is one reading of a window: at At, Left percent was left;
+// Point is one reading of a window: at At, Left percent was left;
 // the window began at Start and starts again at ResetsAt, when told.
-type QuotaPoint struct {
+type Point struct {
 	At       time.Time  `json:"at"`
 	Left     float64    `json:"left"`
 	Start    *time.Time `json:"start,omitempty"`
@@ -61,23 +68,47 @@ type QuotaPoint struct {
 
 // StartsCycleAfter uses the same observed reset boundaries that history
 // sampling preserves, including refills with an unchanged deadline.
-func (p QuotaPoint) StartsCycleAfter(previous QuotaPoint) bool { return newCycle(previous, p) }
+func (p Point) StartsCycleAfter(previous Point) bool { return NewCycle(previous, p) }
 
-// QuotaLine is one window's points, oldest first.
-type QuotaLine struct {
-	Name   string       `json:"name"`
-	Points []QuotaPoint `json:"points"`
+// Line is one window's points, oldest first.
+type Line struct {
+	Name   string  `json:"name"`
+	Points []Point `json:"points"`
 }
 
-// QuotaHistory is one account's windows over time. User is lowercased.
-type QuotaHistory struct {
-	Provider string      `json:"provider"`
-	User     string      `json:"user"`
-	Lines    []QuotaLine `json:"lines"`
+// History is one account's windows over time. User is lowercased.
+type History struct {
+	Provider string `json:"provider"`
+	User     string `json:"user"`
+	Lines    []Line `json:"lines"`
 }
 
-// quotaHist is the file: account ("provider|user") → window → points.
-type quotaHist map[string]map[string][]QuotaPoint
+// Table is the persisted quota-history map: account ("provider|user") → window → points.
+type Table map[string]map[string][]Point
+
+// WindowSample carries the subset of a window reading needed for quota history.
+type WindowSample struct {
+	Name      string
+	LineName  string
+	Used      float64
+	Unlimited bool
+	Text      bool
+	NoShare   bool
+	Family    string
+	ResetsAt  *time.Time
+	ResetSecs int64
+	Span      time.Duration
+}
+
+// CardSample carries the subset of a subscription quota card needed for quota history.
+type CardSample struct {
+	Provider string
+	User     string
+	Error    string
+	AsOf     *time.Time
+	ReadAt   *time.Time
+	Windows  []WindowSample
+}
 
 var quotaHistMu sync.Mutex
 
@@ -89,35 +120,76 @@ var (
 	lastNotedPath string
 )
 
-func quotaHistPath() string { return filepath.Join(filepath.Dir(Path()), "quota-history.json") }
+// QuotaPath returns the quota-history.json path under dir.
+func QuotaPath(dir string) string { return filepath.Join(dir, "quota-history.json") }
 
-func parseQuotaHist(b []byte) (quotaHist, error) {
-	h := quotaHist{}
+func parseQuotaHist(b []byte) (Table, error) {
+	h := Table{}
 	if err := json.Unmarshal(b, &h); err != nil || h == nil {
-		return quotaHist{}, nil
+		return Table{}, nil
 	}
 	return h, nil
 }
 
-// readQuotaHist is the history file's read; tests count the reads.
-var readQuotaHist = func() quotaHist {
-	if b, err := os.ReadFile(quotaHistPath()); err == nil {
+var onQuotaRead hook.Slot[func()]
+
+// SetOnQuotaRead installs an observer invoked whenever quota-history.json is
+// read from disk (used by tests to verify write-through caching) and returns a
+// restore function.
+func SetOnQuotaRead(fn func()) (restore func()) {
+	return onQuotaRead.Set(fn)
+}
+
+func readQuotaHist(path string) Table {
+	if fn, ok := onQuotaRead.Get(); ok {
+		fn()
+	}
+	if b, err := os.ReadFile(path); err == nil {
 		h, _ := parseQuotaHist(b)
 		return h
 	}
-	return quotaHist{}
+	return Table{}
 }
 
-func writeQuotaHist(h quotaHist) {
+func writeFileAtomic(path string, b []byte) error {
+	path, err := edit.Target(path)
+	if err != nil {
+		return err
+	}
+	if fileHolds(path, b, 0o600) {
+		return nil
+	}
+	return steady.WriteFile(path, b, 0o600)
+}
+
+func fileHolds(path string, b []byte, perm os.FileMode) bool {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != int64(len(b)) {
+		return false
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != perm {
+		return false
+	}
+	old, err := os.ReadFile(path)
+	return err == nil && bytes.Equal(old, b)
+}
+
+// WriteQuota persists h to quota-history.json under dir safely under quotaHistMu.
+func WriteQuota(dir string, h Table) {
+	quotaHistMu.Lock()
+	defer quotaHistMu.Unlock()
+	writeQuotaHist(QuotaPath(dir), h)
+}
+
+func writeQuotaHist(path string, h Table) {
 	b, err := marshalQuotaHist(h)
 	if err != nil {
 		return
 	}
-	path := quotaHistPath()
 	// parseQuotaHist reads a file that doesn't parse as no history: it is
 	// kept aside before it is written over, and not written over when it
 	// can't be. What this process wrote last parsed, and is still there.
-	if wrote, _ := quotaHistWrote(path); !wrote && lastgood.KeepUnparsed(path, lastgood.Into[quotaHist]) != nil {
+	if wrote, _ := quotaHistWrote(path); !wrote && lastgood.KeepUnparsed(path, lastgood.Into[Table]) != nil {
 		return
 	}
 	quotaHistOwn = quotaHistMine{}
@@ -137,19 +209,19 @@ func writeQuotaHist(h quotaHist) {
 // wrote it: with a 500 KB history, 1.9 GB of the 33 GB a live magpie
 // allocated in 53 minutes. While the file is the one written, the history
 // written is used instead; another process's write (the usage sync's on
-// another computer reaches this one through MergeQuotaHistory, not the
-// file) moves its time, size or inode, and the file is read again.
+// another computer reaches this one through MergeQuota, not the file)
+// moves its time, size or inode, and the file is read again.
 var quotaHistOwn quotaHistMine
 
 type quotaHistMine struct {
 	path string
 	fi   os.FileInfo
-	h    quotaHist
+	h    Table
 }
 
 // quotaHistWrote reports whether path is still the file this process
 // wrote last, and gives what it wrote; called under quotaHistMu.
-func quotaHistWrote(path string) (bool, quotaHist) {
+func quotaHistWrote(path string) (bool, Table) {
 	o := quotaHistOwn
 	if o.fi == nil || o.path != path {
 		return false, nil
@@ -164,29 +236,29 @@ func quotaHistWrote(path string) (bool, quotaHist) {
 // heldQuotaHist is the history to change and write back, under
 // quotaHistMu: the one this process wrote while the file is still it,
 // else the file's.
-func heldQuotaHist() quotaHist {
-	if ok, h := quotaHistWrote(quotaHistPath()); ok {
+func heldQuotaHist(path string) Table {
+	if ok, h := quotaHistWrote(path); ok {
 		return h
 	}
-	return readQuotaHist()
+	return readQuotaHist(path)
 }
 
 var spanWords = lazyre.New(`(?i)(\d+)\s*-?\s*(h|hr|hour|d|day|w|wk|week|month)s?\b`)
 
-// windowSpan is how long a window runs: as its vendor said, else as its
+// WindowSpan is how long a window runs: as its vendor said, else as its
 // name says ("5 hours", "7d", "Weekly"), else 0, not known.
-func windowSpan(w QuotaWindow) time.Duration {
-	if w.Span > 0 {
-		return w.Span
+func WindowSpan(name string, span time.Duration) time.Duration {
+	if span > 0 {
+		return span
 	}
 	unit := map[string]time.Duration{"h": time.Hour, "hr": time.Hour, "hour": time.Hour, "d": 24 * time.Hour, "day": 24 * time.Hour,
 		"w": 7 * 24 * time.Hour, "wk": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "month": 30 * 24 * time.Hour}
-	if m := spanWords.FindStringSubmatch(w.Name); m != nil {
+	if m := spanWords.FindStringSubmatch(name); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
 			return time.Duration(n) * unit[strings.ToLower(m[2])]
 		}
 	}
-	switch n := strings.ToLower(w.Name); {
+	switch n := strings.ToLower(name); {
 	case strings.Contains(n, "daily"):
 		return 24 * time.Hour
 	case strings.Contains(n, "weekly"):
@@ -197,8 +269,8 @@ func windowSpan(w QuotaWindow) time.Duration {
 	return 0
 }
 
-// newCycle says whether b, read after a, is of a window started again.
-func newCycle(a, b QuotaPoint) bool {
+// NewCycle says whether b, read after a, is of a window started again.
+func NewCycle(a, b Point) bool {
 	if a.ResetsAt == nil && b.ResetsAt == nil {
 		return b.Left > a.Left+5 // filled again
 	}
@@ -228,11 +300,13 @@ func newCycle(a, b QuotaPoint) bool {
 // Bot are aside and had no curve). A window told as its text alone has
 // no share to draw, and neither has one set aside whose Used is 0 for
 // want of a share said (noShare, #4825).
-func pointOf(w QuotaWindow, at, now time.Time) (QuotaPoint, bool) {
-	if w.Unlimited || w.Text || w.noShare || w.Family != "" || w.Name == "" || math.IsNaN(w.Used) {
-		return QuotaPoint{}, false
+// PointOf converts a WindowSample reading into a history Point, or false
+// when the window has no share to plot.
+func PointOf(w WindowSample, at, now time.Time) (Point, bool) {
+	if w.Unlimited || w.Text || w.NoShare || w.Family != "" || w.Name == "" || math.IsNaN(w.Used) {
+		return Point{}, false
 	}
-	p := QuotaPoint{At: at.UTC().Truncate(time.Second), Left: math.Round(max(0, min(100, 100-w.Used))*100) / 100}
+	p := Point{At: at.UTC().Truncate(time.Second), Left: math.Round(max(0, min(100, 100-w.Used))*100) / 100}
 	reset := w.ResetsAt
 	if reset == nil && w.ResetSecs > 0 {
 		r := now.Add(time.Duration(w.ResetSecs) * time.Second)
@@ -241,7 +315,7 @@ func pointOf(w QuotaWindow, at, now time.Time) (QuotaPoint, bool) {
 	if reset != nil {
 		r := reset.UTC().Truncate(time.Second)
 		p.ResetsAt = &r
-		if span := windowSpan(w); span > 0 {
+		if span := WindowSpan(w.Name, w.Span); span > 0 {
 			s := r.Add(-span)
 			p.Start = &s
 		}
@@ -249,15 +323,15 @@ func pointOf(w QuotaWindow, at, now time.Time) (QuotaPoint, bool) {
 	return p, true
 }
 
-// addPoint puts n after pts, the last moved to it when near or the same.
-func addPoint(pts []QuotaPoint, n QuotaPoint) []QuotaPoint {
+// AddPoint puts n after pts, the last moved to it when near or the same.
+func AddPoint(pts []Point, n Point) []Point {
 	k := len(pts)
 	if k > 0 && !n.At.After(pts[k-1].At) {
 		return pts // not newer than what is kept
 	}
 	if k >= 2 {
 		p1, p2 := pts[k-2], pts[k-1]
-		if !newCycle(p1, p2) && !newCycle(p2, n) {
+		if !NewCycle(p1, p2) && !NewCycle(p2, n) {
 			flat := math.Abs(n.Left-p2.Left) < 0.05 && math.Abs(p2.Left-p1.Left) < 0.05
 			if flat || n.At.Sub(p1.At) < quotaHistGap {
 				pts[k-1] = n
@@ -265,7 +339,7 @@ func addPoint(pts []QuotaPoint, n QuotaPoint) []QuotaPoint {
 			}
 		}
 	}
-	if k >= 1 && n.At.Sub(pts[k-1].At) < quotaHistSame && !newCycle(pts[k-1], n) {
+	if k >= 1 && n.At.Sub(pts[k-1].At) < quotaHistSame && !NewCycle(pts[k-1], n) {
 		pts[k-1] = n
 		return pts
 	}
@@ -273,11 +347,11 @@ func addPoint(pts []QuotaPoint, n QuotaPoint) []QuotaPoint {
 }
 
 // prune drops what is older than kept and what is past quotaHistMax.
-func (h quotaHist) prune(now time.Time) {
+func (h Table) prune(now time.Time) {
 	cut := now.Add(-quotaHistKept)
 	for key, ws := range h {
 		for name, pts := range ws {
-			i, _ := slices.BinarySearchFunc(pts, cut, func(p QuotaPoint, t time.Time) int { return p.At.Compare(t) })
+			i, _ := slices.BinarySearchFunc(pts, cut, func(p Point, t time.Time) int { return p.At.Compare(t) })
 			pts = pts[i:]
 			if len(pts) > quotaHistMax {
 				pts = pts[len(pts)-quotaHistMax:]
@@ -294,16 +368,16 @@ func (h quotaHist) prune(now time.Time) {
 	}
 }
 
-func quotaHistKey(provider, user string) string { return provider + "|" + strings.ToLower(user) }
+// Key formats the canonical history table key for provider and user.
+func Key(provider, user string) string { return provider + "|" + strings.ToLower(user) }
 
-// noteQuotaHistory keeps what each window among qs says, at when it was
-// read (ReadAt), or now: a reading handed back again from a cache (a
-// Claude account's, kept until Claude Code tells it again) keeps its time
+// NoteQuota keeps what each window among qs says, at when it was read
+// (ReadAt), or now: a reading handed back again from a cache keeps its time
 // and so isn't taken for a new one.
-func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
+func NoteQuota(dir string, qs []CardSample, now time.Time) {
 	quotaHistMu.Lock()
 	defer quotaHistMu.Unlock()
-	path := quotaHistPath()
+	path := QuotaPath(dir)
 	if lastNotedPath != path {
 		// another history file: the noted times say nothing about it
 		lastNoted, lastNotedPath = map[string]time.Time{}, path
@@ -320,7 +394,7 @@ func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
 		if q.ReadAt != nil && !q.ReadAt.After(now) {
 			at = *q.ReadAt
 		}
-		key := quotaHistKey(q.Provider, q.User)
+		key := Key(q.Provider, q.User)
 		if lastNoted[key].Before(at) {
 			lastNoted[key] = at
 			skip = false
@@ -329,7 +403,7 @@ func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
 	if skip {
 		return
 	}
-	var h quotaHist
+	var h Table
 	changed := false
 	for _, q := range qs {
 		if q.Error != "" || q.AsOf != nil || q.Provider == "" {
@@ -340,25 +414,28 @@ func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
 			at = *q.ReadAt
 		}
 		for _, w := range q.Windows {
-			p, ok := pointOf(w, at, now)
+			p, ok := PointOf(w, at, now)
 			if !ok {
 				continue
 			}
 			if h == nil {
-				h = heldQuotaHist()
+				h = heldQuotaHist(path)
 			}
-			key := quotaHistKey(q.Provider, q.User)
+			key := Key(q.Provider, q.User)
 			if h[key] == nil {
-				h[key] = map[string][]QuotaPoint{}
+				h[key] = map[string][]Point{}
 			}
-			name := w.LineName() // Antigravity's pools each have a 5-hour window
+			name := w.LineName
+			if name == "" {
+				name = w.Name
+			}
 			before := h[key][name]
 			k := len(before)
-			var last QuotaPoint
+			var last Point
 			if k > 0 {
 				last = before[k-1]
 			}
-			after := addPoint(before, p)
+			after := AddPoint(before, p)
 			if len(after) != k || k > 0 && after[k-1] != last {
 				changed = true
 			}
@@ -369,23 +446,23 @@ func noteQuotaHistory(qs []SubscriptionQuota, now time.Time) {
 		return
 	}
 	h.prune(now)
-	writeQuotaHist(h)
+	writeQuotaHist(path, h)
 }
 
 // mergeQuotaHist puts b's points into a: the union of both, a point within
 // quotaHistSame of the next one (of the same cycle) dropped for it.
-func mergeQuotaHist(a, b quotaHist) (changed bool) {
+func mergeQuotaHist(a, b Table) (changed bool) {
 	for key, ws := range b {
 		if a[key] == nil {
-			a[key] = map[string][]QuotaPoint{}
+			a[key] = map[string][]Point{}
 		}
 		for name, pts := range ws {
 			old := a[key][name]
 			all := slices.Concat(old, pts)
-			slices.SortStableFunc(all, func(x, y QuotaPoint) int { return x.At.Compare(y.At) })
+			slices.SortStableFunc(all, func(x, y Point) int { return x.At.Compare(y.At) })
 			out := all[:0:0]
 			for i, p := range all {
-				if i+1 < len(all) && all[i+1].At.Sub(p.At) < quotaHistSame && !newCycle(p, all[i+1]) {
+				if i+1 < len(all) && all[i+1].At.Sub(p.At) < quotaHistSame && !NewCycle(p, all[i+1]) {
 					continue // the newer of two near the same
 				}
 				out = append(out, p)
@@ -399,61 +476,62 @@ func mergeQuotaHist(a, b quotaHist) (changed bool) {
 	return changed
 }
 
-func samePoint(x, y QuotaPoint) bool {
+func samePoint(x, y Point) bool {
 	eq := func(a, b *time.Time) bool { return a == nil && b == nil || a != nil && b != nil && a.Equal(*b) }
 	return x.At.Equal(y.At) && x.Left == y.Left && eq(x.Start, y.Start) && eq(x.ResetsAt, y.ResetsAt)
 }
 
-// QuotaHistoryData is this computer's history as kept, for the usage sync
+// QuotaData is this computer's history as kept under dir, for usage sync
 // to share.
-func QuotaHistoryData() []byte {
+func QuotaData(dir string) []byte {
 	quotaHistMu.Lock()
 	defer quotaHistMu.Unlock()
-	b, _ := os.ReadFile(quotaHistPath())
+	b, _ := os.ReadFile(QuotaPath(dir))
 	return b
 }
 
-// MergeQuotaHistory merges another computer's history (as QuotaHistoryData
-// gave it there) into this one's.
-func MergeQuotaHistory(data []byte, now time.Time) error {
-	var b quotaHist
+// MergeQuota merges another computer's history (as QuotaData gave it there)
+// into this one's under dir.
+func MergeQuota(dir string, data []byte, now time.Time) error {
+	var b Table
 	if err := json.Unmarshal(data, &b); err != nil {
 		return err
 	}
 	quotaHistMu.Lock()
 	defer quotaHistMu.Unlock()
-	h := heldQuotaHist()
+	path := QuotaPath(dir)
+	h := heldQuotaHist(path)
 	if !mergeQuotaHist(h, b) {
 		return nil
 	}
 	h.prune(now)
-	writeQuotaHist(h)
+	writeQuotaHist(path, h)
 	return nil
 }
 
-// QuotaHistories is every account's windows' points since since, the
+// Histories returns every account's windows' points since since, the
 // accounts and windows in name order; provider and user, when given, pick
 // one provider's, or one account's.
-func QuotaHistories(since time.Time, provider, user string) []QuotaHistory {
-	h, err := filememo.Read("quota-history", quotaHistPath(), parseQuotaHist)
+func Histories(dir string, since time.Time, provider, user string) []History {
+	h, err := filememo.Read("quota-history", QuotaPath(dir), parseQuotaHist)
 	if err != nil {
-		return []QuotaHistory{}
+		return []History{}
 	}
-	out := []QuotaHistory{}
+	out := []History{}
 	for _, key := range slices.Sorted(maps.Keys(h)) {
 		p, u, _ := strings.Cut(key, "|")
 		if provider != "" && p != provider || user != "" && u != strings.ToLower(user) {
 			continue
 		}
-		a := QuotaHistory{Provider: p, User: u, Lines: []QuotaLine{}}
+		a := History{Provider: p, User: u, Lines: []Line{}}
 		for _, name := range slices.Sorted(maps.Keys(h[key])) {
 			pts := h[key][name]
-			i, _ := slices.BinarySearchFunc(pts, since, func(p QuotaPoint, t time.Time) int { return p.At.Compare(t) })
+			i, _ := slices.BinarySearchFunc(pts, since, func(p Point, t time.Time) int { return p.At.Compare(t) })
 			if i > 0 {
 				i-- // the one before, so a line reaches the range's edge
 			}
 			if i < len(pts) {
-				a.Lines = append(a.Lines, QuotaLine{Name: name, Points: slices.Clone(pts[i:])})
+				a.Lines = append(a.Lines, Line{Name: name, Points: slices.Clone(pts[i:])})
 			}
 		}
 		if len(a.Lines) > 0 {
@@ -463,12 +541,41 @@ func QuotaHistories(since time.Time, provider, user string) []QuotaHistory {
 	return out
 }
 
-// QuotaHistorySince is the start of a range days long (as a query gives
-// it) to now: all that is kept when not a number of days.
-func QuotaHistorySince(days string, now time.Time) time.Time {
+// Since is the start of a range days long (as a query gives it) to now:
+// all that is kept when not a number of days.
+func Since(days string, now time.Time) time.Time {
 	n, err := strconv.ParseFloat(days, 64)
 	if err != nil || n <= 0 || n*24*float64(time.Hour) > float64(quotaHistKept) {
 		return now.Add(-quotaHistKept)
 	}
 	return now.Add(-time.Duration(n * 24 * float64(time.Hour)))
+}
+
+// RenameQuotaKeys remaps keys in quota-history.json under dir atomically
+// under quotaHistMu (used when folding single-key providers).
+func RenameQuotaKeys(dir string, remap func(key string) (string, bool)) {
+	quotaHistMu.Lock()
+	defer quotaHistMu.Unlock()
+	path := QuotaPath(dir)
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	h := heldQuotaHist(path)
+	changed := false
+	for k, lines := range h {
+		if to, ok := remap(k); ok {
+			delete(h, k)
+			if h[to] == nil {
+				h[to] = lines
+			} else {
+				for w, pts := range lines {
+					h[to][w] = append(h[to][w], pts...)
+				}
+			}
+			changed = true
+		}
+	}
+	if changed {
+		writeQuotaHist(path, h)
+	}
 }

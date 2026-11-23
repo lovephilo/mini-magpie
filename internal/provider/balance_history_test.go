@@ -43,7 +43,7 @@ func TestBalanceHistoryRecords(t *testing.T) {
 
 	h := readBalanceHist()
 	pts := h[quotaHistKey("deepseek", "main")]
-	want := []BalancePoint{{at(0), 100}, {at(2), 99.8}, {at(10), 99}, {at(30), 99}}
+	want := []BalancePoint{{At: at(0), Amount: 100}, {At: at(2), Amount: 99.8}, {At: at(10), Amount: 99}, {At: at(30), Amount: 99}}
 	if len(pts) != len(want) {
 		t.Fatalf("points = %+v, want %+v", pts, want)
 	}
@@ -71,7 +71,7 @@ func TestBalanceTrendRunsOut(t *testing.T) {
 	now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 	h := func(n float64) time.Time { return now.Add(time.Duration(-n * float64(time.Hour))) }
 	// spent 10 a day for two days, with noise, after a top-up to 50
-	pts := []BalancePoint{{h(96), 5}, {h(72), 3}, {h(48), 50}, {h(36), 45.2}, {h(24), 39.8}, {h(12), 35.1}, {h(0), 30}}
+	pts := []BalancePoint{{At: h(96), Amount: 5}, {At: h(72), Amount: 3}, {At: h(48), Amount: 50}, {At: h(36), Amount: 45.2}, {At: h(24), Amount: 39.8}, {At: h(12), Amount: 35.1}, {At: h(0), Amount: 30}}
 	tr := balanceTrend(pts, now)
 	if tr == nil || len(tr.Points) != len(pts) {
 		t.Fatalf("trend = %+v", tr)
@@ -89,23 +89,23 @@ func TestBalanceTrendRunsOut(t *testing.T) {
 		t.Fatalf("fit %v → %v", tr.FitStart, tr.FitNow)
 	}
 
-	flat := []BalancePoint{{h(48), 20}, {h(24), 20}, {h(0), 20}}
+	flat := []BalancePoint{{At: h(48), Amount: 20}, {At: h(24), Amount: 20}, {At: h(0), Amount: 20}}
 	if tr := balanceTrend(flat, now); tr == nil || tr.RunsOut != nil || tr.PerDay != 0 {
 		t.Fatalf("a balance not spent: %+v", tr)
 	}
-	topped := []BalancePoint{{h(48), 20}, {h(24), 10}, {h(0), 60}}
+	topped := []BalancePoint{{At: h(48), Amount: 20}, {At: h(24), Amount: 10}, {At: h(0), Amount: 60}}
 	if tr := balanceTrend(topped, now); tr == nil || tr.RunsOut != nil || tr.FitFrom != nil {
 		t.Fatalf("just topped up: %+v", tr)
 	}
-	short := []BalancePoint{{now.Add(-20 * time.Minute), 10}, {now.Add(-10 * time.Minute), 9}, {now, 8}}
+	short := []BalancePoint{{At: now.Add(-20 * time.Minute), Amount: 10}, {At: now.Add(-10 * time.Minute), Amount: 9}, {At: now, Amount: 8}}
 	if tr := balanceTrend(short, now); tr == nil || tr.RunsOut != nil {
 		t.Fatalf("within an hour: %+v", tr)
 	}
-	slow := []BalancePoint{{h(48), 1000}, {h(24), 999.99}, {h(0), 999.98}}
+	slow := []BalancePoint{{At: h(48), Amount: 1000}, {At: h(24), Amount: 999.99}, {At: h(0), Amount: 999.98}}
 	if tr := balanceTrend(slow, now); tr == nil || tr.RunsOut != nil || tr.PerDay <= 0 {
 		t.Fatalf("runs out past a year isn't said: %+v", tr)
 	}
-	old := []BalancePoint{{now.Add(-20 * 24 * time.Hour), 10}, {h(0), 9}}
+	old := []BalancePoint{{At: now.Add(-20 * 24 * time.Hour), Amount: 10}, {At: h(0), Amount: 9}}
 	if tr := balanceTrend(old, now); tr != nil {
 		t.Fatalf("one point within the span shown: %+v", tr)
 	}
@@ -119,7 +119,7 @@ func TestBalanceHistoryTwoCurrencies(t *testing.T) {
 	t0 := time.Date(2026, 10, 8, 8, 0, 0, 0, time.UTC)
 	key := quotaHistKey("deepseek", "main")
 	// what an earlier magpie kept: whichever amount came first
-	writeBalanceHist(balanceHist{key: {{t0.Add(-30 * time.Minute), 11.2}, {t0.Add(-20 * time.Minute), -0.05}, {t0.Add(-10 * time.Minute), 11.15}}})
+	writeBalanceHist(balanceHist{key: {{At: t0.Add(-30 * time.Minute), Amount: 11.2}, {At: t0.Add(-20 * time.Minute), Amount: -0.05}, {At: t0.Add(-10 * time.Minute), Amount: 11.15}}})
 	var last []SubscriptionQuota
 	for i, v := range []string{"11.12", "11.10", "11.08", "11.05"} {
 		bal := "$" + v + " · ¥-0.05"

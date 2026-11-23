@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/quotahist"
 )
 
 // A history write holds no waiter on a reading (#1358): caller B parks on
@@ -142,12 +144,7 @@ func TestCachedBatchNoteSkipsTheRead(t *testing.T) {
 		t.Fatal("LoginUsage read no account")
 	}
 	reads := 0
-	oldRead := readQuotaHist
-	readQuotaHist = func() quotaHist {
-		reads++
-		return oldRead()
-	}
-	t.Cleanup(func() { readQuotaHist = oldRead })
+	t.Cleanup(quotahist.SetOnQuotaRead(func() { reads++ }))
 	// the same accounts, all answered from the minute's cache
 	if got := LoginUsage(ctx, "codex"); len(got) == 0 {
 		t.Fatal("cached LoginUsage read no account")

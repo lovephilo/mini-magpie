@@ -406,7 +406,7 @@ a stand-in that lasts days still says why. Both fields also reach
 `TestQuotaDeferredReadIsNotFailure`.
 
 Allowance readings are kept by provider, lowercased account and window in
-`quota-history.json` ([`quota_history.go`](../../internal/provider/quota_history.go)),
+`quota-history.json` ([`quotahist/quota.go`](../../internal/provider/quotahist/quota.go)),
 for up to 45 days and 6000 points per window. Failed or stale readings add
 nothing. A window set aside for routing is kept when it is measured (a
 pool's window, or the Cursor plugin's Weekly and Grok Bot, #4612); a

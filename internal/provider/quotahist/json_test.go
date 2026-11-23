@@ -1,4 +1,4 @@
-package provider
+package quotahist
 
 import (
 	"bytes"
@@ -28,16 +28,16 @@ func TestQuotaHistWrittenAsJSONMarshal(t *testing.T) {
 		}
 		return t
 	}
-	h := quotaHist{
+	h := Table{
 		"codex|a@b.c":      {"5 hours": nil, "Weekly": {}},
 		"claude|<x>&\"y\"": nil,
 	}
 	for i := range 30 {
-		ws := map[string][]QuotaPoint{}
+		ws := map[string][]Point{}
 		for j := range 1 + r.Intn(4) {
-			var pts []QuotaPoint
+			var pts []Point
 			for range r.Intn(40) {
-				p := QuotaPoint{At: at(), Left: lefts[r.Intn(len(lefts))]}
+				p := Point{At: at(), Left: lefts[r.Intn(len(lefts))]}
 				if r.Intn(2) == 0 {
 					p.Left = math.Round(r.Float64()*10000) / 100
 				}
@@ -67,7 +67,7 @@ func TestQuotaHistWrittenAsJSONMarshal(t *testing.T) {
 		}
 		t.Fatalf("err %v; differs at %d:\n got %.120s\nwant %.120s", err, i, got[i:], want[i:])
 	}
-	for _, n := range []quotaHist{nil, {}} {
+	for _, n := range []Table{nil, {}} {
 		want, _ := json.Marshal(n)
 		if got, _ := marshalQuotaHist(n); !bytes.Equal(got, want) {
 			t.Fatalf("%v: got %s, want %s", n, got, want)
@@ -77,8 +77,8 @@ func TestQuotaHistWrittenAsJSONMarshal(t *testing.T) {
 	// same bytes, or the same refusal
 	far := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 	odd := time.Date(2026, 1, 1, 0, 0, 0, 0, time.FixedZone("s", 30))
-	for _, bad := range []QuotaPoint{{At: far}, {At: odd}, {At: time.Now(), Left: math.NaN()}, {At: time.Now(), ResetsAt: &far}} {
-		b := quotaHist{"a|b": {"w": {bad}}}
+	for _, bad := range []Point{{At: far}, {At: odd}, {At: time.Now(), Left: math.NaN()}, {At: time.Now(), ResetsAt: &far}} {
+		b := Table{"a|b": {"w": {bad}}}
 		want, werr := json.Marshal(b)
 		got, err := marshalQuotaHist(b)
 		if (werr == nil) != (err == nil) || !bytes.Equal(got, want) {
@@ -91,14 +91,14 @@ func TestQuotaHistWrittenAsJSONMarshal(t *testing.T) {
 // value for each of its points; json.Marshal made three times' text and
 // the whole file each write.
 func TestQuotaHistWriteAllocations(t *testing.T) {
-	h := quotaHist{}
+	h := Table{}
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	for a := range 12 {
-		ws := map[string][]QuotaPoint{}
+		ws := map[string][]Point{}
 		for _, name := range []string{"5 hours", "Weekly"} {
-			var pts []QuotaPoint
+			var pts []Point
 			for i := range 250 {
-				p := QuotaPoint{At: base.Add(time.Duration(i) * 5 * time.Minute), Left: float64(i%100) + 0.25}
+				p := Point{At: base.Add(time.Duration(i) * 5 * time.Minute), Left: float64(i%100) + 0.25}
 				r := p.At.Add(5 * time.Hour)
 				s := p.At
 				p.ResetsAt, p.Start = &r, &s
