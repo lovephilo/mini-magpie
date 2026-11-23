@@ -1,5 +1,13 @@
 # Notes for coding agents
 
+## Architecture roadmap and plugin compatibility
+
+Before structural refactors or upstream-decoupling changes, read the
+[architecture roadmap and plugin compatibility contract](docs/architecture-roadmap.md).
+Official Magpie plugin ecosystem compatibility (`magpie-community/plugins`,
+Bun/moejs plugin hosts, gateway extension points, and `window.magpie` UI slots)
+is a hard invariant across all phases.
+
 ## Subsystem design and review
 
 Before changing a documented subsystem, read its

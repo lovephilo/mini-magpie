@@ -13,7 +13,7 @@ A community plugin (an OpenCode plugin, an npm package in the plugin host) can g
 | Gate | `plugins/tools` ("Plugin tools", requires `gateway`, Essential) serves `gwtool.PluginTools`. `InUse` is `plugin.ToolsOn`, so it is on while a plugin that is on gives a tool. The gateway's `KeepFresh` watches `plugin-tools.json` too. | [`plugins/tools`](../../plugins/tools/tools.go), [`gwtool.go`](../../internal/gwtool/gwtool.go), [`gateway.go`](../../internal/gateway/gateway.go) |
 | GUI | Each Installed row of a plugin that is on and gives tools lists them by their MCP names, each with its description on hover, plus a button that copies the server's address (`mcpAddress`). A plugin of tools alone wears the Tools chip, not Provider. Discover lists `kind: "tools"` market entries under Tools for agents. | `pluginEntryJSON.Tools` in [`plugins.go`](../../internal/gui/plugins.go); `toolsLine`, `kindOf` and `KINDS.tl` in `plugins.js` |
 | CLI | `magpie plugin` lists a plugin's tools by the same MCP names, and a plugin's page by its title and what it may read. The host loads no plugin that is off, so one lists no tools. | `toolsLine`, `pageLine` in [`plugins_cli.go`](../../internal/cli/plugins_cli.go) |
-| User docs | How to write a tool and add the address to an agent | [usemagpie.ai/docs/plugins#tools](https://usemagpie.ai/docs/plugins#tools) (`site/public/docs/*plugins.html`) |
+| User docs | How to write a tool and add the address to an agent | [usemagpie.ai/docs/plugins#tools](https://usemagpie.ai/docs/plugins#tools) |
 
 plugins.json is the source of truth for which plugins are on. The host only loads those, so only their tools are listed.
 
