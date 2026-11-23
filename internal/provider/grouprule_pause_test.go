@@ -64,7 +64,7 @@ func TestParsePauseRule(t *testing.T) {
 	if err != nil || !r.Pause || r.Use != "zhipu/glm-5.3" || r.Time == nil {
 		t.Fatalf("%+v %v", r, err)
 	}
-	r.Time.clean()
+	r.Time.Clean()
 	if got := r.Line(); got != "pause=zhipu/glm-5.3 time=14:00-18:00 days=mon-fri" {
 		t.Fatal(got)
 	}

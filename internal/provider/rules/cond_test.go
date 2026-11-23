@@ -1,4 +1,4 @@
-package provider
+package rules
 
 import (
 	"encoding/json"
@@ -132,7 +132,7 @@ func TestRuleWithoutWhereUnchanged(t *testing.T) {
 	if err := json.Unmarshal([]byte(old), &r); err != nil {
 		t.Fatal(err)
 	}
-	got, err := cleanRules([]Rule{r}, []string{"a/m", "b/big"})
+	got, err := Clean([]Rule{r}, []string{"a/m", "b/big"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +167,12 @@ func TestCleanRulesWhere(t *testing.T) {
 		{Cond{"last", "contains", " "}, "a last condition needs the text"},
 		{Cond{"system", "is", "x"}, "a system condition is"},
 	} {
-		_, err := cleanRules([]Rule{{Use: "a/m", Where: []Cond{tc.c}}}, members)
+		_, err := Clean([]Rule{{Use: "a/m", Where: []Cond{tc.c}}}, members)
 		if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.HasPrefix(err.Error(), "rule 1:") {
 			t.Errorf("%+v: %v, want …%s", tc.c, err, tc.err)
 		}
 	}
-	got, err := cleanRules([]Rule{{Use: "a/m", Where: []Cond{
+	got, err := Clean([]Rule{{Use: "a/m", Where: []Cond{
 		{" Tokens ", " LT ", "20k"}, {"agent", "not", "Codex, opencode,codex"}, {"effort", "Is", " OFF "}, {"subagent", "is", "ignored"}, {"message", "contains", "  run tests "},
 	}}}, members)
 	if err != nil {
@@ -183,10 +183,10 @@ func TestCleanRulesWhere(t *testing.T) {
 		t.Errorf("%+v", got[0].Where)
 	}
 	// a pause holds by agents among these, never by what a request asks
-	if _, err := cleanRules([]Rule{{Use: "a/m", Pause: true, Where: []Cond{{"message", "contains", "x"}}}}, members); err == nil || !strings.Contains(err.Error(), "a pause holds by") {
+	if _, err := Clean([]Rule{{Use: "a/m", Pause: true, Where: []Cond{{"message", "contains", "x"}}}}, members); err == nil || !strings.Contains(err.Error(), "a pause holds by") {
 		t.Errorf("pause on a message: %v", err)
 	}
-	p, err := cleanRules([]Rule{{Use: "a/m", Pause: true, Where: []Cond{{"agent", "not", "codex"}}}}, members)
+	p, err := Clean([]Rule{{Use: "a/m", Pause: true, Where: []Cond{{"agent", "not", "codex"}}}}, members)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestParseCond(t *testing.T) {
 
 // when= reads as ParseRule's other words do, and Line writes it back.
 func TestParseRuleWhen(t *testing.T) {
-	g := Group{ID: "g:r", Members: []string{"a/m", "b/big"}}
+	g := Target{ID: "g:r", Members: []string{"a/m", "b/big"}}
 	r, _, _, err := ParseRule(g, RuleWords(`use=big when="effort is not off" when="message contains run the tests" when=subagent tokens=10k`))
 	if err != nil {
 		t.Fatal(err)

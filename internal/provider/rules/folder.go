@@ -1,4 +1,4 @@
-package provider
+package rules
 
 // A rule's folders (Rule.Folders): the request's working folder, as the
 // agent states it in the request (gateway/workdir.go), is one of them or
@@ -11,16 +11,36 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
-// foldCase: folders are told apart without case, as macOS's and
-// Windows's file systems tell them by default; tests set it.
-var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+var (
+	folderEnvMu sync.RWMutex
+	// foldCase: folders are told apart without case, as macOS's and
+	// Windows's file systems tell them by default; SetFolderEnv overrides it in tests.
+	foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	// ruleHome is the home folder a rule's ~ stands for; SetFolderEnv overrides it in tests.
+	ruleHome = func() string { h, _ := os.UserHomeDir(); return h }
+)
 
-// ruleHome is the home folder a rule's ~ stands for; tests set it.
-var ruleHome = func() string { h, _ := os.UserHomeDir(); return h }
+// SetFolderEnv overrides case-folding and home-directory expansion for tests
+// and returns a restore function.
+func SetFolderEnv(fold bool, home func() string) (restore func()) {
+	folderEnvMu.Lock()
+	oldFold, oldHome := foldCase, ruleHome
+	foldCase = fold
+	if home != nil {
+		ruleHome = home
+	}
+	folderEnvMu.Unlock()
+	return func() {
+		folderEnvMu.Lock()
+		foldCase, ruleHome = oldFold, oldHome
+		folderEnvMu.Unlock()
+	}
+}
 
 var (
 	drivePath = lazyre.New(`^[A-Za-z]:(/|$)`)
@@ -35,15 +55,18 @@ var (
 // where the system's folders have none (a drive's always). "" when it
 // isn't a whole path.
 func folderKey(p string) string {
+	folderEnvMu.RLock()
+	fold, homeFn := foldCase, ruleHome
+	folderEnvMu.RUnlock()
+
 	p = strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
 	if p == "~" || strings.HasPrefix(p, "~/") {
-		h := strings.ReplaceAll(ruleHome(), `\`, "/")
+		h := strings.ReplaceAll(homeFn(), `\`, "/")
 		if h == "" {
 			return ""
 		}
 		p = h + p[1:]
 	}
-	fold := foldCase
 	if m := wslShare.FindString(p); m != "" {
 		p = "/" + p[len(m):]
 	}

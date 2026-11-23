@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/rules"
 )
 
 func folderEnv(t *testing.T, fold bool, home string) {
 	t.Helper()
-	oldFold, oldHome := foldCase, ruleHome
-	foldCase, ruleHome = fold, func() string { return home }
-	t.Cleanup(func() { foldCase, ruleHome = oldFold, oldHome })
+	t.Cleanup(rules.SetFolderEnv(fold, func() string { return home }))
 }
 
 // A folder is under a rule's folder at a path's boundary only, ~ is the

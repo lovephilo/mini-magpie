@@ -1,4 +1,4 @@
-package provider
+package rules
 
 // A rule's conditions as a field, a way to compare and a value
 // (aipha2025 on X): "effort is not off", "tokens < 20000", "agent is not

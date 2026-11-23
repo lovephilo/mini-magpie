@@ -95,7 +95,7 @@ func TestRuleTimeTypedLoosely(t *testing.T) {
 		"22h": "22:00", "9:00": "09:00", " 07:05 ": "07:05", "22:": "22:00",
 	} {
 		w := TimeWindow{From: typed, To: "12:00"}
-		if err := w.clean(); err != nil || w.From != want {
+		if err := w.Clean(); err != nil || w.From != want {
 			t.Errorf("%q: %q %v, want %q", typed, w.From, err, want)
 		}
 	}

@@ -1,4 +1,4 @@
-package provider
+package rules
 
 // A rule as it is typed: use=<model>[,<model>…] use-effort=low tokens=200k images effort=high
 // agents=a,b intent="…" compact time=09:00-18:00 days=mon-fri tz=Asia/Shanghai
@@ -77,7 +77,7 @@ func ParseTimeWindow(v string) (*TimeWindow, error) {
 		return nil, fmt.Errorf("time is hours of the day: time=09:00-18:00 (or 22:00-08:00, past midnight; 09:00-18:00@Asia/Shanghai in a time zone), not %q", v)
 	}
 	w := &TimeWindow{From: strings.TrimSpace(from), To: strings.TrimSpace(to), Zone: strings.TrimSpace(zone)}
-	if err := w.clean(); err != nil {
+	if err := w.Clean(); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -101,10 +101,20 @@ func zoneErr(v string) error {
 // UnknownRuleWord starts the error for a word ParseRule doesn't know.
 const UnknownRuleWord = "unknown "
 
+// Target describes the group context used when parsing a typed rule line.
+type Target struct {
+	ID         string
+	Members    []string
+	Classifier string
+	// PlainModel strips an optional fixed-effort suffix from a member id
+	// (e.g. "p/m:high" -> "p/m"). When nil, the member id is used as-is.
+	PlainModel func(member string) string
+}
+
 // ParseRule makes a rule of k=v words; the model is resolved among the
-// group's members. classifier is the group's classifier when one was
+// target's members. classifier is the group's classifier when one was
 // given, at the place asked for (from 1) when one was.
-func ParseRule(g Group, words []string) (r Rule, at int, classifier string, err error) {
+func ParseRule(t Target, words []string) (r Rule, at int, classifier string, err error) {
 	zone, zoned := "", false // tz=, or time=…@zone
 	for _, w := range words {
 		k, v, hasV := strings.Cut(w, "=")
@@ -117,7 +127,7 @@ func ParseRule(g Group, words []string) (r Rule, at int, classifier string, err 
 				if m = strings.TrimSpace(m); m == "" {
 					continue
 				}
-				id, err := GroupMember(g, m)
+				id, err := ResolveMember(t, m)
 				if err != nil {
 					return r, 0, "", err
 				}
@@ -128,7 +138,7 @@ func ParseRule(g Group, words []string) (r Rule, at int, classifier string, err 
 			}
 			r.SetUses(uses)
 		case "pause", "skip":
-			id, err := GroupMember(g, v)
+			id, err := ResolveMember(t, v)
 			if err != nil {
 				return r, 0, "", err
 			}
@@ -245,7 +255,7 @@ func ParseRule(g Group, words []string) (r Rule, at int, classifier string, err 
 		r.Time.Zone = zone
 	}
 	if r.Use == "" {
-		return r, 0, "", fmt.Errorf("use=<model> (or pause=<model>) is missing: one of %s", strings.Join(g.Members, ", "))
+		return r, 0, "", fmt.Errorf("use=<model> (or pause=<model>) is missing: one of %s", strings.Join(t.Members, ", "))
 	}
 	if r.Pause && len(r.More) > 0 {
 		return r, 0, "", fmt.Errorf("pause=<model> names one model: give each its own rule")
@@ -260,19 +270,24 @@ func ParseRule(g Group, words []string) (r Rule, at int, classifier string, err 
 	if r.Pause && r.Time == nil && len(r.Agents) == 0 && len(r.Where) == 0 && !r.ByFolder() {
 		return r, 0, "", fmt.Errorf("pause=<model> needs time=, days=, agents=, folders= or except-folders=: when the model is left out")
 	}
-	if r.Intent != "" && classifier == "" && g.Classifier == "" {
+	if r.Intent != "" && classifier == "" && t.Classifier == "" {
 		return r, 0, "", fmt.Errorf("a rule with an intent needs the group's classifier, the model that tells which intent a message is: add classifier=<model>, best a small fast one")
 	}
 	return r, at, classifier, nil
 }
 
-// GroupMember is the group's member a typed model names: its id, its
+// ResolveMember is the target's member a typed model names: its id, its
 // model id without the provider, or the model's last name — each with the
 // effort fixed on the member ("m:high") or, when only one member is of
 // that model, without it.
-func GroupMember(g Group, in string) (string, error) {
+func ResolveMember(t Target, in string) (string, error) {
 	in = strings.TrimPrefix(strings.TrimSpace(in), "magpie/")
-	plain := func(m string) string { model, _ := MemberEffort(m); return model }
+	plain := func(m string) string {
+		if t.PlainModel != nil {
+			return t.PlainModel(m)
+		}
+		return m
+	}
 	for _, match := range []func(string) bool{
 		func(m string) bool { return m == in },
 		func(m string) bool { return strings.EqualFold(m, in) },
@@ -282,7 +297,7 @@ func GroupMember(g Group, in string) (string, error) {
 		func(m string) bool { _, bare, _ := strings.Cut(plain(m), "/"); return strings.EqualFold(bare, in) },
 	} {
 		var hits []string
-		for _, m := range g.Members {
+		for _, m := range t.Members {
 			if match(m) {
 				hits = append(hits, m)
 			}
@@ -296,7 +311,7 @@ func GroupMember(g Group, in string) (string, error) {
 			return "", fmt.Errorf("%s is %s: name one", in, strings.Join(hits, " and "))
 		}
 	}
-	return "", fmt.Errorf("%s is not in %s (its models: %s)", in, g.ID, strings.Join(g.Members, ", "))
+	return "", fmt.Errorf("%s is not in %s (its models: %s)", in, t.ID, strings.Join(t.Members, ", "))
 }
 
 // RuleWords splits a typed line into its words, a "quoted" part in one:
