@@ -80,9 +80,9 @@ func TestRelativeFolderVariablesIgnoredNotUnset(t *testing.T) {
 			t.Errorf("the environment's %s = %q, want %q kept for children", v, got, want)
 		}
 	}
-	os.Setenv("CLAUDE_CONFIG_DIR", "claude") // as the shell import would
-	t.Cleanup(func() { os.Unsetenv("CLAUDE_CONFIG_DIR") })
-	if got := Getenv("CLAUDE_CONFIG_DIR"); got != "" {
+	os.Setenv("CARGO_HOME", "cargo") // as the shell import would
+	t.Cleanup(func() { os.Unsetenv("CARGO_HOME") })
+	if got := Getenv("CARGO_HOME"); got != "" {
 		t.Errorf("a relative value lent by the shell read as %q", got)
 	}
 }

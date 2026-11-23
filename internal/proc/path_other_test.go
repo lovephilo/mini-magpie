@@ -276,10 +276,13 @@ func TestAskShellOwnSession(t *testing.T) {
 // agentenv.Vars. The captured tail after CODEX_HOME was all empty values;
 // it is padded to the number of variables in shellVars.
 func fishProbeOutput() string {
-	s := "hello from config.fish\n" + shellMark +
+	vals := make([]string, len(shellVars))
+	if i := slices.Index(shellVars, "CODEX_HOME"); i >= 0 {
+		vals[i] = "/Users/john/codex"
+	}
+	return "hello from config.fish\n" + shellMark +
 		"/Users/john/.fishbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/opt/pmk/env/global/bin" +
-		"\x00\x00/Users/john/codex"
-	return s + strings.Repeat("\x00", len(shellVars)-2) + shellMark
+		"\x00" + strings.Join(vals, "\x00") + shellMark
 }
 
 // fakeShells makes HOME a temp folder with a login shell (SHELL) whose
@@ -290,12 +293,12 @@ func fakeShells(t *testing.T) (home string) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("PATH", "/usr/bin:/bin")
-	for _, v := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+	for _, v := range []string{"CODEX_HOME", "PI_CODING_AGENT_DIR"} {
 		t.Setenv(v, "")
 		os.Unsetenv(v)
 	}
 	login := filepath.Join(home, "zsh")
-	testenv.Program(t, login, "#!/bin/sh\nPATH=/from/zsh:/usr/bin:/bin\nexport CLAUDE_CONFIG_DIR=/from/zsh/claude\neval \"$2\"\n")
+	testenv.Program(t, login, "#!/bin/sh\nPATH=/from/zsh:/usr/bin:/bin\nexport PI_CODING_AGENT_DIR=/from/zsh/pi\neval \"$2\"\n")
 	t.Setenv("SHELL", login)
 	bin := filepath.Join(home, "shells")
 	os.MkdirAll(bin, 0o755)
@@ -326,8 +329,8 @@ func TestShellEnvAsksFishBesideLoginShell(t *testing.T) {
 	if got := vars["CODEX_HOME"]; got != "/Users/john/codex" {
 		t.Fatalf("CODEX_HOME = %q, want fish's", got)
 	}
-	if got := vars["CLAUDE_CONFIG_DIR"]; got != "/from/zsh/claude" {
-		t.Fatalf("CLAUDE_CONFIG_DIR = %q, want the login shell's", got)
+	if got := vars["PI_CODING_AGENT_DIR"]; got != "/from/zsh/pi" {
+		t.Fatalf("PI_CODING_AGENT_DIR = %q, want the login shell's", got)
 	}
 }
 
@@ -354,7 +357,7 @@ func TestShellEnvFishLogin(t *testing.T) {
 	if !strings.HasPrefix(p, "/Users/john/.fishbin:/usr/local/bin:") || strings.Contains(p, "/from/zsh") {
 		t.Fatalf("PATH = %q", p)
 	}
-	if vars["CODEX_HOME"] != "/Users/john/codex" || vars["CLAUDE_CONFIG_DIR"] != "" {
+	if vars["CODEX_HOME"] != "/Users/john/codex" || vars["PI_CODING_AGENT_DIR"] != "" {
 		t.Fatalf("variables: %v", vars)
 	}
 }
