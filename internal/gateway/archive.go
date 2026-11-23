@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/redact"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -41,10 +42,13 @@ type Putter interface {
 	Put(ctx context.Context, name string, data []byte) error
 }
 
-// ArchiveBucket is the bucket the archive goes to, and false when there is
-// none (sync is off, or to a WebDAV folder): set by main to the S3 sync's.
-// With none, the archive is this computer's (archiveDest).
-var ArchiveBucket func() (Putter, bool)
+var archiveBucket hook.Slot[func() (Putter, bool)]
+
+// SetArchiveBucket installs the S3 archive bucket provider (wired by main)
+// and returns a function restoring the previous provider.
+func SetArchiveBucket(fn func() (Putter, bool)) (restore func()) {
+	return archiveBucket.Set(fn)
+}
 
 // ArchiveHeader carries a call's archive id on its response.
 const ArchiveHeader = "X-Magpie-Archive-Id"
@@ -89,8 +93,8 @@ func archiveDest() (Putter, bool) {
 	if !s.RequestArchive && !s.RequestArchiveLocal {
 		return nil, false // off, as it is unless turned on: sync's file isn't read
 	}
-	if ArchiveBucket != nil {
-		if b, ok := ArchiveBucket(); ok && b != nil {
+	if fn, ok := archiveBucket.Get(); ok {
+		if b, ok := fn(); ok && b != nil {
 			return b, s.RequestArchive
 		}
 	}

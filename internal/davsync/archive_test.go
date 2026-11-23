@@ -27,14 +27,12 @@ func TestRequestArchiveToS3(t *testing.T) {
 	if err := Configure(f.config(srv)); err != nil {
 		t.Fatal(err)
 	}
-	was := gateway.ArchiveBucket
-	gateway.ArchiveBucket = func() (gateway.Putter, bool) { // as main.go sets it
+	t.Cleanup(gateway.SetArchiveBucket(func() (gateway.Putter, bool) { // as main.go sets it
 		if b, ok := S3Bucket(); ok {
 			return b, true
 		}
 		return nil, false
-	}
-	t.Cleanup(func() { gateway.ArchiveBucket = was })
+	}))
 
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.ReadAll(r.Body)
@@ -132,14 +130,12 @@ func TestRequestArchiveKeptUnderItsSize(t *testing.T) {
 	if err := Configure(f.config(srv)); err != nil {
 		t.Fatal(err)
 	}
-	was := gateway.ArchiveBucket
-	gateway.ArchiveBucket = func() (gateway.Putter, bool) { // as main.go sets it
+	t.Cleanup(gateway.SetArchiveBucket(func() (gateway.Putter, bool) { // as main.go sets it
 		if b, ok := S3Bucket(); ok {
 			return b, true
 		}
 		return nil, false
-	}
-	t.Cleanup(func() { gateway.ArchiveBucket = was })
+	}))
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")

@@ -21,13 +21,14 @@ func turnsFollowed(t *testing.T, after time.Duration) (chan TurnEnd, *atomic.Int
 	ends := make(chan TurnEnd, 8)
 	length := new(atomic.Int64)
 	length.Store(int64(after))
-	oldDone, oldAfter, oldQuiet := TurnDone, turnAfter, turnQuiet
-	TurnDone = func(e TurnEnd) { ends <- e }
+	oldAfter, oldQuiet := turnAfter, turnQuiet
+	restoreDone := SetTurnDone(func(e TurnEnd) { ends <- e })
 	turnAfter = func() time.Duration { return time.Duration(length.Load()) }
 	turnQuiet = 50 * time.Millisecond
 	t.Cleanup(func() {
 		time.Sleep(4 * turnQuiet)
-		TurnDone, turnAfter, turnQuiet = oldDone, oldAfter, oldQuiet
+		restoreDone()
+		turnAfter, turnQuiet = oldAfter, oldQuiet
 	})
 	return ends, length
 }

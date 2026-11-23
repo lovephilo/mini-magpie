@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -36,9 +37,13 @@ type TurnEnd struct {
 	Took    time.Duration
 }
 
-// TurnDone is told of each such turn; set by the app, which notifies.
-// Nil (magpie serve, the CLI) has turns not followed at all.
-var TurnDone func(TurnEnd)
+var turnDone hook.Slot[func(TurnEnd)]
+
+// SetTurnDone installs the callback notified when a long agent turn finishes
+// (wired by internal/gui), returning a restore function.
+func SetTurnDone(fn func(TurnEnd)) (restore func()) {
+	return turnDone.Set(fn)
+}
 
 // turnQuiet is how long after a reply that called no tool nothing more of
 // its session comes before its turn is done: an agent sends its next
@@ -48,7 +53,7 @@ var turnQuiet = 4 * time.Second
 
 // turnAfter is how long a turn runs before its end is said; 0 says none.
 var turnAfter = func() time.Duration {
-	if TurnDone == nil {
+	if !turnDone.IsSet() {
 		return 0
 	}
 	return time.Duration(settings.Shared().TurnDoneAlert) * time.Second
@@ -141,7 +146,8 @@ func (ts *turns) end(r *Route, final bool, now time.Time) {
 		return
 	}
 	// read here, not in the timer: what is in force as the reply ends
-	k, agent, session, after, done := sessionTurnKey(r), r.Agent, r.Session, turnAfter(), TurnDone
+	done, _ := turnDone.Get()
+	k, agent, session, after := sessionTurnKey(r), r.Agent, r.Session, turnAfter()
 	var t *time.Timer
 	t = time.AfterFunc(turnQuiet, func() {
 		ts.mu.Lock()

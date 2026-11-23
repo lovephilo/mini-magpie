@@ -30,9 +30,9 @@ import (
 //     remote's pick again.
 
 func init() {
-	gateway.SharedAgentModels = func() ([]byte, error) {
+	gateway.SetSharedAgentModels(func() ([]byte, error) {
 		return json.Marshal(provider.AgentModels{Agents: SharedModels()})
-	}
+	})
 }
 
 // FollowRemoteEvery is how often a Remote magpie's picks are asked.

@@ -15,11 +15,9 @@ import (
 func TestAgentPathPluginAliasKeepsRecordedConversation(t *testing.T) {
 	fresh(t)
 	t.Setenv("MAGPIE_ADDR", "")
-	was := usage.PluginAgents
-	usage.PluginAgents = func() []usage.Known {
+	t.Cleanup(usage.SetPluginAgents(func() []usage.Known {
 		return []usage.Known{{ID: "review-agent", Names: []string{"review-agent", "openbot"}}}
-	}
-	t.Cleanup(func() { usage.PluginAgents = was })
+	}))
 	serveOn(t, "fake", "k", []string{"m1"}, archiveVendor{})
 	if err := sessions.SetGatewayRecording(true, false); err != nil {
 		t.Fatal(err)

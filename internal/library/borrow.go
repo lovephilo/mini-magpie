@@ -17,18 +17,19 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
 func init() {
-	gateway.SharedLibrary = func() ([]byte, error) {
+	gateway.SetSharedLibrary(func() ([]byte, error) {
 		b, err := Shared()
 		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(b)
-	}
+	})
 }
 
 // borrowEvery is how often KeepLinked reads the Remote magpies' Libraries.
@@ -136,14 +137,18 @@ func Shared() (*Bundle, error) {
 	return b, nil
 }
 
-// NoAgentsShown says the page shows no agent to tick a skill or the
-// shared prompts for (the gui package's gateway mode: a container, a NAS,
-// magpie web --gateway). Unset, a magpie with no agent here has none.
-var NoAgentsShown func() bool
+var noAgentsShownFn hook.Slot[func() bool]
+
+// SetNoAgentsShown installs the predicate reporting gateway-only mode where
+// no local agents are shown (wired by internal/gui), returning a restore
+// function.
+func SetNoAgentsShown(fn func() bool) (restore func()) {
+	return noAgentsShownFn.Set(fn)
+}
 
 func noAgentsShown() bool {
-	if NoAgentsShown != nil {
-		return NoAgentsShown()
+	if fn, ok := noAgentsShownFn.Get(); ok {
+		return fn()
 	}
 	return len(givenHere("skills")) == 0 && len(givenHere("instructions")) == 0
 }

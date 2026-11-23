@@ -22,9 +22,7 @@ import (
 func TestArchiveOnThisComputer(t *testing.T) {
 	fresh(t)
 	serveOn(t, "fake", "k", []string{"m1"}, archiveVendor{})
-	was := ArchiveBucket
-	ArchiveBucket = func() (Putter, bool) { return nil, false } // sync to WebDAV, or none
-	t.Cleanup(func() { ArchiveBucket = was })
+	t.Cleanup(SetArchiveBucket(func() (Putter, bool) { return nil, false })) // sync to WebDAV, or none
 	settings.Save(settings.Settings{RequestArchiveLocal: true})
 	s := New()
 	rec := archivePost(t, s)
@@ -84,8 +82,7 @@ func TestArchiveOnThisComputer(t *testing.T) {
 func TestArchiveNeverOnDiskUnasked(t *testing.T) {
 	fresh(t)
 	serveOn(t, "fake", "k", []string{"m1"}, archiveVendor{})
-	was := ArchiveBucket
-	t.Cleanup(func() { ArchiveBucket = was })
+	t.Cleanup(SetArchiveBucket(func() (Putter, bool) { return nil, false }))
 	dir := filepath.Join(settings.Dir(), "request-archive")
 	onDisk := func() []string {
 		var got []string
@@ -99,7 +96,6 @@ func TestArchiveNeverOnDiskUnasked(t *testing.T) {
 	}
 
 	// off, as it is unless turned on
-	ArchiveBucket = func() (Putter, bool) { return nil, false }
 	s := New()
 	if rec := archivePost(t, s); rec.Header().Get(ArchiveHeader) != "" || len(onDisk()) != 0 {
 		t.Fatalf("archived while off: %v", onDisk())

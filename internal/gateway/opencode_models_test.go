@@ -25,17 +25,15 @@ func TestOpenCodeModelsList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	was := OpenCodeModels
-	t.Cleanup(func() { OpenCodeModels = was })
 	var asked []bool
-	OpenCodeModels = func(two bool) []OpenCodeModel {
+	t.Cleanup(SetOpenCodeModels(func(two bool) []OpenCodeModel {
 		asked = append(asked, two)
 		return []OpenCodeModel{
 			{ID: "other/plain", Entry: map[string]any{"name": "Plain", "two": two}},
 			{ID: "ds/big", Entry: map[string]any{"name": "Big"}},
 			{ID: "nowhere/x", Entry: map[string]any{"name": "not in OpenCode's catalog"}},
 		}
-	}
+	}))
 	keys, secrets := newCaller(t, "Held")
 	if _, err := access.Update("models-key", access.Change{Key: keys[0].ID, Models: []string{"ds/*"}}); err != nil {
 		t.Fatal(err)

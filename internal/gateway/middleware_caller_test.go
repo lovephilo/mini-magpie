@@ -48,11 +48,9 @@ func TestMiddlewareToldTheCaller(t *testing.T) {
 	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"m1"}, Chat: up.URL + "/v1"}); err != nil {
 		t.Fatal(err)
 	}
-	was := usage.PluginAgents
-	usage.PluginAgents = func() []usage.Known {
+	t.Cleanup(usage.SetPluginAgents(func() []usage.Known {
 		return []usage.Known{{ID: "pi", Name: "Pi Agent", Names: []string{"pi"}}, {ID: "alma", Name: "Alma", Names: []string{"alma"}}}
-	}
-	t.Cleanup(func() { usage.PluginAgents = was })
+	}))
 
 	mw := filepath.Join(t.TempDir(), "who.middleware.js")
 	os.WriteFile(mw, []byte(`

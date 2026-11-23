@@ -25,7 +25,7 @@ func runGUI(showMain bool, link string) error {
 // terminal has.
 var openApp = func(showMain bool, link string) error {
 	proc.UserPath()
-	gui.Started = ownSignals // once Wails handles them: it quits through OnShutdown
+	gui.SetStarted(ownSignals) // once Wails handles them: it quits through OnShutdown
 	return gui.Run(version, showMain, link)
 }
 
@@ -49,7 +49,7 @@ func runPanel() error {
 var openPanel = func() error {
 	proc.UserPath()
 	gui.OpenPanel = true
-	gui.Started = ownSignals // once Wails handles them: it quits through OnShutdown
+	gui.SetStarted(ownSignals) // once Wails handles them: it quits through OnShutdown
 	return gui.Run(version, false, "")
 }
 

@@ -223,8 +223,7 @@ func TestBorrowedSkillGoesWithTheRemote(t *testing.T) {
 // its ticks.
 func TestBorrowFromAMagpieWithNoAgents(t *testing.T) {
 	sandbox(t)
-	NoAgentsShown = func() bool { return true }
-	t.Cleanup(func() { NoAgentsShown = nil })
+	t.Cleanup(SetNoAgentsShown(func() bool { return true }))
 	if _, err := Put(&Bundle{
 		Instructions: Instructions{Agents: []string{}},
 		Texts:        map[string]string{"default": "Be brief."},
@@ -251,7 +250,7 @@ func TestBorrowFromAMagpieWithNoAgents(t *testing.T) {
 	if !remote.NoAgents {
 		t.Fatal("a magpie showing no agent didn't say so")
 	}
-	NoAgentsShown = nil
+	SetNoAgentsShown(nil)
 
 	// the client: its agents are found, one of them hidden on its Agents page
 	sandbox(t)

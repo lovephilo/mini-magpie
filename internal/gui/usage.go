@@ -40,13 +40,13 @@ var (
 )
 
 func init() {
-	usageapi.Clients = func() []usageapi.Client {
+	usageapi.SetClients(func() []usageapi.Client {
 		var out []usageapi.Client
 		for _, a := range agent.Looks() {
 			out = append(out, usageapi.Client{ID: a.ID, Name: a.Name, Icon: a.Icon})
 		}
 		return out
-	}
+	})
 }
 
 // csvStamp names the selected day, or, when no day is selected, the period

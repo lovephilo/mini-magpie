@@ -147,8 +147,7 @@ func TestAgentOf(t *testing.T) {
 // A registered client and an explicit token take precedence over the
 // User-Agent's product name.
 func TestAgentOfPluginBeforeProductName(t *testing.T) {
-	before := usage.PluginAgents
-	t.Cleanup(func() { usage.PluginAgents = before })
+	t.Cleanup(usage.SetPluginAgents(nil))
 	for _, c := range []struct {
 		name, ua, prefix, header, value, fallback string
 	}{
@@ -158,9 +157,9 @@ func TestAgentOfPluginBeforeProductName(t *testing.T) {
 		{"codex", "Claude Code/1.0", "claude", "X-Codex-Window-Id", "window", "Claude"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			usage.PluginAgents = func() []usage.Known {
+			usage.SetPluginAgents(func() []usage.Known {
 				return []usage.Known{{ID: "fixture-agent", UA: []string{c.prefix}}}
-			}
+			})
 			r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
 			r.Header.Set("Authorization", "Bearer "+Token)
 			r.Header.Set("User-Agent", c.ua)
@@ -175,7 +174,7 @@ func TestAgentOfPluginBeforeProductName(t *testing.T) {
 				t.Fatalf("explicit token = %q, want explicit-agent", got)
 			}
 			r.Header.Set("Authorization", "Bearer "+Token)
-			usage.PluginAgents = nil
+			usage.SetPluginAgents(nil)
 			if got := agentOf(r); got != c.fallback {
 				t.Fatalf("unregistered client = %q, want %q", got, c.fallback)
 			}
@@ -522,9 +521,7 @@ func TestNetworkGatewayGuardsEveryRoute(t *testing.T) {
 		t.Fatal("loopback:", c, b)
 	}
 	// the agents' models, to a magpie with this one as its provider
-	was := SharedAgentModels
-	SharedAgentModels = func() ([]byte, error) { return []byte(`{"agents":{"claude":{"model":"group/smart"}}}`), nil }
-	t.Cleanup(func() { SharedAgentModels = was })
+	t.Cleanup(SetSharedAgentModels(func() ([]byte, error) { return []byte(`{"agents":{"claude":{"model":"group/smart"}}}`), nil }))
 	if c, b := call("GET", provider.RemoteAgentModelsPath, "127.0.0.1:5000"); c != 200 || !strings.Contains(b, "group/smart") {
 		t.Fatal("agent models on loopback:", c, b)
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/filememo"
 	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -618,13 +619,19 @@ type Connection struct {
 	Value string `json:"value,omitempty"`
 }
 
-// Rewired, when set, is told of an agent that Connect or Disconnect
-// changed: the library gives Codex its servers another way on magpie.
-var Rewired func(id string)
+var rewiredFn hook.Slot[func(id string)]
+
+// SetRewired installs the callback notified after an agent is connected or
+// disconnected (wired by internal/library), returning a restore function.
+func SetRewired(fn func(id string)) (restore func()) {
+	return rewiredFn.Set(fn)
+}
 
 func (a *Agent) rewired(err error) {
-	if err == nil && Rewired != nil {
-		Rewired(a.ID)
+	if err == nil {
+		if fn, ok := rewiredFn.Get(); ok {
+			fn(a.ID)
+		}
 	}
 }
 

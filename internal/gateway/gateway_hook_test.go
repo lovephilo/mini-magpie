@@ -627,11 +627,9 @@ func TestAsyncGatewayHookToldTheCaller(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Cleanup(plugin.Settle)
-	was := usage.PluginAgents
-	usage.PluginAgents = func() []usage.Known {
+	t.Cleanup(usage.SetPluginAgents(func() []usage.Known {
 		return []usage.Known{{ID: "alma", Name: "Alma", Names: []string{"alma"}}}
-	}
-	t.Cleanup(func() { usage.PluginAgents = was })
+	}))
 	seen := make(chan string, 8)
 	observer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)

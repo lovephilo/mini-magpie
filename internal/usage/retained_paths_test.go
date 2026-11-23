@@ -17,11 +17,9 @@ import (
 func TestRetainedUsagePaths(t *testing.T) {
 	pageHome(t)
 	pairAtOnce(t)
-	previousAgents := PluginAgents
-	PluginAgents = func() []Known {
+	t.Cleanup(SetPluginAgents(func() []Known {
 		return []Known{{ID: "plugin-agent", Names: []string{"plugin-agent"}, UA: []string{"plugin-client"}}}
-	}
-	t.Cleanup(func() { PluginAgents = previousAgents })
+	}))
 	now := holdClock(t, time.Now())
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "https://relay.example/v1"}); err != nil {
 		t.Fatal(err)

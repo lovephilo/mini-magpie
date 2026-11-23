@@ -3,6 +3,7 @@ package gateway
 import (
 	"net/http"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -25,19 +26,29 @@ type OpenCodeModel struct {
 	Entry any    `json:"entry"`
 }
 
-// OpenCodeModels is magpie's models for OpenCode, in OpenCode 2's words
-// when two; set by the agent package, which writes OpenCode's config.
-var OpenCodeModels func(two bool) []OpenCodeModel
+var openCodeModelsFn hook.Slot[func(two bool) []OpenCodeModel]
+
+// SetOpenCodeModels installs the OpenCode model formatter (wired by
+// internal/agent), returning a restore function.
+func SetOpenCodeModels(fn func(two bool) []OpenCodeModel) (restore func()) {
+	return openCodeModelsFn.Set(fn)
+}
+
+// ListOpenCodeModels returns the formatted OpenCode model list from the
+// registered provider, or an empty slice if unset.
+func ListOpenCodeModels(two bool) []OpenCodeModel {
+	if fn, ok := openCodeModelsFn.Get(); ok {
+		return fn(two)
+	}
+	return []OpenCodeModel{}
+}
 
 // openCodeModels answers /v1/models?format=opencode and =opencode2:
 // {"models": [{"id", "entry"}]}, a list so the order stays magpie's (a
 // JSON object's integer-like keys come first in JavaScript). Only the
 // models of OpenCode's catalog the key asking may use (keyListed).
 func openCodeModels(w http.ResponseWriter, r *http.Request, two bool) {
-	list := []OpenCodeModel{}
-	if OpenCodeModels != nil {
-		list = OpenCodeModels(two)
-	}
+	list := ListOpenCodeModels(two)
 	shown, _ := provider.CatalogFor("opencode")
 	may := map[string]bool{}
 	for _, e := range keyListed(r, shown, provider.ModelOff("opencode")) {

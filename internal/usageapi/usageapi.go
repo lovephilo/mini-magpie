@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/usage"
 )
@@ -22,17 +23,21 @@ import (
 // Client is an agent as the usage JSON names it.
 type Client struct{ ID, Name, Icon string }
 
-// Clients are the agents magpie knows, for their names and logos: set by
-// the GUI (internal/agent imports the gateway, which imports this). Unset,
-// an agent is named by its id.
-var Clients func() []Client
+var clientsFn hook.Slot[func() []Client]
+
+// SetClients installs the known-agent metadata provider (wired by
+// internal/gui) and returns a restore function.
+func SetClients(fn func() []Client) (restore func()) {
+	return clientsFn.Set(fn)
+}
 
 func clients() map[string]*Named {
 	out := map[string]*Named{}
-	if Clients == nil {
+	fn, ok := clientsFn.Get()
+	if !ok {
 		return out
 	}
-	for _, c := range Clients() {
+	for _, c := range fn() {
 		out[c.ID] = &Named{ID: c.ID, Name: c.Name, Icon: c.Icon}
 	}
 	return out

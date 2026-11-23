@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/mcpauth"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
@@ -39,10 +40,13 @@ var mcpHop = map[string]bool{
 	"Transfer-Encoding": true, "Upgrade": true, "Content-Length": true, "Accept-Encoding": true,
 }
 
-// RunMCP serves /mcp/run/<server>: a server magpie runs by its command,
-// for an agent on this computer given it that way (library's ServeRun);
-// nil until the library sets it.
-var RunMCP func(w http.ResponseWriter, r *http.Request, name string)
+var runMCPFn hook.Slot[func(w http.ResponseWriter, r *http.Request, name string)]
+
+// SetRunMCP installs the handler serving /mcp/run/<server> (wired by
+// internal/library), returning a restore function.
+func SetRunMCP(fn func(w http.ResponseWriter, r *http.Request, name string)) (restore func()) {
+	return runMCPFn.Set(fn)
+}
 
 // runMCP is RunMCP, for this computer's agents alone: it starts a command
 // the user gave their agents, and no other machine, and no web page (one
@@ -52,7 +56,8 @@ func runMCP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "magpie runs the Library's MCP servers for the agents on this computer alone", http.StatusForbidden)
 		return
 	}
-	if RunMCP == nil {
+	fn, ok := runMCPFn.Get()
+	if !ok {
 		http.Error(w, "magpie runs no MCP server here", http.StatusNotFound)
 		return
 	}
@@ -62,7 +67,7 @@ func runMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	RunMCP(w, r, r.PathValue("name"))
+	fn(w, r, r.PathValue("name"))
 }
 
 // mcpProxy is /mcp/<server>: a remote MCP server magpie signed in to once,

@@ -52,11 +52,11 @@ func TestBucketArchiveBroughtUnderItsSizeAtStart(t *testing.T) {
 	fresh(t)
 	settings.Save(settings.Settings{}) // the archive off
 	b := &keptBucket{memBucket: memBucket{objs: map[string][]byte{}}, where: t.Name()}
-	wasB, wasCap, wasFirst := ArchiveBucket, bucketCap, archiveFirstPrune
-	ArchiveBucket = func() (Putter, bool) { return b, true }
+	wasCap, wasFirst := bucketCap, archiveFirstPrune
+	restoreBucket := SetArchiveBucket(func() (Putter, bool) { return b, true })
 	bucketCap = func() int64 { return 1000 }
 	archiveFirstPrune = 0
-	t.Cleanup(func() { ArchiveBucket, bucketCap, archiveFirstPrune = wasB, wasCap, wasFirst })
+	t.Cleanup(func() { restoreBucket(); bucketCap, archiveFirstPrune = wasCap, wasFirst })
 	call := func(day, i int) string {
 		return fmt.Sprintf("archive/2026-10-%02d/%06d-%016x.json", day, 100000+i, i)
 	}
@@ -125,12 +125,12 @@ func TestBucketArchiveListedPerTenthUploaded(t *testing.T) {
 	serveOn(t, "fake", "k", []string{"m1"}, archiveVendor{})
 	settings.Save(settings.Settings{RequestArchive: true})
 	b := &keptBucket{memBucket: memBucket{objs: map[string][]byte{}}, where: t.Name()}
-	wasB, wasCap := ArchiveBucket, bucketCap
-	ArchiveBucket = func() (Putter, bool) { return b, true }
+	wasCap := bucketCap
+	restoreBucket := SetArchiveBucket(func() (Putter, bool) { return b, true })
 	var most int64 = 1 << 30
 	var mu sync.Mutex
 	bucketCap = func() int64 { mu.Lock(); defer mu.Unlock(); return most }
-	t.Cleanup(func() { ArchiveBucket, bucketCap = wasB, wasCap })
+	t.Cleanup(func() { restoreBucket(); bucketCap = wasCap })
 	s := New()
 	archivePost(t, s)
 	one := 0

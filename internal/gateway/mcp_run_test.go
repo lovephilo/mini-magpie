@@ -14,12 +14,10 @@ import (
 func TestRunMCPThisComputerOnly(t *testing.T) {
 	fresh(t)
 	var ran []string
-	was := RunMCP
-	RunMCP = func(w http.ResponseWriter, r *http.Request, name string) {
+	t.Cleanup(SetRunMCP(func(w http.ResponseWriter, r *http.Request, name string) {
 		ran = append(ran, name)
 		w.WriteHeader(http.StatusAccepted)
-	}
-	t.Cleanup(func() { RunMCP = was })
+	}))
 	h := New().Handler()
 	for _, c := range []struct {
 		remote, host, origin, fwd string

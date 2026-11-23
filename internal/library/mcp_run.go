@@ -101,10 +101,10 @@ var runWired = func(a *agent.Agent) bool { return a.Wired() && !a.Disconnected()
 var runOn = true
 
 func init() {
-	gateway.RunMCP = ServeRun
+	gateway.SetRunMCP(ServeRun)
 	// a Codex connected or disconnected is given its servers the other
 	// way: through the gateway on magpie, by their commands off it
-	agent.Rewired = func(id string) {
+	agent.SetRewired(func(id string) {
 		if !runOn {
 			return
 		}
@@ -124,7 +124,7 @@ func init() {
 			}
 			return
 		}
-	}
+	})
 }
 
 // runVia is s as an agent that runsFor is given it, and the spec it is

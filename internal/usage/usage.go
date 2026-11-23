@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -452,28 +453,39 @@ type Known struct {
 	UA    []string // what its User-Agent begins with
 }
 
-// Agents lists the agents magpie knows. Package agent sets it from each
-// agent's own description, so they are listed in one place only.
-var Agents func() []Known
+var (
+	agentsFn       hook.Slot[func() []Known]
+	pluginAgentsFn hook.Slot[func() []Known]
+)
 
-// PluginAgents lists the agents plugins add, which come and go as
-// plugins do; package agent sets it.
-var PluginAgents func() []Known
+// SetAgents installs the built-in agent descriptor provider (wired by
+// internal/agent) and returns a restore function.
+func SetAgents(fn func() []Known) (restore func()) {
+	return agentsFn.Set(fn)
+}
+
+// SetPluginAgents installs the plugin agent descriptor provider (wired by
+// internal/agent) and returns a restore function.
+func SetPluginAgents(fn func() []Known) (restore func()) {
+	return pluginAgentsFn.Set(fn)
+}
 
 var builtinAgents = sync.OnceValue(func() []Known {
-	if Agents == nil {
+	fn, ok := agentsFn.Get()
+	if !ok {
 		return nil
 	}
-	return Agents()
+	return fn()
 })
 
 // knownAgents are magpie's own agents, then those plugins add.
 func knownAgents() []Known {
 	own := builtinAgents()
-	if PluginAgents == nil {
+	fn, ok := pluginAgentsFn.Get()
+	if !ok {
 		return own
 	}
-	more := PluginAgents()
+	more := fn()
 	if len(more) == 0 {
 		return own
 	}

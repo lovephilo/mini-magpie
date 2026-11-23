@@ -34,14 +34,14 @@ import (
 func init() {
 	// the agents plugins add come and go, unlike magpie's own; one whose
 	// id is a built-in's is the built-in's, which the gateway asks first
-	usage.PluginAgents = func() []usage.Known {
+	usage.SetPluginAgents(func() []usage.Known {
 		list, _ := agentplug.List()
 		out := make([]usage.Known, 0, len(list))
 		for _, p := range list {
 			out = append(out, usage.Known{ID: p.Desc.ID, Name: p.Desc.Name, Names: append([]string{p.Desc.ID}, p.Desc.Aliases...), UA: p.Desc.UA})
 		}
 		return out
-	}
+	})
 }
 
 // pluggedStash is what magpie keeps of an agent plugin's file while it is

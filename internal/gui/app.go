@@ -21,6 +21,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/autostart"
 	"github.com/lovephilo/mini-magpie/internal/gateway"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/library"
 	"github.com/lovephilo/mini-magpie/internal/omarchy"
 	"github.com/lovephilo/mini-magpie/internal/proc"
@@ -406,8 +407,8 @@ func Run(version string, showMain bool, link string) error {
 		appQuit = askingQuit(appMenu, trayText(trayLang(settings.Shared().Lang, systemLang), "Quit magpie"), func() { go h.AskQuit() })
 		h.app.Menu.Set(appMenu)
 	}
-	if Started != nil {
-		h.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { Started() })
+	if fn, ok := startedFn.Get(); ok {
+		h.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { fn() })
 	}
 
 	onDock = func(s settings.Settings) { h.dock(s, h.MainShown()) }
@@ -825,10 +826,14 @@ var OpenPanel bool
 // a restart to update comes back where it was asked for.
 var OpenView string
 
-// Started is called once the app has started, by when Wails handles SIGINT
-// and SIGTERM itself (it starts listening as it runs, before the app is
-// said to have started); until then a signal is magpie's to handle.
-var Started func()
+var startedFn hook.Slot[func()]
+
+// SetStarted installs the callback invoked once the desktop application has
+// started (wired by internal/cli to hand off signal ownership after Wails
+// installs its handlers), returning a restore function.
+func SetStarted(fn func()) (restore func()) {
+	return startedFn.Set(fn)
+}
 
 // leaveMenuBar is a Mac's magpie that handed the gateway to the new
 // version leaving the menu bar, panel, window and Dock to it while it

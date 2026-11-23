@@ -47,7 +47,7 @@ func TestConfiguredModelsAdvertiseImageInput(t *testing.T) {
 	}
 
 	ocModels := map[string]any{}
-	for _, model := range gateway.OpenCodeModels(false) {
+	for _, model := range gateway.ListOpenCodeModels(false) {
 		ocModels[model.ID] = model.Entry
 	}
 	ocJSON, err := json.Marshal(ocModels)

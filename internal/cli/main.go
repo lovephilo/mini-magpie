@@ -476,7 +476,7 @@ func run(args []string) error {
 	syncAgentsOnChange()
 	// a bare name an agent asks for goes to its own subscription, unless
 	// magpie set the agent to the group magpie found by that name
-	gateway.SetToGroup = agent.SetToGroup
+	gateway.SetAgentGroupChecker(agent.SetToGroup)
 	// what magpie writes into an agent's TOML, YAML or dotenv config says
 	// so in a comment, for whoever reads it once magpie is gone
 	agent.MarkWritten()
@@ -491,12 +491,12 @@ func run(args []string) error {
 	// again by themselves when that is switched on (0xYaCo on X)
 	gateway.WhileServing = append(gateway.WhileServing, library.KeepSkillsCurrent)
 	// and the request archive, when it is on, goes to the bucket sync is to
-	gateway.ArchiveBucket = func() (gateway.Putter, bool) {
+	gateway.SetArchiveBucket(func() (gateway.Putter, bool) {
 		if b, ok := davsync.S3Bucket(); ok {
 			return b, true
 		}
 		return nil, false
-	}
+	})
 	// and kept there under its size, a bucket grown before that brought
 	// under it once the gateway starts
 	gateway.WhileServing = append(gateway.WhileServing, gateway.KeepBucketArchiveBounded)

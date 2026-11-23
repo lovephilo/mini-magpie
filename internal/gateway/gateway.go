@@ -34,6 +34,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/gwbudget"
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
 	"github.com/lovephilo/mini-magpie/internal/gwtool"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 	"github.com/lovephilo/mini-magpie/internal/pluginrt"
@@ -89,12 +90,14 @@ func codexRuns(r *http.Request) bool {
 	return fromCodex(r.Header) || agentOf(r) == "codex" || codexTurnHeaders(r.Header)
 }
 
-// SetToGroup reports whether magpie set one of agent's fields to the
-// routing group gid ("group/<id>"): the user picked that found group for
-// the agent, so a bare model's name it asks for by (#750) stays on the
-// group rather than going to the agent's own subscription (ownFirst). Set
-// by main; nil reads as no.
-var SetToGroup func(agent, gid string) bool
+var setToGroup hook.Slot[func(agent, gid string) bool]
+
+// SetAgentGroupChecker installs the predicate reporting whether an agent is
+// explicitly assigned to routing group gid (wired by main to agent.SetToGroup),
+// returning a restore function.
+func SetAgentGroupChecker(fn func(agent, gid string) bool) (restore func()) {
+	return setToGroup.Set(fn)
+}
 
 // ownFirst is where a bare model's id agent asks for goes when the agent's
 // own subscription in magpie serves it (provider.OwnRoute; freefcw on X:
@@ -110,7 +113,7 @@ func ownFirst(r *http.Request, agent, m string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if group != "" && SetToGroup != nil && SetToGroup(agent, group) {
+	if fn, ok := setToGroup.Get(); group != "" && ok && fn(agent, group) {
 		return "", false
 	}
 	return to, true
@@ -1168,9 +1171,13 @@ func (s *Server) quotaCards(w http.ResponseWriter, r *http.Request) {
 	writeCards(w, r, scope)
 }
 
-// SharedLibrary is the Library as another magpie is told it (JSON), set
-// by the app: the gateway doesn't know the library package.
-var SharedLibrary func() ([]byte, error)
+var sharedLibraryFn hook.Slot[func() ([]byte, error)]
+
+// SetSharedLibrary installs the provider of the shared Library JSON snapshot
+// (wired by internal/library), returning a restore function.
+func SetSharedLibrary(fn func() ([]byte, error)) (restore func()) {
+	return sharedLibraryFn.Set(fn)
+}
 
 // sharedLibrary tells another magpie that has this one as its provider
 // the skills and prompts of the Library, to use them as its own (KoiLx0
@@ -1186,11 +1193,12 @@ func (s *Server) sharedLibrary(w http.ResponseWriter, r *http.Request) {
 		refuseHeld(w, r, heldQuotasOff)
 		return
 	}
-	if SharedLibrary == nil {
+	fn, ok := sharedLibraryFn.Get()
+	if !ok {
 		writeError(w, provider.Chat, http.StatusNotFound, "this magpie has no Library to tell")
 		return
 	}
-	b, err := SharedLibrary()
+	b, err := fn()
 	if err != nil {
 		writeError(w, provider.Chat, http.StatusInternalServerError, "reading the Library: "+err.Error())
 		return
@@ -1200,10 +1208,13 @@ func (s *Server) sharedLibrary(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-// SharedAgentModels is the models this magpie's agents are on as another
-// magpie is told them (JSON, provider.AgentModels), set by the agent
-// package: the gateway doesn't read agents' configs.
-var SharedAgentModels func() ([]byte, error)
+var sharedAgentModelsFn hook.Slot[func() ([]byte, error)]
+
+// SetSharedAgentModels installs the provider of the shared agent model picks
+// JSON snapshot (wired by internal/agent), returning a restore function.
+func SetSharedAgentModels(fn func() ([]byte, error)) (restore func()) {
+	return sharedAgentModelsFn.Set(fn)
+}
 
 // sharedAgentModels tells another magpie that has this one as its
 // provider the models this computer's agents are on, so its own agents
@@ -1219,11 +1230,12 @@ func (s *Server) sharedAgentModels(w http.ResponseWriter, r *http.Request) {
 		refuseHeld(w, r, heldQuotasOff)
 		return
 	}
-	if SharedAgentModels == nil {
+	fn, ok := sharedAgentModelsFn.Get()
+	if !ok {
 		writeError(w, provider.Chat, http.StatusNotFound, "this magpie has no agents to tell")
 		return
 	}
-	b, err := SharedAgentModels()
+	b, err := fn()
 	if err != nil {
 		writeError(w, provider.Chat, http.StatusInternalServerError, "reading the agents' models: "+err.Error())
 		return

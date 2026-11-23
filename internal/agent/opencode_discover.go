@@ -19,11 +19,11 @@ func openCodeModelList(block any) []gateway.OpenCodeModel {
 }
 
 func init() {
-	gateway.OpenCodeModels = func(two bool) []gateway.OpenCodeModel {
+	gateway.SetOpenCodeModels(func(two bool) []gateway.OpenCodeModel {
 		block := magpieProviderJSONAt("opencode", "opencode", gateway.URL())
 		if two {
 			block = openCodeNative(block)
 		}
 		return openCodeModelList(block)
-	}
+	})
 }

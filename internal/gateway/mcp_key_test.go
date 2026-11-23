@@ -232,8 +232,7 @@ func TestKeyMCPRun(t *testing.T) {
 	fresh(t)
 	const list = `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"read","inputSchema":{"type":"object"}},{"name":"write","inputSchema":{"type":"object"}}]}}`
 	var got []string
-	was := RunMCP
-	RunMCP = func(w http.ResponseWriter, r *http.Request, name string) {
+	t.Cleanup(SetRunMCP(func(w http.ResponseWriter, r *http.Request, name string) {
 		b, _ := io.ReadAll(r.Body)
 		got = append(got, name+" "+string(b))
 		if r.Header.Get("X-Stream") == "" {
@@ -251,8 +250,7 @@ func TestKeyMCPRun(t *testing.T) {
 			io.WriteString(w, part)
 			w.(http.Flusher).Flush()
 		}
-	}
-	t.Cleanup(func() { RunMCP = was })
+	}))
 	h := lanGuard(New().Handler())
 	call := func(secret, body string, stream bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/mcp/run/fs", strings.NewReader(body))
@@ -320,14 +318,12 @@ func TestKeyMCPFilterRefusesUnreadable(t *testing.T) {
 func TestKeyMCPRelayReadsOneWay(t *testing.T) {
 	fresh(t)
 	var got []string
-	was := RunMCP
-	RunMCP = func(w http.ResponseWriter, r *http.Request, name string) {
+	t.Cleanup(SetRunMCP(func(w http.ResponseWriter, r *http.Request, name string) {
 		b, _ := io.ReadAll(r.Body)
 		got = append(got, string(b))
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"jsonrpc":"2.0","id":3,"result":{}}`)
-	}
-	t.Cleanup(func() { RunMCP = was })
+	}))
 	h := lanGuard(New().Handler())
 	some := keyHeldToMCP(t, "Some", "fs/read")
 	call := func(body string) *httptest.ResponseRecorder {

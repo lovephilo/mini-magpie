@@ -42,10 +42,11 @@ func readClientAgents() *clientMap {
 // how existing ledger records are grouped.
 func ClientAgentsKey() string {
 	key := readClientAgents().key
-	if PluginAgents == nil {
+	fn, ok := pluginAgentsFn.Get()
+	if !ok {
 		return key
 	}
-	b, _ := json.Marshal(PluginAgents())
+	b, _ := json.Marshal(fn())
 	sum := sha256.Sum256(b)
 	return key + "|" + hex.EncodeToString(sum[:])
 }

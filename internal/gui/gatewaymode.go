@@ -159,5 +159,5 @@ func init() {
 	sessions.OwnOff.Store(&f)
 	// the browser page in gateway mode ticks a skill or the prompts for
 	// no agent: a magpie that uses this one's Library gives them to its own
-	library.NoAgentsShown = func() bool { on, _ := gatewayMode(true); return on }
+	library.SetNoAgentsShown(func() bool { on, _ := gatewayMode(true); return on })
 }

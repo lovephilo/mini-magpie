@@ -36,9 +36,7 @@ func (b *memBucket) Put(_ context.Context, name string, data []byte) error {
 
 func archiveTo(t *testing.T, b *memBucket) {
 	t.Helper()
-	was := ArchiveBucket
-	ArchiveBucket = func() (Putter, bool) { return b, true }
-	t.Cleanup(func() { ArchiveBucket = was })
+	t.Cleanup(SetArchiveBucket(func() (Putter, bool) { return b, true }))
 }
 
 // archiveVendor answers a chat request, with a cookie of its own, and
@@ -85,7 +83,7 @@ func TestArchiveOff(t *testing.T) {
 	}
 	// on, with no bucket (sync isn't to S3): nothing either
 	settings.Save(settings.Settings{RequestArchive: true})
-	ArchiveBucket = func() (Putter, bool) { return nil, false }
+	SetArchiveBucket(func() (Putter, bool) { return nil, false })
 	rec = archivePost(t, s)
 	if len(b.objs) != 0 || rec.Header().Get(ArchiveHeader) != "" || s.Recent()[0].Archive != "" {
 		t.Fatalf("archived with no bucket: %v", keys(b.objs))

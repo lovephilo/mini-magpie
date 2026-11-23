@@ -40,11 +40,9 @@ func TestPluginToldTheCaller(t *testing.T) {
 		io.WriteString(w, `data: {"id":"c","object":"chat.completion.chunk","model":"fake-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}]}`+"\n\n")
 		io.WriteString(w, `data: {"id":"c","object":"chat.completion.chunk","model":"fake-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 	}))
-	was := usage.PluginAgents
-	usage.PluginAgents = func() []usage.Known {
+	t.Cleanup(usage.SetPluginAgents(func() []usage.Known {
 		return []usage.Known{{ID: "pi", Name: "Pi Agent", Names: []string{"pi"}}, {ID: "alma", Name: "Alma", Names: []string{"alma"}}}
-	}
-	t.Cleanup(func() { usage.PluginAgents = was })
+	}))
 
 	// this computer's magpie is also the other computer's Remote magpie:
 	// a request to office/… is passed on to it, as magpie's own

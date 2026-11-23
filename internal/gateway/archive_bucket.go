@@ -73,10 +73,11 @@ func KeepBucketArchiveBounded(ctx context.Context) {
 		return
 	case <-t.C:
 	}
-	if ArchiveBucket == nil {
+	fn, ok := archiveBucket.Get()
+	if !ok {
 		return
 	}
-	b, ok := ArchiveBucket()
+	b, ok := fn()
 	if !ok || b == nil {
 		return
 	}

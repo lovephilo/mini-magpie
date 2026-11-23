@@ -25,14 +25,14 @@ import (
 
 // The gateway knows each agent's requests by what this package says of it.
 func init() {
-	usage.Agents = func() []usage.Known {
+	usage.SetAgents(func() []usage.Known {
 		home, _ := homes()
 		var out []usage.Known
 		for _, a := range ClientsIn(builtins(home)) {
 			out = append(out, usage.Known{ID: a.ID, Name: a.Name, Names: append([]string{a.ID}, a.Aliases...), UA: a.UA})
 		}
 		return out
-	}
+	})
 }
 
 // others are clients that reach the gateway without being agents magpie

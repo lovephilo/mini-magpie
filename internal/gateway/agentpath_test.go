@@ -14,11 +14,9 @@ func TestAgentInPath(t *testing.T) {
 	fresh(t)
 	t.Setenv("MAGPIE_ADDR", "")
 	// package agent lists the agents (usage.Agents), and isn't linked here
-	was := usage.PluginAgents
-	usage.PluginAgents = func() []usage.Known {
+	t.Cleanup(usage.SetPluginAgents(func() []usage.Known {
 		return []usage.Known{{ID: "opencode", Names: []string{"opencode"}, UA: []string{"opencode"}}}
-	}
-	t.Cleanup(func() { usage.PluginAgents = was })
+	}))
 	var seen *http.Request
 	h := lanGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen = r }))
 	call := func(path string) *http.Request {

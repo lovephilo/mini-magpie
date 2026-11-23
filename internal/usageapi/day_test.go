@@ -21,9 +21,7 @@ func TestDayOf(t *testing.T) {
 	testenv.SetHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	heldClients := Clients
-	Clients = func() []Client { return []Client{{ID: "claude", Name: "Claude Code", Icon: "claude-color"}} }
-	t.Cleanup(func() { Clients = heldClients })
+	t.Cleanup(SetClients(func() []Client { return []Client{{ID: "claude", Name: "Claude Code", Icon: "claude-color"}} }))
 	now := time.Now()
 	held := usage.Clock
 	usage.Clock = func() time.Time { return now }
@@ -100,9 +98,7 @@ func TestSpanOf(t *testing.T) {
 	testenv.SetHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	heldClients := Clients
-	Clients = func() []Client { return []Client{{ID: "claude", Name: "Claude Code", Icon: "claude-color"}} }
-	t.Cleanup(func() { Clients = heldClients })
+	t.Cleanup(SetClients(func() []Client { return []Client{{ID: "claude", Name: "Claude Code", Icon: "claude-color"}} }))
 	now := time.Now()
 	held := usage.Clock
 	usage.Clock = func() time.Time { return now }

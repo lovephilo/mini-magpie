@@ -109,13 +109,11 @@ func TestBareNameOnSeveralVendorsRefusedWhileGroupsOff(t *testing.T) {
 // for by its model's bare name (#750), stays the group's.
 func TestBareNameOfAGroupSetOnTheAgentStaysTheGroups(t *testing.T) {
 	ownFirstHome(t)
-	old := SetToGroup
-	t.Cleanup(func() { SetToGroup = old })
 	var asked []string
-	SetToGroup = func(agent, gid string) bool {
+	t.Cleanup(SetAgentGroupChecker(func(agent, gid string) bool {
 		asked = append(asked, agent+" "+gid)
 		return gid == "group/auto-gpt-6-luna"
-	}
+	}))
 	r := httptest.NewRequest("POST", "/v1/responses", nil)
 	if to, ok := ownFirst(r, "codex", "gpt-6-luna"); ok {
 		t.Fatalf("set to the group, sent to %s", to)
@@ -123,7 +121,7 @@ func TestBareNameOfAGroupSetOnTheAgentStaysTheGroups(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "codex group/auto-gpt-6-luna" {
 		t.Fatalf("asked %v", asked)
 	}
-	SetToGroup = func(string, string) bool { return false }
+	SetAgentGroupChecker(func(string, string) bool { return false })
 	if to, ok := ownFirst(r, "codex", "gpt-6-luna"); !ok || to != "codex/gpt-6-luna" {
 		t.Fatalf("not set to it: %q %v", to, ok)
 	}
