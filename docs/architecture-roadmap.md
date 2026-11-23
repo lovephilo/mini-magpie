@@ -230,6 +230,41 @@ hard compatibility invariants:
 
 ---
 
+## ADR-004: Bottom-Up Subpackage Decomposition with Zero-Cost Parent Bridges
+
+- **Status**: Accepted (2026-11-24)
+- **Context**: `internal/gateway` (~118k LOC) and `internal/provider` (~65k LOC)
+  combined core transport/wire primitives, protocol codecs, routing rules,
+  persistence, and HTTP/SSE orchestration inside two flat Go packages. Moving
+  large mid-layer slices (such as `ir.go` + all four codecs, or `codex_*`) in
+  a single rewrite would risk wide regressions, churn across hundreds of
+  integration tests, and broken `git blame`.
+- **Decision**:
+  1. Decompose bottom-up along strict one-way dependency layers: extract
+     leaf foundations first (`wirejson`, `stream`, `archive`, `protocol`
+     primitives under `internal/gateway`; `rules` and `quotahist` under
+     `internal/provider`) so higher-level codecs and domain slices can import
+     them cleanly with zero import cycles.
+  2. Always relocate source files via `git mv` to preserve `git blame` and
+     commit history.
+  3. Keep thin zero-cost Go type aliases (`type X = subpkg.X`) and forwarding
+     wrappers in a single bridge file per subpackage inside the parent package
+     (e.g. `internal/gateway/wirejson.go`, `stream.go`, `archive.go`,
+     `protocol.go`; `internal/provider/rules.go`, `quotahist.go`), preserving
+     100% API compatibility for `cli`, `gui`, `tui`, `davsync`, and existing
+     integration tests while new subpackages import the leaf packages directly.
+  4. Replace unsynchronized package-level test knobs encountered during
+     extraction (`bodyStall`, `foldCase`/`ruleHome`, `bucketCap`,
+     `archiveFirstPrune`, `readQuotaHist`) with concurrency-safe atomic or
+     `hook.Slot` setters returning restore closures.
+- **Consequences**:
+  - Each extracted subpackage compiles and runs fast isolated unit tests
+    (<2s under `-race`) without booting `gateway.Server` or `provider` stores.
+  - Parent packages shrink monotonically with zero behavioral regressions and
+    minimal call-site churn.
+
+---
+
 ### Phase 2: Replace Global Mutable Hooks with Explicit Port Slots *(Completed — see ADR-003)*
 - **2A** (`00435b75`): Replaced the 6 infrastructure mutable `func` globals
   (`settings.SSHAddress`, `netproxy.HTTP1`, `edit.Mark`, `catalog.UserSame`,
@@ -242,17 +277,42 @@ hard compatibility invariants:
   added the repository-wide static AST guard test
   `internal/hook/no_mutable_func_globals_test.go`.
 
-### Phase 3: Decompose God Packages (`internal/gateway` & `internal/provider`)
-- Split `internal/gateway` (~118k LOC) into cohesive internal subpackages
-  without changing any HTTP/WS/SSE contract:
-  1. `internal/gateway/protocol` (Chat/Responses/Anthropic/Gemini/IR codecs)
-  2. `internal/gateway/media` (draw/video/speech/audio/embedding/rerank)
-  3. `internal/gateway/tools` (search/browser/MCP/image MCP)
-  4. `internal/gateway/codex` (isolate the 28 `codex_*.go` files behind a clean backend port)
-  5. `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
-  6. `internal/gateway/observability` (trace/conversations/archive/masking)
-- Split `internal/provider` (~65k LOC) into `store`, `quota`, `codex`, and
-  `group` subpackages.
+### Phase 3: Decompose God Packages (`internal/gateway` & `internal/provider`) *(In Progress — see ADR-004)*
+- **Completed Wave 1 foundations (6 subpackages, ~8.4k prod LOC extracted)**:
+  - **3A-1** (`4b1b8425`): `internal/gateway/wirejson` — fast JSON scanner,
+    partial decoder, UTF-8/surrogate sanitizer (`TextBody`), held-body memo
+    cache, and JSON Schema type inference engine.
+  - **3A-2** (`d5568cfe`): `internal/gateway/stream` — SSE reader/writer,
+    bare upstream error framing, HTTP/2 upload `StallGuard` with atomic
+    `BodyStall`/`SetBodyStall`, per-try `TryNet`/`NetTrace`, and
+    protocol-aware `ContentCounter`.
+  - **3A-3** (`23200fe5`): `internal/gateway/archive` — bounded/unlimited
+    temporary-file `Spool`, disk/bucket archive storage & retention pruning,
+    and masked wire-header diagnostics (`HeaderLog`, `CallHeaders`,
+    `UpstreamHeaders`).
+  - **3A-4** (`6ae7ec7b`): `internal/gateway/protocol` — cross-API
+    structured-output `Format` translation, whole-reply-to-SSE conversion,
+    offsetless citation filtering, and Gemini tool schema shaping.
+  - **3B-1** (`fbbc1482`): `internal/provider/rules` — group routing rule
+    DSL parser/formatter, `TimeWindow`, `Cond` evaluator, and cross-platform
+    Unix/Windows/WSL `FolderUnder` matcher.
+  - **3B-2 / 3B-3** (`d8e73107`, `2d42b2fe`): `internal/provider/quotahist` —
+    all three persisted time-series stores (`quota-history.json`,
+    `balance-history.json`, `credits-daily.json`), low-allocation custom JSON
+    serializer, balance burn-rate projection, and `BalanceNumber`.
+- **Remaining Phase 3 extractions**:
+  - `internal/gateway`:
+    1. Grow `internal/gateway/protocol` with IR (`ir.go`) and the Chat /
+       Responses / Anthropic / Gemini codecs (`textcalls.go`,
+       `gemini_free_objects.go`, `chattidy.go`).
+    2. `internal/gateway/media` (draw/video/speech/audio/embedding/rerank)
+    3. `internal/gateway/tools` (search/browser/MCP/image MCP)
+    4. `internal/gateway/codex` (isolate the 28 `codex_*.go` files behind a clean backend port)
+    5. `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
+    6. `internal/gateway/observability` (trace/conversations/masking beside `archive`)
+  - `internal/provider`:
+    - Continue splitting `store`, `codex` wire/account helpers, `group`, and
+      `quota` alerts/refresh orchestration.
 
 ### Phase 4: Real Vertical Slices for Standalone Built-in Plugins
 - Move genuinely self-contained peripheral capabilities (`otel`, `redact`,
