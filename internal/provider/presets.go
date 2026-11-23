@@ -621,12 +621,9 @@ func RegionID(preset, id string) string {
 }
 
 // Preset finds a preset by id, or by an id it carried before
-// (presetAliases), or a partner listed now or before (partners.go).
+// (presetAliases).
 func Preset(id string) *PresetDef {
-	if pr := builtinPreset(id); pr != nil {
-		return pr
-	}
-	return partnerPreset(id)
+	return builtinPreset(id)
 }
 
 // builtinPreset is the preset of that id built into magpie, partners'

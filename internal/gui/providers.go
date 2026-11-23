@@ -582,27 +582,6 @@ type presetJSON struct {
 	// OwnClient: its requests go as a client of the vendor's own
 	// (provider.OwnClient), whatever User-Agent the agent gave
 	OwnClient bool `json:"ownClient,omitempty"`
-	// a partner's tagline by language, and the languages it is listed in
-	Notes map[string]string `json:"notes,omitempty"`
-	Langs []string          `json:"langs,omitempty"`
-	// New: a partner listed since the add sheet last showed the partners,
-	// and not added; the add button marks it
-	New bool `json:"new,omitempty"`
-}
-
-// pluginPartnerJSON is a plugin's partner as the Plugins page lists it: its
-// package, its name and logo, its tagline by language and the languages
-// it is listed in, and its site (a usemagpie.ai/go link, siteHost the
-// host it sends the browser to).
-type pluginPartnerJSON struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Plugin   string            `json:"plugin"`
-	Icon     string            `json:"icon,omitempty"`
-	Notes    map[string]string `json:"notes,omitempty"`
-	Langs    []string          `json:"langs,omitempty"`
-	Website  string            `json:"website,omitempty"`
-	SiteHost string            `json:"siteHost,omitempty"`
 }
 
 type gatewayJSON struct {
@@ -698,12 +677,9 @@ type providersJSON struct {
 	Providers []providerJSON `json:"providers"`
 	Presets   []presetJSON   `json:"presets"`
 	// SavedPresets describe existing providers for editing and duplicating.
-	SavedPresets []presetJSON `json:"savedPresets,omitempty"`
-	// PluginPartners are the partners whose product is a plugin: the
-	// Plugins page lists them first in Discover
-	PluginPartners []pluginPartnerJSON `json:"pluginPartners,omitempty"`
-	Excluded       []excludedJSON      `json:"excluded"` // sign-ins magpie found but will not share
-	Gateway        gatewayJSON         `json:"gateway"`
+	SavedPresets []presetJSON   `json:"savedPresets,omitempty"`
+	Excluded     []excludedJSON `json:"excluded"` // sign-ins magpie found but will not share
+	Gateway      gatewayJSON    `json:"gateway"`
 	// Plugins are the providers the plugins sign in to, for the add sheet
 	Plugins []pluginSubJSON `json:"plugins"`
 	// Moved is the agents the change moved off models it stopped serving
@@ -1352,9 +1328,6 @@ func providersState() providersJSON {
 		saved.NoKey, saved.KeyHint = false, ""
 		s.SavedPresets = append(s.SavedPresets, presetJSON{PresetDef: saved, Added: true, OwnClient: presetOwnClient(saved)})
 	}
-	for _, pa := range provider.PluginPartners() {
-		s.PluginPartners = append(s.PluginPartners, pluginPartnerJSON{ID: pa.ID, Name: pa.Name, Plugin: pa.Plugin, Icon: pa.Icon, Notes: pa.Notes, Langs: pa.Langs, Website: pa.Website, SiteHost: pa.SiteHost})
-	}
 	cat, models := provider.CatalogGroups()
 	s.Gateway = gatewayJSON{URL: gateway.URL(), OnNetwork: gateway.OnNetwork(), Models: models, Calls: []gateway.Call{}, Groups: []gwGroupJSON{}}
 	s.Gateway.LAN = settings.Shared().LAN || s.Gateway.OnNetwork
@@ -1415,11 +1388,6 @@ func providersState() providersJSON {
 	s.Fetching = provider.FetchingNew()
 	return s
 }
-
-// sponsorMail is where the Add sheet's "Become a sponsor" writes to, the
-// same address and subject as usemagpie.ai's; /api/open opens this one
-// mailto: link and no other
-const sponsorMail = "mailto:yetoneful@gmail.com?subject=Sponsoring%20magpie"
 
 // appLink hands an app's import link over once something here opens it
 // (agent.OpenAppLink); tests stand in for the system's answer.
@@ -3315,31 +3283,12 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		}
 		rw.WriteHeader(http.StatusNoContent)
 	})
-	// the add sheet and the Plugins page count what they showed of the
-	// partners and what was opened of them (provider.CountPartner); only
-	// listed partners count.
-	// Those shown are no longer new (provider.NoticePartners).
-	mux.HandleFunc("POST /api/partner", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct {
-			What string
-			IDs  []string
-		}
-		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
-		if len(in.IDs) <= provider.MaxPartners {
-			provider.CountPartner(in.What, in.IDs...)
-			if in.What == provider.PartnerShown {
-				provider.NoticePartners(in.IDs...)
-			}
-		}
-		rw.WriteHeader(http.StatusNoContent)
-	})
 	mux.HandleFunc("POST /api/open", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct{ URL string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		// and System Settings' Login Items, where Open at login is allowed
-		// again: that one pane, not System Settings' scheme at large; and
-		// the Add sheet's "Become a sponsor", that one address, not mailto:
-		if in.URL == sponsorMail || strings.HasPrefix(in.URL, "https://") || strings.HasPrefix(in.URL, "http://") || strings.HasPrefix(in.URL, agent.CindyScheme) || strings.HasPrefix(in.URL, agent.AionUiScheme) || strings.HasPrefix(in.URL, agent.CherryStudioScheme) || in.URL == autostart.LoginItemsURL {
+		// again: that one pane, not System Settings' scheme at large
+		if strings.HasPrefix(in.URL, "https://") || strings.HasPrefix(in.URL, "http://") || strings.HasPrefix(in.URL, agent.CindyScheme) || strings.HasPrefix(in.URL, agent.AionUiScheme) || strings.HasPrefix(in.URL, agent.CherryStudioScheme) || in.URL == autostart.LoginItemsURL {
 			open := w.OpenURL
 			// an app's import link is handed over only when something
 			// here opens it: the system says nothing when nothing does,

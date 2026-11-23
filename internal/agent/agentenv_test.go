@@ -29,7 +29,6 @@ var notAnAgent = map[string]string{
 	"MAGPIE_TRUST_PROXY":    "magpie's own: a proxy here signs its clients in (#1022)",
 	"MAGPIE_EFFORT_UPDATES": "magpie's own switch for effort updates (#617)",
 	"MAGPIE_SITE_ORIGIN":    "a site origin magpie's Omarchy theme answers, to try the site locally",
-	"MAGPIE_PARTNERS":       "where magpie's own partner list is read from (a URL, or off), not a folder",
 	"GIT_SSH":               "the user's own SSH program for git, which a skill fetched with their git keeps",
 	"GIT_SSH_COMMAND":       "the same, as a command",
 	"XDG_CURRENT_DESKTOP":   "the desktop the user runs, which says whether xdg-mime's answer about an app's links is the whole one (agent.OpenAppLink), not a folder",
