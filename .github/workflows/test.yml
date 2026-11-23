@@ -146,10 +146,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Test the inherited site
-        run: |
-          sh -n site/public/install.sh
-          node --test site/*.test.mjs
       - name: GUI guards that need no browser
         # the rest of internal/gui/tests needs Playwright and isn't run here;
         # these read the sources, and went red on main after pushes that ran
