@@ -155,13 +155,6 @@ func geminiKeySearches(p provider.Provider) bool {
 	return p.Account == nil && !p.IsPlugin() && searchesItself(p, provider.Gemini)
 }
 
-// searchModel is a model Code Assist runs googleSearch for: Gemini's, not
-// Claude's or GPT-OSS's on Antigravity, nor an image model.
-func searchModel(model string) bool {
-	l := strings.ToLower(model)
-	return strings.Contains(l, "gemini") && !catalog.DrawsID(l)
-}
-
 // searchesFor is searchesItself for one request: a Google sign-in's Gemini
 // searches by itself only for a request without function tools.
 func searchesFor(p provider.Provider, proto provider.Protocol, model string, req *Request) bool {
@@ -644,18 +637,6 @@ func searcherReady(p provider.Provider) (string, bool) {
 	}
 	c, ready := smallReadyOf(p, keptSmallCands(p, "search", keep), provider.Anthropic)
 	return c.id, ready
-}
-
-// searchTool is the tool a model that can't search is given, under a name
-// the client's own tools leave free.
-func searchTool(tools []Tool) Tool {
-	name := "web_search"
-	for slices.ContainsFunc(tools, func(t Tool) bool { return t.Name == name }) {
-		name = "magpie_" + name
-	}
-	return Tool{Name: name,
-		Description: "Search the web for current information: news, releases, documentation, prices, anything after your training or that you are unsure of. Returns what the pages found say, with their URLs. Cite the URLs you use.",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"What to search for"}},"required":["query"]}`)}
 }
 
 const searchSystem = "You are a web search tool. Search the web for what is asked and report what the results say: the facts that answer it, as specifically as they are given (numbers, dates, versions, names), each with the title and URL of its page. Report only what the pages say; don't answer from memory, don't add advice. Be concise."

@@ -1731,7 +1731,7 @@ func (e *anthropicEncoder) Event(ev Event) {
 // any event before it ("Unexpected event order, got ping before
 // message_start"), and Anthropic sends none.
 func (e *anthropicEncoder) Keepalive() {
-	if !e.started || !e.pinged.IsZero() && time.Since(e.pinged) < pingEvery {
+	if !e.started || !e.pinged.IsZero() && time.Since(e.pinged) < pingEvery() {
 		e.w.Comment("keepalive")
 		return
 	}

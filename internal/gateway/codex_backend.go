@@ -50,8 +50,6 @@ var codexAPIBase = "https://api.openai.com/v1"
 // only magpie reads back (codexsummary).
 const magpieCompaction = codexsummary.Mark
 
-var nativeSealedAgentPayload = lazyre.New(`^gAAAAA[A-Za-z0-9_-]+={0,2}$`)
-
 // codexCompactPrompt and codexSummaryPrefix are Codex's own (Apache-2.0,
 // openai/codex, prompts/templates/compact).
 const codexCompactPrompt = `You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
@@ -3197,16 +3195,6 @@ func itemCitesWithoutOffsets(it []byte) bool {
 
 // openaiItemPrefix is the id prefix OpenAI takes for each kind of call item
 // a vendor's reply may have handed Codex with another: magpie, or the
-// vendor, gave a tool search's and a custom tool's call a function_call's
-// id (fc_…), and Codex hands the item back on every later turn. OpenAI's
-// own models and the ChatGPT backend turn the whole request away ("Invalid
-// 'input[98].id': 'fc_…'. Expected an ID that begins with 'tsc'", "…with
-// 'ctc'"), Codex's compaction with it.
-var openaiItemPrefix = map[string]string{
-	"tool_search_call": "tsc_",
-	"custom_tool_call": "ctc_",
-}
-
 // callItemIDs is a Responses request whose call items have ids OpenAI
 // takes (openaiItemPrefix): fc_X goes as tsc_X or ctc_X, the call_id the
 // call's output names it by as it was, and the rest of the request byte
@@ -3508,12 +3496,6 @@ func boundCallIDs(body []byte) []byte {
 var openaiOnly = [][]byte{[]byte(`"internal_chat_message_metadata_passthrough"`),
 	[]byte(`"encrypted_function_args"`), []byte(`"stream_options"`), []byte(`"configuration_update"`),
 	[]byte(`"` + outputReplay + `"`), []byte(`"encrypted_content"`)}
-
-// outputReplay is what Codex asks OpenAI for with output token replay on
-// (client.rs): each message's and call's own sealed copy. Copilot's
-// /responses refuses it ("Invalid value: 'output.encrypted_content'",
-// echo_ts), as an API that isn't OpenAI's may.
-const outputReplay = "output.encrypted_content"
 
 // keepsSeal are the input items whose encrypted_content Codex sends any
 // provider (ResponseItem::clear_encrypted_content leaves only these): a

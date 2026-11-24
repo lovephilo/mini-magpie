@@ -62,10 +62,6 @@ func askedOutput(p provider.Provider, model string) int {
 	return 0
 }
 
-// defaultMaxTokens is what a request naming no reply limit is sent on
-// Anthropic's API for a model whose limit isn't known.
-const defaultMaxTokens = 16384
-
 // withMaxOutput is body, in proto's words, asking for a reply of at most
 // limit tokens: a request that asks for more is lowered to limit, and
 // Anthropic's thinking budget, which must be under it, with it. A request

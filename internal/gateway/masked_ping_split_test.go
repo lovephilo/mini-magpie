@@ -26,9 +26,7 @@ import (
 func TestMaskedToolArgsSplitAroundPing(t *testing.T) {
 	fresh(t)
 	quietFast(t)
-	pe := pingEvery
-	pingEvery = 10 * time.Millisecond
-	t.Cleanup(func() { pingEvery = pe })
+	t.Cleanup(setPingEvery(10 * time.Millisecond))
 	const email = "moon.shard@proton.me"
 	heard := make(chan struct{})
 	var timedOut atomic.Bool

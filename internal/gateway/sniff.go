@@ -277,15 +277,6 @@ func (s *usageSniffer) saw(model string) {
 	}
 }
 
-// lastEvent reports whether an event of this type ends a stream.
-func lastEvent(t string) bool {
-	switch t {
-	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
-		return true
-	}
-	return false
-}
-
 // whole reports whether the stream got to its last event; call it once
 // the body has ended.
 func (s *usageSniffer) whole() bool {

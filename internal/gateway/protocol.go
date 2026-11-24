@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/provider"
@@ -80,6 +81,13 @@ const (
 	liteHeader          = protocol.LiteHeader
 	liteNamespace       = protocol.LiteNamespace
 	citedTextMost       = protocol.CitedTextMost
+	refusedStatus       = protocol.RefusedStatus
+	emptyReply          = protocol.EmptyReply
+	reloopedError       = protocol.ReloopedError
+	highRiskRefusal     = protocol.HighRiskRefusal
+	defaultMaxTokens    = protocol.DefaultMaxTokens
+	classifierRoom      = protocol.ClassifierRoom
+	outputReplay        = protocol.OutputReplay
 
 	Text          = protocol.Text
 	Image         = protocol.Image
@@ -109,16 +117,25 @@ const (
 )
 
 var (
-	safeIDChars            = protocol.SafeIDChars
-	customToolRefusal      = protocol.CustomToolRefusal
-	idlessReasoningRefusal = protocol.IDlessReasoningRefusal
-	effortRank             = protocol.EffortRank
-	billingHeader          = protocol.BillingHeader
-	anthropicModel         = protocol.AnthropicModel
-	prefillRefusal         = protocol.PrefillRefusal
-	toolStrictRefusal      = protocol.ToolStrictRefusal
-	contentParts           = protocol.ContentParts
-	contentPartsSpace      = protocol.ContentPartsSpace
+	safeIDChars              = protocol.SafeIDChars
+	customToolRefusal        = protocol.CustomToolRefusal
+	idlessReasoningRefusal   = protocol.IDlessReasoningRefusal
+	effortRank               = protocol.EffortRank
+	billingHeader            = protocol.BillingHeader
+	anthropicModel           = protocol.AnthropicModel
+	prefillRefusal           = protocol.PrefillRefusal
+	toolStrictRefusal        = protocol.ToolStrictRefusal
+	contentParts             = protocol.ContentParts
+	contentPartsSpace        = protocol.ContentPartsSpace
+	filterReasons            = protocol.FilterReasons
+	tooLongRe                = protocol.TooLongRe
+	paceWords                = protocol.PaceWords
+	nativeSealedAgentPayload = protocol.NativeSealedAgentPayload
+	openaiItemPrefix         = protocol.OpenAIItemPrefix
+	mandatoryReasoning       = protocol.MandatoryReasoning
+	effortLevelsNamed        = protocol.EffortLevelsNamed
+	noneQuoted               = protocol.NoneQuoted
+	otherOffNamed            = protocol.OtherOffNamed
 )
 
 func newID() string                   { return protocol.NewID() }
@@ -337,6 +354,45 @@ func addTool(tools []any, have map[string]map[string]any, tm map[string]any) []a
 }
 func citesOf(line string, hits []Hit) []map[string]any { return protocol.CitesOf(line, hits) }
 func firstRunes(s string, n int) string                { return protocol.FirstRunes(s, n) }
+
+func upstreamOf(b []byte) string   { return protocol.UpstreamOf(b) }
+func upstreamStop(b []byte) string { return protocol.UpstreamStop(b) }
+func replyEnds(proto provider.Protocol, data, stop string) bool {
+	return protocol.ReplyEnds(proto, data, stop)
+}
+func lastEvent(t string) bool                { return protocol.LastEvent(t) }
+func geminiEnds(data []byte) bool            { return protocol.GeminiEnds(data) }
+func geminiKin(p provider.Protocol) bool     { return protocol.GeminiKin(p) }
+func eventType(data string) string           { return protocol.EventType(data) }
+func carriedError(data string) (Event, bool) { return protocol.CarriedError(data) }
+func streamErrorText(data string, errs ...json.RawMessage) string {
+	return protocol.StreamErrorText(data, errs...)
+}
+
+func refusedNote(reason string) string        { return protocol.RefusedNote(reason) }
+func errorCode(raw json.RawMessage) string    { return protocol.ErrorCode(raw) }
+func policyRefusal(raw []byte) (string, bool) { return protocol.PolicyRefusal(raw) }
+func filterRefused(data string) (string, int, json.RawMessage) {
+	return protocol.FilterRefused(data)
+}
+func refusedCode(data string) string      { return protocol.RefusedCode(data) }
+func tooLong(status int, msg string) bool { return protocol.TooLong(status, msg) }
+func magpieSaid(msg string) bool          { return protocol.MagpieSaid(msg) }
+func textStatus(msg string) int           { return protocol.TextStatus(msg) }
+func namedStatusOf(errRaw []byte) int     { return protocol.NamedStatusOf(errRaw) }
+func namedStatus(body []byte) int         { return protocol.NamedStatus(body) }
+
+func pingEvery() time.Duration            { return protocol.PingEvery() }
+func setPingEvery(d time.Duration) func() { return protocol.SetPingEvery(d) }
+func offEffort(e string) bool             { return protocol.OffEffort(e) }
+func onEffort(p provider.Provider, model string) string {
+	return protocol.OnEffort(p, model)
+}
+func chatPrefill(host, model string) string     { return protocol.ChatPrefill(host, model) }
+func searchModel(model string) bool             { return protocol.SearchModel(model) }
+func searchTool(tools []Tool) Tool              { return protocol.SearchTool(tools) }
+func toolRefs(content json.RawMessage) []string { return protocol.ToolRefs(content) }
+func outputConfigEffort(body []byte) string     { return protocol.OutputConfigEffort(body) }
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

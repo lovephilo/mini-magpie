@@ -38,9 +38,7 @@ func keepFast(t *testing.T, gap, every, longest time.Duration) {
 func TestTranslatedStreamKeepsClientAlive(t *testing.T) {
 	keepFast(t, 10*time.Millisecond, keepaliveEvery, keepaliveLongest)
 	const quietFor, idleFor = 1500 * time.Millisecond, 500 * time.Millisecond
-	pe := pingEvery
-	pingEvery = 100 * time.Millisecond
-	t.Cleanup(func() { pingEvery = pe })
+	t.Cleanup(setPingEvery(100 * time.Millisecond))
 	for _, c := range []struct {
 		name, path, body, done, ping string // done: the reply's last event
 		upChat                       bool
@@ -179,8 +177,8 @@ func TestTranslatedStreamKeepsClientAlive(t *testing.T) {
 			}
 			// one each pingEvery over quietFor, and room for the first
 			// and a slow scheduler's catch-up
-			if most := int(quietFor/pingEvery) + 5; c.ping == `"type":"ping"` && pings > most {
-				t.Fatalf("%d pings in %v, want at most %d (one each %v)", pings, quietFor, most, pingEvery)
+			if most := int(quietFor/pingEvery()) + 5; c.ping == `"type":"ping"` && pings > most {
+				t.Fatalf("%d pings in %v, want at most %d (one each %v)", pings, quietFor, most, pingEvery())
 			}
 		})
 	}
@@ -201,9 +199,10 @@ func TestTranslatedStreamKeepsClientAlive(t *testing.T) {
 func TestTranslatedSilenceKeptAliveForABound(t *testing.T) {
 	const every, bound = 20 * time.Millisecond, time.Second
 	keepFast(t, 10*time.Millisecond, every, 100*time.Millisecond)
-	k, w, q, p, l := keepHeldAfter, watchEvery, agentQuietMost, pingEvery, translatedQuietLongest
-	keepHeldAfter, watchEvery, agentQuietMost, pingEvery, translatedQuietLongest = 30*time.Millisecond, 10*time.Millisecond, 200*time.Millisecond, every, bound
-	t.Cleanup(func() { keepHeldAfter, watchEvery, agentQuietMost, pingEvery, translatedQuietLongest = k, w, q, p, l })
+	k, w, q, l := keepHeldAfter, watchEvery, agentQuietMost, translatedQuietLongest
+	keepHeldAfter, watchEvery, agentQuietMost, translatedQuietLongest = 30*time.Millisecond, 10*time.Millisecond, 200*time.Millisecond, bound
+	t.Cleanup(setPingEvery(every))
+	t.Cleanup(func() { keepHeldAfter, watchEvery, agentQuietMost, translatedQuietLongest = k, w, q, l })
 	for _, c := range []struct {
 		name, path, body, alive string
 		upChat                  bool // the provider speaks Chat, else Responses
@@ -366,9 +365,7 @@ func TestTraceKeepsInflight(t *testing.T) {
 // sends none, so a keepalive before it is a comment; after it a ping, at
 // most one each pingEvery, comments in between.
 func TestAnthropicKeepaliveBeforeStartIsAComment(t *testing.T) {
-	was := pingEvery
-	pingEvery = time.Hour
-	t.Cleanup(func() { pingEvery = was })
+	t.Cleanup(setPingEvery(time.Hour))
 	rec := httptest.NewRecorder()
 	e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
 	e.Keepalive()

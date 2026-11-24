@@ -114,11 +114,6 @@ func AutoModeAnswered(p provider.Provider, model string) bool {
 	return AutoModeReviewable(p, model) && provider.HostOf(p.Base(provider.Anthropic)) == "api.anthropic.com"
 }
 
-// classifierRoom is what a model that reasons is given on top of the
-// classifier's own budget, as Claude Code gives a Claude model that can't
-// turn its thinking off.
-const classifierRoom = 2048
-
 // autoModeClassifier reports whether req is Claude Code's auto mode
 // classifier asking about an action.
 func autoModeClassifier(req *Request) bool {
