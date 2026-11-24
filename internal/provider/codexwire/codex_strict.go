@@ -1,4 +1,4 @@
-package provider
+package codexwire
 
 import (
 	"strings"
@@ -27,11 +27,11 @@ import (
 // refuse the request otherwise. Each rule was tried on the backend on
 // 2026-11-19 with strict true.
 
-// codexToolStrict gives every function tool of m, a Responses request for
+// FixToolStrict gives every function tool of m, a Responses request for
 // the ChatGPT backend, a strict the backend can compile, as above: where
-// the tools are read is where codexToolNames reads them. It says whether
+// the tools are read is where FixToolNames reads them. It says whether
 // it changed one.
-func codexToolStrict(m map[string]any) bool {
+func FixToolStrict(m map[string]any) bool {
 	changed := false
 	var tools func(ts []any)
 	tools = func(ts []any) {
@@ -39,7 +39,7 @@ func codexToolStrict(m map[string]any) bool {
 			tm, _ := t.(map[string]any)
 			switch tm["type"] {
 			case "function":
-				if codexStrictTool(tm) {
+				if StrictTool(tm) {
 					changed = true
 				}
 			case "namespace":
@@ -62,9 +62,9 @@ func codexToolStrict(m map[string]any) bool {
 	return changed
 }
 
-// codexStrictTool sets one function tool's strict as codexToolStrict
+// StrictTool sets one function tool's strict as FixToolStrict
 // says, and says whether it changed the tool.
-func codexStrictTool(t map[string]any) bool {
+func StrictTool(t map[string]any) bool {
 	if s, ok := t["strict"].(bool); !ok {
 		// left out (or not a bool): false, as Codex says it
 		t["strict"] = false

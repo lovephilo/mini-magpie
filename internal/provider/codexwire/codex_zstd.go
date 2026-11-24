@@ -1,4 +1,4 @@
-package provider
+package codexwire
 
 import (
 	"net/http"
@@ -36,9 +36,11 @@ import (
 // Mac. A 1 MiB turn encodes in about half a millisecond, so two coders in
 // low-memory mode keep up with dozens of agents and hold ~9 MB. Neither
 // option changes the bytes sent.
-var codexZstd = newCodexZstd()
+var codexZstd = NewZstdEncoder()
 
-func newCodexZstd() *zstd.Encoder {
+// NewZstdEncoder returns a level-3 zstd encoder tuned to Codex's 2 MiB window
+// and low-memory mode.
+func NewZstdEncoder() *zstd.Encoder {
 	z, _ := zstd.NewWriter(nil,
 		zstd.WithEncoderLevel(zstd.SpeedDefault),
 		zstd.WithEncoderCRC(false),
@@ -64,11 +66,11 @@ func CodexZstdForTests(on bool) (restore func()) {
 
 // CodexCompressed sends req's body, body, zstd-compressed as Codex's own
 // client sends it, when req is a turn to the ChatGPT backend
-// (CodexBase/responses), and as it is otherwise. It is called once the
+// (codexBase/responses), and as it is otherwise. It is called once the
 // body is final and signed, and returns the bytes that go on the wire. The
 // body is still the plain body everywhere magpie keeps or shows it.
-func CodexCompressed(req *http.Request, body []byte) int {
-	if req.Method != http.MethodPost || codexZstdOff.Load() || !codexTurnURL(req.URL) {
+func CodexCompressed(req *http.Request, body []byte, codexBase string) int {
+	if req.Method != http.MethodPost || codexZstdOff.Load() || !CodexTurnURL(req.URL, codexBase) {
 		return len(body)
 	}
 	if enc := req.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
@@ -81,12 +83,9 @@ func CodexCompressed(req *http.Request, body []byte) int {
 	return len(z)
 }
 
-// codexTurnURL is CodexBase's /responses, where Codex sends a turn.
-func codexTurnURL(u *url.URL) bool {
-	base, err := url.Parse(CodexBase)
+// CodexTurnURL says whether u is codexBase's /responses, where Codex sends
+// a turn.
+func CodexTurnURL(u *url.URL, codexBase string) bool {
+	base, err := url.Parse(codexBase)
 	return err == nil && u != nil && strings.EqualFold(u.Host, base.Host) && u.Path == base.Path+"/responses"
 }
-
-// CodexTurnURL says whether u is CodexBase's /responses, where Codex sends
-// a turn.
-func CodexTurnURL(u *url.URL) bool { return codexTurnURL(u) }

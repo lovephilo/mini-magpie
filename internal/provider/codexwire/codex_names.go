@@ -1,4 +1,7 @@
-package provider
+// Package codexwire implements the ChatGPT/Codex Responses wire formatting:
+// request body shaping, tool name/strict-schema normalization, zstd turn
+// compression, zero-retention sent bodies, and Codex CLI/Desktop headers.
+package codexwire
 
 import (
 	"bytes"
@@ -78,7 +81,7 @@ func CodexToolNames(body []byte) []byte {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var m map[string]any
-	if dec.Decode(&m) != nil || m == nil || !codexToolNames(m) {
+	if dec.Decode(&m) != nil || m == nil || !FixToolNames(m) {
 		return body
 	}
 	var buf bytes.Buffer
@@ -135,12 +138,12 @@ func codexNamesBad(body []byte) bool {
 	return bad
 }
 
-// codexToolNames makes every tool name in m, a Responses request, one the
+// FixToolNames makes every tool name in m, a Responses request, one the
 // backend takes: a function's or a custom tool's in tools (a namespace's
 // own among them), in an additional_tools item or a tool search's output,
 // a call's in the input, and the one tool_choice names. It says whether
 // it changed one.
-func codexToolNames(m map[string]any) bool {
+func FixToolNames(m map[string]any) bool {
 	changed := false
 	fix := func(o map[string]any) {
 		if n, ok := o["name"].(string); ok {

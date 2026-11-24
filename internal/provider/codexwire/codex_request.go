@@ -1,4 +1,4 @@
-package provider
+package codexwire
 
 import (
 	"bytes"
@@ -27,9 +27,15 @@ import (
 // /codex/responses answers 404 "Model not found" for a model its own
 // /codex/models lists.
 
-// codexSign authenticates a request to the ChatGPT backend with the
-// tokens token hands out, and says it comes from Codex CLI.
-func codexSign(token func(context.Context) (tok, accountID string, err error)) func(context.Context, *http.Request, []byte) error {
+// Sign authenticates a request to the ChatGPT backend with the tokens
+// token hands out, using versionFn/newerVersionFn/clientFn to populate
+// Codex CLI or Codex Desktop headers.
+func Sign(
+	token func(context.Context) (tok, accountID string, err error),
+	versionFn func() string,
+	newerVersionFn func(a, b string) string,
+	clientFn func() string,
+) func(context.Context, *http.Request, []byte) error {
 	return func(ctx context.Context, req *http.Request, body []byte) error {
 		tok, accountID, err := token(ctx)
 		if err != nil {
@@ -42,9 +48,9 @@ func codexSign(token func(context.Context) (tok, accountID string, err error)) f
 		req.Header.Set("OpenAI-Beta", "responses=experimental")
 		// the version and the User-Agent name one Codex, never older than
 		// the client whose request this is (its version header, relayed)
-		ver := newerVersion(codexVersion(), req.Header.Get("version"))
+		ver := newerVersionFn(versionFn(), req.Header.Get("version"))
 		req.Header.Set("version", ver)
-		codexClientHeaders(req.Header, ver)
+		ClientHeaders(req.Header, ver, clientFn())
 		if body == nil {
 			return nil
 		}
@@ -54,7 +60,7 @@ func codexSign(token func(context.Context) (tok, accountID string, err error)) f
 	}
 }
 
-// codexClientHeaders are what every request Codex CLI makes carries,
+// ClientHeaders are what every request Codex CLI makes carries,
 // whatever it is for: its originator and its User-Agent, naming Codex of
 // version ver (codex-rs login/src/auth/default_client.rs default_headers,
 // which its token refresh, its /wham reads and its model requests are all
@@ -62,17 +68,15 @@ func codexSign(token func(context.Context) (tok, accountID string, err error)) f
 // (/wham/usage, the reset credits, the token refresh) went with Go's
 // User-Agent and no originator, unlike any request Codex makes.
 //
-// Which Codex that is is settings.CodexClient's: Codex CLI by default, the
-// Codex app when the user chose it (ouhthuo on X: the backend routes some
-// models by the client's originator).
-func codexClientHeaders(h http.Header, ver string) {
-	if CodexClient() == "desktop" {
+// client is settings.CodexClient: "" for Codex CLI, "desktop" for the Codex app.
+func ClientHeaders(h http.Header, ver, client string) {
+	if client == "desktop" {
 		h.Set("originator", codexDesktopOriginator)
 		h.Set("User-Agent", codexDesktopUserAgent(ver))
 		return
 	}
 	h.Set("originator", "codex_cli_rs")
-	h.Set("User-Agent", codexUserAgent(ver))
+	h.Set("User-Agent", UserAgent(ver))
 }
 
 // codexDesktopOriginator is the originator the Codex app gives
@@ -91,19 +95,19 @@ const codexDesktopBuild = "26.1026.10807"
 // Desktop; 26.1026.10807)". The terminal is "unknown" on every system,
 // since the app has none.
 func codexDesktopUserAgent(v string) string {
-	ua := codexUserAgent(v)
+	ua := UserAgent(v)
 	if i := strings.Index(ua, ") "); i >= 0 {
 		ua = ua[:i+2]
 	}
 	return codexDesktopOriginator + strings.TrimPrefix(ua, "codex_cli_rs") + "unknown (" + codexDesktopOriginator + "; " + codexDesktopBuild + ")"
 }
 
-// codexAccountHeaders are the headers of a call Codex makes about the
+// AccountHeaders are the headers of a call Codex makes about the
 // ChatGPT account (its /wham reads): the account it is about and
-// codexClientHeaders. Codex sends no version header with them.
-func codexAccountHeaders(accountID string) map[string]string {
+// ClientHeaders. Codex sends no version header with them.
+func AccountHeaders(accountID, ver, client string) map[string]string {
 	h := http.Header{}
-	codexClientHeaders(h, codexVersion())
+	ClientHeaders(h, ver, client)
 	m := map[string]string{"chatgpt-account-id": accountID}
 	for k := range h {
 		m[k] = h.Get(k)
@@ -137,9 +141,9 @@ var codexUA struct {
 	os string
 }
 
-// codexUserAgent is the User-Agent Codex CLI of version v sends:
+// UserAgent is the User-Agent Codex CLI of version v sends:
 // "codex_cli_rs/0.155.1 (Mac OS 26.6.0; arm64) Apple_Terminal/455".
-func codexUserAgent(v string) string {
+func UserAgent(v string) string {
 	codexUA.Do(func() { codexUA.os = codexOS() })
 	arch := map[string]string{"arm64": "arm64", "amd64": "x86_64"}[runtime.GOARCH]
 	if arch == "" {
@@ -190,9 +194,9 @@ func codexOS() string {
 	return "Linux"
 }
 
-// codexPromptsPath is where the instructions of the account's models are
+// PromptsPath is where the instructions of the account's models are
 // kept, next to its model list, for every magpie process to find.
-func codexPromptsPath() string {
+func PromptsPath() string {
 	return filepath.Join(filepath.Dir(catalog.LivePath("codex")), "codex-prompts.json")
 }
 
@@ -222,14 +226,14 @@ func codexPrompts(b []byte) map[string]string {
 	return out
 }
 
-// saveCodexPrompts keeps the instructions a /codex/models answer carries,
+// SavePrompts keeps the instructions a /codex/models answer carries,
 // adding to those of models it doesn't list (another account's).
-func saveCodexPrompts(b []byte) {
+func SavePrompts(b []byte) {
 	fresh := codexPrompts(b)
 	if len(fresh) == 0 {
 		return
 	}
-	path := codexPromptsPath()
+	path := PromptsPath()
 	all := map[string]string{}
 	if old, err := os.ReadFile(path); err == nil {
 		json.Unmarshal(old, &all)
@@ -284,12 +288,12 @@ func (f *promptFile) get(path, model string, parse func([]byte) map[string]strin
 
 var savedPrompts, codexCLIPrompts promptFile
 
-// codexInstructions is what Codex CLI would send as a model's
+// Instructions is what Codex CLI would send as a model's
 // instructions: the account's model list's, Codex CLI's own copy of it
 // when magpie hasn't asked yet, else its bundled catalog's for the model,
 // or Codex's prompt for a model it doesn't know (codexcat.Official).
-func codexInstructions(model string) string {
-	if s, ok := savedPrompts.get(codexPromptsPath(), model, func(b []byte) map[string]string {
+func Instructions(model string) string {
+	if s, ok := savedPrompts.get(PromptsPath(), model, func(b []byte) map[string]string {
 		var m map[string]string
 		json.Unmarshal(b, &m)
 		return m
@@ -302,12 +306,12 @@ func codexInstructions(model string) string {
 	return codexcat.Official(model)
 }
 
-// codexBody makes a Responses request the one Codex CLI would send: it
+// Body makes a Responses request the one Codex CLI would send: it
 // streams only, keeps nothing (so its items carry no ids), carries Codex's
 // instructions — the client's own riding first in the input — and rejects
 // the sampling knobs, explicit cache options and any service tier but
 // Fast's ("fast" sent as "priority") and Ultrafast's.
-func codexBody(body []byte) []byte {
+func Body(body []byte) []byte {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var m map[string]any
@@ -337,7 +341,7 @@ func codexBody(body []byte) []byte {
 			"content": []any{map[string]any{"type": "input_text", "text": s}}}}
 	}
 	input, _ := m["input"].([]any)
-	input = codexInput(input)
+	input = Input(input)
 	own, _ := m["instructions"].(string)
 	if k, _ := m["prompt_cache_key"].(string); k == "" {
 		if k = conversationKey(own, input); k != "" {
@@ -353,7 +357,7 @@ func codexBody(body []byte) []byte {
 	lite := strings.TrimSpace(own) == "" && codexLite(m, input)
 	codex := ""
 	if !lite {
-		codex = codexInstructions(model)
+		codex = Instructions(model)
 	}
 	if strings.TrimSpace(own) != "" {
 		if firstLine(own) == firstLine(codex) {
@@ -383,10 +387,10 @@ func codexBody(body []byte) []byte {
 	declareSearch(m, false)
 	// a call's name the backend refuses, in a history another provider's
 	// model wrote, turned the whole request away (codex_names.go)
-	codexToolNames(m)
+	FixToolNames(m)
 	// and a tool's schema the backend's strict mode can't compile, a
 	// oneOf above all, turned it away too (codex_strict.go)
-	codexToolStrict(m)
+	FixToolStrict(m)
 	if _, ok := m["parallel_tool_calls"]; !ok {
 		m["parallel_tool_calls"] = true
 	}
@@ -495,12 +499,12 @@ func BoundCallID(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// codexInput makes input items fit a request that keeps nothing: no
+// Input makes input items fit a request that keeps nothing: no
 // references to stored items, no ids (nor a message's status, which goes
 // with its id), a tool's output without its call
 // kept as a message saying what it was, and no system role, which the
 // backend rejects (developer keeps what it means in its place).
-func codexInput(input []any) []any {
+func Input(input []any) []any {
 	calls := map[string]string{} // call id → the type of its output
 	for _, item := range input {
 		it, _ := item.(map[string]any)
