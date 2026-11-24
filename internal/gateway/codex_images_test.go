@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"container/list"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/media"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -30,7 +30,7 @@ import (
 // (codex-rs/utils/image/src/image_tests.rs) and a MacBook's full-screen
 // screenshot as ylorn's would be.
 func TestCodexImageSizeAsCodex(t *testing.T) {
-	high, original := imageLimits{2048, 2500}, imageLimits{6000, 10000}
+	high, original := imageLimits{Side: 2048, Patches: 2500}, imageLimits{Side: 6000, Patches: 10000}
 	for _, c := range []struct {
 		l            imageLimits
 		w, h, ow, oh int
@@ -42,7 +42,7 @@ func TestCodexImageSizeAsCodex(t *testing.T) {
 		{original, 4096, 2048, 4096, 2048},
 		{high, 3456, 2234, 1979, 1280},
 	} {
-		if w, h := c.l.size(c.w, c.h); w != c.ow || h != c.oh {
+		if w, h := c.l.Size(c.w, c.h); w != c.ow || h != c.oh {
 			t.Errorf("%v %dx%d → %dx%d, Codex gives %dx%d", c.l, c.w, c.h, w, h, c.ow, c.oh)
 		}
 	}
@@ -276,11 +276,9 @@ func TestCodexAccountGetsScreenshotAtCodexSize(t *testing.T) {
 // budget bytes, and counts the images made again from here.
 func freshFitted(t *testing.T, budget int) func() int64 {
 	t.Helper()
-	was, wasBudget := fitted, fittedBudget
-	fitted, fittedBudget = &fitCache{m: map[[32]byte]*list.Element{}}, budget
-	t.Cleanup(func() { fitted, fittedBudget = was, wasBudget })
-	from := refits.Load()
-	return func() int64 { return refits.Load() - from }
+	t.Cleanup(media.ResetFittedForTest(budget))
+	from := media.RefitsCount()
+	return func() int64 { return media.RefitsCount() - from }
 }
 
 // computerUseRequest is a Responses turn with each of shots as a
@@ -359,7 +357,7 @@ func TestCodexFittedImagesPastTheBudget(t *testing.T) {
 	// ten, and must leave out an eleventh from either.
 	sizes := make([]int, len(shots))
 	for i, shot := range shots {
-		sizes[i] = len(fitKeyEntry(t, shot).data)
+		sizes[i] = len(fitKeyEntry(t, shot).Data)
 	}
 	sum := func(from, to int) (n int) {
 		for _, one := range sizes[from:to] {
@@ -381,11 +379,9 @@ func TestCodexFittedImagesPastTheBudget(t *testing.T) {
 		if turn == 1 && n != 30 || turn > 1 && n != 20 {
 			t.Errorf("turn %d made %d of 30 images, with 10 kept", turn, n)
 		}
-		fitted.Lock()
-		held := fitted.bytes
-		fitted.Unlock()
-		if held > fittedBudget {
-			t.Errorf("turn %d: %d bytes held, past the budget of %d", turn, held, fittedBudget)
+		_, held, budget := media.FittedStats()
+		if held > budget {
+			t.Errorf("turn %d: %d bytes held, past the budget of %d", turn, held, budget)
 		}
 	}
 }
@@ -393,8 +389,8 @@ func TestCodexFittedImagesPastTheBudget(t *testing.T) {
 // fitKeyEntry is shot fitted to Codex's high limits, made directly.
 func fitKeyEntry(t *testing.T, shot string) fitEntry {
 	t.Helper()
-	e := codexImageRefit(shot[strings.IndexByte(shot, ',')+1:], imageLimits{2048, 2500})
-	if e.data == nil {
+	e := codexImageRefit(shot[strings.IndexByte(shot, ',')+1:], imageLimits{Side: 2048, Patches: 2500})
+	if e.Data == nil {
 		t.Fatal("the screenshot fits as it came")
 	}
 	return e
@@ -476,7 +472,7 @@ func TestCodexAHeaderAloneCantHoldPastTheBudget(t *testing.T) {
 		}
 		b64 := url[strings.IndexByte(url, ',')+1:]
 		held := allocDuring(func() {
-			codexImageRefit(b64, imageLimits{2048, 2500})
+			codexImageRefit(b64, imageLimits{Side: 2048, Patches: 2500})
 		})
 		if held > codexImageMaxBytes {
 			t.Errorf("%s: %d bytes of upload held %d MB, past the %d MB a decode may hold",
@@ -529,11 +525,11 @@ func TestCodexRealScreenshotsFitBytesTheyHold(t *testing.T) {
 			if !ok || len(raw)+holds > codexImageMaxBytes {
 				t.Fatalf("%dx%d %s holds %d MB: a real screenshot is turned away", c.w, c.h, format, holds>>20)
 			}
-			e := codexImageRefit(url[strings.IndexByte(url, ',')+1:], imageLimits{2048, 2500})
-			if e.data == nil {
+			e := codexImageRefit(url[strings.IndexByte(url, ',')+1:], imageLimits{Side: 2048, Patches: 2500})
+			if e.Data == nil {
 				t.Fatalf("%dx%d %s went as it came", c.w, c.h, format)
 			}
-			if m, _ := shotDecode(t, "data:"+e.mime+";base64,"+base64.StdEncoding.EncodeToString(e.data)); m == nil {
+			if m, _ := shotDecode(t, "data:"+e.Mime+";base64,"+base64.StdEncoding.EncodeToString(e.Data)); m == nil {
 				t.Fatalf("%dx%d %s: what was made isn't an image", c.w, c.h, format)
 			}
 		}
@@ -614,19 +610,13 @@ func TestCodexFittedImagesLetGoWhenIdle(t *testing.T) {
 	made := freshFitted(t, fittedBudget)
 	shots := wideShots(t, 2)
 	codexImagesFit(codexAccount(), provider.Responses, computerUseRequest(shots[:1]))
-	fitted.Lock()
-	for el := fitted.order.Front(); el != nil; el = el.Next() {
-		el.Value.(*fitItem).used = time.Now().Add(-fittedIdle - time.Minute)
-	}
-	fitted.Unlock()
+	media.AgeFittedForTest(fittedIdle + time.Minute)
 	codexImagesFit(codexAccount(), provider.Responses, computerUseRequest(shots[1:]))
-	fitted.Lock()
-	n, held := len(fitted.m), fitted.bytes
-	fitted.Unlock()
+	n, held, _ := media.FittedStats()
 	if n != 1 || made() != 2 {
 		t.Errorf("%d kept after the first went idle, %d made", n, made())
 	}
-	if want := len(fitKeyEntry(t, shots[1]).data); held != want {
+	if want := len(fitKeyEntry(t, shots[1]).Data); held != want {
 		t.Errorf("%d bytes held, want %d", held, want)
 	}
 }

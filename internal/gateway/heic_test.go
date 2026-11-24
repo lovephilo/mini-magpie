@@ -18,6 +18,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/media"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -189,11 +190,7 @@ func TestHEICUnconvertedGoesAsItCame(t *testing.T) {
 	body := func(b64 string) []byte {
 		return []byte(`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":"data:image/heic;base64,` + b64 + `"}]}]}`)
 	}
-	reset := func() {
-		heicCache.Lock()
-		heicCache.m, heicCache.order, heicCache.size = nil, nil, 0
-		heicCache.Unlock()
-	}
+	reset := media.ResetHEICCache
 	reset()
 	t.Cleanup(reset)
 
@@ -203,37 +200,33 @@ func TestHEICUnconvertedGoesAsItCame(t *testing.T) {
 		t.Fatalf("a HEIC cut short changed: %.200s", out)
 	}
 
-	enc := heicEncode
-	t.Cleanup(func() { heicEncode = enc })
-	heicEncode = func([]byte) (string, []byte) { panic("bad file") }
+	restoreEnc := media.SetHEICEncode(func([]byte) (string, []byte) { panic("bad file") })
+	t.Cleanup(restoreEnc)
 	if out := heicAsJPEG(provider.Chat, body(opaque)); !bytes.Equal(out, body(opaque)) {
 		t.Fatalf("a decoder's panic changed the body: %.200s", out)
 	}
 	reset()
 
-	wait := heicWait
-	t.Cleanup(func() { heicWait = wait })
-	heicWait = 50 * time.Millisecond
+	restoreWait := media.SetHEICWait(50 * time.Millisecond)
+	t.Cleanup(restoreWait)
 	release := make(chan struct{})
 	finished := make(chan struct{})
-	heicEncode = func(raw []byte) (string, []byte) {
+	media.SetHEICEncode(func(raw []byte) (string, []byte) {
 		defer close(finished)
 		<-release
-		return enc(raw)
-	}
+		return media.EncodeHEIC(raw)
+	})
 	if out := heicAsJPEG(provider.Chat, body(opaque)); !bytes.Equal(out, body(opaque)) {
 		t.Fatalf("a conversion past its wait changed the body: %.200s", out)
 	}
 	// finished later, it serves the next turn from the cache
 	close(release)
 	<-finished
-	heicWait = wait
-	heicEncode = func([]byte) (string, []byte) { t.Error("converted twice"); return "", nil }
+	restoreWait()
+	media.SetHEICEncode(func([]byte) (string, []byte) { t.Error("converted twice"); return "", nil })
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		heicCache.Lock()
-		n := len(heicCache.m)
-		heicCache.Unlock()
+		n := media.HEICCacheLen()
 		if n == 1 || time.Now().After(deadline) {
 			break
 		}

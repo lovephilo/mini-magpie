@@ -120,14 +120,27 @@ func TopMember(body []byte, key string) ([]byte, bool, bool)    { return topMemb
 func WithoutTopMember(body []byte, key string) []byte           { return withoutTopMember(body, key) }
 func MemberOf(obj []byte, key string) ([]byte, bool)            { return memberOf(obj, key) }
 func KeyIs(quoted []byte, key string) bool                      { return keyIs(quoted, key) }
-func StringBytes(raw []byte) ([]byte, bool)                     { return stringBytes(raw) }
-func PlainASCII(s []byte) bool                                  { return plainASCII(s) }
-func HasPrefix(b []byte, prefix string) bool                    { return hasPrefix(b, prefix) }
-func SafeID(id []byte) bool                                     { return safeID(id) }
-func InputItems(body []byte, f func(item []byte) bool) bool     { return inputItems(body, f) }
-func AnyInputItem(body []byte, f func(item []byte) bool) bool   { return anyInputItem(body, f) }
-func MemberOrNil(it []byte, key string) []byte                  { return memberOrNil(it, key) }
-func MarshalRaw(v any, escapeHTML bool) ([]byte, bool)          { return marshalRaw(v, escapeHTML) }
+
+// StringIs reports whether JSON string token q equals s, unquoting only when q
+// contains backslash escapes.
+func StringIs(q []byte, s string) bool {
+	if len(q) == len(s)+2 && q[0] == '"' && string(q[1:len(q)-1]) == s {
+		return true
+	}
+	if len(q) == 0 || q[0] != '"' || bytes.IndexByte(q, '\\') < 0 {
+		return false
+	}
+	u, ok := unquoteJSON(q)
+	return ok && u == s
+}
+func StringBytes(raw []byte) ([]byte, bool)                   { return stringBytes(raw) }
+func PlainASCII(s []byte) bool                                { return plainASCII(s) }
+func HasPrefix(b []byte, prefix string) bool                  { return hasPrefix(b, prefix) }
+func SafeID(id []byte) bool                                   { return safeID(id) }
+func InputItems(body []byte, f func(item []byte) bool) bool   { return inputItems(body, f) }
+func AnyInputItem(body []byte, f func(item []byte) bool) bool { return anyInputItem(body, f) }
+func MemberOrNil(it []byte, key string) []byte                { return memberOrNil(it, key) }
+func MarshalRaw(v any, escapeHTML bool) ([]byte, bool)        { return marshalRaw(v, escapeHTML) }
 
 // MarshalPlain is json.Marshal leaving <, > and & unescaped.
 func MarshalPlain(v any) ([]byte, error) {

@@ -1,4 +1,4 @@
-package gateway
+package media
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"golang.org/x/image/webp"
@@ -24,31 +26,31 @@ import (
 // as JPEG — as PNG when it has transparency — before anything reads the
 // body, the first turn paying one refusal to learn it.
 
-// webpRefused is how unfit remembers a provider that turned a webp away.
-const webpRefused = "image/webp"
+// WebPRefused is how unfit remembers a provider that turned a webp away.
+const WebPRefused = "image/webp"
 
-// zhipuImageRefusal is how GLM's says it can't read the picture: its
+// ZhipuImageRefusal is how GLM's says it can't read the picture: its
 // [1210] word for a format it doesn't parse, its [1214] word for one it
 // took for a file and found none of its file fields in, and the pair of
 // codes in the double brackets it puts before them. Read of the words
 // wordsOf gives, as a relay may pass them on \u-escaped (#1669).
-var zhipuImageRefusal = lazyre.New(`必须传入file_id、file_url、file_data至少之一|图片输入格式|\[(?:1210|1214)\]\[`)
+var ZhipuImageRefusal = lazyre.New(`必须传入file_id、file_url、file_data至少之一|图片输入格式|\[(?:1210|1214)\]\[`)
 
-// mayHoldWebP is whether the body may hold a webp: an image/webp type, or
+// MayHoldWebP is whether the body may hold a webp: an image/webp type, or
 // the base64 of a RIFF file's head, wherever its base64 starts (a webp
 // sent under another type is one too, as a HEIC sent as image/jpeg is).
-func mayHoldWebP(body []byte) bool {
-	return bodyHas(body, "image/webp") || bodyHas(body, `image\/webp`) ||
-		bodyHas(body, "UklG")
+func MayHoldWebP(body []byte) bool {
+	return wirejson.BodyHas(body, "image/webp") || wirejson.BodyHas(body, `image\/webp`) ||
+		wirejson.BodyHas(body, "UklG")
 }
 
-// webpAsJPEG is the body with each webp in it written again as JPEG (PNG
+// WebPAsJPEG is the body with each webp in it written again as JPEG (PNG
 // with transparency); the body as it came when there is none.
-func webpAsJPEG(proto provider.Protocol, body []byte) []byte {
-	if !mayHoldWebP(body) {
+func WebPAsJPEG(proto provider.Protocol, body []byte) []byte {
+	if !MayHoldWebP(body) {
 		return body
 	}
-	out, err := walkImages(proto, body, func(im imageAt) (json.RawMessage, error) {
+	out, err := WalkImages(proto, body, func(im ImageAt) (json.RawMessage, error) {
 		raw := webpOf(im.Src)
 		if raw == nil {
 			return nil, nil
@@ -95,11 +97,19 @@ func isWebP(b []byte) bool {
 // before (converted, heic.go): an agent sends its conversation's images on
 // every turn.
 func webpConverted(raw []byte) (string, []byte) {
-	return converted(raw, webpEncode)
+	enc := encodeWebP
+	if fn, ok := webpEncodeSlot.Get(); ok && fn != nil {
+		enc = fn
+	}
+	return converted(raw, enc)
 }
 
-// webpEncode writes a webp again; a var for tests.
-var webpEncode = encodeWebP
+var webpEncodeSlot hook.Slot[func([]byte) (string, []byte)]
+
+// SetWebPEncode overrides the WebP encoder for tests and returns a restore function.
+func SetWebPEncode(fn func([]byte) (string, []byte)) func() {
+	return webpEncodeSlot.Set(fn)
+}
 
 // encodeWebP decodes a webp and writes it as pictureWritten does; "", nil
 // when it can't.

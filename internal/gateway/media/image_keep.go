@@ -1,4 +1,4 @@
-package gateway
+package media
 
 // A request's inline images, kept apart from its text for the views that
 // show the request again: the Routing card and the Sessions page
@@ -20,10 +20,10 @@ import (
 )
 
 const (
-	// imageRef stands in a lean body for a picture's base64, followed by
+	// ImageRef stands in a lean body for a picture's base64, followed by
 	// its id in keptImages; never sent anywhere, and not base64, so a
 	// picture's checks never take it for one
-	imageRef = "magpie-image:"
+	ImageRef = "magpie-image:"
 	// leanMin is the shortest string swapped: a smaller picture costs
 	// less than its ref's bookkeeping
 	leanMin = 1 << 10
@@ -73,9 +73,9 @@ func keepImage(b64 []byte) int64 {
 	return im.id
 }
 
-// keptImageOf is the base64 of the picture a ref names; false when it
+// KeptImageOf is the base64 of the picture a ref names; false when it
 // has gone.
-func keptImageOf(ref string) (string, bool) {
+func KeptImageOf(ref string) (string, bool) {
 	id, err := strconv.ParseInt(ref, 10, 64)
 	if err != nil {
 		return "", false
@@ -130,12 +130,12 @@ func imagePayload(s []byte) (int, bool) {
 	return at, true
 }
 
-// leanImages is a JSON body with each inline picture's base64 swapped for
+// LeanImages is a JSON body with each inline picture's base64 swapped for
 // a ref: kept in keptImages for the card to draw again when keep, a bare
 // ref otherwise (the Sessions page shows a picture as [image]). The body
 // itself when it has none. Only JSON strings without escapes are read, so
 // the body's shape is never changed.
-func leanImages(body []byte, keep bool) []byte {
+func LeanImages(body []byte, keep bool) []byte {
 	var out []byte
 	last := 0
 	for i := 0; i < len(body); i++ {
@@ -157,7 +157,7 @@ func leanImages(body []byte, keep bool) []byte {
 				if out == nil {
 					out = make([]byte, 0, len(body)/8)
 				}
-				ref := imageRef
+				ref := ImageRef
 				if keep {
 					ref += strconv.FormatInt(keepImage(s[at:]), 10)
 				}

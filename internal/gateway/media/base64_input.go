@@ -1,4 +1,8 @@
-package gateway
+// Package media handles request image/media payload normalization:
+// standardizing base64 alphabets, transcoding HEIC/WebP images, resizing
+// Codex screenshots within memory budgets, walking/stripping inline image
+// blocks across protocols, and deduplicating stored image references.
+package media
 
 import (
 	"bytes"
@@ -30,7 +34,7 @@ import (
 // URL-safe alphabet (§5) or unpadded; ok is false when s is standard and
 // padded already, or isn't base64 of either alphabet (it then goes as it
 // came, and the vendor says what it says of it).
-func stdBase64(s string) (string, bool) {
+func StdBase64(s string) (string, bool) {
 	if s == "" {
 		return s, false
 	}
@@ -62,7 +66,7 @@ func stdBase64(s string) (string, bool) {
 // It looks back from each quote, not at every byte: a run ends a string
 // only there, and prose stops the look a word back. Its byte-by-byte walk
 // took ~2 ms of each 2 MB request (BenchmarkLargeRequest).
-func mayHoldOddBase64(body []byte) bool {
+func MayHoldOddBase64(body []byte) bool {
 	const least = 64
 	for i := 0; ; i++ {
 		q := bytes.IndexByte(body[i:], '"')
@@ -98,14 +102,14 @@ var base64Class = func() (t [256]uint8) {
 // stdBase64Body is the body with each image's inline base64, and each
 // Gemini inlineData part's whatever its type (a PDF, a recording), written
 // as standard, padded base64; the body as it came when there is none.
-func stdBase64Body(proto provider.Protocol, body []byte) []byte {
-	if !mayHoldOddBase64(body) {
+func StdBase64Body(proto provider.Protocol, body []byte) []byte {
+	if !MayHoldOddBase64(body) {
 		return body
 	}
 	if proto == provider.Gemini {
 		return geminiStdBase64(body)
 	}
-	out, err := walkImages(proto, body, func(im imageAt) (json.RawMessage, error) {
+	out, err := WalkImages(proto, body, func(im ImageAt) (json.RawMessage, error) {
 		rest, ok := strings.CutPrefix(im.Src, "data:")
 		if !ok {
 			return nil, nil
@@ -115,7 +119,7 @@ func stdBase64Body(proto provider.Protocol, body []byte) []byte {
 		if !ok || !isB64 {
 			return nil, nil
 		}
-		std, ok := stdBase64(b64)
+		std, ok := StdBase64(b64)
 		if !ok {
 			return nil, nil
 		}
@@ -147,7 +151,7 @@ func geminiStdBase64(body []byte) []byte {
 				if d.Type != gjson.String || d.Index <= 0 {
 					continue
 				}
-				if std, ok := stdBase64(d.Str); ok {
+				if std, ok := StdBase64(d.Str); ok {
 					q, _ := json.Marshal(std)
 					edits = append(edits, edit{d.Index, d.Index + len(d.Raw), d.Raw, string(q)})
 				}

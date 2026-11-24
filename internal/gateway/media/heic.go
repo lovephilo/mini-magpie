@@ -1,4 +1,4 @@
-package gateway
+package media
 
 import (
 	"bytes"
@@ -11,10 +11,13 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gen2brain/h265/heic"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -65,22 +68,51 @@ const (
 	heicCacheEntries = 32
 )
 
-// heicWait is how long a request waits for its image; one not converted
+// heicWaitNanos is how long a request waits for its image; one not converted
 // by then goes as it came, and its conversion, finished, serves the
 // request's next turn.
-var heicWait = 30 * time.Second
+var heicWaitNanos atomic.Int64
 
-// heicEncode writes a HEIC image again; a var for tests.
-var heicEncode = encodeHEIC
+func init() {
+	heicWaitNanos.Store(int64(30 * time.Second))
+}
 
-// mayHoldHEIC is whether the body may have a HEIC in it: an image/heic or
+// SetHEICWait overrides the HEIC conversion wait timeout for tests and returns
+// a restore closure.
+func SetHEICWait(d time.Duration) func() {
+	prev := heicWaitNanos.Swap(int64(d))
+	return func() { heicWaitNanos.Store(prev) }
+}
+
+var heicEncodeSlot hook.Slot[func([]byte) (string, []byte)]
+
+// SetHEICEncode overrides the HEIC encoder for tests and returns a restore closure.
+func SetHEICEncode(fn func([]byte) (string, []byte)) func() {
+	return heicEncodeSlot.Set(fn)
+}
+
+// ResetHEICCache clears the converted HEIC/WebP image cache (for tests).
+func ResetHEICCache() {
+	heicCache.Lock()
+	heicCache.m, heicCache.order, heicCache.size = nil, nil, 0
+	heicCache.Unlock()
+}
+
+// HEICCacheLen returns the number of entries in the converted HEIC/WebP cache.
+func HEICCacheLen() int {
+	heicCache.Lock()
+	defer heicCache.Unlock()
+	return len(heicCache.m)
+}
+
+// MayHoldHEIC is whether the body may have a HEIC in it: an image/heic or
 // image/heif type, or the base64 of an HEVC still's ftyp.
-func mayHoldHEIC(body []byte) bool {
-	if bodyHas(body, "image/hei") || bodyHas(body, `image\/hei`) {
+func MayHoldHEIC(body []byte) bool {
+	if wirejson.BodyHas(body, "image/hei") || wirejson.BodyHas(body, `image\/hei`) {
 		return true
 	}
 	for rest := body; ; {
-		i := bodyIndex(rest, "eXB")
+		i := wirejson.BodyIndex(rest, "eXB")
 		if i < 0 {
 			return false
 		}
@@ -91,13 +123,13 @@ func mayHoldHEIC(body []byte) bool {
 	}
 }
 
-// heicAsJPEG is the body with each HEIC image in it written as JPEG (PNG
+// HEICAsJPEG is the body with each HEIC image in it written as JPEG (PNG
 // with transparency); the body as it came when there is none.
-func heicAsJPEG(proto provider.Protocol, body []byte) []byte {
-	if !mayHoldHEIC(body) {
+func HEICAsJPEG(proto provider.Protocol, body []byte) []byte {
+	if !MayHoldHEIC(body) {
 		return body
 	}
-	out, err := walkImages(proto, body, func(im imageAt) (json.RawMessage, error) {
+	out, err := WalkImages(proto, body, func(im ImageAt) (json.RawMessage, error) {
 		raw := heicOf(im.Src)
 		if raw == nil {
 			return nil, nil
@@ -125,7 +157,7 @@ func heicOf(src string) []byte {
 		return nil
 	}
 	sniff, err := base64.StdEncoding.DecodeString(b64[:16])
-	if err != nil || !isHEIC(sniff) {
+	if err != nil || !IsHEIC(sniff) {
 		return nil
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(b64, "="))
@@ -135,8 +167,8 @@ func heicOf(src string) []byte {
 	return raw
 }
 
-// isHEIC is whether b starts as an HEVC still's file does.
-func isHEIC(b []byte) bool {
+// IsHEIC is whether b starts as an HEVC still's file does.
+func IsHEIC(b []byte) bool {
 	if len(b) < 12 || string(b[4:8]) != "ftyp" {
 		return false
 	}
@@ -167,7 +199,11 @@ var heicSlots = make(chan struct{}, 1)
 // heicConverted is the HEIC raw written again, from the cache when it was
 // before: an agent sends its conversation's images on every turn.
 func heicConverted(raw []byte) (string, []byte) {
-	return converted(raw, heicEncode)
+	enc := EncodeHEIC
+	if fn, ok := heicEncodeSlot.Get(); ok && fn != nil {
+		enc = fn
+	}
+	return converted(raw, enc)
 }
 
 // converted is heicConverted for an encode: the raw written again by enc,
@@ -196,7 +232,7 @@ func converted(raw []byte, enc func([]byte) (string, []byte)) (string, []byte) {
 		heicKeep(k, r)
 		done <- r
 	}()
-	timer := time.NewTimer(heicWait)
+	timer := time.NewTimer(time.Duration(heicWaitNanos.Load()))
 	defer timer.Stop()
 	select {
 	case r := <-done:
@@ -227,9 +263,9 @@ func heicKeep(k [32]byte, r heicResult) {
 	}
 }
 
-// encodeHEIC decodes a HEIC, turned as it says it is shown, and writes it
+// EncodeHEIC decodes a HEIC, turned as it says it is shown, and writes it
 // as JPEG, or as PNG when it has transparency; "", nil when it can't.
-func encodeHEIC(raw []byte) (string, []byte) {
+func EncodeHEIC(raw []byte) (string, []byte) {
 	cfg, err := heic.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > heicMaxPixels {
 		return "", nil
@@ -257,7 +293,7 @@ func pictureWritten(img image.Image, pixels int) (string, []byte) {
 		if b.Dy() > b.Dx() {
 			w, h = max(1, b.Dx()*heicMaxSide/b.Dy()), heicMaxSide
 		}
-		img = triangleResize(img, w, h)
+		img = TriangleResize(img, w, h)
 	}
 	var out bytes.Buffer
 	if o, ok := img.(interface{ Opaque() bool }); ok && !o.Opaque() {
@@ -276,12 +312,12 @@ func pictureWritten(img image.Image, pixels int) (string, []byte) {
 // its other fields as they were; nil when the block can't be read.
 func withImageData(proto provider.Protocol, block json.RawMessage, mime, b64 string) json.RawMessage {
 	var m map[string]json.RawMessage
-	if decodeJSON(block, &m) != nil {
+	if wirejson.Decode(block, &m) != nil {
 		return nil
 	}
 	set := func(field string, values map[string]string) bool {
 		inner := map[string]json.RawMessage{}
-		if len(m[field]) > 0 && decodeJSON(m[field], &inner) != nil {
+		if len(m[field]) > 0 && wirejson.Decode(m[field], &inner) != nil {
 			return false
 		}
 		for k, v := range values {
@@ -294,7 +330,7 @@ func withImageData(proto provider.Protocol, block json.RawMessage, mime, b64 str
 	switch proto {
 	case provider.Chat:
 		var s string
-		if decodeJSON(m["image_url"], &s) == nil {
+		if wirejson.Decode(m["image_url"], &s) == nil {
 			m["image_url"], _ = json.Marshal(url)
 		} else if !set("image_url", map[string]string{"url": url}) {
 			return nil

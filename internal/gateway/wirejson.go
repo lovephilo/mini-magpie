@@ -40,6 +40,7 @@ func topMember(body []byte, key string) ([]byte, bool, bool)    { return wirejso
 func withoutTopMember(body []byte, key string) []byte           { return wirejson.WithoutTopMember(body, key) }
 func memberOf(obj []byte, key string) ([]byte, bool)            { return wirejson.MemberOf(obj, key) }
 func keyIs(quoted []byte, key string) bool                      { return wirejson.KeyIs(quoted, key) }
+func jsonStringIs(q []byte, s string) bool                      { return wirejson.StringIs(q, s) }
 func stringBytes(raw []byte) ([]byte, bool)                     { return wirejson.StringBytes(raw) }
 func plainASCII(s []byte) bool                                  { return wirejson.PlainASCII(s) }
 func hasPrefix(b []byte, prefix string) bool                    { return wirejson.HasPrefix(b, prefix) }

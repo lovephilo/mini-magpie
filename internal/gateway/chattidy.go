@@ -979,19 +979,6 @@ func textSaysSomething(q []byte) bool {
 	return false
 }
 
-// jsonStringIs says whether q, a JSON value, is the string s, unquoting
-// only a string with an escape in it.
-func jsonStringIs(q []byte, s string) bool {
-	if len(q) == len(s)+2 && q[0] == '"' && string(q[1:len(q)-1]) == s {
-		return true
-	}
-	if len(q) == 0 || q[0] != '"' || bytes.IndexByte(q, '\\') < 0 {
-		return false
-	}
-	u, ok := unquoteJSON(q)
-	return ok && u == s
-}
-
 // reasoningDetailsAsContent leaves reasoning_details out of every message
 // of a Chat request, its thinking kept in reasoning_content when the
 // message has none: Kimi's API turns reasoning_details away in whatever
