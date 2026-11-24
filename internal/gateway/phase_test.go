@@ -138,15 +138,15 @@ func TestRenderedMessagesSayPhase(t *testing.T) {
 
 func tidied(t *testing.T, sse bool, chunks ...string) string {
 	t.Helper()
-	p := &phaseTidy{sse: sse}
+	p := &phaseTidy{SSE: sse}
 	var out []byte
 	for _, c := range chunks {
 		// a byte at a time, as an upstream may cut it
 		for i := range len(c) {
-			out = append(out, p.write([]byte{c[i]})...)
+			out = append(out, p.Write([]byte{c[i]})...)
 		}
 	}
-	return string(append(out, p.flush()...))
+	return string(append(out, p.Flush()...))
 }
 
 const (

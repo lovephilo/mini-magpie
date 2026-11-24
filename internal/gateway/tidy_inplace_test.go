@@ -65,15 +65,15 @@ func TestTidiesPassAStreamSplitAnywhere(t *testing.T) {
 		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"final_answer\"}}\n\n" +
 		"data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"final_answer\"}]}}\n\n"
 	for _, step := range []int{1, 7, 64, len(stream)} {
-		ids, phases := &idTidy{}, &phaseTidy{sse: true}
+		ids, phases := &idTidy{}, &phaseTidy{SSE: true}
 		var got []byte
 		for i := 0; i < len(stream); i += step {
 			b := []byte(stream[i:min(i+step, len(stream))])
-			got = append(got, phases.write(ids.write(b))...)
+			got = append(got, phases.Write(ids.Write(b))...)
 			clear(b) // the caller's buffer is read again for its next write
 		}
-		got = append(got, phases.write(ids.flush())...)
-		got = append(got, phases.flush()...)
+		got = append(got, phases.Write(ids.Flush())...)
+		got = append(got, phases.Flush()...)
 		if !bytes.Equal(got, []byte(stream)) {
 			t.Fatalf("written %d bytes at a time:\n%s\nwant\n%s", step, got, stream)
 		}

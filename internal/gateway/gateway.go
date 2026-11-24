@@ -6993,7 +6993,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// hold, on magpie or off it
 	var made *reasoningTidy
 	if proto == provider.Responses {
-		made = &reasoningTidy{sse: sse}
+		made = &reasoningTidy{SSE: sse}
 	}
 	// a glm-5.3-flash* replica's CR stitched into a call's argument
 	// fragments goes (tool_args_cr.go, #4256); any other model's reply
@@ -7015,7 +7015,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// models' do (phase.go, #2437); it goes last, as it holds events back
 	var phases *phaseTidy
 	if proto == provider.Responses {
-		phases = &phaseTidy{sse: sse}
+		phases = &phaseTidy{SSE: sse}
 	}
 	// each item keeps the id it was added with (itemids.go): Copilot gives
 	// it another in every event
@@ -7028,13 +7028,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// blocks start (thinking_signature.go)
 	var thinkSigs *sigFieldTidy
 	if proto == provider.Anthropic {
-		thinkSigs = &sigFieldTidy{sse: sse}
+		thinkSigs = &sigFieldTidy{SSE: sse}
 	}
 	// and a tool_use id the client has seen again is salted, so Claude
 	// Code's Set of the session keeps both (#4910, tool_use_ids.go)
 	var toolIDs *toolUseIDs
 	if proto == provider.Anthropic {
-		toolIDs = &toolUseIDs{seen: toolSeen, sse: sse}
+		toolIDs = &toolUseIDs{Seen: toolSeen, SSE: sse}
 	}
 	// anything the backend says outside the Responses event enum (the
 	// account's codex.* events, response.metadata, keepalive), which only
@@ -7048,16 +7048,16 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// thinkSigs
 	out := func(b []byte) []byte {
 		if ids != nil {
-			b = ids.write(b)
+			b = ids.Write(b)
 		}
 		if phases != nil {
-			b = phases.write(b)
+			b = phases.Write(b)
 		}
 		if toolIDs != nil {
-			b = toolIDs.write(b)
+			b = toolIDs.Write(b)
 		}
 		if thinkSigs != nil {
-			b = thinkSigs.write(b)
+			b = thinkSigs.Write(b)
 		}
 		return b
 	}
@@ -7198,25 +7198,25 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				out = free.write(out)
 			}
 			if made != nil {
-				out = made.write(out)
+				out = made.Write(out)
 			}
 			if sigs != nil {
 				out = sigs.write(out)
 			}
 			if ids != nil {
-				out = ids.write(out)
+				out = ids.Write(out)
 			}
 			if phases != nil {
-				out = phases.write(out)
+				out = phases.Write(out)
 			}
 			if toolIDs != nil {
-				out = toolIDs.write(out)
+				out = toolIDs.Write(out)
 			}
 			if thinkSigs != nil {
-				out = thinkSigs.write(out)
+				out = thinkSigs.Write(out)
 			}
 			if enumTidy != nil {
-				out = enumTidy.write(out)
+				out = enumTidy.Write(out)
 			}
 			if _, werr := write(out); werr != nil {
 				return res.StatusCode, "", true
@@ -7240,7 +7240,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			b = free.write(b)
 		}
 		if made != nil {
-			b = made.write(b)
+			b = made.Write(b)
 		}
 		if sigs != nil {
 			b = sigs.write(b)
@@ -7281,7 +7281,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			b = free.write(b)
 		}
 		if made != nil {
-			b = made.write(b)
+			b = made.Write(b)
 		}
 		if sigs != nil {
 			b = sigs.write(b)
@@ -7293,7 +7293,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// filters after it
 		b := free.flush()
 		if made != nil {
-			b = made.write(b)
+			b = made.Write(b)
 		}
 		if sigs != nil {
 			b = sigs.write(b)
@@ -7303,7 +7303,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	if made != nil {
 		// past crArgs, drained above: what made held goes on through the
 		// filters after it only
-		b := made.flush()
+		b := made.Flush()
 		if sigs != nil {
 			b = sigs.write(b)
 		}
@@ -7313,29 +7313,29 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		write(out(sigs.flush()))
 	}
 	if ids != nil {
-		b := ids.flush()
+		b := ids.Flush()
 		if phases != nil {
-			b = phases.write(b)
+			b = phases.Write(b)
 		}
 		write(b)
 	}
 	if phases != nil {
-		write(phases.flush())
+		write(phases.Flush())
 	}
 	if toolIDs != nil {
 		// the salted tail goes on through thinkSigs, which holds a whole
 		// reply until its own drain below
-		b := toolIDs.flush()
+		b := toolIDs.Flush()
 		if thinkSigs != nil {
-			b = thinkSigs.write(b)
+			b = thinkSigs.Write(b)
 		}
 		write(b)
 	}
 	if thinkSigs != nil {
-		write(thinkSigs.flush())
+		write(thinkSigs.Flush())
 	}
 	if enumTidy != nil {
-		write(enumTidy.flush())
+		write(enumTidy.Flush())
 	}
 	if sse {
 		sniff.drain()

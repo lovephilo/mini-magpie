@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -936,10 +935,6 @@ type aMessage struct {
 	Content []aBlock `json:"content"`
 }
 
-// interruptedTool is what an unanswered call gets, as pairToolMessages and
-// pairToolItems make for the Chat and Responses paths.
-const interruptedTool = "[The result of this tool call is unavailable: the turn was interrupted.]"
-
 // buildAnthropic renders a request for an Anthropic-style upstream.
 func buildAnthropic(r *Request, model string) []byte {
 	return anthropicBody(r, model, "", false)
@@ -1618,7 +1613,6 @@ func anthropicID(id string) string {
 // id on the next turn. An id that is already
 // safe goes both ways byte for byte, and Devin's "dv_…" ids, safe already,
 // are not encoded twice.
-const anthropicIDMark = "mp_"
 
 func anthropicOutID(id string) string {
 	if id == "" {
@@ -1660,8 +1654,6 @@ func rawCallID(mark, id string) string {
 	}
 	return string(raw)
 }
-
-var safeIDChars = lazyre.New(`^[A-Za-z0-9_-]+$`)
 
 func (e *anthropicEncoder) start(ev Event) {
 	if e.started {
@@ -1981,19 +1973,6 @@ func searchResultBlock(id string, hits []Hit) map[string]any {
 			"encrypted_content": "", "page_age": age})
 	}
 	return map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": results}
-}
-
-// idSeq keeps ids made within one tick of the clock apart: Windows'
-// clock moves in steps of up to 15.6ms and macOS's in microseconds, so
-// the parallel calls of one Gemini chunk all got the same id.
-var idSeq atomic.Uint32
-
-// idClock is where newID reads the time; a test holds it still to stand in
-// for a coarse clock.
-var idClock = time.Now
-
-func newID() string {
-	return fmt.Sprintf("%x%08x", idClock().UnixNano(), idSeq.Add(1))
 }
 
 // objectSchema is a tool's input schema with no anyOf, oneOf or allOf at

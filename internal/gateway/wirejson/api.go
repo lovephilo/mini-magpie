@@ -142,6 +142,15 @@ func AnyInputItem(body []byte, f func(item []byte) bool) bool { return anyInputI
 func MemberOrNil(it []byte, key string) []byte                { return memberOrNil(it, key) }
 func MarshalRaw(v any, escapeHTML bool) ([]byte, bool)        { return marshalRaw(v, escapeHTML) }
 
+// MarshalJSON is json.Marshal with a fast raw-slice path that preserves
+// standard HTML escaping.
+func MarshalJSON(v any) ([]byte, error) {
+	if b, ok := marshalRaw(v, true); ok {
+		return b, nil
+	}
+	return json.Marshal(v)
+}
+
 // MarshalPlain is json.Marshal leaving <, > and & unescaped.
 func MarshalPlain(v any) ([]byte, error) {
 	if b, ok := marshalRaw(v, false); ok {

@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -20,18 +20,18 @@ var geminiImageTypes = map[string]bool{
 	"image/png": true, "image/jpeg": true, "image/webp": true, "image/heic": true, "image/heif": true,
 }
 
-// geminiInline is an image or file as the part Gemini takes it in, or the
+// GeminiInline is an image or file as the part Gemini takes it in, or the
 // text that says it was left out. An image of a type Gemini doesn't read
 // goes as a PNG when Go can read it (a GIF's first frame), a type that says
 // nothing is named by its bytes, and one that can't be read is a note, not
 // a refusal of the turn. Files that aren't images go as they are.
-func geminiInline(mediaType, data string) map[string]any {
+func GeminiInline(mediaType, data string) map[string]any {
 	mt := strings.ToLower(strings.TrimSpace(mediaType))
 	if i := strings.IndexByte(mt, ';'); i >= 0 {
 		mt = strings.TrimSpace(mt[:i])
 	}
 	if mt == "" || mt == "application/octet-stream" || mt == "image" {
-		if raw, err := base64.StdEncoding.DecodeString(firstChunk(data)); err == nil || len(raw) > 0 {
+		if raw, err := base64.StdEncoding.DecodeString(FirstChunk(data)); err == nil || len(raw) > 0 {
 			if d := http.DetectContentType(raw); strings.HasPrefix(d, "image/") || mt == "" {
 				mt = d
 			}
@@ -51,9 +51,9 @@ func geminiInline(mediaType, data string) map[string]any {
 	return map[string]any{"text": "[An image of type " + mt + " was left out: Gemini reads PNG, JPEG, WebP, HEIC and HEIF.]"}
 }
 
-// firstChunk is the start of base64 data, a multiple of four characters
+// FirstChunk is the start of base64 data, a multiple of four characters
 // long, enough to tell its type.
-func firstChunk(data string) string {
+func FirstChunk(data string) string {
 	if len(data) > 64 {
 		data = data[:64]
 	}

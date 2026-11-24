@@ -49,6 +49,7 @@ func inputItems(body []byte, f func(item []byte) bool) bool     { return wirejso
 func anyInputItem(body []byte, f func(item []byte) bool) bool   { return wirejson.AnyInputItem(body, f) }
 func memberOrNil(it []byte, key string) []byte                  { return wirejson.MemberOrNil(it, key) }
 func marshalRaw(v any, escapeHTML bool) ([]byte, bool)          { return wirejson.MarshalRaw(v, escapeHTML) }
+func marshalJSON(v any) ([]byte, error)                         { return wirejson.MarshalJSON(v) }
 func marshalPlain(v any) ([]byte, error)                        { return wirejson.MarshalPlain(v) }
 func decodeNumbers(b []byte, v any) error                       { return wirejson.DecodeNumbers(b, v) }
 func appendJSONKey(dst []byte, key string, escapeHTML bool) ([]byte, bool) {

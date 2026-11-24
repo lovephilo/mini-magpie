@@ -1,8 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // toolBlocksPaired is pairToolBlocks for a Messages request relayed as the
@@ -40,24 +42,24 @@ import (
 // next message, refused the request either way, 400 "messages.N:
 // `tool_use` ids were found without `tool_result` blocks immediately
 // after" (wizcheu on X, deepseek-flash through Claude Code).
-func toolBlocksPaired(body []byte) []byte {
-	if !bodyHas(body, `"tool_use"`) && !bodyHas(body, `"tool_result"`) {
+func ToolBlocksPaired(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"tool_use"`) && !wirejson.BodyHas(body, `"tool_result"`) {
 		return body
 	}
-	msgs, found, ok := topMember(body, "messages")
+	msgs, found, ok := wirejson.TopMember(body, "messages")
 	if !ok || !found || len(msgs) == 0 || msgs[0] != '[' {
 		return body
 	}
-	mended, changed := pairedMessages(msgs)
+	mended, changed := PairedMessages(msgs)
 	if !changed {
 		return body
 	}
 	return withTopValue(body, "messages", mended)
 }
 
-// pairedMessages is messages, a valid JSON array, with its tool exchange
+// PairedMessages is messages, a valid JSON array, with its tool exchange
 // mended, and whether anything had to be.
-func pairedMessages(msgs []byte) ([]byte, bool) {
+func PairedMessages(msgs []byte) ([]byte, bool) {
 	var out []json.RawMessage
 	changed := false
 	var pending []string          // the calls of the assistant message in hand
@@ -85,20 +87,20 @@ func pairedMessages(msgs []byte) ([]byte, bool) {
 		return blocks
 	}
 	valid := true
-	eachElement(msgs, func(el []byte) bool {
+	wirejson.EachElement(msgs, func(el []byte) bool {
 		if el[0] != '{' {
 			valid = false
 			return false
 		}
 		var role string
 		var content []byte
-		eachMember(el, func(k, v []byte) bool {
+		wirejson.EachMember(el, func(k, v []byte) bool {
 			switch {
-			case keyIs(k, "role"):
-				if s, ok := stringBytes(v); ok {
+			case wirejson.KeyIs(k, "role"):
+				if s, ok := wirejson.StringBytes(v); ok {
 					role = string(s)
 				}
-			case keyIs(k, "content"):
+			case wirejson.KeyIs(k, "content"):
 				content = v
 			}
 			return true
@@ -117,13 +119,13 @@ func pairedMessages(msgs []byte) ([]byte, bool) {
 			release()
 			pending, answered = nil, map[string]bool{}
 			if len(content) > 0 && content[0] == '[' {
-				eachElement(content, func(b []byte) bool {
+				wirejson.EachElement(content, func(b []byte) bool {
 					if typ, id, _ := blockIDs(b); typ == "tool_use" {
 						pending = append(pending, id)
 					}
 					return true
 				})
-				if list, moved := callsLast(content); moved {
+				if list, moved := CallsLast(content); moved {
 					el = withTopValue(el, "content", list)
 					changed = true
 				}
@@ -137,7 +139,7 @@ func pairedMessages(msgs []byte) ([]byte, bool) {
 		touched := false
 		switch {
 		case len(content) > 0 && content[0] == '[':
-			eachElement(content, func(b []byte) bool {
+			wirejson.EachElement(content, func(b []byte) bool {
 				typ, _, useID := blockIDs(b)
 				if typ != "tool_result" {
 					rest = append(rest, b)
@@ -203,7 +205,7 @@ func pairedMessages(msgs []byte) ([]byte, bool) {
 	return rawList(out), true
 }
 
-// callsLast is an assistant message's content, a JSON array, with the
+// CallsLast is an assistant message's content, a JSON array, with the
 // words it wrote after a call put before its first call, and whether any
 // were. DeepSeek's Anthropic endpoint takes a call as answered only when
 // nothing but thinking or another call follows it in its message: a text
@@ -217,10 +219,10 @@ func pairedMessages(msgs []byte) ([]byte, bool) {
 // [thinking, tool_use, thinking, tool_use] and [text, tool_use] are
 // taken). Thinking stays where it was; a text block with no words after a
 // call is left out, as Anthropic refuses an empty one.
-func callsLast(content []byte) ([]byte, bool) {
+func CallsLast(content []byte) ([]byte, bool) {
 	var head, calls []json.RawMessage
 	called, moved := false, false
-	eachElement(content, func(b []byte) bool {
+	wirejson.EachElement(content, func(b []byte) bool {
 		typ, _, _ := blockIDs(b)
 		switch {
 		case typ == "tool_use":
@@ -234,7 +236,7 @@ func callsLast(content []byte) ([]byte, bool) {
 			moved = true
 			if typ == "text" {
 				var s string
-				if t, _ := memberOf(b, "text"); json.Unmarshal(t, &s) != nil || strings.TrimSpace(s) == "" {
+				if t, _ := wirejson.MemberOf(b, "text"); json.Unmarshal(t, &s) != nil || strings.TrimSpace(s) == "" {
 					return true
 				}
 			}
@@ -271,17 +273,17 @@ func blockIDs(b []byte) (typ, id, useID string) {
 	if len(b) == 0 || b[0] != '{' {
 		return "", "", ""
 	}
-	eachMember(b, func(k, v []byte) bool {
-		s, ok := stringBytes(v)
+	wirejson.EachMember(b, func(k, v []byte) bool {
+		s, ok := wirejson.StringBytes(v)
 		if !ok {
 			return true
 		}
 		switch {
-		case keyIs(k, "type"):
+		case wirejson.KeyIs(k, "type"):
 			typ = string(s)
-		case keyIs(k, "id"):
+		case wirejson.KeyIs(k, "id"):
 			id = string(s)
-		case keyIs(k, "tool_use_id"):
+		case wirejson.KeyIs(k, "tool_use_id"):
 			useID = string(s)
 		}
 		return true
@@ -291,7 +293,7 @@ func blockIDs(b []byte) (typ, id, useID string) {
 
 // syntheticResult is a call's missing result, as pairToolBlocks makes it.
 func syntheticResult(id string) json.RawMessage {
-	b, _ := marshalPlain(map[string]any{"type": "tool_result", "tool_use_id": id, "content": interruptedTool, "is_error": true})
+	b, _ := wirejson.MarshalPlain(map[string]any{"type": "tool_result", "tool_use_id": id, "content": InterruptedTool, "is_error": true})
 	return b
 }
 
@@ -307,16 +309,16 @@ func textBlocks(str []byte) []json.RawMessage {
 	if json.Unmarshal(str, &s) != nil || s == "" {
 		s = "Tool result received."
 	}
-	b, _ := marshalPlain(map[string]string{"type": "text", "text": s})
+	b, _ := wirejson.MarshalPlain(map[string]string{"type": "text", "text": s})
 	return []json.RawMessage{b}
 }
 
 // rawResultSaid is resultSaid of a raw tool_result block: its text as a
 // text block, its blocks as they came.
 func rawResultSaid(b []byte) []json.RawMessage {
-	c, _ := memberOf(b, "content")
+	c, _ := wirejson.MemberOf(b, "content")
 	if len(c) > 0 && c[0] == '[' {
-		if els := elementsOf(c); len(els) > 0 {
+		if els := wirejson.ElementsOf(c); len(els) > 0 {
 			return els
 		}
 	}
@@ -333,14 +335,14 @@ func rawResultSaid(b []byte) []json.RawMessage {
 // member named key put as val, every other byte as it came. An obj with
 // no such member comes back as it is.
 func withTopValue(obj []byte, key string, val []byte) []byte {
-	start := skipJSONSpace(obj, 0)
-	raw := trimJSON(obj)
+	start := wirejson.SkipJSONSpace(obj, 0)
+	raw := wirejson.TrimJSON(obj)
 	if len(raw) == 0 || raw[0] != '{' {
 		return obj
 	}
 	v0, v1 := -1, -1
-	eachMemberAt(raw, func(k0, k1, s, e int) bool {
-		if keyIs(raw[k0:k1], key) {
+	wirejson.EachMemberAt(raw, func(k0, k1, s, e int) bool {
+		if wirejson.KeyIs(raw[k0:k1], key) {
 			v0, v1 = s, e
 		}
 		return true

@@ -1,9 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
 	"github.com/tidwall/gjson"
 )
 
@@ -72,23 +73,23 @@ var responsesEnum = map[string]struct{}{
 	"error":                                        {},
 }
 
-// responsesEnumTidy keeps events outside the Responses enum out of a reply
+// ResponsesEnumTidy keeps events outside the Responses enum out of a reply
 // to a client that isn't Codex. A client with a closed event enum reads one
 // and gives up on the whole turn; Codex has names for the backend's own
 // events and reads its limits from them, so its own request still gets every
 // event as it came.
-type responsesEnumTidy struct {
+type ResponsesEnumTidy struct {
 	buf []byte
 }
 
-func (t *responsesEnumTidy) write(b []byte) []byte {
+func (t *ResponsesEnumTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	out, rest := tidyEvents(t.buf, t.event)
+	out, rest := stream.TidyEvents(t.buf, t.event)
 	t.buf = rest
 	return out
 }
 
-func (t *responsesEnumTidy) flush() []byte {
+func (t *ResponsesEnumTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
 	return b
@@ -97,8 +98,8 @@ func (t *responsesEnumTidy) flush() []byte {
 // event is one whole SSE event, dropped when it is outside the enum. A
 // keepalive goes on as an SSE comment, which every client skips, so a quiet
 // upstream's heartbeat still keeps the client's idle timer from running out.
-func (t *responsesEnumTidy) event(ev []byte) []byte {
-	if responsesEnumAllowed(ev) {
+func (t *ResponsesEnumTidy) event(ev []byte) []byte {
+	if ResponsesEnumAllowed(ev) {
 		return ev
 	}
 	if sseEventName(ev) == "keepalive" {
@@ -107,11 +108,11 @@ func (t *responsesEnumTidy) event(ev []byte) []byte {
 	return nil
 }
 
-// responsesEnumAllowed says an event may go to a Responses client: its SSE
+// ResponsesEnumAllowed says an event may go to a Responses client: its SSE
 // name, or the type its data carries where the stream names none, is in the
 // enum. A frame with neither is a comment or a blank separator, not an
 // event, and goes as it is.
-func responsesEnumAllowed(ev []byte) bool {
+func ResponsesEnumAllowed(ev []byte) bool {
 	name := sseEventName(ev)
 	if name == "" {
 		return true
@@ -130,7 +131,7 @@ func sseEventName(ev []byte) string {
 		}
 		return strings.TrimSpace(string(v))
 	}
-	data := eventData(ev)
+	data := stream.EventData(ev)
 	if len(data) == 0 {
 		return ""
 	}

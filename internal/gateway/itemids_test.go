@@ -16,9 +16,9 @@ func TestItemIDsThatAgreeGoAsTheyCame(t *testing.T) {
 	var got []byte
 	tidy := &idTidy{}
 	for i := 0; i < len(stream); i += 7 {
-		got = append(got, tidy.write([]byte(stream[i:min(i+7, len(stream))]))...)
+		got = append(got, tidy.Write([]byte(stream[i:min(i+7, len(stream))]))...)
 	}
-	got = append(got, tidy.flush()...)
+	got = append(got, tidy.Flush()...)
 	if string(got) != stream {
 		t.Errorf("changed:\n%s\nwant:\n%s", got, stream)
 	}

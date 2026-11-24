@@ -175,7 +175,7 @@ func TestCustomInputStreams(t *testing.T) {
 			var s customStream
 			var got strings.Builder
 			for i := 0; i < len(c.args); i += size {
-				got.WriteString(s.feed(c.args[i:min(i+size, len(c.args))]))
+				got.WriteString(s.Feed(c.args[i:min(i+size, len(c.args))]))
 			}
 			if got.String() != c.want {
 				t.Errorf("%s in pieces of %d: %q, want %q", c.args, size, got.String(), c.want)

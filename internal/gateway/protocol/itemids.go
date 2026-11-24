@@ -1,10 +1,12 @@
-package gateway
+package protocol
 
 import (
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
 )
 
-// idTidy keeps each output item of a relayed Responses stream under the
+// IDTidy keeps each output item of a relayed Responses stream under the
 // one id its output_item.added gave it. GitHub Copilot's /responses gives
 // an item a new id in every event: the added, each delta, the done and
 // response.completed's output each carry another (2026-10-19, a real
@@ -14,28 +16,28 @@ import (
 // started (echo_ts on Discord, once ec7f47432 relayed Codex on Copilot
 // instead of translating it). An upstream whose ids already agree goes
 // through as it came.
-type idTidy struct {
+type IDTidy struct {
 	buf []byte
 	ids map[int64]idOf // output_index → the item's id and type, as added
 }
 
 type idOf struct{ id, typ string }
 
-func (t *idTidy) write(b []byte) []byte {
+func (t *IDTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	out, rest := tidyEvents(t.buf, t.event)
+	out, rest := stream.TidyEvents(t.buf, t.event)
 	t.buf = rest
 	return out
 }
 
-func (t *idTidy) flush() []byte {
+func (t *IDTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
 	return b
 }
 
-func (t *idTidy) event(ev []byte) []byte {
-	data := eventData(ev)
+func (t *IDTidy) event(ev []byte) []byte {
+	data := stream.EventData(ev)
 	if len(data) == 0 || !gjson.ValidBytes(data) {
 		return ev
 	}
@@ -64,7 +66,7 @@ func (t *idTidy) event(ev []byte) []byte {
 		return ev
 	}
 	var m map[string]any
-	if decodeNumbers(data, &m) != nil {
+	if wirejson.DecodeNumbers(data, &m) != nil {
 		return ev
 	}
 	if itemID.Exists() {
@@ -73,16 +75,16 @@ func (t *idTidy) event(ev []byte) []byte {
 	if it, _ := m["item"].(map[string]any); it != nil && itemIn.Exists() && (was.typ == "" || it["type"] == was.typ) {
 		it["id"] = was.id
 	}
-	nb, err := marshalPlain(m)
+	nb, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return ev
 	}
-	return withData(ev, nb)
+	return stream.WithData(ev, nb)
 }
 
 // ended is the reply's last event, each item of its output under the id
 // it was added with.
-func (t *idTidy) ended(ev, data []byte, e gjson.Result) []byte {
+func (t *IDTidy) ended(ev, data []byte, e gjson.Result) []byte {
 	differs := false
 	for i, it := range e.Get("response.output").Array() {
 		if was, ok := t.ids[int64(i)]; ok && it.Get("id").Exists() && it.Get("id").String() != was.id && (was.typ == "" || it.Get("type").String() == was.typ) {
@@ -94,7 +96,7 @@ func (t *idTidy) ended(ev, data []byte, e gjson.Result) []byte {
 		return ev
 	}
 	var m map[string]any
-	if decodeNumbers(data, &m) != nil {
+	if wirejson.DecodeNumbers(data, &m) != nil {
 		return ev
 	}
 	res, _ := m["response"].(map[string]any)
@@ -109,9 +111,9 @@ func (t *idTidy) ended(ev, data []byte, e gjson.Result) []byte {
 			it["id"] = was.id
 		}
 	}
-	nb, err := marshalPlain(m)
+	nb, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return ev
 	}
-	return withData(ev, nb)
+	return stream.WithData(ev, nb)
 }

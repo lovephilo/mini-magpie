@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -484,11 +485,9 @@ func TestKeptSignatureGoneOrChanged(t *testing.T) {
 // Where magpie can't keep a signature (its folder can't be written), the
 // id carries the signature itself, as before #2411.
 func TestUnkeptSignatureRidesInTheID(t *testing.T) {
-	dir := sigDir
-	t.Cleanup(func() { sigDir = dir })
 	blocked := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(blocked, nil, 0o600)
-	sigDir = func() string { return filepath.Join(blocked, "gemini-signatures") }
+	t.Cleanup(protocol.SetSigDir(func() string { return filepath.Join(blocked, "gemini-signatures") }))
 	sig := sigFixtures()[1].sig
 	id := signedID("function-call-7", sig)
 	if strings.Contains(id, sigMark+sigKept) {
@@ -502,10 +501,9 @@ func TestUnkeptSignatureRidesInTheID(t *testing.T) {
 // A signature not read for sigKeep goes when the folder is next pruned; one
 // read lately stays.
 func TestOldSignaturesPruned(t *testing.T) {
-	tick, dir := sigPruneTick, sigDir
-	t.Cleanup(func() { sigPruneTick, sigDir = tick, dir })
 	folder := t.TempDir()
-	sigPruneTick, sigDir = 0, func() string { return folder }
+	t.Cleanup(protocol.SetSigPruneTick(0))
+	t.Cleanup(protocol.SetSigDir(func() string { return folder }))
 	oldID, keptID := signedID("a", sigFixtures()[0].sig), signedID("b", sigFixtures()[1].sig)
 	key := func(id string) string { return filepath.Join(sigDir(), id[strings.LastIndex(id, sigEnd)+len(sigEnd):]) }
 	past := time.Now().Add(-sigKeep - time.Hour)

@@ -1,8 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
 )
 
@@ -20,17 +22,17 @@ import (
 // a phase the upstream wrote is kept.
 
 const (
-	phaseCommentary = "commentary"
-	phaseFinal      = "final_answer"
+	PhaseCommentary = "commentary"
+	PhaseFinal      = "final_answer"
 )
 
-// heldMost is how many events may wait behind a message whose phase isn't
+// HeldMost is how many events may wait behind a message whose phase isn't
 // known yet; past it they go on, and the message without a phase.
-const heldMost = 512
+const HeldMost = 512
 
-// unphased reports whether an output item is an assistant message with no
+// Unphased reports whether an output item is an assistant message with no
 // phase of its own.
-func unphased(it map[string]any) bool {
+func Unphased(it map[string]any) bool {
 	if it == nil || it["type"] != "message" {
 		return false
 	}
@@ -41,10 +43,10 @@ func unphased(it map[string]any) bool {
 	return p == ""
 }
 
-// anyUnphased reports whether a reply's output has an item unphased
+// AnyUnphased reports whether a reply's output has an item Unphased
 // would give a phase, read in place: a reply whose messages all have one
 // (OpenAI's own) goes as it came without being decoded whole.
-func anyUnphased(output gjson.Result) bool {
+func AnyUnphased(output gjson.Result) bool {
 	if !output.IsArray() {
 		return false
 	}
@@ -63,10 +65,10 @@ func anyUnphased(output gjson.Result) bool {
 	return found
 }
 
-// phaseOutput gives each assistant message in a reply's output its phase,
+// PhaseOutput gives each assistant message in a reply's output its phase,
 // and reports whether it gave any. done is whether the reply ended
 // completed: only then is the last message the final answer.
-func phaseOutput(output []any, done bool) bool {
+func PhaseOutput(output []any, done bool) bool {
 	last := -1 // the last item that isn't reasoning
 	for i, it := range output {
 		if m, _ := it.(map[string]any); m != nil && m["type"] != "reasoning" {
@@ -76,14 +78,14 @@ func phaseOutput(output []any, done bool) bool {
 	changed := false
 	for i, it := range output {
 		m, _ := it.(map[string]any)
-		if !unphased(m) {
+		if !Unphased(m) {
 			continue
 		}
 		switch {
 		case i < last:
-			m["phase"] = phaseCommentary
+			m["phase"] = PhaseCommentary
 		case i == last && done:
-			m["phase"] = phaseFinal
+			m["phase"] = PhaseFinal
 		default:
 			continue
 		}
@@ -92,31 +94,31 @@ func phaseOutput(output []any, done bool) bool {
 	return changed
 }
 
-// phaseTidy gives, in a relayed Responses reply, its assistant messages a
+// PhaseTidy gives, in a relayed Responses reply, its assistant messages a
 // phase where the upstream wrote none. In a stream a message's
 // output_item.done waits, with what comes after it, until the next item
 // that isn't reasoning (commentary) or the reply's end (final answer); a
 // reply that isn't a stream is held whole and gone through at the end.
-type phaseTidy struct {
-	sse  bool
+type PhaseTidy struct {
+	SSE  bool
 	buf  []byte   // a stream's part of an event, or a whole reply
 	held [][]byte // events waiting on the first's message's phase
 }
 
-func (t *phaseTidy) write(b []byte) []byte {
+func (t *PhaseTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
-	out, rest := tidyEvents(t.buf, t.event)
+	out, rest := stream.TidyEvents(t.buf, t.event)
 	t.buf = rest
 	return out
 }
 
-func (t *phaseTidy) flush() []byte {
+func (t *PhaseTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		if out, ok := phaseWhole(b); ok {
 			return out
 		}
@@ -128,8 +130,8 @@ func (t *phaseTidy) flush() []byte {
 	return append(out, b...)
 }
 
-func (t *phaseTidy) event(ev []byte) []byte {
-	data := eventData(ev)
+func (t *PhaseTidy) event(ev []byte) []byte {
+	data := stream.EventData(ev)
 	typ := gjson.GetBytes(data, "type").String()
 	if t.held != nil {
 		switch typ {
@@ -137,9 +139,9 @@ func (t *phaseTidy) event(ev []byte) []byte {
 			if gjson.GetBytes(data, "item.type").String() == "reasoning" {
 				return t.hold(ev)
 			}
-			return append(t.release(phaseCommentary), t.event(ev)...)
+			return append(t.release(PhaseCommentary), t.event(ev)...)
 		case "response.completed":
-			return append(t.release(phaseFinal), t.ended(ev, data, true)...)
+			return append(t.release(PhaseFinal), t.ended(ev, data, true)...)
 		case "response.incomplete", "response.failed", "error":
 			return append(t.release(""), t.ended(ev, data, false)...)
 		}
@@ -160,9 +162,9 @@ func (t *phaseTidy) event(ev []byte) []byte {
 	return ev
 }
 
-func (t *phaseTidy) hold(ev []byte) []byte {
+func (t *PhaseTidy) hold(ev []byte) []byte {
 	t.held = append(t.held, append([]byte(nil), ev...))
-	if len(t.held) > heldMost {
+	if len(t.held) > HeldMost {
 		return t.release("")
 	}
 	return nil
@@ -170,15 +172,15 @@ func (t *phaseTidy) hold(ev []byte) []byte {
 
 // release is the waiting events, the message among them given phase (or
 // left as it came, for "").
-func (t *phaseTidy) release(phase string) []byte {
+func (t *PhaseTidy) release(phase string) []byte {
 	held := t.held
 	t.held = nil
 	if len(held) == 0 {
 		return nil
 	}
 	if phase != "" {
-		if nb, ok := phasedEvent(eventData(held[0]), phase); ok {
-			held[0] = withData(held[0], nb)
+		if nb, ok := phasedEvent(stream.EventData(held[0]), phase); ok {
+			held[0] = stream.WithData(held[0], nb)
 		}
 	}
 	return bytes.Join(held, nil)
@@ -186,51 +188,51 @@ func (t *phaseTidy) release(phase string) []byte {
 
 // ended is the reply's last event, its output's messages given their phase
 // as the stream gave them.
-func (t *phaseTidy) ended(ev, data []byte, done bool) []byte {
-	if !anyUnphased(gjson.GetBytes(data, "response.output")) {
+func (t *PhaseTidy) ended(ev, data []byte, done bool) []byte {
+	if !AnyUnphased(gjson.GetBytes(data, "response.output")) {
 		return ev
 	}
 	var e map[string]any
-	if decodeNumbers(data, &e) != nil {
+	if wirejson.DecodeNumbers(data, &e) != nil {
 		return ev
 	}
 	res, _ := e["response"].(map[string]any)
 	out, _ := res["output"].([]any)
-	if !phaseOutput(out, done) {
+	if !PhaseOutput(out, done) {
 		return ev
 	}
-	nb, err := marshalPlain(e)
+	nb, err := wirejson.MarshalPlain(e)
 	if err != nil {
 		return ev
 	}
-	return withData(ev, nb)
+	return stream.WithData(ev, nb)
 }
 
 // phasedEvent is an output_item.done event with its message given phase.
 func phasedEvent(data []byte, phase string) ([]byte, bool) {
 	var e map[string]any
-	if decodeNumbers(data, &e) != nil {
+	if wirejson.DecodeNumbers(data, &e) != nil {
 		return nil, false
 	}
 	it, _ := e["item"].(map[string]any)
-	if !unphased(it) {
+	if !Unphased(it) {
 		return nil, false
 	}
 	it["phase"] = phase
-	nb, err := marshalPlain(e)
+	nb, err := wirejson.MarshalPlain(e)
 	return nb, err == nil
 }
 
 // phaseWhole is a whole Responses reply with its messages' phases.
 func phaseWhole(b []byte) ([]byte, bool) {
 	var res map[string]any
-	if decodeNumbers(b, &res) != nil || res == nil || res["object"] != "response" {
+	if wirejson.DecodeNumbers(b, &res) != nil || res == nil || res["object"] != "response" {
 		return nil, false
 	}
 	out, _ := res["output"].([]any)
-	if !phaseOutput(out, res["status"] == "completed") {
+	if !PhaseOutput(out, res["status"] == "completed") {
 		return nil, false
 	}
-	nb, err := marshalPlain(res)
+	nb, err := wirejson.MarshalPlain(res)
 	return nb, err == nil
 }

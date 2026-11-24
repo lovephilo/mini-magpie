@@ -3,14 +3,15 @@ package gateway
 import (
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 )
 
 // stillClock holds newID's clock on one instant for the test, as Windows'
 // clock does for up to 15.6ms.
 func stillClock(t *testing.T) {
 	at := time.Unix(1790000000, 0)
-	idClock = func() time.Time { return at }
-	t.Cleanup(func() { idClock = time.Now })
+	t.Cleanup(protocol.SetIDClock(func() time.Time { return at }))
 }
 
 // Gemini (Code Assist) names no id for its function calls, so the gateway

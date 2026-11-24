@@ -2400,7 +2400,7 @@ func (e *responsesEncoder) event(ev Event) {
 				// a custom tool's input, as it is read out of the
 				// arguments: what the model writes of a patch is seen as
 				// it writes it, as from OpenAI
-				if in := e.input.feed(ev.Text); in != "" {
+				if in := e.input.Feed(ev.Text); in != "" {
 					e.send("response.custom_tool_call_input.delta", map[string]any{"item_id": e.itemID, "output_index": e.item, "delta": in})
 				}
 			default:

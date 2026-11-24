@@ -151,11 +151,11 @@ func TestSignedThinkingRelayedAsItCame(t *testing.T) {
 // lines as one read whole, and a thinking block's text that mentions
 // "thinking" in a delta is left alone.
 func TestSigFieldTidyCutAnywhere(t *testing.T) {
-	whole := (&sigFieldTidy{sse: true}).write([]byte(minimaxUnsignedStream))
+	whole := (&sigFieldTidy{SSE: true}).Write([]byte(minimaxUnsignedStream))
 	for cut := 1; cut < len(minimaxUnsignedStream); cut += 7 {
-		tidy := &sigFieldTidy{sse: true}
-		got := append(tidy.write([]byte(minimaxUnsignedStream[:cut])), tidy.write([]byte(minimaxUnsignedStream[cut:]))...)
-		got = append(got, tidy.flush()...)
+		tidy := &sigFieldTidy{SSE: true}
+		got := append(tidy.Write([]byte(minimaxUnsignedStream[:cut])), tidy.Write([]byte(minimaxUnsignedStream[cut:]))...)
+		got = append(got, tidy.Flush()...)
 		if string(got) != string(whole) {
 			t.Fatalf("cut at %d:\n got %s\nwant %s", cut, got, whole)
 		}

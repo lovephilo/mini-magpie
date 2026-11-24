@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
 )
 
@@ -25,20 +27,20 @@ import (
 // client has seen no more goes as it came, so an upstream whose ids are its
 // own is relayed byte for byte.
 
-// saltCallID is id for a Messages client, salted so that no two replies of
+// SaltCallID is id for a Messages client, salted so that no two replies of
 // a session make it alike: the mark and the base64url of the id, a NUL and
-// the salt, which unsaltCallID turns back into the id alone.
-func saltCallID(id, salt string) string {
-	return anthropicIDMark + base64.RawURLEncoding.EncodeToString([]byte(id+"\x00"+salt))
+// the salt, which UnsaltCallID turns back into the id alone.
+func SaltCallID(id, salt string) string {
+	return AnthropicIDMark + base64.RawURLEncoding.EncodeToString([]byte(id+"\x00"+salt))
 }
 
-// unsaltCallID is the id saltCallID was given, and whether it was one. An
+// UnsaltCallID is the id SaltCallID was given, and whether it was one. An
 // id that wasn't — a client's own, or one another mark holds — is none.
-func unsaltCallID(id string) (string, bool) {
-	if !strings.HasPrefix(id, anthropicIDMark) || !safeIDChars.MatchString(id) {
+func UnsaltCallID(id string) (string, bool) {
+	if !strings.HasPrefix(id, AnthropicIDMark) || !SafeIDChars.MatchString(id) {
 		return "", false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(id[len(anthropicIDMark):])
+	raw, err := base64.RawURLEncoding.DecodeString(id[len(AnthropicIDMark):])
 	if err != nil || !utf8.Valid(raw) {
 		return "", false
 	}
@@ -49,11 +51,11 @@ func unsaltCallID(id string) (string, bool) {
 	return string(raw[:at]), true
 }
 
-// clientToolUseIDs is every tool_use id of a Messages request's assistant
+// ClientToolUseIDs is every tool_use id of a Messages request's assistant
 // turns: what the client holds, and would drop a reply's block over saying
 // again (#4910).
-func clientToolUseIDs(body []byte) map[string]bool {
-	if !bodyHasBytes(body, toolUseType) {
+func ClientToolUseIDs(body []byte) map[string]bool {
+	if !wirejson.BodyHasBytes(body, toolUseType) {
 		return nil
 	}
 	var q struct {
@@ -61,7 +63,7 @@ func clientToolUseIDs(body []byte) map[string]bool {
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
-	if decodeJSON(body, &q) != nil {
+	if wirejson.Decode(body, &q) != nil {
 		return nil
 	}
 	var seen map[string]bool
@@ -70,7 +72,7 @@ func clientToolUseIDs(body []byte) map[string]bool {
 			Type string `json:"type"`
 			ID   string `json:"id"`
 		}
-		if decodeJSON(m.Content, &blocks) != nil {
+		if wirejson.Decode(m.Content, &blocks) != nil {
 			continue // a content of text alone, or a string
 		}
 		for _, b := range blocks {
@@ -85,7 +87,7 @@ func clientToolUseIDs(body []byte) map[string]bool {
 	return seen
 }
 
-// saltedCallIDsBack gives a Messages request the ids the upstream made: an
+// SaltedCallIDsBack gives a Messages request the ids the upstream made: an
 // id that went out salted comes back as the client holds it, and the
 // upstream that made the call gets its own again, on the call and on the
 // result answering it. The rest goes as it came.
@@ -99,54 +101,54 @@ func clientToolUseIDs(body []byte) map[string]bool {
 // two calls with one result, a 400 "tool_use ids were found without
 // tool_result blocks immediately after" on every later request of the
 // conversation.
-func saltedCallIDsBack(body []byte) []byte {
-	if !bodyHas(body, `"`+anthropicIDMark) {
+func SaltedCallIDsBack(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"`+AnthropicIDMark) {
 		return body
 	}
 	var reply map[string]json.RawMessage
-	if decodeJSON(body, &reply) != nil || reply == nil {
+	if wirejson.Decode(body, &reply) != nil || reply == nil {
 		return body
 	}
 	var msgs []json.RawMessage
-	if decodeJSON(reply["messages"], &msgs) != nil {
+	if wirejson.Decode(reply["messages"], &msgs) != nil {
 		return body
 	}
 	kept := sharedCallIDs(msgs)
 	changed := false
 	for i, m := range msgs {
 		var one map[string]json.RawMessage
-		if decodeJSON(m, &one) != nil || one == nil {
+		if wirejson.Decode(m, &one) != nil || one == nil {
 			continue
 		}
 		var blocks []map[string]json.RawMessage
-		if decodeJSON(one["content"], &blocks) != nil {
+		if wirejson.Decode(one["content"], &blocks) != nil {
 			continue
 		}
 		mended := false
 		for _, b := range blocks {
 			for _, field := range []string{"id", "tool_use_id"} {
 				var id string
-				if decodeJSON(b[field], &id) != nil || id == "" || kept[id] {
+				if wirejson.Decode(b[field], &id) != nil || id == "" || kept[id] {
 					continue
 				}
-				raw, ok := unsaltCallID(id)
+				raw, ok := UnsaltCallID(id)
 				if !ok {
 					continue
 				}
-				b[field], _ = marshalPlain(raw)
+				b[field], _ = wirejson.MarshalPlain(raw)
 				mended, changed = true, true
 			}
 		}
 		if mended {
-			one["content"], _ = marshalPlain(blocks)
-			msgs[i], _ = marshalPlain(one)
+			one["content"], _ = wirejson.MarshalPlain(blocks)
+			msgs[i], _ = wirejson.MarshalPlain(one)
 		}
 	}
 	if !changed {
 		return body
 	}
-	reply["messages"], _ = marshalPlain(msgs)
-	nb, err := marshalPlain(reply)
+	reply["messages"], _ = wirejson.MarshalPlain(msgs)
+	nb, err := wirejson.MarshalPlain(reply)
 	if err != nil {
 		return body
 	}
@@ -167,7 +169,7 @@ func sharedCallIDs(msgs []json.RawMessage) map[string]bool {
 			Type string `json:"type"`
 			ID   string `json:"id"`
 		}
-		if decodeJSON(m, &one) != nil || decodeJSON(one.Content, &blocks) != nil {
+		if wirejson.Decode(m, &one) != nil || wirejson.Decode(one.Content, &blocks) != nil {
 			continue
 		}
 		taken := map[string]bool{}
@@ -176,14 +178,14 @@ func sharedCallIDs(msgs []json.RawMessage) map[string]bool {
 			if b.Type != "tool_use" || b.ID == "" {
 				continue
 			}
-			if _, ok := unsaltCallID(b.ID); ok {
+			if _, ok := UnsaltCallID(b.ID); ok {
 				salted = append(salted, b.ID)
 			} else {
 				taken[b.ID] = true
 			}
 		}
 		for _, id := range salted {
-			raw, _ := unsaltCallID(id)
+			raw, _ := UnsaltCallID(id)
 			if !taken[raw] {
 				taken[raw] = true
 				continue
@@ -201,42 +203,42 @@ func sharedCallIDs(msgs []json.RawMessage) map[string]bool {
 // reply's own.
 var toolUseType = []byte(`"tool_use"`)
 
-// toolUseIDs salts the tool_use ids of a Messages reply relayed as it came:
+// ToolUseIDs salts the tool_use ids of a Messages reply relayed as it came:
 // one the client already holds, or one this reply itself has said, goes out
 // salted, so no block of the session names another's id again (#4910). A
 // line that names no tool_use, or an id the client holds no more, passes as
 // it came; a reply that isn't a stream is held whole and gone through at
 // the end.
-type toolUseIDs struct {
-	seen map[string]bool // the client's, and this reply's own, so far
-	sse  bool
+type ToolUseIDs struct {
+	Seen map[string]bool // the client's, and this reply's own, so far
+	SSE  bool
 	buf  []byte
 }
 
-func (t *toolUseIDs) write(b []byte) []byte {
+func (t *ToolUseIDs) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
-	out, rest := tidyEvents(t.buf, t.event)
+	out, rest := stream.TidyEvents(t.buf, t.event)
 	t.buf = rest
 	return out
 }
 
-func (t *toolUseIDs) flush() []byte {
+func (t *ToolUseIDs) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		return t.whole(b)
 	}
 	// what events remain go as they came, the reply may end inside one
-	out, rest := tidyEvents(b, t.event)
+	out, rest := stream.TidyEvents(b, t.event)
 	return append(out, rest...)
 }
 
-func (t *toolUseIDs) event(ev []byte) []byte {
-	data := eventData(ev)
-	if len(data) == 0 || !bodyHasBytes(data, toolUseType) || !gjson.ValidBytes(data) {
+func (t *ToolUseIDs) event(ev []byte) []byte {
+	data := stream.EventData(ev)
+	if len(data) == 0 || !wirejson.BodyHasBytes(data, toolUseType) || !gjson.ValidBytes(data) {
 		return ev
 	}
 	e := gjson.ParseBytes(data)
@@ -248,16 +250,16 @@ func (t *toolUseIDs) event(ev []byte) []byte {
 	if id == "" {
 		return ev
 	}
-	if !t.seen[id] {
-		if t.seen == nil {
-			t.seen = map[string]bool{}
+	if !t.Seen[id] {
+		if t.Seen == nil {
+			t.Seen = map[string]bool{}
 		}
-		t.seen[id] = true
+		t.Seen[id] = true
 		return ev
 	}
-	salted := saltCallID(id, newID())
+	salted := SaltCallID(id, NewID())
 	var m map[string]any
-	if decodeNumbers(data, &m) != nil {
+	if wirejson.DecodeNumbers(data, &m) != nil {
 		return ev
 	}
 	if cb, _ := m["content_block"].(map[string]any); cb != nil {
@@ -265,56 +267,56 @@ func (t *toolUseIDs) event(ev []byte) []byte {
 	} else {
 		return ev
 	}
-	nd, err := marshalPlain(m)
+	nd, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return ev
 	}
-	if t.seen == nil {
-		t.seen = map[string]bool{}
+	if t.Seen == nil {
+		t.Seen = map[string]bool{}
 	}
-	t.seen[salted] = true
-	return withData(ev, nd)
+	t.Seen[salted] = true
+	return stream.WithData(ev, nd)
 }
 
 // whole is a reply that came whole: the tool_use ids of its content the
 // client already holds, or an earlier block of the reply said, go out
 // salted.
-func (t *toolUseIDs) whole(b []byte) []byte {
-	if !bodyHasBytes(b, toolUseType) {
+func (t *ToolUseIDs) whole(b []byte) []byte {
+	if !wirejson.BodyHasBytes(b, toolUseType) {
 		return b
 	}
 	var reply map[string]json.RawMessage
-	if decodeJSON(b, &reply) != nil || reply == nil {
+	if wirejson.Decode(b, &reply) != nil || reply == nil {
 		return b
 	}
 	var blocks []map[string]json.RawMessage
-	if decodeJSON(reply["content"], &blocks) != nil {
+	if wirejson.Decode(reply["content"], &blocks) != nil {
 		return b
 	}
 	changed := false
 	for _, cb := range blocks {
 		var typ, id string
-		if decodeJSON(cb["type"], &typ) != nil || typ != "tool_use" {
+		if wirejson.Decode(cb["type"], &typ) != nil || typ != "tool_use" {
 			continue
 		}
-		if decodeJSON(cb["id"], &id) != nil || id == "" {
+		if wirejson.Decode(cb["id"], &id) != nil || id == "" {
 			continue
 		}
-		if !t.seen[id] {
-			if t.seen == nil {
-				t.seen = map[string]bool{}
+		if !t.Seen[id] {
+			if t.Seen == nil {
+				t.Seen = map[string]bool{}
 			}
-			t.seen[id] = true
+			t.Seen[id] = true
 			continue
 		}
-		cb["id"], _ = marshalPlain(saltCallID(id, newID()))
+		cb["id"], _ = wirejson.MarshalPlain(SaltCallID(id, NewID()))
 		changed = true
 	}
 	if !changed {
 		return b
 	}
-	reply["content"], _ = marshalPlain(blocks)
-	nb, err := marshalPlain(reply)
+	reply["content"], _ = wirejson.MarshalPlain(blocks)
+	nb, err := wirejson.MarshalPlain(reply)
 	if err != nil {
 		return b
 	}

@@ -945,15 +945,6 @@ func withModel(body []byte, model string) []byte {
 	return b
 }
 
-// marshalJSON is json.Marshal, a request body split at its members or
-// items written back without encoding/json's scanner (marshalRaw).
-func marshalJSON(v any) ([]byte, error) {
-	if b, ok := marshalRaw(v, true); ok {
-		return b, nil
-	}
-	return json.Marshal(v)
-}
-
 // codexUpstream relays a request as it came, the sign-in included, to where
 // Codex would have sent it.
 // relayOnCredits says whether the account a turn is relayed on — on, or

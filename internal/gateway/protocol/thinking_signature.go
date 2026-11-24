@@ -1,8 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // A Messages thinking block always says its signature. Anthropic's own API
@@ -27,19 +29,19 @@ import (
 
 var thinkingType = []byte(`"thinking"`)
 
-// sigFieldTidy gives each thinking block of a Messages reply relayed as it
+// SigFieldTidy gives each thinking block of a Messages reply relayed as it
 // came an empty signature where it has none: a stream's content_block_start
 // lines, or a whole reply's content. A line that names no thinking, or that
 // has a signature already (Anthropic's), passes as it came; a reply that
 // isn't a stream is held whole and gone through at the end.
-type sigFieldTidy struct {
-	sse bool
+type SigFieldTidy struct {
+	SSE bool
 	buf []byte
 }
 
-func (t *sigFieldTidy) write(b []byte) []byte {
+func (t *SigFieldTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
 	i := bytes.LastIndexByte(t.buf, '\n')
@@ -51,10 +53,10 @@ func (t *sigFieldTidy) write(b []byte) []byte {
 	return out
 }
 
-func (t *sigFieldTidy) flush() []byte {
+func (t *SigFieldTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		if out, ok := signedContent(b); ok {
 			return out
 		}
@@ -63,8 +65,8 @@ func (t *sigFieldTidy) flush() []byte {
 	return t.lines(b)
 }
 
-func (t *sigFieldTidy) lines(b []byte) []byte {
-	if !bodyHasBytes(b, thinkingType) {
+func (t *SigFieldTidy) lines(b []byte) []byte {
+	if !wirejson.BodyHasBytes(b, thinkingType) {
 		return append([]byte(nil), b...)
 	}
 	var out []byte
@@ -77,7 +79,7 @@ func (t *sigFieldTidy) lines(b []byte) []byte {
 		}
 		body := bytes.TrimRight(line, "\r\n")
 		data, ok := bytes.CutPrefix(body, []byte("data:"))
-		if !ok || !bodyHasBytes(data, thinkingType) || !bodyHas(data, "content_block_start") {
+		if !ok || !wirejson.BodyHasBytes(data, thinkingType) || !wirejson.BodyHas(data, "content_block_start") {
 			out = append(out, line...)
 			continue
 		}
@@ -102,19 +104,19 @@ func signedStart(data []byte) ([]byte, bool) {
 	if json.Unmarshal(ev["type"], &typ) != nil || typ != "content_block_start" {
 		return nil, false
 	}
-	block, ok := unsignedThinking(ev["content_block"])
+	block, ok := UnsignedThinking(ev["content_block"])
 	if !ok {
 		return nil, false
 	}
 	ev["content_block"] = block
-	nb, err := marshalPlain(ev)
+	nb, err := wirejson.MarshalPlain(ev)
 	return nb, err == nil
 }
 
 // signedContent is a whole Messages reply whose thinking blocks without a
 // signature are given an empty one, and whether it had such a block.
 func signedContent(b []byte) ([]byte, bool) {
-	if !bodyHasBytes(b, thinkingType) {
+	if !wirejson.BodyHasBytes(b, thinkingType) {
 		return nil, false
 	}
 	var reply map[string]json.RawMessage
@@ -127,27 +129,27 @@ func signedContent(b []byte) ([]byte, bool) {
 	}
 	changed := false
 	for i, c := range content {
-		if nb, ok := unsignedThinking(c); ok {
+		if nb, ok := UnsignedThinking(c); ok {
 			content[i], changed = nb, true
 		}
 	}
 	if !changed {
 		return nil, false
 	}
-	cb, err := marshalPlain(content)
+	cb, err := wirejson.MarshalPlain(content)
 	if err != nil {
 		return nil, false
 	}
 	reply["content"] = cb
-	nb, err := marshalPlain(reply)
+	nb, err := wirejson.MarshalPlain(reply)
 	return nb, err == nil
 }
 
-// unsignedThinking is a thinking block that has no signature, given an
+// UnsignedThinking is a thinking block that has no signature, given an
 // empty one, and whether it was one. A signature that isn't a string (a
 // null) is none too.
-func unsignedThinking(raw json.RawMessage) (json.RawMessage, bool) {
-	if !bodyHasBytes(raw, thinkingType) {
+func UnsignedThinking(raw json.RawMessage) (json.RawMessage, bool) {
+	if !wirejson.BodyHasBytes(raw, thinkingType) {
 		return nil, false
 	}
 	var block map[string]json.RawMessage
@@ -165,6 +167,6 @@ func unsignedThinking(raw json.RawMessage) (json.RawMessage, bool) {
 	if _, ok := block["thinking"]; !ok {
 		block["thinking"] = json.RawMessage(`""`)
 	}
-	nb, err := marshalPlain(block)
+	nb, err := wirejson.MarshalPlain(block)
 	return nb, err == nil
 }

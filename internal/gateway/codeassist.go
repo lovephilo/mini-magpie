@@ -15,11 +15,6 @@ import (
 // envelope and stream responses under the response key. Gemini endpoints
 // reuse the request builder without the envelope.
 
-// skipSignature stands in for a thought signature on a function call the
-// model didn't make here: Google checks the ones Gemini 3 hands out, and
-// this one tells it not to.
-const skipSignature = "skip_thought_signature_validator"
-
 var unsafeToolID = lazyre.New(`[^a-zA-Z0-9_-]`)
 
 // accountAgent is the agent behind p's account, and "" where p is one of the

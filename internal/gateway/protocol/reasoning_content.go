@@ -1,9 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // OpenAI takes a reasoning item sent back to it only with its content
@@ -65,18 +67,18 @@ func magpieMadeReasoning(item map[string]any) map[string]any {
 	}
 	id, _ := item["id"].(string)
 	if id == "" {
-		id = "rs_" + newID()
+		id = "rs_" + NewID()
 	}
 	return map[string]any{"id": id, "type": "reasoning", "status": "completed",
 		"summary": []map[string]any{{"type": "summary_text", "text": said}}}
 }
 
-// magpieMadeReasoningRaw is the item's bytes, made over when the item
+// MagpieMadeReasoningRaw is the item's bytes, made over when the item
 // carries its text; id, when not empty, is the id the item's events have
 // already carried, which its done event must keep.
-func magpieMadeReasoningRaw(raw json.RawMessage, id string) json.RawMessage {
+func MagpieMadeReasoningRaw(raw json.RawMessage, id string) json.RawMessage {
 	var it map[string]any
-	if decodeJSON(raw, &it) != nil {
+	if wirejson.Decode(raw, &it) != nil {
 		return raw
 	}
 	made := magpieMadeReasoning(it)
@@ -93,18 +95,18 @@ func magpieMadeReasoningRaw(raw json.RawMessage, id string) json.RawMessage {
 	return b
 }
 
-// reasoningTidy makes a Responses upstream's reasoning items that carry
+// ReasoningTidy makes a Responses upstream's reasoning items that carry
 // their text in it into the items magpie makes, in a reply relayed as it
 // came, its events' sequence numbers and every other line kept as the
 // upstream wrote them. A reply that isn't a stream is gone through whole.
-type reasoningTidy struct {
-	sse bool
+type ReasoningTidy struct {
+	SSE bool
 	buf []byte
 }
 
-func (t *reasoningTidy) write(b []byte) []byte {
+func (t *ReasoningTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
 	i := bytes.LastIndexByte(t.buf, '\n')
@@ -116,10 +118,10 @@ func (t *reasoningTidy) write(b []byte) []byte {
 	return out
 }
 
-func (t *reasoningTidy) flush() []byte {
+func (t *ReasoningTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		if out, ok := t.event(b); ok {
 			return out
 		}
@@ -128,8 +130,8 @@ func (t *reasoningTidy) flush() []byte {
 	return t.lines(b)
 }
 
-func (t *reasoningTidy) lines(b []byte) []byte {
-	if !bodyHas(b, `"reasoning"`) {
+func (t *ReasoningTidy) lines(b []byte) []byte {
+	if !wirejson.BodyHas(b, `"reasoning"`) {
 		return append([]byte(nil), b...)
 	}
 	var out []byte
@@ -142,7 +144,7 @@ func (t *reasoningTidy) lines(b []byte) []byte {
 		}
 		body := bytes.TrimRight(line, "\r\n")
 		data, ok := bytes.CutPrefix(body, []byte("data:"))
-		if !ok || !bodyHas(data, `"reasoning"`) {
+		if !ok || !wirejson.BodyHas(data, `"reasoning"`) {
 			out = append(out, line...)
 			continue
 		}
@@ -158,7 +160,7 @@ func (t *reasoningTidy) lines(b []byte) []byte {
 
 // event is an SSE event's data, or a whole reply, with its reasoning items
 // that carry their text made into magpie's, and whether one was.
-func (t *reasoningTidy) event(data []byte) ([]byte, bool) {
+func (t *ReasoningTidy) event(data []byte) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var ev map[string]any
@@ -181,7 +183,7 @@ func (t *reasoningTidy) event(data []byte) ([]byte, bool) {
 	if !changed {
 		return nil, false
 	}
-	nb, err := marshalPlain(ev)
+	nb, err := wirejson.MarshalPlain(ev)
 	if err != nil {
 		return nil, false
 	}

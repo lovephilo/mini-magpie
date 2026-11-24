@@ -1,10 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
@@ -19,21 +20,21 @@ import (
 // Codex runs. Once the model has turned them away it is translated from
 // the start.
 
-// customToolRefusal is an upstream turning a custom tool away: DeepSeek's
+// CustomToolRefusal is an upstream turning a custom tool away: DeepSeek's
 // "Unsupported custom tool: 'exec'", or the type named unsupported — as
 // xAI names it, Rust's own wording, "unknown variant `custom`" (#3392). A
 // refusal of anything else about a tool doesn't match.
-var customToolRefusal = lazyre.New(`(?i)unsupported custom tool|custom tools? (?:is |are )?not (?:supported|allowed)|(?:unsupported|unknown|invalid) tool type[^\n{}]{0,20}?['"\x60]custom['"\x60]|tool type ['"\x60]custom['"\x60] (?:is )?(?:not supported|unsupported)|unknown variant[^\n{}]{0,20}?['"\x60]custom['"\x60]`)
+var CustomToolRefusal = lazyre.New(`(?i)unsupported custom tool|custom tools? (?:is |are )?not (?:supported|allowed)|(?:unsupported|unknown|invalid) tool type[^\n{}]{0,20}?['"\x60]custom['"\x60]|tool type ['"\x60]custom['"\x60] (?:is )?(?:not supported|unsupported)|unknown variant[^\n{}]{0,20}?['"\x60]custom['"\x60]`)
 
-// customToolRefused is how unfit remembers model turning custom tools
+// CustomToolRefused is how unfit remembers model turning custom tools
 // away.
-func customToolRefused(model string) string { return "custom tools\x00" + model }
+func CustomToolRefused(model string) string { return "custom tools\x00" + model }
 
-// hasCustomTool reports whether a Responses body offers a custom tool:
+// HasCustomTool reports whether a Responses body offers a custom tool:
 // among its tools, in a namespace there, or in an input item that carries
 // tools (Responses Lite's additional_tools, a tool search's output).
-func hasCustomTool(body []byte) bool {
-	if !bodyHas(body, `"custom"`) {
+func HasCustomTool(body []byte) bool {
+	if !wirejson.BodyHas(body, `"custom"`) {
 		return false
 	}
 	var m map[string]any
@@ -75,7 +76,7 @@ func customIn(v any) bool {
 // escape or a character cut off) waits for the next piece. The finished
 // item's input is still customInput's of the whole arguments; arguments
 // of another shape stream nothing.
-type customStream struct {
+type CustomStream struct {
 	pend  []byte // of the input string, read and not given yet
 	depth int
 	str   bool   // in a string that isn't the input
@@ -89,9 +90,9 @@ type customStream struct {
 	over  bool   // the input is given, or there is none
 }
 
-// feed reads the next piece of the arguments and gives what it adds to
+// Feed reads the next piece of the arguments and gives what it adds to
 // the input.
-func (c *customStream) feed(s string) string {
+func (c *CustomStream) Feed(s string) string {
 	if c.over {
 		return ""
 	}
@@ -155,7 +156,7 @@ func (c *customStream) feed(s string) string {
 
 // take unescapes what can be read of the input string so far, up to its
 // closing quote.
-func (c *customStream) take() string {
+func (c *CustomStream) take() string {
 	n, end := 0, false
 scan:
 	for n < len(c.pend) {

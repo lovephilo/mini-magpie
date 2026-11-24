@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"crypto/sha256"
@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -16,30 +18,55 @@ import (
 // hash: the same signature is one file however often it comes, and two
 // magpies writing it write the same bytes. A file is written whole
 // (temp-and-rename) so a reader never sees half of one. A signature not
-// read for sigKeep is removed; its call then goes to Gemini as unsigned
+// read for SigKeep is removed; its call then goes to Gemini as unsigned
 // history, which Gemini takes.
 const (
 	sigKeyBytes = 12 // 16 base64url characters in the id
-	sigKeep     = 90 * 24 * time.Hour
+	SigKeep     = 90 * 24 * time.Hour
 )
 
 var (
-	sigDir = func() string { return filepath.Join(settings.Dir(), "gemini-signatures") }
+	sigDirSlot hook.Slot[func() string]
 
-	sigPruneMu   sync.Mutex
-	sigPrunedAt  time.Time
-	sigPruneTick = time.Hour // a write lists the folder at most this often
+	sigPruneMu        sync.Mutex
+	sigPrunedAt       time.Time
+	sigPruneTickNanos atomic.Int64
 )
 
-func sigKey(sig string) string {
+func init() {
+	sigPruneTickNanos.Store(int64(time.Hour))
+}
+
+// SigDir returns the directory storing Gemini thought signatures.
+func SigDir() string {
+	if fn, ok := sigDirSlot.Get(); ok && fn != nil {
+		return fn()
+	}
+	return filepath.Join(settings.Dir(), "gemini-signatures")
+}
+
+// SetSigDir overrides the signature storage directory (for tests) and returns
+// a restore closure.
+func SetSigDir(fn func() string) func() {
+	return sigDirSlot.Set(fn)
+}
+
+// SetSigPruneTick overrides the signature prune interval (for tests) and
+// returns a restore closure.
+func SetSigPruneTick(d time.Duration) func() {
+	prev := sigPruneTickNanos.Swap(int64(d))
+	return func() { sigPruneTickNanos.Store(prev) }
+}
+
+func SigKey(sig string) string {
 	h := sha256.Sum256([]byte(sig))
 	return base64.RawURLEncoding.EncodeToString(h[:sigKeyBytes])
 }
 
-// keepSignature stores sig and gives the key an id refers to it by, or ""
+// KeepSignature stores sig and gives the key an id refers to it by, or ""
 // when it couldn't be stored: the id then carries the signature itself.
-func keepSignature(sig string) string {
-	key, dir := sigKey(sig), sigDir()
+func KeepSignature(sig string) string {
+	key, dir := SigKey(sig), SigDir()
 	path := filepath.Join(dir, key)
 	if b, err := os.ReadFile(path); err == nil && string(b) == sig {
 		now := time.Now()
@@ -63,18 +90,18 @@ func keepSignature(sig string) string {
 	return key
 }
 
-// keptSignature is the signature stored under key, or "" when magpie no
+// KeptSignature is the signature stored under key, or "" when magpie no
 // longer has it or its file doesn't hash to key.
-func keptSignature(key string) string {
+func KeptSignature(key string) string {
 	if len(key) != base64.RawURLEncoding.EncodedLen(sigKeyBytes) {
 		return ""
 	}
 	if _, err := base64.RawURLEncoding.DecodeString(key); err != nil {
 		return ""
 	}
-	path := filepath.Join(sigDir(), key)
+	path := filepath.Join(SigDir(), key)
 	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 || sigKey(string(b)) != key {
+	if err != nil || len(b) == 0 || SigKey(string(b)) != key {
 		return ""
 	}
 	now := time.Now()
@@ -82,11 +109,11 @@ func keptSignature(key string) string {
 	return string(b)
 }
 
-// pruneSignatures removes, at most once per sigPruneTick, the signatures
-// not read for sigKeep and temp files a write left behind.
+// pruneSignatures removes, at most once per sigPruneTickNanos, the signatures
+// not read for SigKeep and temp files a write left behind.
 func pruneSignatures(dir string) {
 	sigPruneMu.Lock()
-	if time.Since(sigPrunedAt) < sigPruneTick {
+	if time.Since(sigPrunedAt) < time.Duration(sigPruneTickNanos.Load()) {
 		sigPruneMu.Unlock()
 		return
 	}
@@ -102,7 +129,7 @@ func pruneSignatures(dir string) {
 			continue
 		}
 		age := time.Since(info.ModTime())
-		if age > sigKeep || (e.Name()[0] == '.' && age > time.Hour) {
+		if age > SigKeep || (e.Name()[0] == '.' && age > time.Hour) {
 			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
@@ -119,14 +146,14 @@ func pruneSignatures(dir string) {
 // id, in extra_content, or in a Gemini client's own thoughtSignature.
 const signerExt = ".by"
 
-// noteSigner records that provider by gave sig. A record that couldn't
-// be written leaves the signature's giver unknown (signerOf).
-func noteSigner(sig, by string) {
-	if sig == "" || by == "" || sig == skipSignature {
+// NoteSigner records that provider by gave sig. A record that couldn't
+// be written leaves the signature's giver unknown (SignerOf).
+func NoteSigner(sig, by string) {
+	if sig == "" || by == "" || sig == SkipSignature {
 		return
 	}
-	dir := sigDir()
-	path := filepath.Join(dir, sigKey(sig)+signerExt)
+	dir := SigDir()
+	path := filepath.Join(dir, SigKey(sig)+signerExt)
 	if b, err := os.ReadFile(path); err == nil && string(b) == by {
 		now := time.Now()
 		os.Chtimes(path, now, now)
@@ -148,14 +175,14 @@ func noteSigner(sig, by string) {
 	pruneSignatures(dir)
 }
 
-// signerOf is the id of the provider that gave sig, or "" when magpie
+// SignerOf is the id of the provider that gave sig, or "" when magpie
 // doesn't know: a signature from before signers were kept, one whose
 // record couldn't be written or read, or one a client made up.
-func signerOf(sig string) string {
-	if sig == "" || sig == skipSignature {
+func SignerOf(sig string) string {
+	if sig == "" || sig == SkipSignature {
 		return ""
 	}
-	path := filepath.Join(sigDir(), sigKey(sig)+signerExt)
+	path := filepath.Join(SigDir(), SigKey(sig)+signerExt)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return ""
@@ -165,13 +192,13 @@ func signerOf(sig string) string {
 	return string(b)
 }
 
-// foreignSignature says sig is known to come from a provider other than
+// ForeignSignature says sig is known to come from a provider other than
 // by. A signature whose giver isn't known goes as it did before signers
 // were kept: dropping it would cost every conversation from before the
 // upgrade its signatures on the very provider that gave them, and the
 // one that can't read it says so (signatureRefused), which is answered
 // by asking again without.
-func foreignSignature(sig, by string) bool {
-	from := signerOf(sig)
+func ForeignSignature(sig, by string) bool {
+	from := SignerOf(sig)
 	return from != "" && from != by
 }
