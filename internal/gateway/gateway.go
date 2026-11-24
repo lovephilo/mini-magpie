@@ -9430,14 +9430,6 @@ func requestModel(body []byte) ([]byte, string, error) {
 	return body, model, nil
 }
 
-func modelOf(body []byte) string {
-	var v struct {
-		Model string `json:"model"`
-	}
-	decodeJSON(body, &v)
-	return v.Model
-}
-
 // developerAsSystem turns "developer" messages into "system" ones. Agents
 // such as Pi send the developer role to reasoning models, which OpenAI
 // accepts, but other Chat Completions backends (DeepSeek among them) reject

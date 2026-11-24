@@ -81,6 +81,7 @@ func withMembers(body []byte, set map[string][]byte) []byte {
 	return wirejson.WithMembers(body, set)
 }
 func rewriteModel(body []byte, model string) []byte { return wirejson.RewriteModel(body, model) }
+func modelOf(body []byte) string                    { return wirejson.ModelOf(body) }
 
 func withTypes(body []byte, ins []typeInsert) []byte { return wirejson.WithTypes(body, ins) }
 func valuesType(vals []gjson.Result) string          { return wirejson.ValuesType(vals) }

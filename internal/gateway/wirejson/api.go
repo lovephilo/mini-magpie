@@ -27,6 +27,15 @@ func Decode(data []byte, dst any) error { return decodeJSON(data, dst) }
 // DecodeView decodes JSON data into dst with zero-copy raw views into data.
 func DecodeView(data []byte, dst any) error { return decodeJSONView(data, dst) }
 
+// ModelOf extracts the top-level "model" string field from a JSON request body.
+func ModelOf(body []byte) string {
+	var v struct {
+		Model string `json:"model"`
+	}
+	_ = decodeJSON(body, &v)
+	return v.Model
+}
+
 // Valid reports whether data is valid JSON.
 func Valid(data []byte) bool { return jsonValid(data) }
 

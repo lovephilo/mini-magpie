@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -132,5 +133,37 @@ func TestOfflineAndLimitNotices(t *testing.T) {
 	ClearNotice("p/u")
 	if _, ok := LimitNoticeOf("p/u"); ok {
 		t.Fatal("ClearNotice did not drop notice")
+	}
+}
+
+func TestKeyAliasesSessionMetadataAndTierRecord(t *testing.T) {
+	id := access.Identity{Aliases: map[string]string{"fast": "openai/gpt-5.5"}}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"fast","messages":[]}`))
+	req.Header.Set("Content-Type", "application/json")
+	aliased := AliasRequest(req, id)
+	b, _ := io.ReadAll(aliased.Body)
+	if !strings.Contains(string(b), `"openai/gpt-5.5"`) {
+		t.Fatalf("AliasRequest body = %s", b)
+	}
+
+	reqGet := httptest.NewRequest(http.MethodGet, "/v1/models/fast", nil)
+	if got := AliasRequest(reqGet, id).URL.Path; got != "/v1/models/openai/gpt-5.5" {
+		t.Fatalf("AliasRequest GET path = %q", got)
+	}
+
+	meta := RequestSessionMetadata(http.Header{}, []byte(`{"client_metadata":{"thread_source":"thread_title","parent_thread_id":"p1"}}`))
+	kind := RequestCallKind(http.Header{}, meta, func(http.Header) string { return "" })
+	if !IsTitleKind(kind) || TitleParentSession(http.Header{}, meta, kind, "s2") != "p1" {
+		t.Fatalf("meta=%+v kind=%q", meta, kind)
+	}
+
+	if got := BodyTier(provider.Anthropic, []byte(`{"speed":"fast"}`)); got != "fast" {
+		t.Fatalf("BodyTier anthropic = %q", got)
+	}
+	if got := UpstreamTier([]byte(`{"response":{"service_tier":"priority"}}`)); got != "priority" {
+		t.Fatalf("UpstreamTier = %q", got)
+	}
+	if got := ServedTierAt(provider.HostOf(provider.CodexBase), "default"); got != "" {
+		t.Fatalf("ServedTierAt CodexBase default = %q, want empty", got)
 	}
 }

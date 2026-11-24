@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
 	"github.com/lovephilo/mini-magpie/internal/gateway/routing"
@@ -14,18 +17,23 @@ import (
 // Package-internal bridge to internal/gateway/routing preserving gateway's
 // wall-clock deadlines, Retry-After capping, remote auth-fail throttle,
 // key/group routing helpers, side-request deadlines, careful cap refresh,
-// offline detection, per-account effort/tier eligibility, and persisted
-// limit notices.
+// offline detection, per-account effort/tier eligibility, persisted limit
+// notices, disabled-model checks, gateway key aliases, session metadata,
+// and service-tier recording.
 type (
-	sideTimedOut = routing.SideTimedOut
-	LimitNotice  = routing.LimitNotice
+	sideTimedOut    = routing.SideTimedOut
+	LimitNotice     = routing.LimitNotice
+	sessionMetadata = routing.SessionMetadata
 )
 
 const (
-	authFailBurst  = routing.AuthFailBurst
-	authFailRefill = routing.AuthFailRefill
-	carefulNear    = routing.CarefulNear
-	carefulWait    = routing.CarefulWait
+	authFailBurst    = routing.AuthFailBurst
+	authFailRefill   = routing.AuthFailRefill
+	carefulNear      = routing.CarefulNear
+	carefulWait      = routing.CarefulWait
+	tierSentHeader   = routing.TierSentHeader
+	tierUnsaidHeader = routing.TierUnsaidHeader
+	tierNone         = routing.TierNone
 )
 
 func onWall(t time.Time) time.Time { return routing.OnWall(t) }
@@ -142,3 +150,95 @@ func saveNotices()                                  { routing.SaveNotices() }
 func loadNotices()                                  { routing.LoadNotices() }
 func resetNotices(clearLoaded bool)                 { routing.ResetNotices(clearLoaded) }
 func setNoticeForTest(key string, n LimitNotice)    { routing.SetNoticeForTest(key, n) }
+
+func disabledError(id, pat string) string { return routing.DisabledError(id, pat) }
+func unknownDisabledError(id string) string {
+	return routing.UnknownDisabledError(id)
+}
+func groupDisabledError(id string, g provider.Group, off []string) string {
+	return routing.GroupDisabledError(id, g, off)
+}
+func modelOff(p provider.Provider, model, id string) (string, bool) {
+	return routing.ModelOff(p, model, id)
+}
+func idOff(id string) (string, bool) { return routing.IDOff(id) }
+func refuseOff(w http.ResponseWriter, proto provider.Protocol, id string) bool {
+	return routing.RefuseOff(w, proto, id, func(w http.ResponseWriter, proto provider.Protocol, status int, msg string) {
+		writeError(w, proto, status, msg)
+	})
+}
+func countOff(w http.ResponseWriter, proto provider.Protocol, id string) bool {
+	return routing.CountOff(w, proto, id, func(w http.ResponseWriter, proto provider.Protocol, status int, msg string) {
+		writeError(w, proto, status, msg)
+	})
+}
+func codexNativeOff(model string) (string, bool) { return routing.CodexNativeOff(model) }
+
+func aliasRequest(r *http.Request, who access.Identity) *http.Request {
+	return routing.AliasRequest(r, who)
+}
+func aliasNames(r *http.Request, data []map[string]any) { routing.AliasNames(r, data) }
+
+func isTitleKind(kind string) bool       { return routing.IsTitleKind(kind) }
+func isCommitKind(kind string) bool      { return routing.IsCommitKind(kind) }
+func isDescriptionKind(kind string) bool { return routing.IsDescriptionKind(kind) }
+func isSummaryKind(kind string) bool     { return routing.IsSummaryKind(kind) }
+func isPredictionKind(kind string) bool  { return routing.IsPredictionKind(kind) }
+func requestSessionMetadata(h http.Header, body []byte) sessionMetadata {
+	return routing.RequestSessionMetadata(h, body)
+}
+func metadataOf(body []byte, md *map[string]json.RawMessage) bool {
+	return routing.MetadataOf(body, md)
+}
+func requestCallKind(h http.Header, m sessionMetadata) string {
+	return routing.RequestCallKind(h, m, callKind)
+}
+func titleParentSession(h http.Header, m sessionMetadata, kind string) string {
+	return routing.TitleParentSession(h, m, kind, sessionOf(h))
+}
+
+func servedTierAt(host, t string) string { return routing.ServedTierAt(host, t) }
+func bodyTier(proto provider.Protocol, body []byte) string {
+	return routing.BodyTier(proto, body)
+}
+func topValue(body []byte, key string) gjson.Result { return routing.TopValue(body, key) }
+func tierWord(t string) string                      { return routing.TierWord(t) }
+func noteWireTier(ctx context.Context, to provider.Protocol, body []byte) {
+	routing.NoteWireTier(ctx, to, body)
+}
+func upstreamTier(b []byte) string { return routing.UpstreamTier(b) }
+func stampTier(h http.Header, p provider.Provider, sent string) {
+	routing.StampTier(h, p, sent)
+}
+func tierThere(p provider.Provider, got, passed http.Header) http.Header {
+	return routing.TierThere(p, got, passed)
+}
+
+// sentThere is the tier a remote magpie's reply says it sent its vendor
+// (tierThere); ok false when it said none, as a magpie before it didn't.
+func (h *holdWriter) sentThere() (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	v := h.header.Get(tierSentHeader)
+	if v == tierNone {
+		return "", true
+	}
+	return v, v != ""
+}
+
+// servedThere is t, the tier a reply from p said, unknown ("") where p is
+// a remote magpie whose vendor's "auto"/"default" tell nothing.
+func servedThere(w http.ResponseWriter, p provider.Provider, t string) string {
+	if t != "auto" && t != "default" || !p.IsRemoteMagpie() {
+		return t
+	}
+	if hw, ok := w.(*holdWriter); ok {
+		hw.mu.Lock()
+		unsaid := hw.header.Get(tierUnsaidHeader) == "1"
+		hw.mu.Unlock()
+		if unsaid {
+			return ""
+		}
+	}
+	return t
+}

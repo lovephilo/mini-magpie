@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // A gateway key may give models names of its own (access.Key.Aliases,
@@ -25,9 +26,9 @@ import (
 // one goes on as it came, which asks the model by its real id only.
 const maxAliasBody = 32 << 20
 
-// aliasRequest is r with the model a key's name stands for in the model's
+// AliasRequest is r with the model a key's name stands for in the model's
 // place: r as it is when the key gives no names, or r asks none of them.
-func aliasRequest(r *http.Request, who access.Identity) *http.Request {
+func AliasRequest(r *http.Request, who access.Identity) *http.Request {
 	if len(who.Aliases) == 0 {
 		return r
 	}
@@ -83,11 +84,11 @@ func aliasBody(r *http.Request, who access.Identity) *http.Request {
 	if err != nil || len(buf) > maxAliasBody {
 		return r
 	}
-	real, ok := who.AliasFor(modelOf(buf))
+	real, ok := who.AliasFor(wirejson.ModelOf(buf))
 	if !ok {
 		return r
 	}
-	buf = rewriteModel(buf, real)
+	buf = wirejson.RewriteModel(buf, real)
 	r.Body = io.NopCloser(bytes.NewReader(buf))
 	r.ContentLength = int64(len(buf))
 	r.Header = r.Header.Clone()
@@ -96,9 +97,9 @@ func aliasBody(r *http.Request, who access.Identity) *http.Request {
 	return r
 }
 
-// aliasNames puts the names a key gives models where the models were in a
+// AliasNames puts the names a key gives models where the models were in a
 // list /v1/models gives it.
-func aliasNames(r *http.Request, data []map[string]any) {
+func AliasNames(r *http.Request, data []map[string]any) {
 	who := access.Caller(r.Context())
 	if len(who.Aliases) == 0 {
 		return
