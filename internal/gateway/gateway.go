@@ -2850,7 +2850,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	}) {
 		if req, err := parse(from, body); err == nil {
 			ruleReq, ruleAt, words = req, ruleKey(g, r.Header, req), firstWords(req)
-			ruleReq.subagent = subOf(r.Header) != "" ||
+			ruleReq.Subagent = subOf(r.Header) != "" ||
 				(agent == "codex" || fromCodex(r.Header)) && usage.PurposeOf(call.Kind) == "kind:collab_spawn"
 		}
 	}
@@ -4335,7 +4335,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		if hw.code() > 0 && hw.code() < 400 && !hw.refused {
 			// an answer, passing or held whole: the model holds a prompt
 			// this size (tooLongUnsaid)
-			s.noteHeld(c.p.ID, c.model, call.Usage.prompt())
+			s.noteHeld(c.p.ID, c.model, call.Usage.Prompt())
 		}
 		if hw.passing {
 			clientResponseID = call.Usage.ResponseID
@@ -4390,7 +4390,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		try.Swapped, try.Routed = swapped(asName, call.Usage.Served) && !usage.ListedAs(c.p.ID, c.model, call.Usage.Served), usage.GroupRouted(asName, call.Usage.Served)
 		try.TTFT, try.FirstText = hw.first.Ms()
 		try.FirstReasoning = hw.first.ReasoningMs()
-		try.ReasoningHidden = hw.first.HidesReasoning(call.To, call.Usage.billed().Reasoning)
+		try.ReasoningHidden = hw.first.HidesReasoning(call.To, call.Usage.Billed().Reasoning)
 		call.ReasoningHidden = try.ReasoningHidden
 		try.Flow = hw.first.FlowFor(call.Usage.Reasoning)
 		call.Flow = try.Flow
@@ -4413,7 +4413,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if call.To == "" {
 				return
 			}
-			u := call.Usage.billed()
+			u := call.Usage.Billed()
 			if u.Input+u.Output+u.CacheRead+u.CacheWrite == 0 {
 				return
 			}
@@ -4421,7 +4421,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				ProviderKeyID: providerKeyID, ProviderKeyName: providerKeyName, ProviderAccount: providerAccount,
 				Requested: call.Model, Served: call.Usage.Served, Wire: wentAs, Upstream: call.Usage.Upstream,
 				Input: u.Input, Output: u.Output, CacheRead: u.CacheRead,
-				CacheWrite: u.CacheWrite, CacheWrite1h: u.CacheWrite1h, CacheUnknown: u.cacheNotCounted(), Reasoning: u.Reasoning, Credits: call.Usage.Credits, Effort: wentAt, Millis: try.Millis, Status: call.Status,
+				CacheWrite: u.CacheWrite, CacheWrite1h: u.CacheWrite1h, CacheUnknown: u.CacheNotCounted(), Reasoning: u.Reasoning, Credits: call.Usage.Credits, Effort: wentAt, Millis: try.Millis, Status: call.Status,
 				TierAsked: tierAsked, TierSent: wentTier, TierServed: call.Usage.Tier,
 				TTFT: try.TTFT, FirstText: try.FirstText, FirstReasoning: try.FirstReasoning, ReasoningHidden: try.ReasoningHidden, Flow: try.Flow, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header), Kind: call.Kind,
 				RequestID: call.Usage.RequestID, Endpoint: endpointOf(r, from, call.To, c.model), Archive: call.archiveName(), HandedOn: true}
@@ -4679,8 +4679,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				rec := usage.Record{RouteID: tr.ID, Time: began, Agent: call.Agent, Via: call.Via, Provider: call.Provider, Host: where, Model: c.model,
 					ProviderKeyID: providerKeyID, ProviderKeyName: providerKeyName, ProviderAccount: providerAccount,
 					Requested: call.Model, Served: call.Usage.Served, Wire: wentAs, Upstream: call.Usage.Upstream,
-					Input: call.Usage.billed().Input, Output: call.Usage.billed().Output, CacheRead: call.Usage.billed().CacheRead,
-					CacheWrite: call.Usage.billed().CacheWrite, CacheWrite1h: call.Usage.billed().CacheWrite1h, CacheUnknown: call.Usage.billed().cacheNotCounted(), Reasoning: call.Usage.billed().Reasoning, Credits: call.Usage.Credits, Effort: wentAt, Millis: try.Millis, Status: call.Status,
+					Input: call.Usage.Billed().Input, Output: call.Usage.Billed().Output, CacheRead: call.Usage.Billed().CacheRead,
+					CacheWrite: call.Usage.Billed().CacheWrite, CacheWrite1h: call.Usage.Billed().CacheWrite1h, CacheUnknown: call.Usage.Billed().CacheNotCounted(), Reasoning: call.Usage.Billed().Reasoning, Credits: call.Usage.Credits, Effort: wentAt, Millis: try.Millis, Status: call.Status,
 					TierAsked: tierAsked, TierSent: wentTier, TierServed: call.Usage.Tier,
 					TTFT: try.TTFT, FirstText: try.FirstText, FirstReasoning: try.FirstReasoning, ReasoningHidden: try.ReasoningHidden, Flow: try.Flow, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header), Kind: call.Kind,
 					RequestID: call.Usage.RequestID, Endpoint: endpointOf(r, from, call.To, c.model), Archive: call.archiveName(), HandedOn: true}
@@ -5508,8 +5508,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		rec := usage.Record{RouteID: tr.ID, Time: start, Agent: call.Agent, Via: call.Via, Provider: call.Provider, Host: where, Model: model,
 			ProviderKeyID: providerKeyID, ProviderKeyName: providerKeyName, ProviderAccount: providerAccount,
 			Requested: call.Model, Served: call.Usage.Served, Wire: wentAs, Upstream: call.Usage.Upstream,
-			Input: call.Usage.billed().Input, Output: call.Usage.billed().Output, CacheRead: call.Usage.billed().CacheRead,
-			CacheWrite: call.Usage.billed().CacheWrite, CacheWrite1h: call.Usage.billed().CacheWrite1h, CacheUnknown: call.Usage.billed().cacheNotCounted(), Reasoning: call.Usage.billed().Reasoning, Credits: call.Usage.Credits, Effort: wentAt, Millis: call.Millis, Status: call.Status,
+			Input: call.Usage.Billed().Input, Output: call.Usage.Billed().Output, CacheRead: call.Usage.Billed().CacheRead,
+			CacheWrite: call.Usage.Billed().CacheWrite, CacheWrite1h: call.Usage.Billed().CacheWrite1h, CacheUnknown: call.Usage.Billed().CacheNotCounted(), Reasoning: call.Usage.Billed().Reasoning, Credits: call.Usage.Credits, Effort: wentAt, Millis: call.Millis, Status: call.Status,
 			TierAsked: tierAsked, TierSent: wentTier, TierServed: call.Usage.Tier,
 			TTFT: call.TTFT, FirstText: call.FirstText, FirstReasoning: call.FirstReasoning, ReasoningHidden: call.ReasoningHidden, Flow: call.Flow, Sent: sentMs, Own: ownMs, Masking: maskingMs(r.Context(), ownMs), Retried: retriedMs, Queued: queuedMs, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header), Kind: call.Kind,
 			RequestID: call.Usage.RequestID, ResponseID: call.Usage.ResponseID, Endpoint: endpointOf(r, from, call.To, model), Stop: call.Usage.Stop, Archive: call.archiveName()}
@@ -5528,7 +5528,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		appendUsage(r, rec)
 		if call.Status < 400 {
 			// what its model searched with its provider's own tool
-			logNativeSearches(r.Context(), call.Usage.searches, start, call.Agent, call.Provider, where, model)
+			logNativeSearches(r.Context(), call.Usage.Searches, start, call.Agent, call.Provider, where, model)
 		}
 	}
 }
@@ -6939,7 +6939,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	f, _ := w.(http.Flusher)
 	sniff := newSniffer(proto, res.Header.Get("Content-Type"))
-	defer func() { u.add(sniff.usage()) }()
+	defer func() { u.Add(sniff.usage()) }()
 	var tidy *chatTidy
 	if proto == provider.Chat && sse {
 		tidy = &chatTidy{}
@@ -7714,9 +7714,9 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 	// (fillsOutput)
 	filledOutput := false
 	for {
-		if req.hourMarks && !s.fits(p.ID, hourMarksRefused, to) {
+		if req.HourMarks && !s.fits(p.ID, hourMarksRefused, to) {
 			r := *req
-			r.hourMarks, req = false, &r
+			r.HourMarks, req = false, &r
 		}
 		if mayDropImageTool(p) && !s.fits(p.ID, imageToolRefused, to) {
 			req, _ = withoutImageToolReq(req)
@@ -7770,14 +7770,14 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			req = unforced(req)
 		}
 		if req.Format != nil && !s.fits(p.ID, formatRefused(model), to) {
-			req = req.inSystem()
+			req = req.InSystem()
 		} else if req.Format != nil && to != provider.Anthropic && !s.fits(p.ID, schemaRefused(model), to) {
-			req = req.asObject()
+			req = req.AsObject()
 		}
-		if req.LastIsTurn && !req.Resume && req.endsWithAssistant() && !s.fits(p.ID, prefillRefused(model), to) {
+		if req.LastIsTurn && !req.Resume && req.EndsWithAssistant() && !s.fits(p.ID, prefillRefused(model), to) {
 			// a model that takes no prefill is asked to answer after the
 			// client's last, assistant, message (prefill.go, #1447)
-			req = req.userLast()
+			req = req.UserLast()
 		}
 		if want := to == provider.Chat && geminiCompat(p.VendorHost(), model) && s.fits(p.ID, thinkingConfigField, to); want != req.GeminiCompat {
 			r := *req
@@ -7997,14 +7997,14 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			r.LoadedInPlace, req = false, &r
 			continue
 		}
-		if req.hourMarks && to == provider.Anthropic && hourMarksRefusal(res.StatusCode, b) {
+		if req.HourMarks && to == provider.Anthropic && hourMarksRefusal(res.StatusCode, b) {
 			// an upstream that turns the hour's cache marks away (a relay
 			// that knows no ttl) is asked again with Anthropic's default
 			// five minutes, and so from then on
 			log.Printf("gateway: %s turned away 1h cache marks for %s (%d); marked for 5m from now on", p.ID, model, res.StatusCode)
 			s.markUnfit(p.ID, hourMarksRefused, to)
 			r := *req
-			r.hourMarks, req = false, &r
+			r.HourMarks, req = false, &r
 			continue
 		}
 		if to == provider.Anthropic && res.StatusCode == http.StatusBadRequest &&
@@ -8050,14 +8050,14 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 				continue
 			}
 		}
-		if req.endsWithAssistant() && refusesPrefill(res.StatusCode, b) {
+		if req.EndsWithAssistant() && refusesPrefill(res.StatusCode, b) {
 			// the model takes no prefill (#1447), remembered for it alone.
 			// A conversation the client ended with the assistant's message
 			// is asked again with a user turn after it; magpie's own
 			// continuation of a cut reply isn't (streamTranslated)
 			s.markUnfit(p.ID, prefillRefused(model), to)
 			if req.LastIsTurn && !req.Resume {
-				req = req.userLast()
+				req = req.UserLast()
 				continue
 			}
 		}
@@ -8094,7 +8094,7 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 				// #2126): asked again for an object, the schema in the
 				// system prompt, and so from then on
 				s.markUnfit(p.ID, schemaRefused(model), to)
-				req = req.asObject()
+				req = req.AsObject()
 				continue
 			}
 			// structured output turned away by the model or the relay in
@@ -8102,7 +8102,7 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// refused too): asked again with the format in the system
 			// prompt, and so from then on
 			s.markUnfit(p.ID, formatRefused(model), to)
-			req = req.inSystem()
+			req = req.InSystem()
 			continue
 		}
 		if offEffort(req.Effort) && res.StatusCode == http.StatusBadRequest && effortLevelsNamed.Match(b) {
@@ -8825,12 +8825,12 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	var found searchTally // the searches it ran by itself
 	see, held := written(func(ev Event) {
 		spent = spent || spends(ev)
-		col.add(ev)
+		col.Add(ev)
 	})
 	err = readSSE(rd, func(_, data string) error {
 		tail.see([]byte(data))
 		found.see(actual, []byte(data))
-		u.add(Usage{Upstream: upstreamOf([]byte(data)), Tier: upstreamTier([]byte(data)), searches: found.count()})
+		u.Add(Usage{Upstream: upstreamOf([]byte(data)), Tier: upstreamTier([]byte(data)), Searches: found.count()})
 		ended = ended || replyEnds(actual, data, upstreamStop([]byte(data)))
 		return dec(data, see)
 	})
@@ -8854,17 +8854,17 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	// a failure after it, which rested the account (#3274). Nothing has
 	// reached the client yet, so it is told the refusal, as it would be
 	// with nothing said
-	if col.err != "" && !saidAnything(col.res.Parts) && thinkingNeededRefusal.MatchString(col.err) && s.fits(p.ID, thinkingNeeded(model), actual) {
+	if col.Err != "" && !saidAnything(col.Res.Parts) && thinkingNeededRefusal.MatchString(col.Err) && s.fits(p.ID, thinkingNeeded(model), actual) {
 		// the refusal of a request sent no thinking, carried in the
 		// stream rather than as a 400 (forwardTranslated asks again for
 		// that one): remembered, and asked once more, thinking
 		s.markThinkingNeeded(p, actual, model, provider.UpstreamNameIn(wiresOf(r.Context()), p.ID, model))
 		return s.translate(w, r, p, from, to, model, body, u)
 	}
-	if col.err != "" && (!saidAnything(col.res.Parts) || col.errSaid != nil) {
-		said := col.err
-		if code := gjson.GetBytes(col.errSaid, "error.code").String(); code != "" {
-			e, _ := json.Marshal(map[string]string{"code": code, "message": col.err})
+	if col.Err != "" && (!saidAnything(col.Res.Parts) || col.ErrSaid != nil) {
+		said := col.Err
+		if code := gjson.GetBytes(col.ErrSaid, "error.code").String(); code != "" {
+			e, _ := json.Marshal(map[string]string{"code": code, "message": col.Err})
 			if note, ok := policyRefusal(e); ok {
 				// the safety filter's: said beside the error, which loses
 				// its code in Anthropic's shape, for settle to ask the next
@@ -8877,16 +8877,16 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		// refused, with its code (magpie-releases#18); anything else is
 		// the vendor failing, with the status its words would have come
 		// with: a minute limit in a 200 stream is a 429, not a 502
-		return writeVendorError(w, from, cmp.Or(col.errStatus, streamStatus(said)), p.Name+": "+said, col.errSaid), said
+		return writeVendorError(w, from, cmp.Or(col.ErrStatus, streamStatus(said)), p.Name+": "+said, col.ErrSaid), said
 	}
-	if col.err == "" && !ended && saysItsEnd(p, actual, model) && r.Context().Err() == nil && endsAtProbeCap(actual, request.MaxTokens, spent) {
+	if col.Err == "" && !ended && saysItsEnd(p, actual, model) && r.Context().Err() == nil && endsAtProbeCap(actual, request.MaxTokens, spent) {
 		// a short probe's reply that stopped at its own small limit with
 		// no end said (endsAtProbeCap, plugins#827): ended at its length,
 		// as the vendor should have said
-		col.add(Event{Kind: KStop, Stop: "length"})
+		col.Add(Event{Kind: KStop, Stop: "length"})
 		ended = true
 	}
-	if col.err == "" && !ended && !chatVoid && saysItsEnd(p, actual, model) && r.Context().Err() == nil {
+	if col.Err == "" && !ended && !chatVoid && saysItsEnd(p, actual, model) && r.Context().Err() == nil {
 		// an Anthropic stream that just stopped — no stop_reason, no
 		// message_stop — or a Responses one with no response.completed is
 		// a reply cut short, not a finished one, as a streaming client is
@@ -8898,31 +8898,31 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	}
 	// a Chat reply that said nothing and never gave a finish_reason is
 	// empty too, as streamTranslated has it (28b8244d4)
-	if (empty || repliesCounted(actual) && uncounted(col.res.Usage) || cutVoidAt(actual) && col.res.Stop == "") && !saidAnything(col.res.Parts) && answersNothing(col.res.Stop) {
+	if (empty || repliesCounted(actual) && uncounted(col.Res.Usage) || cutVoidAt(actual) && col.Res.Stop == "") && !saidAnything(col.Res.Parts) && answersNothing(col.Res.Stop) {
 		msg := p.Name + ": " + emptyReply
 		return writeError(w, from, 502, msg), msg
 	}
 	if cutVoidAt(actual) && replyCheck(r.Context()) == nil &&
-		cutVoid(col.res.Stop, !saidAnything(col.res.Parts), col.res.Usage.Output, request.MaxTokens) {
+		cutVoid(col.Res.Stop, !saidAnything(col.Res.Parts), col.Res.Usage.Output, request.MaxTokens) {
 		// at once, asked again nowhere: a void's budget is spent, and a
 		// second ask at the same max_tokens would mostly spend it twice
 		// over before the error (#2972, its review). One that named no
 		// limit was cut by the API's own default: the model is asked for
 		// more from now on (noteVoid), this request again by the routing
 		if request.MaxTokens <= 0 {
-			s.noteVoid(p, model, col.res.Usage.Output)
+			s.noteVoid(p, model, col.Res.Usage.Output)
 		}
 		msg := cutVoidFailed(p.Name, request.MaxTokens)
 		return writeError(w, from, 502, msg), msg
 	}
-	res2 := col.finish()
-	u.add(res2.Usage)
-	u.add(Usage{Served: res2.Model})
+	res2 := col.Finish()
+	u.Add(res2.Usage)
+	u.Add(Usage{Served: res2.Model})
 	out := renderUsage(from, res2, request, u)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
 	w.Write(out)
-	return 200, col.err
+	return 200, col.Err
 }
 
 // emptyReply is what a reply that says nothing fails with.
@@ -9115,25 +9115,25 @@ func requiredAllowlist(proto provider.Protocol, body []byte) bool {
 
 // buildFor prepares the request for the provider before building its body.
 func buildFor(p provider.Provider, proto provider.Protocol, r *Request, model string) ([]byte, error) {
-	if proto == provider.Responses && p.Account != nil && p.Account.Agent == "codex" && !r.instructionsKept {
+	if proto == provider.Responses && p.Account != nil && p.Account.Agent == "codex" && !r.InstructionsKept {
 		// the account's send shapes the instructions itself (codexBody):
 		// the client's system rides first as a developer item and the
 		// input's system items stand as developer ones, in place — the
 		// fold would move them out of conversation order (#4632)
 		c := *r
-		c.instructionsKept = true
+		c.InstructionsKept = true
 		r = &c
 	}
-	if !r.videoOff && anyVideo(r) && noVideo(p.ID, model) {
+	if !r.VideoOff && anyVideo(r) && noVideo(p.ID, model) {
 		// a video of an earlier turn, to a model that takes none, is told
 		// of in words (#6135)
 		c := *r
-		c.videoOff = true
+		c.VideoOff = true
 		r = &c
 	}
-	if proto == provider.Chat && r.signer != p.ID {
+	if proto == provider.Chat && r.Signer != p.ID {
 		c := *r
-		c.signer = p.ID
+		c.Signer = p.ID
 		r = &c
 	}
 	return build(proto, r, model, buildHost(p), p.RejectsTemperature(model))
@@ -9343,7 +9343,7 @@ func encoder(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage)
 	if r.CR {
 		enc = &crEncoder{streamEncoder: enc}
 	}
-	if r.wantsJSON() {
+	if r.WantsJSON() {
 		// a fenced JSON answer reaches a structured-output client as the
 		// JSON it asked for (format_fence.go)
 		enc = &fenceEncoder{streamEncoder: enc}

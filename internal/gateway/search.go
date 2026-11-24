@@ -1248,21 +1248,21 @@ func (s *Server) searchRounds(ctx context.Context, q *Request, tool string, in <
 				}
 				continue
 			}
-			col.add(ev)
+			col.Add(ev)
 			switch ev.Kind {
 			case KStart:
 				// a round's prompt is told, the rounds before billed as
 				// the reply's Deferred (after)
 				this = ev.Usage
-				ev.Usage = ev.Usage.after(before, false)
-				ev.Usage.restart = started
+				ev.Usage = ev.Usage.After(before, false)
+				ev.Usage.Restart = started
 				if started {
 					ev = Event{Kind: KUsage, Usage: ev.Usage}
 				}
 				started = true
 			case KUsage:
-				this.add(ev.Usage)
-				ev.Usage = ev.Usage.carryUpdate(this, before)
+				this.Add(ev.Usage)
+				ev.Usage = ev.Usage.CarryUpdate(this, before)
 			case KText:
 				if gap && ev.Text != "" {
 					// what it says after a search goes on from what it
@@ -1292,7 +1292,7 @@ func (s *Server) searchRounds(ctx context.Context, q *Request, tool string, in <
 				return
 			}
 		}
-		res := col.finish()
+		res := col.Finish()
 		var calls []Part
 		for i, p := range res.Parts {
 			if p.Kind == ToolCall && ours(p.Name) {
@@ -1351,7 +1351,7 @@ func (s *Server) searchRounds(ctx context.Context, q *Request, tool string, in <
 			}
 		}
 		q.Messages = append(q.Messages, Message{Role: "assistant", Parts: res.Parts}, Message{Role: "user", Parts: results})
-		before, this = before.plus(this, false), Usage{}
+		before, this = before.Plus(this, false), Usage{}
 		var status int
 		var msg string
 		if in, status, msg = ask(ctx, q); in == nil {

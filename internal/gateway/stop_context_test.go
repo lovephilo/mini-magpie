@@ -17,9 +17,9 @@ func TestContextWindowStopIsTruncation(t *testing.T) {
 		`{"type":"content_block_stop","index":0}`,
 		`{"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"},"usage":{"output_tokens":5}}`,
 	} {
-		decodeAnthropic(c, col.add)
+		decodeAnthropic(c, col.Add)
 	}
-	res := col.finish()
+	res := col.Finish()
 	var chat struct {
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`

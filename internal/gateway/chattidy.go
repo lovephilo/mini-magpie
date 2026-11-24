@@ -215,7 +215,7 @@ func openAIUsage(raw json.RawMessage) (json.RawMessage, bool) {
 	if u.CacheRead == 0 && u.CacheWrite == 0 {
 		return raw, false
 	}
-	in := u.prompt()
+	in := u.Prompt()
 	if d := cu.PromptTokensDetails; d != nil && d.CachedTokens == u.CacheRead && d.CacheWriteTokens == u.CacheWrite && cu.PromptTokens == in {
 		return raw, false
 	}

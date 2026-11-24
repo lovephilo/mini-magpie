@@ -129,7 +129,7 @@ func TestStructuredOutputFenceAfterSystemFallback(t *testing.T) {
 	const memory = "{\"raw_memory\":\"Keep ``` examples\",\"rollout_summary\":\"test\"}"
 	for _, stream := range []bool{false, true} {
 		t.Run(map[bool]string{false: "whole", true: "streamed"}[stream], func(t *testing.T) {
-			req := (&Request{Model: "m", Stream: stream, Format: &Format{Type: "json_object"}}).inSystem()
+			req := (&Request{Model: "m", Stream: stream, Format: &Format{Type: "json_object"}}).InSystem()
 			input := []Event{
 				{Kind: KStart, MsgID: "resp_fence"},
 				{Kind: KThink, Text: "reasoning"},

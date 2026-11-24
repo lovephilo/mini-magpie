@@ -30,7 +30,7 @@ func unfence(said string) (string, bool) {
 // unfencedResult is res with its answer's fence taken off, for a client that
 // asked for structured output.
 func unfencedResult(res Result, r *Request) Result {
-	if !r.wantsJSON() {
+	if !r.WantsJSON() {
 		return res
 	}
 	var parts []Part

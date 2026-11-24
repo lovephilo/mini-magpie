@@ -504,12 +504,12 @@ func TestInterleavedToolCallsWhole(t *testing.T) {
 	var d chatDecoder
 	var col collector
 	for _, c := range interleavedCalls {
-		if err := d.decode(c, col.add); err != nil {
+		if err := d.decode(c, col.Add); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var got []string
-	for _, p := range col.finish().Parts {
+	for _, p := range col.Finish().Parts {
 		if p.Kind == ToolCall {
 			got = append(got, p.ID+" "+p.Name+" "+string(p.Args))
 		}
@@ -531,12 +531,12 @@ func TestToolCallsNamedFirstThenArgued(t *testing.T) {
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"n\":2}"}}]}}]}`,
 		`[DONE]`,
 	} {
-		if err := d.decode(c, col.add); err != nil {
+		if err := d.decode(c, col.Add); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var got []string
-	for _, p := range col.finish().Parts {
+	for _, p := range col.Finish().Parts {
 		if p.Kind == ToolCall {
 			got = append(got, p.ID+" "+p.Name+" "+string(p.Args))
 		}

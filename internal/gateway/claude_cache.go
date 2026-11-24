@@ -5,24 +5,6 @@ import (
 	"fmt"
 )
 
-// clientCache owns the marks of an explicitly opted-in Messages request.
-// Message marks describe cache boundaries in Anthropic requests.
-type clientCache struct {
-	system          []cachePoint
-	tail            string
-	count           int
-	tools           int
-	messages        int
-	droppedSystem   int
-	droppedMessages int
-	systemMarks     int // the system's marks, as the request has them
-}
-
-type cachePoint struct {
-	End int
-	TTL string
-}
-
 func cacheTTL(cc map[string]string) string {
 	if cc["type"] != "ephemeral" {
 		return ""
@@ -86,7 +68,7 @@ func readClientCache(a aRequest) (*clientCache, error) {
 			return "", fmt.Errorf("cache_control must have type ephemeral and ttl 5m or 1h")
 		}
 		ttl := cacheTTL(cc)
-		c.count++
+		c.Count++
 		if floor == "5m" && ttl == "1h" {
 			return "", fmt.Errorf("%s.ttl: a ttl='1h' cache_control block must not come after a ttl='5m' cache_control block. Note that blocks are processed in the following order: `tools`, `system`, `messages`.", path)
 		}
@@ -97,7 +79,7 @@ func readClientCache(a aRequest) (*clientCache, error) {
 		if ttl, err := mark(t.CacheControl, fmt.Sprintf("tools.%d.cache_control", i)); err != nil {
 			return nil, err
 		} else if ttl != "" {
-			c.tools++
+			c.Tools++
 		}
 	}
 	var system []json.RawMessage
@@ -114,13 +96,13 @@ func readClientCache(a aRequest) (*clientCache, error) {
 			return nil, err
 		}
 		if ttl != "" {
-			c.systemMarks++
+			c.SystemMarks++
 			prefix, _ := json.Marshal(system[:i+1])
 			end := len(stringOrText(prefix))
 			if end <= lastEnd {
-				c.droppedSystem++
+				c.DroppedSystem++
 			} else {
-				c.system = append(c.system, cachePoint{end, ttl})
+				c.System = append(c.System, cachePoint{End: end, TTL: ttl})
 				lastEnd = end
 			}
 		}
@@ -139,9 +121,9 @@ func readClientCache(a aRequest) (*clientCache, error) {
 				continue
 			}
 			if i == len(a.Messages)-1 && j == len(blocks)-1 {
-				c.tail = ttl
+				c.Tail = ttl
 			} else {
-				c.messages++
+				c.Messages++
 			}
 		}
 	}
@@ -149,17 +131,17 @@ func readClientCache(a aRequest) (*clientCache, error) {
 		// Both forms count toward the request limit even if they mark the same boundary.
 		var cc map[string]string
 		_ = json.Unmarshal(a.CacheControl, &cc)
-		if c.tail != "" && cacheTTL(cc) != c.tail {
+		if c.Tail != "" && cacheTTL(cc) != c.Tail {
 			return nil, fmt.Errorf("automatic cache_control and the last block must have the same ttl")
 		}
 		ttl, err := mark(a.CacheControl, "cache_control")
 		if err != nil {
 			return nil, err
 		}
-		c.tail = ttl
+		c.Tail = ttl
 	}
-	if c.count > 4 {
-		return nil, fmt.Errorf("A maximum of 4 blocks with cache_control may be provided. Found %d.", c.count)
+	if c.Count > 4 {
+		return nil, fmt.Errorf("A maximum of 4 blocks with cache_control may be provided. Found %d.", c.Count)
 	}
 	return c, nil
 }

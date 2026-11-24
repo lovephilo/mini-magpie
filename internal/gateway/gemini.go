@@ -274,7 +274,7 @@ func parseGemini(body []byte) (*Request, error) {
 	r := &Request{Model: g.Model, Stream: g.Stream}
 	r.System = geminiText(g.SystemInstruction)
 	if r.System != "" {
-		r.systemParts = []string{r.System}
+		r.SystemParts = []string{r.System}
 	}
 	if gc := g.GenerationConfig; gc != nil {
 		r.MaxTokens, r.Temp, r.TopP, r.Stop = gc.MaxOutputTokens, gc.Temperature, gc.TopP, gc.StopSequences
@@ -676,20 +676,6 @@ func stopToGemini(s string) string {
 	return "STOP"
 }
 
-// gemini is a Usage as usageMetadata: the prompt count includes cached
-// tokens (see prompt), and thoughts are counted apart from the answer.
-func (u Usage) gemini() map[string]any {
-	out := map[string]any{"promptTokenCount": u.prompt(), "candidatesTokenCount": max(u.Output-u.Reasoning, 0),
-		"totalTokenCount": u.prompt() + u.Output}
-	if u.CacheRead > 0 {
-		out["cachedContentTokenCount"] = u.CacheRead
-	}
-	if u.Reasoning > 0 {
-		out["thoughtsTokenCount"] = u.Reasoning
-	}
-	return out
-}
-
 // geminiParts renders reply parts. Function calls go out whole, so a
 // streaming encoder holds one back until its arguments have all arrived.
 func geminiParts(parts []Part) []map[string]any {
@@ -825,7 +811,7 @@ func (e *geminiEncoder) event(ev Event) {
 	case KError:
 		e.w.Event("", map[string]any{"error": map[string]any{"code": 502, "message": ev.Text, "status": "UNAVAILABLE"}})
 	}
-	e.col.add(ev)
+	e.col.Add(ev)
 }
 
 func (e *geminiEncoder) finish() {
@@ -833,8 +819,8 @@ func (e *geminiEncoder) finish() {
 		e.start(Event{})
 	}
 	e.flushTool()
-	res := e.col.finish()
-	e.chunk(nil, stopToGemini(res.Stop), res.Usage.gemini())
+	res := e.col.Finish()
+	e.chunk(nil, stopToGemini(res.Stop), res.Usage.Gemini())
 }
 
 // renderGemini is the non-streaming reply.
@@ -853,7 +839,7 @@ func renderGemini(res Result, model string) []byte {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"candidates":    []map[string]any{cand},
-		"usageMetadata": res.Usage.gemini(), "modelVersion": model, "responseId": id,
+		"usageMetadata": res.Usage.Gemini(), "modelVersion": model, "responseId": id,
 	})
 	return b
 }

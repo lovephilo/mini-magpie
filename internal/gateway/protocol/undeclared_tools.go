@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"github.com/lovephilo/mini-magpie/internal/capre"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -27,14 +28,14 @@ import (
 // tools lacks, and so from then on. A request whose calls are all
 // declared goes as it was.
 
-// historyToolsRefused is how unfit remembers a provider refusing a
+// HistoryToolsRefused is how unfit remembers a provider refusing a
 // history call to a tool its request didn't declare: the provider's
 // validator, not a model, turns it away.
-const historyToolsRefused = "tools[].history"
+const HistoryToolsRefused = "tools[].history"
 
-// stubToolDescription is a stub's description: the call it stands for
+// StubToolDescription is a stub's description: the call it stands for
 // was made earlier and the tool isn't offered now.
-const stubToolDescription = "Called earlier in this conversation; not available now."
+const StubToolDescription = "Called earlier in this conversation; not available now."
 
 // anthropicToolName is a name Anthropic takes for a tool.
 var anthropicToolName = capre.MustCompile(`^[a-zA-Z0-9_-]+$`, 128)
@@ -49,10 +50,10 @@ var toolsMissing = lazyre.New("(?i)must define tools|toolconfig field must be de
 // a call to it: not found, not defined, unknown.
 const toolNotDeclared = `(?:not (?:found|defined|declared|provided|offered|available|present|exist|in (?:the )?(?:tools?|request|list))|unknown|undefined|undeclared|does ?n[o']t exist|no such|missing|invalid)`
 
-// refusesHistoryTools reports whether b, a 4xx body, refuses a history
+// RefusesHistoryTools reports whether b, a 4xx body, refuses a history
 // call to one of names, the tools the history called that the request
 // doesn't declare, or calls in a request with no tools (toolless).
-func refusesHistoryTools(b []byte, names []string, toolless bool) bool {
+func RefusesHistoryTools(b []byte, names []string, toolless bool) bool {
 	if toolless && toolsMissing.Match(b) {
 		return true
 	}
@@ -67,11 +68,11 @@ func refusesHistoryTools(b []byte, names []string, toolless bool) bool {
 	return false
 }
 
-// withHistoryTools is a Chat, Responses or Messages body with a stub
+// WithHistoryTools is a Chat, Responses or Messages body with a stub
 // declared for each tool its history calls and its tools don't, the
 // names it declared, and whether tools was empty. tool_choice goes none
 // where the client offered no tools, so the model calls none of them.
-func withHistoryTools(proto provider.Protocol, body []byte) ([]byte, []string, bool) {
+func WithHistoryTools(proto provider.Protocol, body []byte) ([]byte, []string, bool) {
 	if proto != provider.Chat && proto != provider.Responses && proto != provider.Anthropic {
 		return body, nil, false
 	}
@@ -108,7 +109,7 @@ func withHistoryTools(proto provider.Protocol, body []byte) ([]byte, []string, b
 			}
 		}
 	}
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return body, nil, false
 	}
@@ -203,16 +204,16 @@ func stubTool(proto provider.Protocol, n string) map[string]any {
 	params := map[string]any{"type": "object", "properties": map[string]any{}}
 	switch proto {
 	case provider.Chat:
-		return map[string]any{"type": "function", "function": map[string]any{"name": n, "description": stubToolDescription, "parameters": params}}
+		return map[string]any{"type": "function", "function": map[string]any{"name": n, "description": StubToolDescription, "parameters": params}}
 	case provider.Responses:
-		return map[string]any{"type": "function", "name": n, "description": stubToolDescription, "parameters": params}
+		return map[string]any{"type": "function", "name": n, "description": StubToolDescription, "parameters": params}
 	}
-	return map[string]any{"name": n, "description": stubToolDescription, "input_schema": params}
+	return map[string]any{"name": n, "description": StubToolDescription, "input_schema": params}
 }
 
-// historyCallNames is the names of the tools r's history calls that
+// HistoryCallNames is the names of the tools r's history calls that
 // Anthropic takes as a tool's name, in order, each once.
-func historyCallNames(r *Request) []string {
+func HistoryCallNames(r *Request) []string {
 	var names []string
 	seen := map[string]bool{}
 	for _, m := range r.Messages {

@@ -16,11 +16,11 @@ func TestAnthropicCacheWriteSplit(t *testing.T) {
 		"cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":2000}}`), &a); err != nil {
 		t.Fatal(err)
 	}
-	u := a.usage()
+	u := a.Usage()
 	if u.CacheWrite != 3000 || u.CacheWrite1h != 2000 {
 		t.Fatalf("usage = %+v, want 3000 written, 2000 of them for an hour", u)
 	}
-	b, _ := json.Marshal(u.anthropic())
+	b, _ := json.Marshal(u.Anthropic())
 	if !strings.Contains(string(b), `"ephemeral_5m_input_tokens":1000`) || !strings.Contains(string(b), `"ephemeral_1h_input_tokens":2000`) {
 		t.Errorf("back out as %s, want the split", b)
 	}
@@ -29,15 +29,15 @@ func TestAnthropicCacheWriteSplit(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":300}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if u := old.usage(); u.CacheWrite != 300 || u.CacheWrite1h != 0 {
+	if u := old.Usage(); u.CacheWrite != 300 || u.CacheWrite1h != 0 {
 		t.Errorf("no split = %+v", u)
 	}
-	if b, _ := json.Marshal(old.usage().anthropic()); strings.Contains(string(b), "cache_creation\"") {
+	if b, _ := json.Marshal(old.Usage().Anthropic()); strings.Contains(string(b), "cache_creation\"") {
 		t.Errorf("no split back out as %s, want no cache_creation", b)
 	}
 
 	// a stream's usage counted again keeps the split
-	if s := (Usage{CacheWrite: 10, CacheWrite1h: 4}).plus(Usage{CacheWrite: 5, CacheWrite1h: 5}, false); s.CacheWrite1h != 9 {
+	if s := (Usage{CacheWrite: 10, CacheWrite1h: 4}).Plus(Usage{CacheWrite: 5, CacheWrite1h: 5}, false); s.CacheWrite1h != 9 {
 		t.Errorf("plus = %+v", s)
 	}
 }

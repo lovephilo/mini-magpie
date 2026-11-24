@@ -1,10 +1,10 @@
-package gateway
+package protocol
 
-func (u Usage) carryUpdate(this, before Usage) Usage {
-	if u.CacheWrite1h == 0 && u.cacheCreationHasCounts {
+func (u Usage) CarryUpdate(this, before Usage) Usage {
+	if u.CacheWrite1h == 0 && u.CacheCreationHasCounts {
 		u.CacheWrite1h = this.CacheWrite1h
 	}
-	return u.after(before, true)
+	return u.After(before, true)
 }
 
 // after is u, the usage of the request answering now, as told the
@@ -19,9 +19,9 @@ func (u Usage) carryUpdate(this, before Usage) Usage {
 // compacted early (sleepy_shibe on Discord; WorkBuddy, #5115). update
 // is whether u only updates what the client was told (a message_delta),
 // so only the counts it has are added to.
-func (u Usage) after(before Usage, update bool) Usage {
-	b := before.billed()
-	u = u.plus(Usage{Output: b.Output, Reasoning: b.Reasoning}, update)
+func (u Usage) After(before Usage, update bool) Usage {
+	b := before.Billed()
+	u = u.Plus(Usage{Output: b.Output, Reasoning: b.Reasoning}, update)
 	if b.Input+b.CacheRead+b.CacheWrite+b.CacheWrite1h == 0 {
 		return u
 	}
@@ -40,9 +40,9 @@ func (u Usage) after(before Usage, update bool) Usage {
 
 // plus adds v's counts to u's; only to those u has, when it only updates
 // what the client was told.
-func (u Usage) plus(v Usage, only bool) Usage {
-	if only && u.CacheWrite > 0 && !u.cacheCreationHasCounts && u.CacheWrite1h == 0 {
-		u.cacheCreationReported = false
+func (u Usage) Plus(v Usage, only bool) Usage {
+	if only && u.CacheWrite > 0 && !u.CacheCreationHasCounts && u.CacheWrite1h == 0 {
+		u.CacheCreationReported = false
 	}
 	for _, f := range []struct{ a, b *int }{{&u.Input, &v.Input}, {&u.Output, &v.Output}, {&u.CacheRead, &v.CacheRead}, {&u.Reasoning, &v.Reasoning}} {
 		if *f.a > 0 || !only {
@@ -53,11 +53,11 @@ func (u Usage) plus(v Usage, only bool) Usage {
 	if writes || !only {
 		u.CacheWrite += v.CacheWrite
 	}
-	if u.CacheWrite1h > 0 || u.cacheCreationHasCounts || !only {
+	if u.CacheWrite1h > 0 || u.CacheCreationHasCounts || !only {
 		u.CacheWrite1h += v.CacheWrite1h
 	}
 	if !only {
-		u.cacheCreationReported = u.cacheCreationReported || v.cacheCreationReported
+		u.CacheCreationReported = u.CacheCreationReported || v.CacheCreationReported
 	}
 	return u
 }

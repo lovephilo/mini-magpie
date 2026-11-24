@@ -38,12 +38,12 @@ func TestDeferredUsageIsBilledNotPrompt(t *testing.T) {
 	s := newSniffer(provider.Chat, "text/event-stream")
 	s.write([]byte(deferredStream))
 	u := s.usage()
-	b := u.billed()
+	b := u.Billed()
 	if b.Deferred != nil || b.Input != 6 || b.Output != 2240+1913 || b.CacheRead != 181266+177533 || b.CacheWrite != 4400+3735 {
 		t.Fatalf("billed %+v", b)
 	}
-	if u.prompt() != 185670 {
-		t.Fatalf("the request's own prompt %d", u.prompt())
+	if u.Prompt() != 185670 {
+		t.Fatalf("the request's own prompt %d", u.Prompt())
 	}
 	rs := routeUsage("cursor", "claude-opus-5-5", u)
 	if len(rs) != 2 {
@@ -69,17 +69,17 @@ func TestChatDecoderKeepsDeferredUsage(t *testing.T) {
 	for _, line := range []string{`{"id":"c","choices":[{"index":0,"delta":{"content":""}}]}`, deferredJSON} {
 		if err := d.decode(line, func(ev Event) {
 			if ev.Kind == KUsage {
-				u.add(ev.Usage)
+				u.Add(ev.Usage)
 			}
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if u.prompt() != 185670 || u.Deferred == nil || u.Deferred.prompt() != 181270 {
+	if u.Prompt() != 185670 || u.Deferred == nil || u.Deferred.Prompt() != 181270 {
 		t.Fatalf("usage %+v deferred %+v", u, u.Deferred)
 	}
 	// a client of another API is told the request's own, as before
-	if c := u.chat(); c["prompt_tokens"] != 185670 {
+	if c := u.Chat(); c["prompt_tokens"] != 185670 {
 		t.Fatalf("told %v", c)
 	}
 }
@@ -88,7 +88,7 @@ func TestNoDeferredUsageAsBefore(t *testing.T) {
 	s := newSniffer(provider.Chat, "text/event-stream")
 	s.write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":60}}}\n\n"))
 	u := s.usage()
-	if u.Deferred != nil || u.billed() != u || len(routeUsage("p", "m", u)) != 1 {
+	if u.Deferred != nil || u.Billed() != u || len(routeUsage("p", "m", u)) != 1 {
 		t.Fatalf("%+v", u)
 	}
 }
@@ -102,18 +102,18 @@ const realDeferredChunk = `{"id":"chatcmpl-71dd4976e7f654f774cd7619","object":"c
 func TestTranslatedReplyTellsOwnUsageBillsDeferred(t *testing.T) {
 	d := &chatDecoder{}
 	var c collector
-	if err := d.decode(realDeferredChunk, c.add); err != nil {
+	if err := d.decode(realDeferredChunk, c.Add); err != nil {
 		t.Fatal(err)
 	}
-	res := c.finish()
-	if res.Usage.prompt() != 1371 || res.Usage.Deferred == nil || res.Usage.Deferred.prompt() != 2619 || res.Usage.Deferred.Output != 106 {
+	res := c.Finish()
+	if res.Usage.Prompt() != 1371 || res.Usage.Deferred == nil || res.Usage.Deferred.Prompt() != 2619 || res.Usage.Deferred.Output != 106 {
 		t.Fatalf("usage %+v deferred %+v", res.Usage, res.Usage.Deferred)
 	}
-	a := res.Usage.anthropic()
+	a := res.Usage.Anthropic()
 	if a.InputTokens+a.CacheReadInputTokens+a.CacheCreationInputTokens != 1371 || a.OutputTokens != 48 {
 		t.Fatalf("told Claude Code %+v", a)
 	}
-	if b := res.Usage.billed(); b.prompt() != 1371+2619 || b.Output != 48+106 {
+	if b := res.Usage.Billed(); b.Prompt() != 1371+2619 || b.Output != 48+106 {
 		t.Fatalf("billed %+v", b)
 	}
 }
@@ -195,7 +195,7 @@ func TestChatDecoderKeepsDeferredUsageWithNoOwn(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].prompt() != 0 || got[0].Deferred == nil || got[0].Deferred.prompt() != 1148 || got[0].Deferred.Output != 50 {
+	if len(got) != 1 || got[0].Prompt() != 0 || got[0].Deferred == nil || got[0].Deferred.Prompt() != 1148 || got[0].Deferred.Output != 50 {
 		t.Fatalf("usage %+v", got)
 	}
 }

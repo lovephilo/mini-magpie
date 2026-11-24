@@ -2050,7 +2050,7 @@ func (s *Server) drawCodeAssist(ctx context.Context, p provider.Provider, model 
 		}
 		parts = append(parts, Part{Kind: Image, MediaType: pic.Mime, Data: base64.StdEncoding.EncodeToString(pic.Data)})
 	}
-	req := &Request{Messages: []Message{{Role: "user", Parts: parts}}, draws: true}
+	req := &Request{Messages: []Message{{Role: "user", Parts: parts}}, Draws: true}
 	if c := imageConfigOf(model, d.shape(), d.Tier); c != nil {
 		// the size and shape the images API asked, in the field a Gemini
 		// client's own imageConfig arrives in, which buildCodeAssistSent

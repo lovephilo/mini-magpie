@@ -205,9 +205,9 @@ func TestCodeAssistTextCalls(t *testing.T) {
 		var col collector
 		dec := (&codeAssistDecoder{}).decode
 		for _, ch := range c.chunks {
-			dec(ch, col.add)
+			dec(ch, col.Add)
 		}
-		res := col.finish()
+		res := col.Finish()
 		var got string
 		var calls []call
 		for _, p := range res.Parts {

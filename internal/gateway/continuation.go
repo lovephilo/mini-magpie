@@ -566,15 +566,15 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			// client is told this try's prompt (a cut try's counts are
 			// only what it said before the cut)
 			this = ev.Usage
-			ev.Usage = ev.Usage.after(before, false)
-			ev.Usage.restart = tried
+			ev.Usage = ev.Usage.After(before, false)
+			ev.Usage.Restart = tried
 			tried = true
-			u.add(ev.Usage)
-			u.add(Usage{Served: ev.Model}) // the model the vendor says answered
+			u.Add(ev.Usage)
+			u.Add(Usage{Served: ev.Model}) // the model the vendor says answered
 		case KUsage:
-			this.add(ev.Usage)
-			ev.Usage = ev.Usage.carryUpdate(this, before)
-			u.add(ev.Usage)
+			this.Add(ev.Usage)
+			ev.Usage = ev.Usage.CarryUpdate(this, before)
+			u.Add(ev.Usage)
 		case KStop:
 			stop = ev.Stop
 		}
@@ -684,7 +684,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					tail.see([]byte(data))
 					found.see(actual, []byte(data))
 					st := upstreamStop([]byte(data))
-					u.add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data)), searches: found.count()})
+					u.Add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data)), Searches: found.count()})
 					ended = ended || replyEnds(actual, data, st)
 					if err := dec(data, attemptSee); err != nil {
 						return err
@@ -729,14 +729,14 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					if fin := tail.finish(); actual == provider.Chat && fin != "" {
 						// Gemini's OpenAI-compatible API lost only the
 						// finish_reason after its generation was done
-						u.add(Usage{Stop: fin})
+						u.Add(Usage{Stop: fin})
 						serr = dec(string(finishChunk(fin)), attemptSee)
 					} else if endsAtProbeCap(actual, req.MaxTokens, spent) {
 						// a short probe's reply that stopped at its own
 						// small limit with no end said (plugins#827):
 						// ended at its length, as the vendor should have
 						// said
-						u.add(Usage{Stop: "length"})
+						u.Add(Usage{Stop: "length"})
 						serr = nil
 						attemptSee(Event{Kind: KStop, Stop: "length"})
 					}
@@ -751,7 +751,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			// it, as an empty reply's does (#667); a loop on that try too
 			// ends the reply with the loop's error.
 			relooped = false
-			before, this = before.plus(this, false), Usage{}
+			before, this = before.Plus(this, false), Usage{}
 			kept, stop = nil, ""
 			enc.keepalive()
 			select {
@@ -773,7 +773,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					// the error stops its run (#667, Pi). What reasoning
 					// the client has stays, the next try's follows it.
 					empties++
-					before, this = before.plus(this, false), Usage{}
+					before, this = before.Plus(this, false), Usage{}
 					kept, stop = nil, ""
 					enc.keepalive()
 					select {
@@ -802,7 +802,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					if n := roomedOutput(s.voidRoomOf(p.ID, model), contextOf(p, model), estimate(request)); n > 0 {
 						roomed := *request
 						roomed.MaxTokens, request = n, &roomed
-						before, this = before.plus(this, false), Usage{}
+						before, this = before.Plus(this, false), Usage{}
 						kept, stop = nil, ""
 						enc.keepalive()
 						continue
@@ -828,7 +828,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			}
 			break
 		}
-		before, this = before.plus(this, false), Usage{}
+		before, this = before.Plus(this, false), Usage{}
 		enc.keepalive() // the client waits while the same conversation is asked again
 		select {
 		case <-time.After(retryPause << again):

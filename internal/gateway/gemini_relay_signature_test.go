@@ -118,12 +118,12 @@ func TestRelaySignatureNotToAnother(t *testing.T) {
 		{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: "call_a", Text: "x"}}},
 	}}
 	signer := *r
-	signer.signer = "peta-gemini"
+	signer.Signer = "peta-gemini"
 	if out := string(buildChat(&signer, "gemini-4-argon", "api.peta.example.com", false)); !strings.Contains(out, sig) {
 		t.Errorf("its signer was sent %s", out)
 	}
 	other := *r
-	other.signer = "other-relay"
+	other.Signer = "other-relay"
 	if out := string(buildChat(&other, "gemini-4-argon", "api.other.example.com", false)); strings.Contains(out, "extra_content") {
 		t.Errorf("another relay was sent %s", out)
 	}

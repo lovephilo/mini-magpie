@@ -1,9 +1,4 @@
-// Package gateway is the local LLM endpoint agents talk to. It serves the
-// wire APIs coding agents speak — OpenAI Chat Completions, OpenAI
-// Responses, Anthropic Messages and Google Gemini — and forwards each call to whichever
-// provider serves the requested model, translating between the APIs when
-// the provider does not speak the one the agent used.
-package gateway
+package protocol
 
 import (
 	"encoding/json"
@@ -12,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // The APIs are close cousins; everything below is the shape they have
@@ -87,23 +83,45 @@ type Part struct {
 	// web_search: Text is the query
 	Hits []Hit
 
-	cache string // opted-in Claude bridge breakpoint TTL; empty for none
+	Cache string // opted-in Claude bridge breakpoint TTL; empty for none
 
 	// block reports the part came from one content block of the client's
 	// own: a client-marks prompt ends a rendered block there even when the
 	// client put no mark on it, or an earlier round's marked boundary is
 	// merged away and its cache write is found no more (#3835)
-	block bool
+	Block bool
 }
 
 // The APIs a Part's Sealed reasoning is in.
 const (
-	sealAnthropic = "anthropic"
-	sealResponses = "responses"
+	SealAnthropic = "anthropic"
+	SealResponses = "responses"
 )
 
+// ClientCache owns the cache marks of an explicitly opted-in Messages request.
+type ClientCache struct {
+	System          []CachePoint
+	Tail            string
+	Count           int
+	Tools           int
+	Messages        int
+	DroppedSystem   int
+	DroppedMessages int
+	SystemMarks     int
+}
+
+// CachePoint marks a byte offset and TTL boundary in an Anthropic system prompt.
+type CachePoint struct {
+	End int
+	TTL string
+}
+
+// ContinueText is the synthetic user turn appended after a trailing assistant
+// message for models that refuse assistant prefill.
+const ContinueText = "Continue."
+
 // sealedBy reports whether p is reasoning api sealed.
-func (p Part) sealedBy(api string) bool {
+func (p Part) SealedByAPI(api string) bool {
 	return p.Kind == Thinking && p.SealedBy == api && len(p.Sealed) > 0
 }
 
@@ -119,9 +137,9 @@ type Hit struct {
 	Cited string `json:"cited_text,omitempty"`
 }
 
-// attachmentText is the fallback when a protocol cannot carry a Gemini file.
+// AttachmentText is the fallback when a protocol cannot carry a Gemini file.
 // Inline data has no URL to show and must not be relabeled as an image.
-func attachmentText(p Part) string {
+func AttachmentText(p Part) string {
 	if p.URL != "" {
 		return "[attachment " + p.MediaType + ": " + p.URL + "]"
 	}
@@ -134,14 +152,14 @@ type Message struct {
 	Parts []Part
 }
 
-// joinSplitCalls joins an assistant message onto the assistant message
+// JoinSplitCalls joins an assistant message onto the assistant message
 // before it when that one made tool calls: Anthropic's Messages takes
 // consecutive assistant messages as one turn, and an agent can send a
 // turn's parallel tool_use blocks split over two of them, answered by one
 // user message (#1275). A builder that closes a turn's calls at the next
 // assistant message would otherwise answer the first calls as interrupted
 // and lose their real results. ms is left as it is.
-func joinSplitCalls(ms []Message) []Message {
+func JoinSplitCalls(ms []Message) []Message {
 	out := make([]Message, 0, len(ms))
 	for _, m := range ms {
 		if n := len(out); n > 0 && m.Role == "assistant" && out[n-1].Role == "assistant" && hasCalls(out[n-1].Parts) {
@@ -177,38 +195,38 @@ type Tool struct {
 
 // Request is a call to a model, whichever API it arrived in.
 type Request struct {
-	// clientCache holds cache marks preserved in a rebuilt Messages request.
-	clientCache *clientCache
+	// ClientCache holds cache marks preserved in a rebuilt Messages request.
+	ClientCache *ClientCache
 	// instructionsKept is set on a request whose read kept the client's
 	// instruction roles in its messages (readResponsesFor, #2532): a
 	// Responses client's own system and developer items, which a relay
 	// may be checking them by. A translated request's system message
 	// buildResponses folds it into the instructions, as the Chat and
 	// Anthropic builds do (#4632).
-	instructionsKept bool
+	InstructionsKept bool
 	// hourMarks has the cache marks magpie adds on Anthropic's Messages
 	// (anthropicBody) last an hour: a Responses client's (Codex's), whose
 	// turns are often more than five minutes apart and whose own vendor
 	// keeps a thread's prompt cached an hour (chatGPTCold). Off when the
 	// client asked prompt_cache_retention "in_memory", or the upstream
 	// turned the ttl away (hourMarksRefused).
-	hourMarks bool
+	HourMarks bool
 	// videoOff is set on a request built for a model known not to take
 	// video (videoInput): a video of an earlier turn is told of in words
 	// (attachmentText) where it would go as a video block (video_input.go)
-	videoOff bool
+	VideoOff bool
 	// signer, on a request built for chat completions, is the provider
 	// it goes to: a tool call's Gemini signature that provider gave goes
 	// back to it in extra_content, whatever its host (buildChat)
-	signer string
+	Signer string
 	// draws asks the model for images beside text: a drawing asked on
 	// Gemini's API of a model not named for images (drawCodeAssist).
-	draws bool
+	Draws bool
 
 	// subagent: the request is from a subagent the agent started, as
 	// Claude Code (x-claude-code-agent-id) and Codex (collab_spawn) tell
 	// it, for a rule's subagent condition. Other agents don't say.
-	subagent bool
+	Subagent bool
 
 	// systemParts: each block of the system prompt as the client sent it
 	// (Anthropic's system blocks, a system or developer message, Responses'
@@ -216,8 +234,8 @@ type Request struct {
 	// system condition (SucroseMoE on X). systemRaw holds the ones still
 	// as JSON (a string or text blocks), read only when a rule asks
 	// (systemTexts): a Claude Code system prompt is tens of KB.
-	systemParts []string
-	systemRaw   []json.RawMessage
+	SystemParts []string
+	SystemRaw   []json.RawMessage
 
 	Model      string
 	System     string
@@ -349,7 +367,7 @@ type Request struct {
 	LastIsTurn bool
 	// Namespaced are the tools a Responses client offered inside a
 	// namespace, by the flat name the model is offered them under.
-	Namespaced map[string]nsTool
+	Namespaced map[string]NSTool
 	// LoadedInPlace has a Responses upstream that takes an additional_tools
 	// item (loadsInPlace) given a deferred tool a result loaded in such an
 	// item right after that result, not in the top-level tools: the tools
@@ -367,15 +385,68 @@ type Request struct {
 	Free map[string][][]string
 }
 
-// nsTool is a tool as a Responses client knows it: by its namespace and its
+// NSTool is a tool as a Responses client knows it: by its namespace and its
 // name in it (Codex's collaboration.spawn_agent). Search is Codex's own
 // tool search, offered to the model as a function and handed back as the
 // tool_search_call Codex runs. Custom is a custom (freeform) tool, offered
 // as a function taking its input, its call handed back as the
 // custom_tool_call Codex runs.
-type nsTool struct {
+type NSTool struct {
 	Namespace, Name string
 	Search, Custom  bool
+}
+
+// InSystem returns r with its structured-output format moved into the system
+// prompt instead of asked for in a wire field, or r itself when it has none.
+func (r *Request) InSystem() *Request {
+	if r.Format == nil {
+		return r
+	}
+	q := *r
+	q.Format, q.FormatTold = nil, true
+	if !r.Format.Told {
+		q.System = WithLine(q.System, r.Format.Instruction())
+	}
+	return &q
+}
+
+// AsObject returns r downgraded from json_schema to json_object with the
+// schema placed in the system prompt, or r itself when it asks for no schema.
+func (r *Request) AsObject() *Request {
+	if r.Format == nil || r.Format.Type != "json_schema" {
+		return r
+	}
+	q := *r
+	q.Format = &Format{Type: "json_object", Told: true}
+	q.System = WithLine(q.System, r.Format.Instruction())
+	return &q
+}
+
+// WantsJSON reports whether the client asked for structured output, either in
+// a wire field or moved into the system prompt.
+func (r *Request) WantsJSON() bool { return r.Format != nil || r.FormatTold }
+
+// EndsWithAssistant says whether r's conversation ends with an assistant
+// message rather than a tool call: what a prefill is.
+func (r *Request) EndsWithAssistant() bool {
+	n := len(r.Messages)
+	if n == 0 || r.Messages[n-1].Role != "assistant" {
+		return false
+	}
+	for _, p := range r.Messages[n-1].Parts {
+		if p.Kind == ToolCall {
+			return false
+		}
+	}
+	return true
+}
+
+// UserLast returns r with a synthetic user turn appended after its trailing
+// assistant message.
+func (r *Request) UserLast() *Request {
+	q := *r
+	q.Messages = append(q.Messages[:len(q.Messages):len(q.Messages)], Message{Role: "user", Parts: []Part{{Kind: Text, Text: ContinueText}}})
+	return &q
 }
 
 // EventKind is what a streamed event carries.
@@ -456,23 +527,23 @@ type Usage struct {
 	// 5-minute write is 1.25×, when its usage says so (cache_creation's
 	// ephemeral_1h_input_tokens)
 	CacheWrite1h int `json:"cache_write_1h,omitempty"`
-	// cacheCreationReported distinguishes a reported zero or pure-5m split
+	// CacheCreationReported distinguishes a reported zero or pure-5m split
 	// from usage that did not report TTLs. It is wire evidence, not a counter.
-	cacheCreationReported bool
-	// cacheCreationHasCounts describes the parsed update's own split.
+	CacheCreationReported bool `json:"-"`
+	// CacheCreationHasCounts describes the parsed update's own split.
 	// It is never accumulated from earlier usage.
-	cacheCreationHasCounts bool
-	// cacheUnknown: the reply said its vendor counts no cache tokens
+	CacheCreationHasCounts bool `json:"-"`
+	// CacheUnknown: the reply said its vendor counts no cache tokens
 	// (a plugin's magpie_cache_unknown), so a CacheRead of 0 is not a miss
-	cacheUnknown bool
-	// searches: the web searches the reply says its model ran with its
+	CacheUnknown bool `json:"-"`
+	// Searches: the web searches the reply says its model ran with its
 	// provider's own tool (searchTally), for the request log's Web search
 	// rows; told nowhere else
-	searches int
-	// restart: the usage of a request that goes on with a reply another
-	// began (after): its prompt counts are the reply's from now on, a
+	Searches int `json:"-"`
+	// Restart: the usage of a request that goes on with a reply another
+	// began (After): its prompt counts are the reply's from now on, a
 	// zero too, as what the earlier one counted is the reply's Deferred
-	restart bool
+	Restart bool `json:"-"`
 
 	Reasoning int `json:"reasoning"`
 	// Served: the model the vendor's reply says answered, when it named
@@ -510,11 +581,11 @@ type Usage struct {
 // cacheNotCounted is whether the vendor counted no cache for this usage:
 // it said so (cacheUnknown) and no try of it reported a cache token. The
 // Routing page and the ledger leave such a prompt out of a hit rate (#3464).
-func (u Usage) cacheNotCounted() bool {
-	return u.cacheUnknown && u.CacheRead+u.CacheWrite == 0
+func (u Usage) CacheNotCounted() bool {
+	return u.CacheUnknown && u.CacheRead+u.CacheWrite == 0
 }
 
-func (u Usage) billed() Usage {
+func (u Usage) Billed() Usage {
 	if d := u.Deferred; d != nil {
 		u.Input += d.Input
 		u.Output += d.Output
@@ -530,12 +601,12 @@ func (u Usage) billed() Usage {
 // prompt is every token the prompt came to, as OpenAI's and Gemini's
 // counts have it: Anthropic's leaves out what was read from its cache and
 // what was written to it.
-func (u Usage) prompt() int {
+func (u Usage) Prompt() int {
 	return u.Input + u.CacheRead + u.CacheWrite
 }
 
-func (u *Usage) add(v Usage) {
-	if v.restart {
+func (u *Usage) Add(v Usage) {
+	if v.Restart {
 		u.Input, u.CacheRead, u.CacheWrite, u.CacheWrite1h = v.Input, v.CacheRead, v.CacheWrite, v.CacheWrite1h
 	}
 	if v.Input > 0 {
@@ -553,9 +624,9 @@ func (u *Usage) add(v Usage) {
 	if v.CacheWrite1h > 0 {
 		u.CacheWrite1h = v.CacheWrite1h
 	}
-	u.cacheCreationReported = u.cacheCreationReported || v.cacheCreationReported
-	u.cacheUnknown = u.cacheUnknown || v.cacheUnknown
-	u.searches = max(u.searches, v.searches)
+	u.CacheCreationReported = u.CacheCreationReported || v.CacheCreationReported
+	u.CacheUnknown = u.CacheUnknown || v.CacheUnknown
+	u.Searches = max(u.Searches, v.Searches)
 	if v.Reasoning > 0 {
 		u.Reasoning = v.Reasoning
 	}
@@ -601,10 +672,10 @@ type Result struct {
 	StopDetails      json.RawMessage
 }
 
-// collector assembles a Result from events. Encoders use the same logic to
+// Collector assembles a Result from events. Encoders use the same logic to
 // know what the reply contained so far.
-type collector struct {
-	res  Result
+type Collector struct {
+	Res  Result
 	args strings.Builder // arguments of the open tool call
 	// text is what the part at textAt-1 has had added to its text since,
 	// written into the part by flush: adding each delta to the part's
@@ -613,23 +684,23 @@ type collector struct {
 	textAt int
 	// fresh: a KThinkStart said the next reasoning is a block of its own
 	fresh bool
-	err   string
+	Err   string
 	// the error's status and kind, as its event gave them
-	errStatus int
-	errCode   string
-	errSaid   json.RawMessage
+	ErrStatus int
+	ErrCode   string
+	ErrSaid   json.RawMessage
 }
 
-func (c *collector) last(k Kind) *Part {
-	if n := len(c.res.Parts); n > 0 && c.res.Parts[n-1].Kind == k {
-		return &c.res.Parts[n-1]
+func (c *Collector) last(k Kind) *Part {
+	if n := len(c.Res.Parts); n > 0 && c.Res.Parts[n-1].Kind == k {
+		return &c.Res.Parts[n-1]
 	}
 	return nil
 }
 
 // open is the reasoning the next of it goes on: the last part, when it is
 // reasoning not sealed whole, and no new block has begun since.
-func (c *collector) open() *Part {
+func (c *Collector) open() *Part {
 	if c.fresh {
 		return nil
 	}
@@ -640,25 +711,25 @@ func (c *collector) open() *Part {
 }
 
 // grow adds s to the text of the part at i, the last one.
-func (c *collector) grow(i int, s string) {
+func (c *Collector) grow(i int, s string) {
 	if c.textAt != i+1 {
 		c.flush()
-		c.text.WriteString(c.res.Parts[i].Text)
+		c.text.WriteString(c.Res.Parts[i].Text)
 		c.textAt = i + 1
 	}
 	c.text.WriteString(s)
 }
 
 // flush writes the text grow gathered into its part.
-func (c *collector) flush() {
+func (c *Collector) flush() {
 	if c.textAt > 0 {
-		c.res.Parts[c.textAt-1].Text = c.text.String()
+		c.Res.Parts[c.textAt-1].Text = c.text.String()
 		c.text = strings.Builder{}
 		c.textAt = 0
 	}
 }
 
-func (c *collector) closeTool() {
+func (c *Collector) closeTool() {
 	if p := c.last(ToolCall); p != nil && p.Args == nil {
 		s := strings.TrimSpace(c.args.String())
 		if s == "" {
@@ -669,33 +740,33 @@ func (c *collector) closeTool() {
 	}
 }
 
-func (c *collector) add(ev Event) {
+func (c *Collector) Add(ev Event) {
 	if len(ev.SafeguardResults) > 0 {
-		c.res.SafeguardResults = ev.SafeguardResults
+		c.Res.SafeguardResults = ev.SafeguardResults
 	}
 	if len(ev.StopDetails) > 0 {
-		c.res.StopDetails = ev.StopDetails
+		c.Res.StopDetails = ev.StopDetails
 	}
 	switch ev.Kind {
 	case KStart:
-		c.res.ID, c.res.Model = ev.MsgID, ev.Model
-		c.res.Usage.add(ev.Usage)
+		c.Res.ID, c.Res.Model = ev.MsgID, ev.Model
+		c.Res.Usage.Add(ev.Usage)
 	case KText:
 		if p := c.last(Text); p != nil {
-			c.grow(len(c.res.Parts)-1, ev.Text)
+			c.grow(len(c.Res.Parts)-1, ev.Text)
 		} else {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Text, Text: ev.Text})
+			c.Res.Parts = append(c.Res.Parts, Part{Kind: Text, Text: ev.Text})
 		}
 	case KThinkStart:
 		c.fresh = true
 		return
 	case KThink:
 		if p := c.open(); p != nil {
-			c.grow(len(c.res.Parts)-1, ev.Text)
+			c.grow(len(c.Res.Parts)-1, ev.Text)
 		} else {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking, Text: ev.Text})
+			c.Res.Parts = append(c.Res.Parts, Part{Kind: Thinking, Text: ev.Text})
 		}
 	case KSig:
 		// a block signed with no text in it (Claude's thinking when its
@@ -707,46 +778,46 @@ func (c *collector) add(ev Event) {
 			}
 		} else if c.fresh {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking, Signature: ev.Text, SignedBy: ev.Name})
+			c.Res.Parts = append(c.Res.Parts, Part{Kind: Thinking, Signature: ev.Text, SignedBy: ev.Name})
 		}
 	case KSealed:
 		// a Responses item's summary came before it as reasoning of its
 		// own: the item is that reasoning, sealed
-		if p := c.open(); p != nil && ev.Name == sealResponses && p.Signature == "" {
+		if p := c.open(); p != nil && ev.Name == SealResponses && p.Signature == "" {
 			p.Sealed, p.SealedBy = json.RawMessage(ev.Text), ev.Name
 		} else {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking, Sealed: json.RawMessage(ev.Text), SealedBy: ev.Name})
+			c.Res.Parts = append(c.Res.Parts, Part{Kind: Thinking, Sealed: json.RawMessage(ev.Text), SealedBy: ev.Name})
 		}
 	case KTextSig:
 		if p := c.last(Text); p != nil && p.Signature == "" {
 			p.Signature = ev.Text
 		} else {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Text, Signature: ev.Text})
+			c.Res.Parts = append(c.Res.Parts, Part{Kind: Text, Signature: ev.Text})
 		}
 	case KToolStart:
 		c.closeTool()
-		c.res.Parts = append(c.res.Parts, Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name})
+		c.Res.Parts = append(c.Res.Parts, Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name})
 	case KToolArgs:
 		c.args.WriteString(ev.Text)
 	case KStop:
 		c.closeTool()
-		c.res.Stop = ev.Stop
+		c.Res.Stop = ev.Stop
 	case KUsage:
-		c.res.Usage.add(ev.Usage)
-		c.res.Usage.add(Usage{RequestID: ev.RequestID})
+		c.Res.Usage.Add(ev.Usage)
+		c.Res.Usage.Add(Usage{RequestID: ev.RequestID})
 		if ev.Model != "" {
-			c.res.Model = ev.Model // another model went on with the reply
+			c.Res.Model = ev.Model // another model went on with the reply
 		}
 	case KError:
-		c.err, c.errStatus, c.errCode, c.errSaid = ev.Text, ev.Status, ev.Code, ev.Said
+		c.Err, c.ErrStatus, c.ErrCode, c.ErrSaid = ev.Text, ev.Status, ev.Code, ev.Said
 	case KSearch:
 		c.closeTool()
-		c.res.Parts = append(c.res.Parts, Part{Kind: Search, Text: ev.Text, Hits: ev.Hits})
+		c.Res.Parts = append(c.Res.Parts, Part{Kind: Search, Text: ev.Text, Hits: ev.Hits})
 	case KImage:
 		c.closeTool()
-		c.res.Parts = append(c.res.Parts, Part{Kind: Image, MediaType: ev.Name, Data: ev.Text})
+		c.Res.Parts = append(c.Res.Parts, Part{Kind: Image, MediaType: ev.Name, Data: ev.Text})
 	}
 	switch ev.Kind {
 	case KStart, KUsage, KError, KAlive:
@@ -756,27 +827,27 @@ func (c *collector) add(ev Event) {
 	}
 }
 
-func (c *collector) finish() Result {
+func (c *Collector) Finish() Result {
 	c.flush()
 	c.closeTool()
 	// a reply of tool calls ended "stop" (a relay's end_turn beside its
 	// tool_use blocks, 蓝猫 on Discord) is the client's to run the calls
 	// of: told it stopped, an agent ends its turn there
-	if c.res.Stop == "" || c.res.Stop == "stop" {
-		c.res.Stop = "stop"
-		for _, p := range c.res.Parts {
+	if c.Res.Stop == "" || c.Res.Stop == "stop" {
+		c.Res.Stop = "stop"
+		for _, p := range c.Res.Parts {
 			if p.Kind == ToolCall {
-				c.res.Stop = "tool"
+				c.Res.Stop = "tool"
 			}
 		}
 	}
-	return c.res
+	return c.Res
 }
 
-// saidAnything reports whether a reply has more than thinking: text, a
+// SaidAnything reports whether a reply has more than thinking: text, a
 // call, a search or an image. A turn that only thought and then failed is
 // the failure, not an answer with nothing in it.
-func saidAnything(parts []Part) bool {
+func SaidAnything(parts []Part) bool {
 	for _, p := range parts {
 		if p.Kind != Thinking {
 			return true
@@ -785,20 +856,20 @@ func saidAnything(parts []Part) bool {
 	return false
 }
 
-// argsOf is a tool call's arguments as a JSON object, never empty.
-func argsOf(p Part) json.RawMessage {
+// ArgsOf is a tool call's arguments as a JSON object, never empty.
+func ArgsOf(p Part) json.RawMessage {
 	if len(p.Args) == 0 || strings.TrimSpace(string(p.Args)) == "" {
 		return json.RawMessage("{}")
 	}
 	return p.Args
 }
 
-// argsString is the same as a string, for the APIs that want one.
-func argsString(p Part) string { return string(argsOf(p)) }
+// ArgsString is the same as a string, for the APIs that want one.
+func ArgsString(p Part) string { return string(ArgsOf(p)) }
 
-// parseArgs turns the string form of arguments into an object; a string
+// ParseArgs turns the string form of arguments into an object; a string
 // that is not JSON is wrapped so nothing is lost.
-func parseArgs(s string) json.RawMessage {
+func ParseArgs(s string) json.RawMessage {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return json.RawMessage("{}")
@@ -810,8 +881,8 @@ func parseArgs(s string) json.RawMessage {
 	return b
 }
 
-// text joins the text parts of a message.
-func text(parts []Part) string {
+// JoinText joins the text parts of a message.
+func JoinText(parts []Part) string {
 	var b strings.Builder
 	for _, p := range parts {
 		if p.Kind == Text {
@@ -821,13 +892,13 @@ func text(parts []Part) string {
 	return b.String()
 }
 
-// systemTexts is each block of the system prompt as the client sent it
-// (systemParts, systemRaw).
-func (r *Request) systemTexts() []string {
-	out := slices.Clone(r.systemParts)
-	for _, raw := range r.systemRaw {
+// SystemTexts is each block of the system prompt as the client sent it
+// (SystemParts, SystemRaw).
+func (r *Request) SystemTexts() []string {
+	out := slices.Clone(r.SystemParts)
+	for _, raw := range r.SystemRaw {
 		var s string
-		if decodeJSON(raw, &s) == nil {
+		if wirejson.Decode(raw, &s) == nil {
 			if s != "" {
 				out = append(out, s)
 			}
@@ -837,7 +908,7 @@ func (r *Request) systemTexts() []string {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}
-		if decodeJSON(raw, &blocks) == nil {
+		if wirejson.Decode(raw, &blocks) == nil {
 			for _, b := range blocks {
 				if b.Text != "" && (b.Type == "text" || b.Type == "input_text") {
 					out = append(out, b.Text)
@@ -848,10 +919,10 @@ func (r *Request) systemTexts() []string {
 	return out
 }
 
-// lastUserTexts is each text of the request's last user message as the
+// LastUserTexts is each text of the request's last user message as the
 // client sent it, the agent's reminders and all; none when that message
 // holds only tool results.
-func lastUserTexts(r *Request) []string {
+func LastUserTexts(r *Request) []string {
 	for i := len(r.Messages) - 1; i >= 0; i-- {
 		if r.Messages[i].Role != "user" {
 			continue
@@ -867,14 +938,45 @@ func lastUserTexts(r *Request) []string {
 	return nil
 }
 
-// stringOrText reads a JSON value that is either a string or an array of
+// ToolLoadedText is what a model is told of a tool ToolSearch loaded, where
+// the tool_reference that names it can't go as it is.
+func ToolLoadedText(name string) string {
+	return "Tool " + name + " is loaded and can be called now."
+}
+
+// AudioType normalizes an input_audio format into a MIME type.
+func AudioType(format string) string {
+	f := strings.ToLower(strings.TrimSpace(format))
+	switch {
+	case f == "":
+		return "audio/wav"
+	case strings.Contains(f, "/"):
+		return f
+	case f == "mpeg":
+		return "audio/mp3"
+	}
+	return "audio/" + f
+}
+
+// ImagePart reads a data: URL into an inline image Part, or keeps the URL.
+func ImagePart(u string) Part {
+	if strings.HasPrefix(u, "data:") {
+		if meta, data, ok := strings.Cut(strings.TrimPrefix(u, "data:"), ","); ok {
+			mt := strings.TrimSuffix(meta, ";base64")
+			return Part{Kind: Image, MediaType: mt, Data: data}
+		}
+	}
+	return Part{Kind: Image, URL: u}
+}
+
+// StringOrText reads a JSON value that is either a string or an array of
 // {type:"text", text} blocks (Anthropic's system, tool results…).
-func stringOrText(raw json.RawMessage) string {
+func StringOrText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
 	}
 	var s string
-	if decodeJSON(raw, &s) == nil {
+	if wirejson.Decode(raw, &s) == nil {
 		return s
 	}
 	var blocks []struct {
@@ -882,7 +984,7 @@ func stringOrText(raw json.RawMessage) string {
 		Text     string `json:"text"`
 		ToolName string `json:"tool_name"`
 	}
-	if decodeJSON(raw, &blocks) == nil {
+	if wirejson.Decode(raw, &blocks) == nil {
 		var b strings.Builder
 		for _, x := range blocks {
 			switch x.Type {
@@ -895,7 +997,7 @@ func stringOrText(raw json.RawMessage) string {
 				if b.Len() > 0 {
 					b.WriteString("\n")
 				}
-				b.WriteString(toolLoadedText(x.ToolName))
+				b.WriteString(ToolLoadedText(x.ToolName))
 			}
 		}
 		return b.String()
@@ -903,7 +1005,7 @@ func stringOrText(raw json.RawMessage) string {
 	return ""
 }
 
-// toolOutput reads a tool's result: its text, as stringOrText reads it,
+// ToolOutput reads a tool's result: its text, as StringOrText reads it,
 // the images in it and the recordings. Anthropic's tool_result holds image
 // blocks, a Responses function_call_output input_image parts and a Chat
 // tool message, from clients that send them, image_url and input_audio
@@ -912,8 +1014,8 @@ func stringOrText(raw json.RawMessage) string {
 // ("[attachment audio/wav]", as a Chat user's input_audio is told of to an
 // upstream that can't hear it), so an upstream given the text alone knows
 // the tool returned one; a Gemini upstream is given the recording too.
-func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
-	text := stringOrText(raw)
+func ToolOutput(raw json.RawMessage) (string, []Part, []Part) {
+	text := StringOrText(raw)
 	var blocks []struct {
 		Type   string `json:"type"`
 		Source *struct {
@@ -928,7 +1030,7 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 			Format string `json:"format"`
 		} `json:"input_audio"`
 	}
-	if len(raw) == 0 || raw[0] != '[' || decodeJSON(raw, &blocks) != nil {
+	if len(raw) == 0 || raw[0] != '[' || wirejson.Decode(raw, &blocks) != nil {
 		return text, nil, nil
 	}
 	var images, audio []Part
@@ -943,16 +1045,16 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 		case "input_image", "image_url":
 			var u string
 			detail := b.Detail
-			if decodeJSON(b.ImageURL, &u) != nil {
+			if wirejson.Decode(b.ImageURL, &u) != nil {
 				var o struct {
 					URL    string `json:"url"`
 					Detail string `json:"detail"`
 				}
-				decodeJSON(b.ImageURL, &o)
+				wirejson.Decode(b.ImageURL, &o)
 				u, detail = o.URL, o.Detail
 			}
 			if u != "" {
-				im := imagePart(u)
+				im := ImagePart(u)
 				im.Detail = detail
 				images = append(images, im)
 			}
@@ -961,7 +1063,7 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 			// (chatParts): left out before, so Gemini answered without
 			// it (Parlevent_ on X)
 			if b.InputAudio.Data != "" {
-				audio = append(audio, Part{Kind: File, MediaType: audioType(b.InputAudio.Format), Data: b.InputAudio.Data})
+				audio = append(audio, Part{Kind: File, MediaType: AudioType(b.InputAudio.Format), Data: b.InputAudio.Data})
 			}
 		}
 	}
@@ -969,13 +1071,13 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 		if text != "" {
 			text += "\n"
 		}
-		text += attachmentText(a)
+		text += AttachmentText(a)
 	}
 	return text, images, audio
 }
 
-// effortOf normalises the reasoning effort names the APIs use.
-func effortOf(s string) string {
+// EffortOf normalises the reasoning effort names the APIs use.
+func EffortOf(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "minimal", "none":
 		return "low"
@@ -986,31 +1088,31 @@ func effortOf(s string) string {
 	}
 	// a vendor's own word for a level (Trae's light, extra_high), which
 	// an agent sends for a model listing it; fitted back to the model's
-	// own word on the way out (fitEffort)
+	// own word on the way out (FitEffort)
 	if l, ok := catalog.EffortAliases[strings.ToLower(strings.TrimSpace(s))]; ok {
 		return l
 	}
 	return ""
 }
 
-// effortRank orders the reasoning levels agents and vendors name.
-var effortRank = catalog.EffortRank
+// EffortRank orders the reasoning levels agents and vendors name.
+var EffortRank = catalog.EffortRank
 
-// ByStrength is efforts weakest first, in effortRank's order; a level it
+// ByStrength is efforts weakest first, in EffortRank's order; a level it
 // doesn't know keeps its place among the others of its kind, after them.
 func ByStrength(efforts []string) []string {
 	rank := func(e string) int {
-		if i := slices.Index(effortRank, e); i >= 0 {
+		if i := slices.Index(EffortRank, e); i >= 0 {
 			return i
 		}
-		return len(effortRank)
+		return len(EffortRank)
 	}
 	out := slices.Clone(efforts)
 	slices.SortStableFunc(out, func(a, b string) int { return rank(a) - rank(b) })
 	return out
 }
 
-// fitEffort is the level of the model's own nearest the one asked for — a
+// FitEffort is the level of the model's own nearest the one asked for — a
 // tie goes up — or the one asked for when the model's aren't known. Codex
 // asks "medium" of a model it was given no levels for, and an agent's
 // setting can outlive the model it was picked for; GLM-5.3 takes low, high
@@ -1019,7 +1121,7 @@ func ByStrength(efforts []string) []string {
 // Codex's ultra is no API's level, whatever a list says (ChatGPT's lists
 // it for Codex's picker; magpie offers it on Copilot's gpt-6.1-sol, #656):
 // it is sent as max, or the nearest the model has below it.
-func fitEffort(want string, levels []string) string {
+func FitEffort(want string, levels []string) string {
 	if want == "ultra" {
 		want = "max"
 		levels = slices.DeleteFunc(slices.Clone(levels), func(l string) bool { return l == "ultra" })
@@ -1027,8 +1129,8 @@ func fitEffort(want string, levels []string) string {
 	return catalog.NearestEffort(want, levels)
 }
 
-// budgetOf is the Anthropic thinking budget for an effort level.
-func budgetOf(effort string) int {
+// BudgetOf is the Anthropic thinking budget for an effort level.
+func BudgetOf(effort string) int {
 	switch effort {
 	case "low":
 		return 4096
@@ -1044,10 +1146,10 @@ func budgetOf(effort string) int {
 
 // ThinkingBudget is the Anthropic thinking budget the gateway reads an
 // effort level as, for an agent's config that has to name one (ZCode's).
-func ThinkingBudget(effort string) int { return budgetOf(effortOf(effort)) }
+func ThinkingBudget(effort string) int { return BudgetOf(EffortOf(effort)) }
 
-// effortOfBudget goes the other way, for Anthropic clients asking others.
-func effortOfBudget(n int) string {
+// EffortOfBudget goes the other way, for Anthropic clients asking others.
+func EffortOfBudget(n int) string {
 	switch {
 	case n <= 0:
 		return ""

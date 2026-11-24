@@ -1599,7 +1599,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 	}
 	call.TTFT, call.FirstText = first.Ms()
 	call.FirstReasoning = first.ReasoningMs()
-	uu.add(sniff.usage())
+	uu.Add(sniff.usage())
 	call.ReasoningHidden = first.HidesReasoning(provider.Responses, uu.Reasoning)
 	uu.Tier = servedTierAt(provider.HostOf(base), uu.Tier)
 	call.Flow = first.FlowFor(uu.Reasoning)

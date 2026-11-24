@@ -27,7 +27,7 @@ func TestResponsesUsageCacheWrite(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 		// told to Codex again, it reads back the same
-		b, _ := json.Marshal(got.responses())
+		b, _ := json.Marshal(got.Responses())
 		var back rUsage
 		if err := json.Unmarshal(b, &back); err != nil || back.usage() != c.want {
 			t.Errorf("%s: told as %s, read back %+v", c.name, b, back.usage())

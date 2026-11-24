@@ -44,7 +44,7 @@ func relayStatus(w http.ResponseWriter, from provider.Protocol, name string, req
 		var failed string
 		see := func(ev Event) bool {
 			if ev.Kind == KStart || ev.Kind == KUsage {
-				usage.add(ev.Usage)
+				usage.Add(ev.Usage)
 			}
 			enc.event(ev)
 			if ev.Kind == KError {
@@ -70,10 +70,10 @@ func relayStatus(w http.ResponseWriter, from provider.Protocol, name string, req
 		if ev.Kind == KError {
 			return fail(ev)
 		}
-		col.add(ev)
+		col.Add(ev)
 	}
-	res := col.finish()
-	usage.add(res.Usage)
+	res := col.Finish()
+	usage.Add(res.Usage)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
 	w.Write(renderUsage(from, res, req, usage))

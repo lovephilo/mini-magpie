@@ -148,7 +148,7 @@ func readChat(body []byte, facts bool) (*Request, error) {
 		switch m.Role {
 		case "system", "developer":
 			sys = append(sys, stringOrText(m.Content))
-			r.systemRaw = append(r.systemRaw, m.Content)
+			r.SystemRaw = append(r.SystemRaw, m.Content)
 		case "user":
 			r.Messages = append(r.Messages, Message{Role: "user", Parts: chatParts(m.Content)})
 		case "assistant":
@@ -294,22 +294,6 @@ func chatParts(raw json.RawMessage) []Part {
 	return out
 }
 
-// audioType is the media type of a Chat input_audio's format: wav and mp3
-// are OpenAI's, a type given whole is kept, and the others are taken as
-// audio/<format>, as Gemini names them (audio/aac, audio/flac, audio/ogg).
-func audioType(format string) string {
-	f := strings.ToLower(strings.TrimSpace(format))
-	switch {
-	case f == "":
-		return "audio/wav"
-	case strings.Contains(f, "/"):
-		return f
-	case f == "mpeg":
-		return "audio/mp3"
-	}
-	return "audio/" + f
-}
-
 // chatFile is a Chat Completions file part (a PDF, say) as a file of the
 // request's, which a Gemini upstream is given as inline data and the
 // others are told of (attachmentText), rather than left out for the model
@@ -330,17 +314,6 @@ func chatFile(data, id, name string) (Part, bool) {
 		return Part{Kind: File, MediaType: cmp.Or(mt, "application/octet-stream"), URL: id}, true
 	}
 	return Part{}, false
-}
-
-// imagePart reads a data: URL into an inline image, or keeps the URL.
-func imagePart(u string) Part {
-	if strings.HasPrefix(u, "data:") {
-		if meta, data, ok := strings.Cut(strings.TrimPrefix(u, "data:"), ","); ok {
-			mt := strings.TrimSuffix(meta, ";base64")
-			return Part{Kind: Image, MediaType: mt, Data: data}
-		}
-	}
-	return Part{Kind: Image, URL: u}
 }
 
 // chatImage is an image as a Chat Completions image_url, with the detail
@@ -497,7 +470,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 					names[id] = p.Name
 					call := map[string]any{"id": id, "type": "function",
 						"function": map[string]any{"name": p.Name, "arguments": argsString(p)}}
-					if sig := p.Signature; sig != "" && (gemini || r.signer != "" && signerOf(sig) == r.signer) {
+					if sig := p.Signature; sig != "" && (gemini || r.Signer != "" && signerOf(sig) == r.Signer) {
 						// Gemini's, or a relay's that gave it there
 						call["extra_content"] = googleExtra(sig)
 					} else if gemini && !signed {
@@ -576,7 +549,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			case Text:
 				content = append(content, map[string]any{"type": "text", "text": p.Text})
 			case File:
-				if isVideo(p) && !r.videoOff {
+				if isVideo(p) && !r.VideoOff {
 					plain = false
 					content = append(content, chatVideo(p))
 					break
@@ -1184,7 +1157,7 @@ type cUsage struct {
 }
 
 func (u cUsage) usage() Usage {
-	out := Usage{Output: u.CompletionTokens, cacheUnknown: u.MagpieCacheUnknown}
+	out := Usage{Output: u.CompletionTokens, CacheUnknown: u.MagpieCacheUnknown}
 	if d := u.PromptTokensDetails; d != nil {
 		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
 	}
@@ -1215,13 +1188,6 @@ func (u cUsage) usage() Usage {
 			CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens}
 	}
 	return out
-}
-
-func (u Usage) chat() map[string]any {
-	in := u.prompt()
-	return map[string]any{"prompt_tokens": in, "completion_tokens": u.Output, "total_tokens": in + u.Output,
-		"prompt_tokens_details":     map[string]any{"cached_tokens": u.CacheRead, "cache_write_tokens": u.CacheWrite},
-		"completion_tokens_details": map[string]any{"reasoning_tokens": u.Reasoning}}
 }
 
 // chatDecoder turns a Chat Completions stream into events. Tool calls come
@@ -1769,7 +1735,7 @@ func (e *chatEncoder) event(ev Event) {
 		saidError(failed, ev.Said)
 		e.w.Event("", map[string]any{"error": failed})
 	}
-	e.col.add(ev)
+	e.col.Add(ev)
 }
 
 // keepalive is an SSE comment, as OpenAI-compatible servers keep a Chat
@@ -1780,9 +1746,9 @@ func (e *chatEncoder) finish() {
 	if !e.started {
 		e.start(Event{})
 	}
-	res := e.col.finish()
+	res := e.col.Finish()
 	e.chunk(nil, stopToChat(res.Stop), nil)
-	e.chunk(nil, nil, res.Usage.chat())
+	e.chunk(nil, nil, res.Usage.Chat())
 	e.w.Event("", "[DONE]")
 }
 
@@ -1831,7 +1797,7 @@ func renderChat(res Result, model string) []byte {
 	}
 	b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion", "created": time.Now().Unix(), "model": model,
 		"choices": []map[string]any{{"index": 0, "message": msg, "finish_reason": stopToChat(res.Stop)}},
-		"usage":   res.Usage.chat()})
+		"usage":   res.Usage.Chat()})
 	return b
 }
 

@@ -74,7 +74,7 @@ func gatewayReply(proto provider.Protocol, body []byte) (json.RawMessage, error)
 			if e.Kind == KStop {
 				ended = true
 			}
-			c.add(e)
+			c.Add(e)
 		})
 	})
 	if err != nil {
@@ -83,12 +83,12 @@ func gatewayReply(proto provider.Protocol, body []byte) (json.RawMessage, error)
 	if !ended {
 		return nil, errors.New("incomplete model stream")
 	}
-	if c.err != "" {
-		return nil, errors.New(c.err)
+	if c.Err != "" {
+		return nil, errors.New(c.Err)
 	}
 	if completed != nil {
 		return completed, nil
 	}
-	res := c.finish()
+	res := c.Finish()
 	return render(proto, res, &Request{Model: res.Model}), nil
 }

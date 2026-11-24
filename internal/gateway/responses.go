@@ -296,14 +296,14 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 		ClientMetadata: sentRaw(q.ClientMetadata), AccessPrograms: q.AccessPrograms}
 	r.Text, r.Format = textFormat(sentRaw(q.Text))
 	if q.Instructions != "" {
-		r.systemParts = []string{q.Instructions}
+		r.SystemParts = []string{q.Instructions}
 	}
 	// a Responses client's turns go to Claude with hour-long cache marks,
 	// unless it asked for its prompt to be kept in memory only
-	r.hourMarks = q.PromptCacheRetention != "in_memory"
+	r.HourMarks = q.PromptCacheRetention != "in_memory"
 	// the instruction roles the client sent stand where they stood, and go
 	// back as they came (#2532)
-	r.instructionsKept = keepInstructions
+	r.InstructionsKept = keepInstructions
 	if q.Reasoning != nil {
 		r.Effort = effortOf(q.Reasoning.Effort)
 		r.Thinking = true
@@ -358,7 +358,7 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 				if it.Role == "system" || it.Role == "developer" {
 					for _, p := range parts {
 						if p.Kind == Text && p.Text != "" {
-							r.systemParts = append(r.systemParts, p.Text)
+							r.SystemParts = append(r.SystemParts, p.Text)
 						}
 						if isCollaborationMode(p) {
 							mode = p.Text
@@ -659,7 +659,7 @@ func isSearch(p Part) bool { return p.Kind == Search }
 
 // claudeSigned is thinking Claude signed, or its redacted_thinking.
 func claudeSigned(p Part) bool {
-	return p.Kind == Thinking && (p.SignedBy == sealAnthropic && p.Signature != "" || p.sealedBy(sealAnthropic))
+	return p.Kind == Thinking && (p.SignedBy == sealAnthropic && p.Signature != "" || p.SealedByAPI(sealAnthropic))
 }
 
 // toolCallItem is a Responses input item that makes a tool call, and
@@ -1305,7 +1305,7 @@ func reasonFirst[T any](items []T, kinds []stepKind, none T) (led []T, ok bool) 
 // (which OpenAI and the ChatGPT backend refuse in input, #1411; one with
 // text goes as before).
 func sealedReasoning(p Part) bool {
-	if !p.sealedBy(sealResponses) {
+	if !p.SealedByAPI(sealResponses) {
 		return false
 	}
 	var it struct {
@@ -1326,7 +1326,7 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 	// A Responses client's own instruction items were kept by the read
 	// (#2532) and go where they stood; so do a codex account's, which its
 	// send says as developer ones in place (codexBody, buildFor).
-	if !r.instructionsKept {
+	if !r.InstructionsKept {
 		r = responseInstructions(r)
 	}
 	// A turn's reasoning goes back as a reasoning item, as a model that
@@ -1614,13 +1614,6 @@ func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
 	return Usage{Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
 		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens}
-}
-
-func (u Usage) responses() map[string]any {
-	in := u.prompt()
-	return map[string]any{"input_tokens": in, "output_tokens": u.Output, "total_tokens": in + u.Output,
-		"input_tokens_details":  map[string]any{"cached_tokens": u.CacheRead, "cache_write_tokens": u.CacheWrite},
-		"output_tokens_details": map[string]any{"reasoning_tokens": u.Reasoning}}
 }
 
 // responsesDecoder turns a Responses stream into events.
@@ -2390,7 +2383,7 @@ func (e *responsesEncoder) event(ev Event) {
 		e.openItem(ToolCall, itemPrefix(item), item)
 		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
 		e.input = customStream{}
-		e.col.add(ev)
+		e.col.Add(ev)
 		return
 	case KToolArgs:
 		if e.open == ToolCall && ev.Text != "" {
@@ -2418,7 +2411,7 @@ func (e *responsesEncoder) event(ev Event) {
 		saidError(failed, ev.Said)
 		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": failed})})
 	}
-	e.col.add(ev)
+	e.col.Add(ev)
 }
 
 // keepalive is response.in_progress again: Codex's idle timeout counts
@@ -2437,9 +2430,9 @@ func (e *responsesEncoder) finish() {
 		e.start(Event{})
 	}
 	e.closeItem()
-	res := e.col.finish()
+	res := e.col.Finish()
 	status, typ := "completed", "response.completed"
-	extra := map[string]any{"usage": res.Usage.responses(), "incomplete_details": nil}
+	extra := map[string]any{"usage": res.Usage.Responses(), "incomplete_details": nil}
 	if res.Stop == "length" || res.Stop == "filter" {
 		status, typ = "incomplete", "response.incomplete"
 		reason := "max_output_tokens"
@@ -2482,14 +2475,14 @@ func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 			output = append(output, map[string]any{"id": "msg_" + newID(), "type": "message", "role": "assistant", "status": "completed",
 				"content": []map[string]any{{"type": "output_text", "text": p.Text, "annotations": []any{}}}})
 		case Thinking:
-			if p.sealedBy(sealResponses) {
+			if p.SealedByAPI(sealResponses) {
 				// as the upstream wrote it: id, summary, encrypted_content;
 				// made over when it carries its text (another vendor's,
 				// #2855)
 				output = append(output, magpieMadeReasoningRaw(p.Sealed, ""))
 				continue
 			}
-			if p.sealedBy(sealAnthropic) {
+			if p.SealedByAPI(sealAnthropic) {
 				// Claude's redacted_thinking, whole, to come back (claudeseal)
 				output = append(output, map[string]any{"id": "rs_" + newID(), "type": "reasoning", "status": "completed",
 					"summary": []any{}, "encrypted_content": claudeseal.Seal(p.Sealed)})
@@ -2542,7 +2535,7 @@ func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 	}
 	phaseOutput(output, status == "completed")
 	b, _ := json.Marshal(map[string]any{"id": id, "object": "response", "created_at": time.Now().Unix(), "status": status,
-		"model": model, "output": output, "usage": res.Usage.responses(), "incomplete_details": incomplete,
+		"model": model, "output": output, "usage": res.Usage.Responses(), "incomplete_details": incomplete,
 		"parallel_tool_calls": true, "tool_choice": "auto", "tools": []any{}, "error": nil})
 	return b
 }

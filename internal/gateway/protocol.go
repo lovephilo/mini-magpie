@@ -23,23 +23,71 @@ type (
 	sigFieldTidy      = protocol.SigFieldTidy
 	reasoningTidy     = protocol.ReasoningTidy
 	toolUseIDs        = protocol.ToolUseIDs
+
+	Kind           = protocol.Kind
+	Part           = protocol.Part
+	Hit            = protocol.Hit
+	Message        = protocol.Message
+	Tool           = protocol.Tool
+	Request        = protocol.Request
+	nsTool         = protocol.NSTool
+	EventKind      = protocol.EventKind
+	Event          = protocol.Event
+	Usage          = protocol.Usage
+	Result         = protocol.Result
+	collector      = protocol.Collector
+	clientCache    = protocol.ClientCache
+	cachePoint     = protocol.CachePoint
+	aUsage         = protocol.AnthropicUsage
+	aCacheCreation = protocol.AnthropicCacheCreation
+	aOutputDetails = protocol.AnthropicOutputDetails
 )
 
 const (
-	formatName      = protocol.FormatName
-	anthropicIDMark = protocol.AnthropicIDMark
-	interruptedTool = protocol.InterruptedTool
-	skipSignature   = protocol.SkipSignature
-	phaseCommentary = protocol.PhaseCommentary
-	phaseFinal      = protocol.PhaseFinal
-	heldMost        = protocol.HeldMost
-	sigKeep         = protocol.SigKeep
+	formatName          = protocol.FormatName
+	anthropicIDMark     = protocol.AnthropicIDMark
+	interruptedTool     = protocol.InterruptedTool
+	skipSignature       = protocol.SkipSignature
+	phaseCommentary     = protocol.PhaseCommentary
+	phaseFinal          = protocol.PhaseFinal
+	heldMost            = protocol.HeldMost
+	sigKeep             = protocol.SigKeep
+	historyToolsRefused = protocol.HistoryToolsRefused
+	stubToolDescription = protocol.StubToolDescription
+
+	Text          = protocol.Text
+	Image         = protocol.Image
+	File          = protocol.File
+	ToolCall      = protocol.ToolCall
+	ToolResult    = protocol.ToolResult
+	Thinking      = protocol.Thinking
+	Search        = protocol.Search
+	sealAnthropic = protocol.SealAnthropic
+	sealResponses = protocol.SealResponses
+
+	KStart      = protocol.KStart
+	KText       = protocol.KText
+	KThink      = protocol.KThink
+	KSig        = protocol.KSig
+	KToolStart  = protocol.KToolStart
+	KToolArgs   = protocol.KToolArgs
+	KStop       = protocol.KStop
+	KUsage      = protocol.KUsage
+	KError      = protocol.KError
+	KSearch     = protocol.KSearch
+	KImage      = protocol.KImage
+	KThinkStart = protocol.KThinkStart
+	KSealed     = protocol.KSealed
+	KTextSig    = protocol.KTextSig
+	KAlive      = protocol.KAlive
 )
 
 var (
 	safeIDChars            = protocol.SafeIDChars
 	customToolRefusal      = protocol.CustomToolRefusal
 	idlessReasoningRefusal = protocol.IDlessReasoningRefusal
+	effortRank             = protocol.EffortRank
+	billingHeader          = protocol.BillingHeader
 )
 
 func newID() string { return protocol.NewID() }
@@ -108,35 +156,43 @@ func saltedCallIDsBack(body []byte) []byte         { return protocol.SaltedCallI
 func idlessReasoningRefused(model string) string   { return protocol.IDlessReasoningRefused(model) }
 func withoutIDlessReasoning(body []byte) []byte    { return protocol.WithoutIDlessReasoning(body) }
 
-// inSystem returns r with its structured-output format moved into the system
-// prompt instead of asked for in a wire field, or r itself when it has none.
-func (r *Request) inSystem() *Request {
-	if r.Format == nil {
-		return r
-	}
-	q := *r
-	q.Format, q.FormatTold = nil, true
-	if !r.Format.Told {
-		q.System = withLine(q.System, r.Format.Instruction())
-	}
-	return &q
+func attachmentText(p Part) string            { return protocol.AttachmentText(p) }
+func joinSplitCalls(ms []Message) []Message   { return protocol.JoinSplitCalls(ms) }
+func saidAnything(parts []Part) bool          { return protocol.SaidAnything(parts) }
+func argsOf(p Part) json.RawMessage           { return protocol.ArgsOf(p) }
+func argsString(p Part) string                { return protocol.ArgsString(p) }
+func parseArgs(s string) json.RawMessage      { return protocol.ParseArgs(s) }
+func text(parts []Part) string                { return protocol.JoinText(parts) }
+func lastUserTexts(r *Request) []string       { return protocol.LastUserTexts(r) }
+func stringOrText(raw json.RawMessage) string { return protocol.StringOrText(raw) }
+func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
+	return protocol.ToolOutput(raw)
 }
+func effortOf(s string) string                      { return protocol.EffortOf(s) }
+func ByStrength(efforts []string) []string          { return protocol.ByStrength(efforts) }
+func fitEffort(want string, levels []string) string { return protocol.FitEffort(want, levels) }
+func budgetOf(effort string) int                    { return protocol.BudgetOf(effort) }
+func ThinkingBudget(effort string) int              { return protocol.ThinkingBudget(effort) }
+func effortOfBudget(n int) string                   { return protocol.EffortOfBudget(n) }
+func audioType(format string) string                { return protocol.AudioType(format) }
+func imagePart(u string) Part                       { return protocol.ImagePart(u) }
+func toolLoadedText(name string) string             { return protocol.ToolLoadedText(name) }
 
-// asObject returns r downgraded from json_schema to json_object with the
-// schema placed in the system prompt, or r itself when it asks for no schema.
-func (r *Request) asObject() *Request {
-	if r.Format == nil || r.Format.Type != "json_schema" {
-		return r
-	}
-	q := *r
-	q.Format = &Format{Type: "json_object", Told: true}
-	q.System = withLine(q.System, r.Format.Instruction())
-	return &q
+func cacheMark1h() map[string]string               { return protocol.CacheMark1h() }
+func withoutBillingHeader(system string) string    { return protocol.WithoutBillingHeader(system) }
+func withImages(m Message) bool                    { return protocol.WithImages(m) }
+func claudeThinking(text, signature string) string { return protocol.ClaudeThinking(text, signature) }
+func claudePart(block json.RawMessage, summary Part) Part {
+	return protocol.ClaudePart(block, summary)
 }
-
-// wantsJSON reports whether the client asked for structured output, either in
-// a wire field or moved into the system prompt.
-func (r *Request) wantsJSON() bool { return r.Format != nil || r.FormatTold }
+func withoutClaudeSeals(body []byte) []byte { return protocol.WithoutClaudeSeals(body) }
+func refusesHistoryTools(b []byte, names []string, toolless bool) bool {
+	return protocol.RefusesHistoryTools(b, names, toolless)
+}
+func withHistoryTools(proto provider.Protocol, body []byte) ([]byte, []string, bool) {
+	return protocol.WithHistoryTools(proto, body)
+}
+func historyCallNames(r *Request) []string { return protocol.HistoryCallNames(r) }
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

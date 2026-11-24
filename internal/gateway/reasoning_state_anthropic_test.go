@@ -42,12 +42,12 @@ func translateWhole(t *testing.T, to, from provider.Protocol, lines ...string) m
 	var c collector
 	dec := decoder(to)
 	for _, l := range lines {
-		if err := dec(l, c.add); err != nil {
+		if err := dec(l, c.Add); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var out map[string]any
-	b := render(from, c.finish(), &Request{Model: "m"})
+	b := render(from, c.Finish(), &Request{Model: "m"})
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}

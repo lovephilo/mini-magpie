@@ -85,7 +85,7 @@ var ephemeral = map[string]string{"type": "ephemeral"}
 // requests in quick succession. Every mark it adds has the same TTL, so
 // none comes after a shorter one, which Anthropic refuses.
 func addedMark(r *Request, model string) map[string]string {
-	if r.hourMarks && anthropicModel.MatchString(model) {
+	if r.HourMarks && anthropicModel.MatchString(model) {
 		return cacheMark1h()
 	}
 	return ephemeral
@@ -156,11 +156,11 @@ func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
 	r := &Request{Model: a.Model, System: stringOrText(a.System), MaxTokens: a.MaxTokens,
 		Temp: a.Temperature, TopP: a.TopP, Stop: a.StopSequences, Stream: a.Stream, Fast: a.Speed == "fast"}
 	if len(a.System) > 0 {
-		r.systemRaw = []json.RawMessage{a.System}
+		r.SystemRaw = []json.RawMessage{a.System}
 	}
 	if clientMarks {
 		var err error
-		r.clientCache, err = readClientCache(a)
+		r.ClientCache, err = readClientCache(a)
 		if err != nil {
 			return nil, err
 		}
@@ -196,10 +196,10 @@ func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
 				before := len(msg.Parts)
 				switch b.Type {
 				case "text":
-					msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Text, block: true})
+					msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Text, Block: true})
 				case "image":
 					if b.Source != nil {
-						msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: b.Source.MediaType, Data: b.Source.Data, URL: b.Source.URL, block: true})
+						msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: b.Source.MediaType, Data: b.Source.Data, URL: b.Source.URL, Block: true})
 					}
 				case "video":
 					// MiniMax's Anthropic endpoint takes a video in the image
@@ -207,7 +207,7 @@ func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
 					// builder sends on or turns away, never leaves out
 					if b.Source != nil {
 						if v, ok := videoPart(cmp.Or(b.Source.Data, b.Source.URL), cmp.Or(b.Source.MediaType, "video/mp4"), ""); ok {
-							v.block = true
+							v.Block = true
 							msg.Parts = append(msg.Parts, v)
 						}
 					}
@@ -219,23 +219,23 @@ func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
 					switch {
 					case b.Source == nil:
 					case b.Source.Type == "text":
-						msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Source.Data, block: true})
+						msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Source.Data, Block: true})
 					case b.Source.Type == "base64" && b.Source.Data != "":
-						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, Data: b.Source.Data, block: true})
+						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, Data: b.Source.Data, Block: true})
 					case b.Source.URL != "":
-						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, URL: b.Source.URL, block: true})
+						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, URL: b.Source.URL, Block: true})
 					}
 				case "tool_use":
-					msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: anthropicInID(b.ID), Name: b.Name, Args: b.Input, block: true})
+					msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: anthropicInID(b.ID), Name: b.Name, Args: b.Input, Block: true})
 				case "tool_result":
 					if facts {
 						msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID)})
 						break
 					}
 					out, images, audio := toolOutput(b.Content)
-					msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, Audio: audio, IsError: b.IsError, Loads: toolRefs(b.Content), block: true})
+					msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, Audio: audio, IsError: b.IsError, Loads: toolRefs(b.Content), Block: true})
 				case "thinking":
-					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature, block: true})
+					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature, Block: true})
 				case "redacted_thinking":
 					// Claude's reasoning its safety systems sealed: it
 					// goes back to Messages whole, and is nothing to
@@ -244,15 +244,15 @@ func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
 						_ = decodeJSON(m.Content, &raws)
 					}
 					if i < len(raws) {
-						msg.Parts = append(msg.Parts, Part{Kind: Thinking, Sealed: raws[i], SealedBy: sealAnthropic, block: true})
+						msg.Parts = append(msg.Parts, Part{Kind: Thinking, Sealed: raws[i], SealedBy: sealAnthropic, Block: true})
 					}
 				}
 				if clientMarks && !(mi == len(a.Messages)-1 && i == len(blocks)-1) {
 					if ttl := cacheTTL(b.CacheControl); ttl != "" {
 						if len(msg.Parts) > before && renderedCacheBlock(b) {
-							msg.Parts[len(msg.Parts)-1].cache = ttl
+							msg.Parts[len(msg.Parts)-1].Cache = ttl
 						} else {
-							r.clientCache.droppedMessages++
+							r.ClientCache.DroppedMessages++
 						}
 					}
 				}
@@ -949,7 +949,7 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 	if r.Format != nil && r.Format.JSONSchema() == nil {
 		// output_config.format takes a schema only: any JSON object is
 		// asked for in words
-		r = r.inSystem()
+		r = r.InSystem()
 	}
 	var msgs []aMessage
 	push := func(role string, blocks []aBlock) {
@@ -968,12 +968,12 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 			switch p.Kind {
 			case Text:
 				if strings.TrimSpace(p.Text) != "" {
-					rest = append(rest, aBlock{Type: "text", Text: p.Text, CacheControl: partMark(p.cache)})
+					rest = append(rest, aBlock{Type: "text", Text: p.Text, CacheControl: partMark(p.Cache)})
 				}
 			case File:
-				if isVideo(p) && !r.videoOff {
+				if isVideo(p) && !r.VideoOff {
 					b := videoBlock(p)
-					b.CacheControl = partMark(p.cache)
+					b.CacheControl = partMark(p.Cache)
 					rest = append(rest, b)
 					break
 				}
@@ -992,13 +992,13 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 				}
 			case Image:
 				b := imageBlock(p)
-				b.CacheControl = partMark(p.cache)
+				b.CacheControl = partMark(p.Cache)
 				rest = append(rest, b)
 			case ToolCall:
 				// Anthropic takes a tool_use id only of [A-Za-z0-9_-]:
 				// another vendor's call (Devin's "Bash:0#…") goes as
 				// anthropicOutID makes it, its result named the same
-				rest = append(rest, aBlock{Type: "tool_use", ID: anthropicOutID(p.ID), Name: p.Name, Input: argsOf(p), CacheControl: partMark(p.cache)})
+				rest = append(rest, aBlock{Type: "tool_use", ID: anthropicOutID(p.ID), Name: p.Name, Input: argsOf(p), CacheControl: partMark(p.Cache)})
 			case ToolResult:
 				c, _ := json.Marshal(p.Text)
 				if len(p.Images) > 0 {
@@ -1012,9 +1012,9 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 					}
 					c, _ = json.Marshal(blocks)
 				}
-				results = append(results, aBlock{Type: "tool_result", ToolUseID: anthropicOutID(p.CallID), Content: c, IsError: p.IsError, CacheControl: partMark(p.cache)})
+				results = append(results, aBlock{Type: "tool_result", ToolUseID: anthropicOutID(p.CallID), Content: c, IsError: p.IsError, CacheControl: partMark(p.Cache)})
 			case Thinking:
-				if p.sealedBy(sealAnthropic) {
+				if p.SealedByAPI(sealAnthropic) {
 					rest = append(rest, aBlock{Type: "redacted_thinking", sealed: p.Sealed})
 				} else if p.Signature != "" {
 					rest = append(rest, aBlock{Type: "thinking", Thinking: p.Text, Signature: p.Signature})
@@ -1048,16 +1048,16 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 	// is magpie's to mark, as before.
 	mark := addedMark(r, model)
 	var tail, systemMark map[string]string
-	if c := r.clientCache; c == nil || c.count == 0 {
+	if c := r.ClientCache; c == nil || c.Count == 0 {
 		tail, systemMark = mark, mark
 	} else {
-		if c.tail != "" {
-			tail = cacheMark(c.tail)
+		if c.Tail != "" {
+			tail = cacheMark(c.Tail)
 		}
-		if n := len(c.system); n > 0 {
+		if n := len(c.System); n > 0 {
 			// the system's blocks are one text block in the rebuild: a
 			// fixed system needs only its end marked, the last mark's ttl
-			systemMark = cacheMark(c.system[n-1].TTL)
+			systemMark = cacheMark(c.System[n-1].TTL)
 		}
 	}
 	if n := len(msgs); n > 0 && tail != nil {
@@ -1422,7 +1422,7 @@ func decodeAnthropic(data string, emit func(Event)) error {
 	}
 	switch ev.Type {
 	case "message_start":
-		emit(Event{Kind: KStart, MsgID: ev.Message.ID, Model: ev.Message.Model, Usage: ev.Message.Usage.usage()})
+		emit(Event{Kind: KStart, MsgID: ev.Message.ID, Model: ev.Message.Model, Usage: ev.Message.Usage.Usage()})
 	case "content_block_start":
 		switch ev.ContentBlock.Type {
 		case "tool_use":
@@ -1469,73 +1469,12 @@ func decodeAnthropic(data string, emit func(Event)) error {
 		if r := ev.Delta.SafeguardResults; len(r) > 0 && string(r) != "null" {
 			review = r
 		}
-		emit(Event{Kind: KUsage, Usage: ev.Usage.usage(), SafeguardResults: review, StopDetails: stopDetails(ev.Delta.StopDetails)})
+		emit(Event{Kind: KUsage, Usage: ev.Usage.Usage(), SafeguardResults: review, StopDetails: stopDetails(ev.Delta.StopDetails)})
 	case "error":
 		code, status, said := filterRefused(data)
 		emit(Event{Kind: KError, Text: cmp.Or(ev.Error.Message, ev.Error.Type, streamErrorText(data)), Code: code, Status: status, Said: said})
 	}
 	return nil
-}
-
-type aUsage struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	// CacheCreation splits the cache writes by how long they are kept,
-	// which Anthropic bills apart: 1.25× input for 5 minutes, 2× for an
-	// hour
-	CacheCreation *aCacheCreation `json:"cache_creation,omitempty"`
-	// CacheUnknown: a plugin's usage saying its vendor gave no cache
-	// counts (magpie_cache_unknown), so the zero above is not a miss:
-	// Kiro caches but tells only credits, never tokens (zeewell on X).
-	// It is read, never told: anthropic() leaves it false.
-	CacheUnknown bool `json:"magpie_cache_unknown,omitempty"`
-	// OutputTokensDetails says how many of the output tokens were
-	// thinking, as Copilot counts them on a message_delta: the reasoning
-	// count the other protocols' usage carries (completion_tokens_details,
-	// Gemini's thoughtsTokenCount) and the Claude subscription's cliUsage
-	// reads from Claude Code. A vendor that leaves it out is told by its
-	// stream (hidesReasoning, #4545)
-	OutputTokensDetails *aOutputDetails `json:"output_tokens_details,omitempty"`
-}
-
-type aCacheCreation struct {
-	Ephemeral5m int `json:"ephemeral_5m_input_tokens"`
-	Ephemeral1h int `json:"ephemeral_1h_input_tokens"`
-}
-
-type aOutputDetails struct {
-	ThinkingTokens int `json:"thinking_tokens"`
-}
-
-func (u aUsage) usage() Usage {
-	out := Usage{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheCreationInputTokens, cacheUnknown: u.CacheUnknown}
-	if c := u.CacheCreation; c != nil {
-		out.cacheCreationReported = true
-		out.cacheCreationHasCounts = c.Ephemeral5m+c.Ephemeral1h > 0
-		out.CacheWrite = max(out.CacheWrite, c.Ephemeral5m+c.Ephemeral1h)
-		out.CacheWrite1h = c.Ephemeral1h
-	}
-	if d := u.OutputTokensDetails; d != nil {
-		out.Reasoning = d.ThinkingTokens
-	}
-	return out
-}
-
-// anthropic is the usage as Anthropic says it, the cache writes split by
-// how long they are kept when upstream reported TTLs or some were for an
-// hour, and the thinking among the output tokens when the upstream counted
-// its reasoning.
-func (u Usage) anthropic() aUsage {
-	out := aUsage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadInputTokens: u.CacheRead, CacheCreationInputTokens: u.CacheWrite}
-	if h := min(u.CacheWrite1h, u.CacheWrite); u.cacheCreationReported || h > 0 {
-		out.CacheCreation = &aCacheCreation{Ephemeral5m: u.CacheWrite - h, Ephemeral1h: h}
-	}
-	if u.Reasoning > 0 {
-		out.OutputTokensDetails = &aOutputDetails{ThinkingTokens: u.Reasoning}
-	}
-	return out
 }
 
 func stopFromAnthropic(s string) string {
@@ -1668,7 +1607,7 @@ func (e *anthropicEncoder) start(ev Event) {
 	}
 	e.w.Event("message_start", map[string]any{"type": "message_start", "message": map[string]any{
 		"id": id, "type": "message", "role": "assistant", "model": model, "content": []any{},
-		"stop_reason": nil, "stop_sequence": nil, "usage": ev.Usage.anthropic()}})
+		"stop_reason": nil, "stop_sequence": nil, "usage": ev.Usage.Anthropic()}})
 }
 
 func (e *anthropicEncoder) close() {
@@ -1764,7 +1703,7 @@ func (e *anthropicEncoder) event(ev Event) {
 	case KThinkStart:
 		// opened with what it says first: one that says nothing isn't
 		e.fresh = true
-		e.col.add(ev)
+		e.col.Add(ev)
 		return
 	case KThink:
 		if ev.Text == "" {
@@ -1840,7 +1779,7 @@ func (e *anthropicEncoder) event(ev Event) {
 		saidError(failed, ev.Said)
 		e.w.Event("error", map[string]any{"type": "error", "error": failed})
 	}
-	e.col.add(ev)
+	e.col.Add(ev)
 }
 
 // keepalive is Anthropic's own: a ping event, which its SDKs skip and
@@ -1864,7 +1803,7 @@ func (e *anthropicEncoder) finish() {
 	}
 	e.cite.flush(e.sayCited)
 	e.close()
-	res := e.col.finish()
+	res := e.col.Finish()
 	delta := map[string]any{"stop_reason": stopToAnthropic(res.Stop), "stop_sequence": nil}
 	if len(res.SafeguardResults) > 0 {
 		delta["safeguard_results"] = res.SafeguardResults
@@ -1874,7 +1813,7 @@ func (e *anthropicEncoder) finish() {
 	}
 	e.w.Event("message_delta", map[string]any{"type": "message_delta",
 		"delta": delta,
-		"usage": res.Usage.anthropic()})
+		"usage": res.Usage.Anthropic()})
 	e.w.Event("message_stop", map[string]any{"type": "message_stop"})
 }
 
@@ -1895,7 +1834,7 @@ func renderAnthropic(res Result, model string) []byte {
 			content = append(content, map[string]any{"type": "text", "text": p.Text})
 		case Thinking:
 			switch {
-			case p.sealedBy(sealAnthropic):
+			case p.SealedByAPI(sealAnthropic):
 				content = append(content, p.Sealed)
 			case p.Text == "" && p.Signature == "":
 				// another API's sealed reasoning, nothing to Messages
@@ -1921,7 +1860,7 @@ func renderAnthropic(res Result, model string) []byte {
 		model = res.Model
 	}
 	reply := map[string]any{"id": id, "type": "message", "role": "assistant", "model": model,
-		"content": content, "stop_reason": stopToAnthropic(res.Stop), "stop_sequence": nil, "usage": res.Usage.anthropic()}
+		"content": content, "stop_reason": stopToAnthropic(res.Stop), "stop_sequence": nil, "usage": res.Usage.Anthropic()}
 	if len(res.SafeguardResults) > 0 {
 		reply["safeguard_results"] = res.SafeguardResults
 	}

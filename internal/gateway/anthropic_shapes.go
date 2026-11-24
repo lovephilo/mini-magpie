@@ -529,12 +529,6 @@ func resultDefinitionRef(b gjson.Result, have map[string]bool) (json.RawMessage,
 	return out, added
 }
 
-// toolLoadedText is what a model is told of a tool ToolSearch loaded, where
-// the tool_reference that names it can't go as it is.
-func toolLoadedText(name string) string {
-	return "Tool " + name + " is loaded and can be called now."
-}
-
 // toolRefs are the tools a tool_result's content names in tool_reference
 // blocks, as Claude Code's ToolSearch answers, in their order.
 func toolRefs(content json.RawMessage) []string {

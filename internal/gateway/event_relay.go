@@ -52,11 +52,11 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 			// with its row when the request goes on to another (serve)
 			for _, ev := range head {
 				if ev.Kind == KStart || ev.Kind == KUsage {
-					usage.add(ev.Usage)
+					usage.Add(ev.Usage)
 				}
 			}
 			if n > 0 {
-				usage.add(Usage{ErrType: head[n-1].Code, RequestID: head[n-1].RequestID})
+				usage.Add(Usage{ErrType: head[n-1].Code, RequestID: head[n-1].RequestID})
 			}
 			return writeError(w, from, code, name+": "+msg), msg
 		}
@@ -73,8 +73,8 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 			case KError:
 				failed = ev.Text
 			case KStart, KUsage:
-				usage.add(ev.Usage)
-				usage.add(Usage{Served: ev.Model, RequestID: ev.RequestID})
+				usage.Add(ev.Usage)
+				usage.Add(Usage{Served: ev.Model, RequestID: ev.RequestID})
 			case KText:
 				said += ev.Text
 			case KStop:
@@ -115,15 +115,15 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 		case KStop:
 			stop = ev.Stop
 		}
-		col.add(ev)
+		col.Add(ev)
 	}
-	if col.err == "" && stop == "" && r.Context().Err() == nil {
+	if col.Err == "" && stop == "" && r.Context().Err() == nil {
 		// as in a stream: an answer of nothing, the reply's segment
 		// closed with nothing said, went as a 200 with content null and
 		// no usage (steven_4422)
-		col.err, col.errStatus = unansweredWhy(said), http.StatusBadGateway
+		col.Err, col.ErrStatus = unansweredWhy(said), http.StatusBadGateway
 	}
-	if col.err != "" {
+	if col.Err != "" {
 		// a status, as in a stream, so another account can take over;
 		// what the reply's start used is the failed try's. Words said
 		// before the failure are no answer either: handed whole, they
@@ -131,20 +131,20 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 		// short for a finished one (#4822); nothing has reached the
 		// client yet, so it is told the failure, as a translated reply
 		// cut short is (errEndedShort)
-		code, msg := col.errStatus, col.err
+		code, msg := col.ErrStatus, col.Err
 		code = relayErrorStatus(code, msg)
 		abort()
-		usage.add(col.res.Usage)
-		usage.add(Usage{ErrType: col.errCode})
+		usage.Add(col.Res.Usage)
+		usage.Add(Usage{ErrType: col.ErrCode})
 		return writeError(w, from, code, name+": "+msg), msg
 	}
-	res := col.finish()
-	usage.add(res.Usage)
-	usage.add(Usage{Served: res.Model})
+	res := col.Finish()
+	usage.Add(res.Usage)
+	usage.Add(Usage{Served: res.Model})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
 	_, _ = w.Write(renderUsage(from, res, req, usage))
-	return 200, col.err
+	return 200, col.Err
 }
 
 func relayErrorStatus(status int, message string) int {

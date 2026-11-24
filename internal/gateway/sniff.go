@@ -178,9 +178,9 @@ func (s *usageSniffer) parse(b []byte) {
 		}
 		if json.Unmarshal(b, &v) == nil {
 			s.saw(v.ModelVersion)
-			s.u.add(Usage{ResponseID: v.ResponseID})
+			s.u.Add(Usage{ResponseID: v.ResponseID})
 			if u := v.UsageMetadata; u != nil {
-				s.u.add(Usage{Input: max(u.Prompt-u.Cached, 0), CacheRead: u.Cached,
+				s.u.Add(Usage{Input: max(u.Prompt-u.Cached, 0), CacheRead: u.Cached,
 					Output: u.Candidates + u.Thoughts, Reasoning: u.Thoughts})
 			}
 		}
@@ -195,10 +195,10 @@ func (s *usageSniffer) parse(b []byte) {
 		if json.Unmarshal(b, &v) == nil {
 			s.saw(v.Model)
 			if v.Error == nil {
-				s.u.add(Usage{ResponseID: v.ID})
+				s.u.Add(Usage{ResponseID: v.ID})
 			}
 			if v.Usage != nil {
-				s.u.add(v.Usage.usage())
+				s.u.Add(v.Usage.usage())
 			}
 		}
 	case provider.Responses:
@@ -219,9 +219,9 @@ func (s *usageSniffer) parse(b []byte) {
 		}
 		if json.Unmarshal(b, &v) == nil {
 			if !s.sse {
-				s.u.add(Usage{ResponseID: v.ID})
+				s.u.Add(Usage{ResponseID: v.ID})
 			} else if strings.HasPrefix(v.Type, "response.") {
-				s.u.add(Usage{ResponseID: v.Response.ID})
+				s.u.Add(Usage{ResponseID: v.Response.ID})
 				if v.Response.ID != "" {
 					s.resp.id = v.Response.ID
 				}
@@ -235,9 +235,9 @@ func (s *usageSniffer) parse(b []byte) {
 			s.saw(v.Response.Model)
 			s.saw(v.Model)
 			if v.Response.Usage != nil {
-				s.u.add(v.Response.Usage.usage())
+				s.u.Add(v.Response.Usage.usage())
 			} else if v.Usage != nil {
-				s.u.add(v.Usage.usage())
+				s.u.Add(v.Usage.usage())
 			}
 		}
 	default:
@@ -254,17 +254,17 @@ func (s *usageSniffer) parse(b []byte) {
 		}
 		if json.Unmarshal(b, &v) == nil {
 			if !s.sse {
-				s.u.add(Usage{ResponseID: v.ID})
+				s.u.Add(Usage{ResponseID: v.ID})
 			} else if v.Type == "message_start" {
-				s.u.add(Usage{ResponseID: v.Message.ID})
+				s.u.Add(Usage{ResponseID: v.Message.ID})
 			}
 			s.saw(v.Message.Model)
 			s.saw(v.Model)
 			if v.Message.Usage != nil {
-				s.u.add(v.Message.Usage.usage())
+				s.u.Add(v.Message.Usage.Usage())
 			}
 			if v.Usage != nil {
-				s.u.add(v.Usage.usage())
+				s.u.Add(v.Usage.Usage())
 			}
 		}
 	}
@@ -326,6 +326,6 @@ func (s *usageSniffer) usage() Usage {
 	}
 	u := s.u
 	u.Served = s.served
-	u.searches = s.found.count()
+	u.Searches = s.found.count()
 	return u
 }

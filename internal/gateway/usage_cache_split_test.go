@@ -13,12 +13,12 @@ func splitUsage(t *testing.T, raw string) Usage {
 	if err := json.Unmarshal([]byte(raw), &a); err != nil {
 		t.Fatal(err)
 	}
-	return a.usage()
+	return a.Usage()
 }
 
 func wantUsageSplit(t *testing.T, u Usage, want *aCacheCreation) {
 	t.Helper()
-	got := u.anthropic().CacheCreation
+	got := u.Anthropic().CacheCreation
 	if (got == nil) != (want == nil) || got != nil && *got != *want {
 		t.Fatalf("cache_creation = %+v, want %+v", got, want)
 	}
@@ -40,7 +40,7 @@ func TestAnthropicCacheSplitPresence(t *testing.T) {
 			wantUsageSplit(t, u, tc.want)
 			// A later output-only event must not erase an earlier split or
 			// manufacture one when the upstream never reported it.
-			u.add(splitUsage(t, `{"output_tokens":7}`))
+			u.Add(splitUsage(t, `{"output_tokens":7}`))
 			wantUsageSplit(t, u, tc.want)
 		})
 	}
@@ -51,23 +51,23 @@ func TestAnthropicCacheSplitUpdatesAndTotals(t *testing.T) {
 	short := splitUsage(t, `{"cache_creation_input_tokens":30,"cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":0}}`)
 	zero := splitUsage(t, `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}`)
 	u := hour
-	u.add(short)
+	u.Add(short)
 	wantUsageSplit(t, u, &aCacheCreation{Ephemeral5m: 10, Ephemeral1h: 20})
-	u.add(zero)
+	u.Add(zero)
 	wantUsageSplit(t, u, &aCacheCreation{Ephemeral5m: 10, Ephemeral1h: 20})
 
 	for _, only := range []bool{false, true} {
-		wantUsageSplit(t, short.plus(hour, only), &aCacheCreation{Ephemeral5m: 30, Ephemeral1h: 20})
+		wantUsageSplit(t, short.Plus(hour, only), &aCacheCreation{Ephemeral5m: 30, Ephemeral1h: 20})
 	}
-	wantUsageSplit(t, zero.plus(hour, false), &aCacheCreation{Ephemeral1h: 20})
-	wantUsageSplit(t, zero.plus(hour, true), &aCacheCreation{})
+	wantUsageSplit(t, zero.Plus(hour, false), &aCacheCreation{Ephemeral1h: 20})
+	wantUsageSplit(t, zero.Plus(hour, true), &aCacheCreation{})
 	// Summing a completed reply retains the split. A sparse output update
 	// carries no new cache counters, so it must not reset the previous ones.
-	wantUsageSplit(t, Usage{}.plus(short, false), &aCacheCreation{Ephemeral5m: 30})
-	update := (Usage{Output: 7}).plus(hour, true)
+	wantUsageSplit(t, Usage{}.Plus(short, false), &aCacheCreation{Ephemeral5m: 30})
+	update := (Usage{Output: 7}).Plus(hour, true)
 	wantUsageSplit(t, update, nil)
 	u = short
-	u.add(update)
+	u.Add(update)
 	wantUsageSplit(t, u, &aCacheCreation{Ephemeral5m: 30})
 
 	// Existing explicit 1h accounting still emits a split even without
@@ -80,8 +80,8 @@ func TestAnthropicCacheSplitUnreportedDeltaKeepsHour(t *testing.T) {
 	start := splitUsage(t, `{"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":25,"ephemeral_1h_input_tokens":15}}`)
 	delta := splitUsage(t, `{"cache_creation_input_tokens":40}`)
 	var client Usage
-	client.add(start.plus(before, false))
-	client.add(delta.plus(before, true))
+	client.Add(start.Plus(before, false))
+	client.Add(delta.Plus(before, true))
 	if client.CacheWrite != 60 || client.CacheWrite1h != 35 {
 		t.Fatalf("delta without a split changed known writes: got %d/%d, want 60/35", client.CacheWrite, client.CacheWrite1h)
 	}
@@ -100,14 +100,14 @@ func TestAnthropicCacheSplitZeroDeltaKeepsWrites(t *testing.T) {
 
 func TestAnthropicCacheSplitZeroDeltaKeepsEarlierRound(t *testing.T) {
 	before := Usage{CacheWrite: 30}
-	start := aUsage{CacheCreationInputTokens: 20, CacheCreation: &aCacheCreation{Ephemeral5m: 20}}.usage()
-	delta := aUsage{CacheCreation: &aCacheCreation{}}.usage()
+	start := aUsage{CacheCreationInputTokens: 20, CacheCreation: &aCacheCreation{Ephemeral5m: 20}}.Usage()
+	delta := aUsage{CacheCreation: &aCacheCreation{}}.Usage()
 	var client Usage
-	client.add(start.plus(before, false))
+	client.Add(start.Plus(before, false))
 	if client.CacheWrite != 50 {
 		t.Fatalf("message_start cache writes = %d, want 50", client.CacheWrite)
 	}
-	client.add(delta.plus(before, true))
+	client.Add(delta.Plus(before, true))
 	if client.CacheWrite != 50 {
 		t.Fatalf("zero delta after earlier round reduced cache writes: got %d, want 50", client.CacheWrite)
 	}
@@ -128,8 +128,8 @@ func TestOtherUsageDoesNotInventAnthropicSplit(t *testing.T) {
 		}
 		wantUsageSplit(t, u, nil)
 		var total Usage
-		total.add(u)
+		total.Add(u)
 		wantUsageSplit(t, total, nil)
-		wantUsageSplit(t, total.plus(u, false), nil)
+		wantUsageSplit(t, total.Plus(u, false), nil)
 	}
 }

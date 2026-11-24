@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
@@ -47,7 +48,7 @@ func refusesPrefill(status int, body []byte) bool {
 
 // continueText is the user turn asked after a conversation the client
 // ended with the assistant's message, for a model that takes no prefill.
-const continueText = "Continue."
+const continueText = protocol.ContinueText
 
 // compactLastText is that user turn when the conversation is an agent
 // compacting it with the ask in the system prompt (compacting): "Continue."
@@ -61,29 +62,6 @@ func modelLastAsk(r *Request) string {
 		return compactLastText
 	}
 	return continueText
-}
-
-// endsWithAssistant says whether r's conversation ends with the
-// assistant's message rather than a call it made: what a prefill is.
-func (r *Request) endsWithAssistant() bool {
-	n := len(r.Messages)
-	if n == 0 || r.Messages[n-1].Role != "assistant" {
-		return false
-	}
-	for _, p := range r.Messages[n-1].Parts {
-		if p.Kind == ToolCall {
-			return false
-		}
-	}
-	return true
-}
-
-// userLast is r with a user turn after its last, the assistant's,
-// message.
-func (r *Request) userLast() *Request {
-	q := *r
-	q.Messages = append(q.Messages[:len(q.Messages):len(q.Messages)], Message{Role: "user", Parts: []Part{{Kind: Text, Text: continueText}}})
-	return &q
 }
 
 // userLastBody is a Chat or Responses request relayed as it is, with a

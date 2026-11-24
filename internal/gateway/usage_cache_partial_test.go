@@ -40,8 +40,8 @@ func TestCacheZeroFilledPartialUpdateOmitsSplit(t *testing.T) {
 		{"zeroTotal", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			u := aUsage{CacheCreationInputTokens: tc.total, CacheCreation: &aCacheCreation{}}.usage().plus(before, true)
-			got := u.anthropic().CacheCreation
+			u := aUsage{CacheCreationInputTokens: tc.total, CacheCreation: &aCacheCreation{}}.Usage().Plus(before, true)
+			got := u.Anthropic().CacheCreation
 			if tc.total > 0 {
 				if got != nil {
 					t.Fatalf("zero-filled partial update rendered split %+v, want none", got)

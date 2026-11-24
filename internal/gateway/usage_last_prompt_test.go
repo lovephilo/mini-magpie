@@ -65,7 +65,7 @@ func wantPrompt(t *testing.T, got map[string]float64, input, write, read float64
 
 func wantBilled(t *testing.T, u Usage, input, write, read int) {
 	t.Helper()
-	if b := u.billed(); b.Input != input || b.CacheWrite != write || b.CacheRead != read {
+	if b := u.Billed(); b.Input != input || b.CacheWrite != write || b.CacheRead != read {
 		t.Errorf("billed input %d, cache writes %d, cache reads %d; want every request's: %d, %d, %d", b.Input, b.CacheWrite, b.CacheRead, input, write, read)
 	}
 }

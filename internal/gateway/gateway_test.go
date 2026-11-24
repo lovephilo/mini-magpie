@@ -1629,13 +1629,13 @@ func TestHangUpAfterTheLastEvent(t *testing.T) {
 // and wrote to it; OpenAI's and Gemini's count both.
 func TestUsagePromptCountsCacheWrites(t *testing.T) {
 	u := Usage{Input: 2, Output: 30, CacheRead: 6176, CacheWrite: 20563}
-	if r := u.responses(); r["input_tokens"] != 26741 || r["total_tokens"] != 26771 {
+	if r := u.Responses(); r["input_tokens"] != 26741 || r["total_tokens"] != 26771 {
 		t.Errorf("responses: %v", r)
 	}
-	if c := u.chat(); c["prompt_tokens"] != 26741 {
+	if c := u.Chat(); c["prompt_tokens"] != 26741 {
 		t.Errorf("chat: %v", c)
 	}
-	if g := u.gemini(); g["promptTokenCount"] != 26741 || g["totalTokenCount"] != 26771 {
+	if g := u.Gemini(); g["promptTokenCount"] != 26741 || g["totalTokenCount"] != 26771 {
 		t.Errorf("gemini: %v", g)
 	}
 }

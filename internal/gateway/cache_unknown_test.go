@@ -74,8 +74,8 @@ func TestCacheUnknownReachesTheRoute(t *testing.T) {
 // part of the reply said
 func TestCacheCountedIsNotUnknown(t *testing.T) {
 	var u Usage
-	u.add(aUsage{OutputTokens: 1, CacheUnknown: true}.usage())
-	u.add(aUsage{InputTokens: 10, OutputTokens: 2, CacheReadInputTokens: 90}.usage())
+	u.Add(aUsage{OutputTokens: 1, CacheUnknown: true}.Usage())
+	u.Add(aUsage{InputTokens: 10, OutputTokens: 2, CacheReadInputTokens: 90}.Usage())
 	if rs := routeUsage("p", "m", u); len(rs) != 1 || rs[0].CacheUnknown {
 		t.Fatalf("%+v", rs)
 	}
@@ -84,8 +84,8 @@ func TestCacheCountedIsNotUnknown(t *testing.T) {
 // what Claude Code is told is Anthropic's usage: magpie never adds the
 // field to a reply it writes itself
 func TestCacheUnknownNotTold(t *testing.T) {
-	u := aUsage{InputTokens: 5, OutputTokens: 1, CacheUnknown: true}.usage()
-	if u.anthropic().CacheUnknown {
+	u := aUsage{InputTokens: 5, OutputTokens: 1, CacheUnknown: true}.Usage()
+	if u.Anthropic().CacheUnknown {
 		t.Fatal("told")
 	}
 }

@@ -177,7 +177,7 @@ func withSealScope(ctx context.Context, id, key, who string) context.Context {
 // carriedSeal is the hash refusedSeals knows a carried reasoning part by:
 // its item's encrypted_content, as seals hashes a Responses client's.
 func carriedSeal(p Part) ([sha256.Size]byte, bool) {
-	if !p.sealedBy(sealResponses) {
+	if !p.SealedByAPI(sealResponses) {
 		return [sha256.Size]byte{}, false
 	}
 	var it sealedItem

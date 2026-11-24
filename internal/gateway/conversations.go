@@ -195,10 +195,10 @@ func conversationOutput(proto provider.Protocol, output []byte) ([]sessions.Part
 				if e.Kind == KStop {
 					ended = true
 				}
-				c.add(e)
+				c.Add(e)
 			})
 		})
-		t.Output = conversationParts("assistant", c.finish().Parts)
+		t.Output = conversationParts("assistant", c.Finish().Parts)
 		if proto == provider.Responses && ended && len(completedItems) > 0 {
 			b, _ := json.Marshal(map[string]any{"output": completedItems})
 			if parts, e := conversationJSON(proto, b); e == nil {
@@ -208,8 +208,8 @@ func conversationOutput(proto provider.Protocol, output []byte) ([]sessions.Part
 			}
 		}
 		t.Cut = t.Cut || err != nil || !ended
-		if c.err != "" {
-			t.Output = append(t.Output, sessions.Part{Role: "assistant", Kind: "context", Text: c.err})
+		if c.Err != "" {
+			t.Output = append(t.Output, sessions.Part{Role: "assistant", Kind: "context", Text: c.Err})
 		}
 	} else if len(trim) > 0 {
 		t.Cut = true
@@ -245,10 +245,10 @@ func conversationJSON(proto provider.Protocol, body []byte) ([]sessions.Part, er
 		request, _ = json.Marshal(map[string]any{"input": raw["output"]})
 	case provider.Gemini:
 		var c collector
-		if err := decoder(proto)(string(body), c.add); err != nil {
+		if err := decoder(proto)(string(body), c.Add); err != nil {
 			return nil, err
 		}
-		return conversationParts("assistant", c.finish().Parts), nil
+		return conversationParts("assistant", c.Finish().Parts), nil
 	default:
 		request, _ = json.Marshal(map[string]any{"messages": []any{map[string]any{"role": "assistant", "content": raw["content"]}}})
 	}
