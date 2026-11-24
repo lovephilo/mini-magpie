@@ -633,6 +633,43 @@ func TestUnroutedCodexPathShowsItsModel(t *testing.T) {
 	}
 }
 
+// A request shown on the Routing page before its body is parsed (e.g., a
+// slow upload or loaded middleware crossing unroutedShow before noteAsked)
+// still gets its model on that shown route once noteAsked runs, and keeps
+// it when giveUp stops the request.
+func TestUnroutedNoteAskedUpdatesShownModel(t *testing.T) {
+	fresh(t)
+	unroutedLimits(t, time.Hour, time.Hour)
+	unknownLimit(t, time.Hour)
+	s := New()
+	f := &inflight{start: time.Now()}
+	r := httptest.NewRequest(http.MethodPost, CodexPath+"/responses", nil)
+	r = r.WithContext(context.WithValue(r.Context(), inflightKey{}, f))
+	_, r, unwatch := s.watchUnrouted(httptest.NewRecorder(), r, f)
+	defer unwatch()
+
+	u := unroutedOf(r.Context())
+	u.show()
+	if rs := routesOf(s, ""); len(rs) != 1 || rs[0].Provider != "magpie" {
+		t.Fatalf("expected shown route with empty model before noteAsked, got %+v", s.Trace(context.Background(), 0, 0).Routes)
+	}
+
+	noteAsked(r.Context(), "cloud/auto/gpt-6.1-sol")
+	if rs := routesOf(s, "cloud/auto/gpt-6.1-sol"); len(rs) != 1 || rs[0].Done || rs[0].Provider != "magpie" {
+		t.Fatalf("shown route did not receive model after noteAsked: %+v", s.Trace(context.Background(), 0, 0).Routes)
+	}
+
+	// Even if a concurrent noteAsked stored u.asked without reaching
+	// trace.update before giveUp finalized the shown route, giveUp still
+	// populates r.Model atomically with r.Done and r.Held.
+	u.s.trace.update(u.shown, func(rt *Route) { rt.Model = "" })
+	u.giveUp(true)
+	rs := routesOf(s, "cloud/auto/gpt-6.1-sol")
+	if len(rs) != 1 || !rs[0].Done || rs[0].Status != http.StatusGatewayTimeout || rs[0].Held == "" {
+		t.Fatalf("giveUp route missing model or held report: %+v", s.Trace(context.Background(), 0, 0).Routes)
+	}
+}
+
 // TestUnroutedTimersLetGoOfRequest: a stopped timer is not gone. The
 // runtime keeps it, and its func, in the timer heap of the P that set it
 // until its time comes or that P tidies its heap, so a timer that reached

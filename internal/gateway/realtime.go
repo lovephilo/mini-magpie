@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -45,13 +46,30 @@ import (
 // (…/compatible-mode/v1) at /api-ws/v1/realtime on the same host, any
 // other at base + /realtime (OpenAI's /v1/realtime).
 
+const (
+	// defaultRealtimeKeyCheck is how often a session opened with a gateway
+	// key looks whether the key is still on and within its limit.
+	defaultRealtimeKeyCheck = 5 * time.Second
+)
+
 var (
 	// realtimeDial bounds the upstream handshake
 	realtimeDial = 30 * time.Second
-	// realtimeKeyCheck is how often a session opened with a gateway key
-	// looks whether the key is still on
-	realtimeKeyCheck = 5 * time.Second
+	// realtimeKeyCheckNS overrides defaultRealtimeKeyCheck in tests (0 = default).
+	realtimeKeyCheckNS atomic.Int64
 )
+
+func realtimeKeyCheckEvery() time.Duration {
+	if ns := realtimeKeyCheckNS.Load(); ns > 0 {
+		return time.Duration(ns)
+	}
+	return defaultRealtimeKeyCheck
+}
+
+func setRealtimeKeyCheck(d time.Duration) (restore func()) {
+	prev := realtimeKeyCheckNS.Swap(int64(d))
+	return func() { realtimeKeyCheckNS.Store(prev) }
+}
 
 // realtimeReadLimit is the largest frame read either way: a few seconds
 // of base64 audio is well under it.
@@ -287,28 +305,48 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 	defer s.realtimes.remove(client)
 
 	// a session opened with a gateway key ends once the key isn't on, or
-	// its limit is spent (keyLimited let it in while it had some left)
+	// its limit is spent (keyLimited let it in while it had some left).
+	// The watcher goroutine (and any close it starts) exits before
+	// s.realtimes.leave() so shutdown/tests never outlive it.
 	if keyWho := access.Caller(r.Context()); keyWho.KeyID != "" {
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		watchDone := make(chan struct{})
+		defer func() {
+			stopWatch()
+			client.CloseNow()
+			up.CloseNow()
+			<-watchDone
+		}()
+		interval := realtimeKeyCheckEvery()
 		go func() {
-			t := time.NewTicker(realtimeKeyCheck)
+			defer close(watchDone)
+			t := time.NewTicker(interval)
 			defer t.Stop()
+			closeBoth := func(reason string) {
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() { defer wg.Done(); up.Close(websocket.StatusPolicyViolation, "") }()
+				go func() { defer wg.Done(); client.Close(websocket.StatusPolicyViolation, reason) }()
+				wg.Wait()
+			}
 			for {
 				select {
-				case <-ctx.Done():
+				case <-watchCtx.Done():
 					return
 				case <-t.C:
+					if watchCtx.Err() != nil {
+						return
+					}
 					if !access.Current(keyWho) {
 						log.Printf("realtime: the gateway key %s is no longer on, so its session to %s is closed", keyWho.KeyName, c.p.ID)
-						go up.Close(websocket.StatusPolicyViolation, "")
-						client.Close(websocket.StatusPolicyViolation, "the gateway key this session was opened with is no longer on")
+						closeBoth("the gateway key this session was opened with is no longer on")
 						return
 					}
 					if keyWho.Limited() {
 						release, err := reserveFor(keyWho, 0, asked, limitClock())
 						if err != nil {
 							log.Printf("realtime: the gateway key %s can't spend more (%v), so its session to %s is closed", keyWho.KeyName, err, c.p.ID)
-							go up.Close(websocket.StatusPolicyViolation, "")
-							client.Close(websocket.StatusPolicyViolation, trimReason(err.Error()))
+							closeBoth(trimReason(err.Error()))
 							return
 						}
 						release()

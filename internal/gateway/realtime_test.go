@@ -362,14 +362,12 @@ func TestRealtimeMasked(t *testing.T) {
 // with a 429 before the vendor is asked. With the key limits plugin off,
 // a limited key opens none (503).
 func TestRealtimeHeldToKeyLimit(t *testing.T) {
+	pinLimitClock(t)
+	t.Cleanup(setRealtimeKeyCheck(20 * time.Millisecond))
 	u, _, ts := rtServe(t)
 	t.Setenv("MAGPIE_ADDR", "")
 	t.Setenv("MAGPIE_PUBLIC_URL", "")
 	budget.Forget()
-	pinLimitClock(t)
-	was := realtimeKeyCheck
-	realtimeKeyCheck = 20 * time.Millisecond
-	t.Cleanup(func() { realtimeKeyCheck = was })
 	keys, secrets := newCaller(t, "Capped")
 	setLimit(t, keys[0].ID, &access.Limit{Period: "day", Tokens: 50}) // one response.done is 60 in and 20 out
 	const plan = "/v1/realtime?model=plan/qwen-audio-3.0-realtime-plus"
@@ -446,4 +444,31 @@ func TestRealtimeHoldsKeySlot(t *testing.T) {
 	}
 	second.Close(websocket.StatusNormalClosure, "")
 	rtClosed(t, u)
+}
+
+// Closing a keyed realtime session joins its key-watcher goroutine before
+// s.realtimes.wait returns, and changing the check interval across sessions
+// has no data race.
+func TestRealtimeKeyWatchEndsWithSession(t *testing.T) {
+	u, s, ts := rtServe(t)
+	t.Setenv("MAGPIE_ADDR", "")
+	t.Setenv("MAGPIE_PUBLIC_URL", "")
+	budget.Forget()
+	_, secrets := newCaller(t, "Watch")
+	const plan = "/v1/realtime?model=plan/qwen-audio-3.0-realtime-plus"
+	h := http.Header{"X-Test-Remote": {"192.168.1.9:5000"}, "Authorization": {"Bearer " + secrets[0]}}
+
+	for i := range 5 {
+		c, resp, err := rtDial(t, ts, plan, h)
+		if err != nil {
+			t.Fatalf("session %d: %v %v", i, err, resp)
+		}
+		c.Close(websocket.StatusNormalClosure, "")
+		rtClosed(t, u)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		s.realtimes.wait(ctx)
+		cancel()
+		restore := setRealtimeKeyCheck(time.Duration(10+i) * time.Millisecond)
+		restore()
+	}
 }

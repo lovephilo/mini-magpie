@@ -287,10 +287,30 @@ func unroutedOf(ctx context.Context) *unroutedHold {
 }
 
 // noteAsked tells ctx's watch the model its request asked for, for the
-// route that shows it.
+// route that shows it. If show already began that route before the body
+// was parsed (e.g., slow upload or loaded middleware), backfill its model
+// so the Routing page and giveUp never leave it blank.
 func noteAsked(ctx context.Context, model string) {
-	if u := unroutedOf(ctx); u != nil {
-		u.asked.Store(model)
+	u := unroutedOf(ctx)
+	if u == nil {
+		return
+	}
+	u.asked.Store(model)
+	if model == "" || u.f == nil || u.s == nil {
+		return
+	}
+	u.f.mu.Lock()
+	shown := u.shown
+	if u.ended || u.over {
+		shown = nil
+	}
+	u.f.mu.Unlock()
+	if shown != nil {
+		u.s.trace.update(shown, func(r *Route) {
+			if !r.Done && r.Model == "" {
+				r.Model = model
+			}
+		})
 	}
 }
 
@@ -667,12 +687,12 @@ func (s *Server) watchUnrouted(w http.ResponseWriter, r *http.Request, f *inflig
 		if f.unrouted == u {
 			f.unrouted = nil
 		}
-		shown := u.shown
-		if !u.ended {
+		shown, ended := u.shown, u.ended
+		if !ended {
 			u.shown = nil
 		}
 		f.mu.Unlock()
-		if shown != nil && !u.ended {
+		if shown != nil && !ended {
 			// it was answered with no route of its own: it is the
 			// usage log's, as before
 			s.trace.drop(shown)
@@ -770,6 +790,9 @@ func (u *unroutedHold) giveUp(unknown bool) {
 	}
 	u.ended = true
 	defer close(u.saved)
+	if latest, _ := u.asked.Load().(string); latest != "" {
+		asked = latest
+	}
 	if u.shown == nil {
 		u.showLocked()
 	}
@@ -785,6 +808,9 @@ func (u *unroutedHold) giveUp(unknown bool) {
 		saved = "; its report is " + filepath.Join(HeldDir(), name)
 	}
 	u.s.trace.update(shown, func(r *Route) {
+		if r.Model == "" && asked != "" {
+			r.Model = asked
+		}
 		r.Done, r.Status, r.Error, r.Millis = true, status, msg, time.Since(r.Time).Milliseconds()
 		if name != "" {
 			r.Held = name
