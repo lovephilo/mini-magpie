@@ -300,7 +300,7 @@ hard compatibility invariants:
     all three persisted time-series stores (`quota-history.json`,
     `balance-history.json`, `credits-daily.json`), low-allocation custom JSON
     serializer, balance burn-rate projection, and `BalanceNumber`.
-- **Completed Wave 2 & Wave 3 domain extractions (11 subpackages total, ~39.8k prod LOC extracted across `internal/gateway` & `internal/provider`)**:
+- **Completed Wave 2–4 domain extractions (14 subpackages total, ~44.9k prod LOC extracted across `internal/gateway` & `internal/provider`)**:
   - **Gateway stream & wirejson expansion** (`42603a2d`, `f75078d3`):
     `internal/gateway/stream` (7 files, 2.2k LOC, including `loop_guard.go`
     and `ttft.go`) and `internal/gateway/wirejson` (6 files, 2.8k LOC,
@@ -327,6 +327,25 @@ hard compatibility invariants:
     web_search scope & multi-key rotation/backoff pool, native search
     tallying, Streamable HTTP `MCPExchange`/`AskClient`, and gateway-key MCP
     access guard & JSON/SSE `tools/list` filter.
+  - **Gateway routing** (`ad39eec9`, `74e2eaff`): `internal/gateway/routing`
+    (14 files, 1.7k LOC) — wall-clock deadlines, Retry-After capping, remote
+    auth-fail throttle, key/group routing helpers, side-request deadlines,
+    careful cap refresh, offline detection, per-account effort/tier
+    eligibility, persisted limit notices, disabled-model refusals, gateway
+    key alias rewriting, Codex session parent metadata, and service-tier
+    recording.
+  - **Gateway observability** (`4b94c7de`): `internal/gateway/observability`
+    (6 files, 1.2k LOC) — live token-rate learning, per-session speed
+    curves, recent candidate speed decay, request-log shaping, cross-pod
+    serving-lock coordination, and agent turn-done tracking (`ToolScan` /
+    `Turns`) with atomic/`hook.Slot` test overrides.
+  - **Gateway transport** (`0486ff8c`): `internal/gateway/transport` (9
+    files, 2.2k LOC) — peer locality (`Local`/`Proxied`/`ViaPagePort`),
+    caller API-key extraction, IP allowlist (`AllowGuard`), client IP
+    extraction/scrubbing, CORS guard, HTTPS/TLS/mTLS listeners & certificate
+    lifecycle, port-holder diagnostics, and the upstream HTTP transport
+    stack (`DrawsApart`/`Replayable`/`RegionFresh`) with `hook.Slot` test
+    overrides.
   - **Provider codexwire** (`a034ff13`): `internal/provider/codexwire` (5
     files, 1.4k LOC) — ChatGPT Codex request shaping, tool-name/strict
     sanitization, zstd framing, and sent-body inspection.
@@ -339,8 +358,8 @@ hard compatibility invariants:
     1. Grow `internal/gateway/media` (draw/video/speech/audio/embedding/rerank)
        and `internal/gateway/codex` (remaining `*Server`-coupled `codex_*.go`
        behind a clean backend port).
-    2. `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
-    3. `internal/gateway/observability` (trace/conversations/history/live/masking beside `archive`)
+    2. Grow `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
+       and `internal/gateway/observability` (trace/conversations/history/live/masking beside `archive`).
   - `internal/provider`:
     - Continue splitting `store`, remaining `codex` account/quota helpers,
       `group`, and `quota` alerts/refresh orchestration.
