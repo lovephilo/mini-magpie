@@ -1,10 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 	"strconv"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
@@ -16,9 +17,9 @@ import (
 // or a vendor encodes its own that way (#260: "Expected a value >= 16").
 var tooFewTokens = lazyre.New(`(?i)max_(?:completion_|output_)?tokens.{0,60}?(greater than|more than|larger than|at least|(?:>|\\u003e)=?)\s*(\d+)`)
 
-// tokenFloor is the least a provider said it takes, or 0 when the error
+// TokenFloor is the least a provider said it takes, or 0 when the error
 // isn't about that.
-func tokenFloor(msg []byte) int {
+func TokenFloor(msg []byte) int {
 	m := tooFewTokens.FindSubmatch(msg)
 	if m == nil {
 		return 0
@@ -33,10 +34,10 @@ func tokenFloor(msg []byte) int {
 	return n + 1
 }
 
-// withTokenFloor raises the reply's length the request asks for to floor,
+// WithTokenFloor raises the reply's length the request asks for to floor,
 // wherever the request's protocol keeps it; false when it asked for that
 // much already, so the error was about something else.
-func withTokenFloor(body []byte, floor int) ([]byte, bool) {
+func WithTokenFloor(body []byte, floor int) ([]byte, bool) {
 	var q map[string]json.RawMessage
 	if floor <= 0 || json.Unmarshal(body, &q) != nil {
 		return nil, false
@@ -61,6 +62,6 @@ func withTokenFloor(body []byte, floor int) ([]byte, bool) {
 	if !raised {
 		return nil, false
 	}
-	b, err := marshalJSON(q)
+	b, err := wirejson.MarshalJSON(q)
 	return b, err == nil
 }

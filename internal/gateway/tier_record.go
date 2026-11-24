@@ -79,8 +79,8 @@ func tierWord(t string) string {
 // (wireAt), the tier body goes out to the vendor at: the last request a
 // try sent is the one that answered or failed.
 func noteWireTier(ctx context.Context, to provider.Protocol, body []byte) {
-	if w, _ := ctx.Value(wireAtKey{}).(*wireAt); w != nil {
-		w.tier = bodyTier(to, body)
+	if w := wireAtFrom(ctx); w != nil {
+		w.Tier = bodyTier(to, body)
 	}
 }
 

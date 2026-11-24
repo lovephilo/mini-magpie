@@ -1,10 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -16,22 +17,22 @@ import (
 // a bare 400, so a plain chat broke (#949). Such a vendor is asked again
 // without the tool, and once that works it isn't sent it again.
 
-// imageNamespace is the namespace Codex's image tool is offered in.
-const imageNamespace = "image_gen"
+// ImageNamespace is the namespace Codex's image tool is offered in.
+const ImageNamespace = "image_gen"
 
-// imageToolRefused is how unfit remembers a provider refusing it.
-const imageToolRefused = "tool:" + imageNamespace
+// ImageToolRefused is how unfit remembers a provider refusing it.
+const ImageToolRefused = "tool:" + ImageNamespace
 
-// mayDropImageTool reports whether p is one that may not take Codex's
+// MayDropImageTool reports whether p is one that may not take Codex's
 // image tool: anything but a ChatGPT sign-in and OpenAI's own API.
-func mayDropImageTool(p provider.Provider) bool {
+func MayDropImageTool(p provider.Provider) bool {
 	return (p.Account == nil || p.Account.Agent != "codex") && !strings.HasSuffix(p.VendorHost(), "openai.com")
 }
 
-// withoutImageTool is a Responses body without Codex's image tool among its
+// WithoutImageTool is a Responses body without Codex's image tool among its
 // tools, and whether it had it.
-func withoutImageTool(body []byte) ([]byte, bool) {
-	if !bodyHas(body, `"`+imageNamespace+`"`) {
+func WithoutImageTool(body []byte) ([]byte, bool) {
+	if !wirejson.BodyHas(body, `"`+ImageNamespace+`"`) {
 		return body, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -43,7 +44,7 @@ func withoutImageTool(body []byte) ([]byte, bool) {
 	tools, _ := m["tools"].([]any)
 	kept := make([]any, 0, len(tools))
 	for _, t := range tools {
-		if tm, _ := t.(map[string]any); tm != nil && tm["type"] == "namespace" && tm["name"] == imageNamespace {
+		if tm, _ := t.(map[string]any); tm != nil && tm["type"] == "namespace" && tm["name"] == ImageNamespace {
 			continue
 		}
 		kept = append(kept, t)
@@ -57,19 +58,19 @@ func withoutImageTool(body []byte) ([]byte, bool) {
 	} else {
 		m["tools"] = kept
 	}
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return body, false
 	}
 	return out, true
 }
 
-// withoutImageToolReq is a translated request without Codex's image tool,
+// WithoutImageToolReq is a translated request without Codex's image tool,
 // which it offers flat (image_gen__imagegen), and whether it had it.
-func withoutImageToolReq(req *Request) (*Request, bool) {
+func WithoutImageToolReq(req *Request) (*Request, bool) {
 	var kept []Tool
 	for _, t := range req.Tools {
-		if ns, ok := req.Namespaced[t.Name]; ok && ns.Namespace == imageNamespace {
+		if ns, ok := req.Namespaced[t.Name]; ok && ns.Namespace == ImageNamespace {
 			continue
 		}
 		kept = append(kept, t)

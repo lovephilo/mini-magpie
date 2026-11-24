@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -81,6 +82,7 @@ type (
 	rUsage            = protocol.ResponsesUsage
 	searchTidy        = protocol.SearchTidy
 	sigTidy           = protocol.SigTidy
+	wireAt            = protocol.WireAt
 )
 
 const (
@@ -110,6 +112,8 @@ const (
 	defaultMaxTokens    = protocol.DefaultMaxTokens
 	classifierRoom      = protocol.ClassifierRoom
 	outputReplay        = protocol.OutputReplay
+	imageNamespace      = protocol.ImageNamespace
+	imageToolRefused    = protocol.ImageToolRefused
 
 	Text          = protocol.Text
 	Image         = protocol.Image
@@ -612,6 +616,38 @@ func withoutSampling(body []byte) ([]byte, bool)      { return protocol.WithoutS
 func withoutSearchCalls(body []byte) []byte           { return protocol.WithoutSearchCalls(body) }
 func withoutSignatures(req *Request) (*Request, bool) { return protocol.WithoutSignatures(req) }
 func withoutThinkingOff(body []byte) ([]byte, bool)   { return protocol.WithoutThinkingOff(body) }
+
+func quietTo(pid, model string) bool { return protocol.QuietTo(pid, model) }
+func withoutReasoningAsk(proto provider.Protocol, body []byte) []byte {
+	return protocol.WithoutReasoningAsk(proto, body)
+}
+func withoutAnyReasoning(proto provider.Protocol, body []byte) []byte {
+	return protocol.WithoutAnyReasoning(proto, body)
+}
+func thinkingBackOn(p provider.Provider, model string, req *Request) *Request {
+	return protocol.ThinkingBackOn(p, model, req)
+}
+func withWireAt(ctx context.Context, w *wireAt) context.Context { return protocol.WithWireAt(ctx, w) }
+func wireAtFrom(ctx context.Context) *wireAt                    { return protocol.WireAtFrom(ctx) }
+func noteWireEffort(ctx context.Context, to provider.Protocol, req *Request) {
+	protocol.NoteWireEffort(ctx, to, req)
+}
+func wireEffort(to provider.Protocol, req *Request) (string, bool) {
+	return protocol.WireEffort(to, req)
+}
+func noteWireModel(ctx context.Context, p provider.Provider, res *http.Response) {
+	protocol.NoteWireModel(ctx, p, res)
+}
+func wireName(model, plugin, sentAs string) string { return protocol.WireName(model, plugin, sentAs) }
+func mayDropImageTool(p provider.Provider) bool    { return protocol.MayDropImageTool(p) }
+func withoutImageTool(body []byte) ([]byte, bool)  { return protocol.WithoutImageTool(body) }
+func withoutImageToolReq(req *Request) (*Request, bool) {
+	return protocol.WithoutImageToolReq(req)
+}
+func tokenFloor(msg []byte) int { return protocol.TokenFloor(msg) }
+func withTokenFloor(body []byte, floor int) ([]byte, bool) {
+	return protocol.WithTokenFloor(body, floor)
+}
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

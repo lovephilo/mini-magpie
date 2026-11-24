@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 // A routing group reasons when any member does (provider.groupEntries), so
 // an agent asks a group for reasoning that a member of it may not think
@@ -26,15 +26,15 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-// quietTo is whether pid/model is known not to think: magpie has a word on
+// QuietTo is whether pid/model is known not to think: magpie has a word on
 // it, and that word says no reasoning. Like blindTo, it asks the served
 // entry, so a provider kept unlisted still answers.
-func quietTo(pid, model string) bool {
+func QuietTo(pid, model string) bool {
 	e, ok := provider.ServedEntryOf(pid + "/" + model)
 	return ok && e.Quiet()
 }
 
-// withoutReasoningAsk removes the fields that ask a model to think, in the
+// WithoutReasoningAsk removes the fields that ask a model to think, in the
 // agent's own protocol, keeping every other field: what a member known not
 // to think is sent (#950). Chat's reasoning_effort and reasoning,
 // Responses' reasoning (with reasoning_effort, which some relays take),
@@ -42,12 +42,12 @@ func quietTo(pid, model string) bool {
 // ask and stays — and output_config's effort alone, the rest of
 // output_config kept, and Gemini's generationConfig.thinkingConfig when it
 // asks to think. The body goes as it is when it asked for nothing.
-func withoutReasoningAsk(proto provider.Protocol, body []byte) []byte {
+func WithoutReasoningAsk(proto provider.Protocol, body []byte) []byte {
 	return withoutReasoningFields(proto, body, false)
 }
 
-// withoutAnyReasoning removes every field about reasoning, in the agent's own
-// protocol: withoutReasoningAsk's, and those turning it off as well —
+// WithoutAnyReasoning removes every field about reasoning, in the agent's own
+// protocol: WithoutReasoningAsk's, and those turning it off as well —
 // Anthropic's thinking of any type, Gemini's thinkingConfig whatever it
 // says, and Chat's thinking switches (Kimi's thinking, Qwen's
 // enable_thinking), and the sealed reasoning Responses' include asks
@@ -55,7 +55,7 @@ func withoutReasoningAsk(proto provider.Protocol, body []byte) []byte {
 // model the user said takes no reasoning ask is sent
 // (provider.SetModelReasonless; yuexian7 on Discord: the vendor answers
 // reasoning_effort with 422, and the request without it works).
-func withoutAnyReasoning(proto provider.Protocol, body []byte) []byte {
+func WithoutAnyReasoning(proto provider.Protocol, body []byte) []byte {
 	return withoutReasoningFields(proto, body, true)
 }
 
@@ -128,7 +128,7 @@ func withoutReasoningFields(proto provider.Protocol, body []byte, all bool) []by
 		// camelCase on its way in (geminiCamel).
 		if gc, ok := m["generationConfig"].(map[string]any); ok {
 			if raw, err := json.Marshal(gc["thinkingConfig"]); err == nil {
-				var tc gThinking
+				var tc GeminiThinking
 				if _, has := gc["thinkingConfig"]; has && all || json.Unmarshal(raw, &tc) == nil && tc.Effort() != "" {
 					delete(gc, "thinkingConfig")
 					changed = true

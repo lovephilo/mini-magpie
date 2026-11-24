@@ -4169,7 +4169,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// another magpie asked: its log is told the tier this
 				// one sent (stampTier)
 				p := c.p
-				hw.tierStamp = func(h http.Header) { stampTier(h, p, at.tier) }
+				hw.tierStamp = func(h http.Header) { stampTier(h, p, at.Tier) }
 			}
 			// when the request last went out to the vendor, its body
 			// written: what came after is the vendor's (Record.Sent).
@@ -4368,10 +4368,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// stream's error; logged apart from the vendor's own errors
 			call.Status, call.Error, call.Usage.ErrType = hw.status, c.p.Name+": "+hw.looped, loopErrType
 		}
-		if wentAt = sent; at.set {
-			wentAt = at.effort
+		if wentAt = sent; at.Set {
+			wentAt = at.Effort
 		}
-		wentTier = at.tier
+		wentTier = at.Tier
 		if t, ok := hw.sentThere(); ok && c.p.IsRemoteMagpie() {
 			// the tier the remote magpie sent its vendor (stampTier)
 			wentTier = t
@@ -4385,7 +4385,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			try.Reset, resetFirst = resetFirst, nil
 		}
 		asName := provider.SentNameOnIn(wiresOf(r.Context()), c.p.ID, accountAgent(c.p), c.model, sent)
-		wentAs = wireName(c.model, at.model, asName)
+		wentAs = wireName(c.model, at.Model, asName)
 		try.Wire = wentAs
 		try.Swapped, try.Routed = swapped(asName, call.Usage.Served) && !usage.ListedAs(c.p.ID, c.model, call.Usage.Served), usage.GroupRouted(asName, call.Usage.Served)
 		try.TTFT, try.FirstText = hw.first.Ms()
