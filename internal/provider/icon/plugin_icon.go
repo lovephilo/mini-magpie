@@ -1,4 +1,4 @@
-package provider
+package icon
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/appdir"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 )
 
@@ -64,15 +66,27 @@ var plugIcons struct {
 	busy map[string]chan struct{}
 }
 
-// fetchPluginIcon fetches an https picture as an import link's is: a
-// public host only, at most MaxIcon. Tests point it elsewhere.
-var fetchPluginIcon = FetchIcon
+// fetchPluginIconHook overrides FetchIcon for tests.
+var fetchPluginIconHook hook.Slot[func(context.Context, string) (string, error)]
+
+// SetFetchPluginIcon overrides the plugin icon fetcher for tests and returns
+// a restore function.
+func SetFetchPluginIcon(fn func(context.Context, string) (string, error)) func() {
+	return fetchPluginIconHook.Set(fn)
+}
+
+func currentFetchPluginIcon() func(context.Context, string) (string, error) {
+	if fn, ok := fetchPluginIconHook.Get(); ok {
+		return fn
+	}
+	return FetchIcon
+}
 
 // iconSeenFor is how long a kept icon found on disk is taken to be there
 // still: one removed is fetched again within it.
 const iconSeenFor = time.Minute
 
-func plugIconsPath() string { return filepath.Join(filepath.Dir(Path()), "plugin-icons.json") }
+func plugIconsPath() string { return filepath.Join(appdir.Config(), "plugin-icons.json") }
 
 func loadPlugIcons() {
 	if plugIcons.from == plugIconsPath() {
@@ -112,7 +126,7 @@ func pluginOwnIcon(said string) string {
 		if t, ok := plugIcons.seen[k]; ok && time.Since(t) < iconSeenFor {
 			return ic
 		}
-		if f := IconFile(strings.TrimPrefix(ic, iconPrefix)); f != "" {
+		if f := IconFile(strings.TrimPrefix(ic, Prefix)); f != "" {
 			if _, err := os.Stat(f); err == nil {
 				plugIcons.seen[k] = time.Now()
 				return ic
@@ -133,7 +147,7 @@ func pluginOwnIcon(said string) string {
 		}
 		return ""
 	}
-	u, err := iconURL(said)
+	u, err := ValidateURL(said)
 	if err != nil {
 		return ""
 	}
@@ -142,7 +156,7 @@ func pluginOwnIcon(said string) string {
 	}
 	done := make(chan struct{})
 	plugIcons.busy[k] = done
-	fetch := fetchPluginIcon
+	fetch := currentFetchPluginIcon()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -204,17 +218,43 @@ func refill(out, said []string) []string {
 	return out
 }
 
-// keptPluginIcons are the names of the stored pictures plugins gave, which
-// pruneIcons leaves.
-func keptPluginIcons() []string {
+// KeptPluginIcons are the names of the stored pictures plugins gave, which
+// PruneIcons leaves.
+func KeptPluginIcons() []string {
 	plugIcons.Lock()
 	defer plugIcons.Unlock()
 	loadPlugIcons()
 	var out []string
 	for _, ic := range plugIcons.kept {
-		if name, ok := strings.CutPrefix(ic, iconPrefix); ok {
+		if name, ok := strings.CutPrefix(ic, Prefix); ok {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// ResetPluginIconCache clears the loaded path marker so plugin-icons.json is
+// reloaded from disk on the next call (simulating a restart in tests).
+func ResetPluginIconCache() {
+	plugIcons.Lock()
+	plugIcons.from = ""
+	plugIcons.Unlock()
+}
+
+// PluginIconBusyCount reports how many background plugin icon fetches are in flight.
+func PluginIconBusyCount() int {
+	plugIcons.Lock()
+	defer plugIcons.Unlock()
+	return len(plugIcons.busy)
+}
+
+// ExpirePluginIconSeen ages every cached stat timestamp past iconSeenFor and
+// clears recent retry cooldowns (for tests verifying re-fetch after file loss).
+func ExpirePluginIconSeen() {
+	plugIcons.Lock()
+	for k := range plugIcons.seen {
+		plugIcons.seen[k] = time.Now().Add(-iconSeenFor - time.Second)
+	}
+	plugIcons.tried = map[string]time.Time{}
+	plugIcons.Unlock()
 }

@@ -41,15 +41,13 @@ func TestMarketIconURLKept(t *testing.T) {
 
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 	var fetched atomic.Int32
-	was := fetchPluginIcon
-	t.Cleanup(func() { fetchPluginIcon = was })
-	fetchPluginIcon = func(_ context.Context, u string) (string, error) {
+	t.Cleanup(setFetchPluginIcon(func(_ context.Context, u string) (string, error) {
 		fetched.Add(1)
 		if u != "https://kilo.example/kilo.png" {
 			t.Errorf("fetched %q", u)
 		}
 		return StoreIcon(png)
-	}
+	}))
 
 	kilo := plugin.Provider{ID: "kilo-p", Spec: "@magpie-community/agent-kilo"}
 	got := PluginIcon(kilo)

@@ -2,7 +2,6 @@ package provider
 
 import (
 	"errors"
-	"net"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -222,36 +221,10 @@ func endpoint(name, raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func local(host string) bool {
-	if host == "localhost" || strings.HasSuffix(host, ".local") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
-}
-
 // page keeps a web page link only when it is https.
 func page(raw string) string {
 	if u, err := url.Parse(raw); err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil {
 		return u.String()
 	}
 	return ""
-}
-
-// iconURL accepts the picture a link names: an https URL on a public host,
-// which the app fetches only after the user confirms the import. A plain
-// http or a bare host is rejected rather than guessed at, since this is the
-// one parameter that makes magpie reach out on the link's behalf.
-func iconURL(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return "", errorf("the link's icon= is not a picture URL: %q", raw)
-	}
-	if u.Scheme != "https" {
-		return "", errorf("the link's icon= must use https: %q", raw)
-	}
-	if local(u.Hostname()) {
-		return "", errorf("the link's icon= must be on a public host: %q", raw)
-	}
-	return u.String(), nil
 }

@@ -1,4 +1,4 @@
-package provider
+package icon
 
 import (
 	"bytes"
@@ -16,11 +16,11 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/appdir"
 )
 
-// iconSide is the longest side, in pixels, of a picture the window is sent.
+// IconSide is the longest side, in pixels, of a picture the window is sent.
 // The window draws an icon at 20 to 64 points, so 256 is sharp at a 250%
 // display; a webview keeps every picture on the page decoded at its own
 // size, and Plugins' 1254px icons cost 6 MB each (#909, #1956, #2459).
-const iconSide = 256
+const IconSide = 256
 
 // iconBigPixels is the most pixels a picture is decoded for scaling: past
 // it (a small file can hold a huge PNG) the picture is sent as it is.
@@ -90,16 +90,16 @@ func scaledIcon(f string) ([]byte, error) {
 		return nil, err
 	}
 	w, h := cfg.Width, cfg.Height
-	if max(w, h) <= iconSide || w*h > iconBigPixels {
+	if max(w, h) <= IconSide || w*h > iconBigPixels {
 		return nil, nil
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	sw, sh := iconSide, max(1, h*iconSide/w)
+	sw, sh := IconSide, max(1, h*IconSide/w)
 	if h > w {
-		sw, sh = max(1, w*iconSide/h), iconSide
+		sw, sh = max(1, w*IconSide/h), IconSide
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, sw, sh))
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), xdraw.Src, nil)
@@ -110,8 +110,8 @@ func scaledIcon(f string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// pruneSmallIcons drops the scaled copies of pictures no longer kept.
-func pruneSmallIcons() {
+// PruneSmallIcons drops the scaled copies of pictures no longer kept.
+func PruneSmallIcons() {
 	ents, _ := os.ReadDir(smallIconDir())
 	for _, e := range ents {
 		name, ok := strings.CutSuffix(e.Name(), ".png")

@@ -1,4 +1,4 @@
-package provider
+package icon
 
 import (
 	"cmp"
@@ -34,29 +34,29 @@ import (
 // Its logo is taken from there, or one its page was given by hand, and one
 // with neither gets name's first letters on a tile.
 func FaviconFor(ctx context.Context, base, name string) (string, error) {
-	sites, err := faviconSites(base)
+	sites, err := FaviconSites(base)
 	if err != nil {
 		return "", err
 	}
-	return favicon(ctx, guardClient(), sites, name, iconURL)
+	return FaviconWithClient(ctx, GuardClient(), sites, name, ValidateURL)
 }
 
 // IconFromURL keeps the picture at an address the user typed for a custom
 // provider, since many sites have no /favicon.ico (usrname1833). It is
 // fetched as a site's icon is: a public https host only, through the guarded
-// client, within fetchIcon's time and MaxIcon, and kept only when StoreIcon
+// client, within FetchWithClient's time and MaxIcon, and kept only when StoreIcon
 // knows it as a picture. With no address, or one that fails, it keeps the
 // letter tile of name (or of base's site) instead, and failed says why.
 func IconFromURL(ctx context.Context, raw, name, base string) (icon, failed string, err error) {
-	return iconFromURL(ctx, guardClient(), raw, cmp.Or(strings.TrimSpace(name), siteLabel(base)), iconURL)
+	return IconFromURLWithClient(ctx, GuardClient(), raw, cmp.Or(strings.TrimSpace(name), siteLabel(base)), ValidateURL)
 }
 
-func iconFromURL(ctx context.Context, c *http.Client, raw, name string, check func(string) (string, error)) (icon, failed string, err error) {
+func IconFromURLWithClient(ctx context.Context, c *http.Client, raw, name string, check func(string) (string, error)) (icon, failed string, err error) {
 	if raw = strings.TrimSpace(raw); raw != "" {
 		u, err := check(raw)
 		if err != nil {
 			failed = fmt.Sprintf("%s is not a picture's https address on a public host", raw)
-		} else if icon, err = fetchIcon(ctx, c, u); err == nil {
+		} else if icon, err = FetchWithClient(ctx, c, u); err == nil {
 			return icon, "", nil
 		} else {
 			failed = err.Error()
@@ -66,15 +66,15 @@ func iconFromURL(ctx context.Context, c *http.Client, raw, name string, check fu
 	return icon, failed, err
 }
 
-// faviconSites are the https origins to look on for base's icon: its host
+// FaviconSites are the https origins to look on for base's icon: its host
 // with its port, then each domain above it down to two labels.
-func faviconSites(base string) ([]string, error) {
+func FaviconSites(base string) ([]string, error) {
 	u, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || u.Hostname() == "" {
 		return nil, errors.New("type the provider's base URL first: its site's icon is looked for there")
 	}
 	host := u.Hostname()
-	if local(host) {
+	if LocalHost(host) {
 		return nil, errors.New("the base URL is on this computer or the local network; its icon can't be fetched")
 	}
 	sites := []string{"https://" + u.Host}
@@ -90,9 +90,9 @@ func faviconSites(base string) ([]string, error) {
 	return sites, nil
 }
 
-// favicon tries each site in turn; check vets a picture's URL before it is
-// fetched (iconURL; tests pass one that lets a local server through).
-func favicon(ctx context.Context, c *http.Client, sites []string, name string, check func(string) (string, error)) (string, error) {
+// FaviconWithClient tries each site in turn; check vets a picture's URL before it is
+// fetched (ValidateURL; tests pass one that lets a local server through).
+func FaviconWithClient(ctx context.Context, c *http.Client, sites []string, name string, check func(string) (string, error)) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var last error
@@ -127,7 +127,7 @@ func favicon(ctx context.Context, c *http.Client, sites []string, name string, c
 				last = err
 				continue
 			}
-			icon, err := fetchIcon(ctx, c, u)
+			icon, err := FetchWithClient(ctx, c, u)
 			if err == nil {
 				return icon, nil
 			}
@@ -144,7 +144,7 @@ func favicon(ctx context.Context, c *http.Client, sites []string, name string, c
 	if last == nil {
 		last = errors.New("no icon found")
 	}
-	return "", errorf("couldn't find the site's icon (%s): %v", strings.Join(sites, ", "), last)
+	return "", fmt.Errorf("couldn't find the site's icon (%s): %v", strings.Join(sites, ", "), last)
 }
 
 // statusLogo asks site's /api/status, where a new-api or one-api panel

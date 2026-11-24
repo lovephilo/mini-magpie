@@ -41,15 +41,13 @@ func TestPluginOwnIcon(t *testing.T) {
 
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 	var fetched atomic.Int32
-	was := fetchPluginIcon
-	t.Cleanup(func() { fetchPluginIcon = was })
-	fetchPluginIcon = func(_ context.Context, u string) (string, error) {
+	t.Cleanup(setFetchPluginIcon(func(_ context.Context, u string) (string, error) {
 		fetched.Add(1)
 		if u != "https://lemon.example/icon.png" {
 			t.Errorf("fetched %q", u)
 		}
 		return StoreIcon(png)
-	}
+	}))
 
 	// a data URI: kept at once, over the market's icon for its provider
 	data := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
@@ -92,9 +90,7 @@ func TestPluginOwnIcon(t *testing.T) {
 	}
 
 	// kept across a restart, and not pruned as a picture no provider has
-	plugIcons.Lock()
-	plugIcons.from = ""
-	plugIcons.Unlock()
+	resetPluginIconCache()
 	old := time.Now().Add(-2 * time.Hour)
 	for _, name := range keptPluginIcons() {
 		os.Chtimes(IconFile(name), old, old)
@@ -124,19 +120,14 @@ func TestRepoIconsWaitForFirstFetch(t *testing.T) {
 	t.Cleanup(func() {
 		close(slow)
 		for i := 0; i < 200; i++ {
-			plugIcons.Lock()
-			n := len(plugIcons.busy)
-			plugIcons.Unlock()
-			if n == 0 {
+			if pluginIconBusyCount() == 0 {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 		t.Error("the slow fetch didn't end")
 	})
-	was := fetchPluginIcon
-	t.Cleanup(func() { fetchPluginIcon = was })
-	fetchPluginIcon = func(ctx context.Context, u string) (string, error) {
+	t.Cleanup(setFetchPluginIcon(func(ctx context.Context, u string) (string, error) {
 		if strings.Contains(u, "slow") {
 			select {
 			case <-slow:
@@ -146,7 +137,7 @@ func TestRepoIconsWaitForFirstFetch(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 		return StoreIcon(png)
-	}
+	}))
 
 	data := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 	said := []string{"https://gaccode.example/favicon.png", "", data}
@@ -216,12 +207,7 @@ func TestKeptIconNotLookedForEachAsk(t *testing.T) {
 		t.Errorf("the file was looked for within iconSeenFor and stored again")
 	}
 	// past it: looked for, gone, and the data URI stored again
-	plugIcons.Lock()
-	for k := range plugIcons.seen {
-		plugIcons.seen[k] = time.Now().Add(-iconSeenFor - time.Second)
-	}
-	plugIcons.tried = map[string]time.Time{}
-	plugIcons.Unlock()
+	expirePluginIconSeen()
 	if got := PluginIcon(pp); !strings.HasPrefix(got, "file:") {
 		t.Errorf("past iconSeenFor = %q", got)
 	} else if _, err := os.Stat(IconFile(strings.TrimPrefix(got, "file:"))); err != nil {

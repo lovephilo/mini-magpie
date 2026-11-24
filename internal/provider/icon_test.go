@@ -321,9 +321,7 @@ func TestFetchIconLeavesNoIdleConnection(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	t.Setenv("MAGPIE_ICON_PROXY", srv.URL+"/api/icon")
-	old := iconClient
-	iconClient = srv.Client
-	t.Cleanup(func() { iconClient = old })
+	t.Cleanup(setIconClient(srv.Client))
 	if _, err := FetchIcon(context.Background(), "https://author.invalid/logo.png"); err != nil {
 		t.Fatal(err)
 	}

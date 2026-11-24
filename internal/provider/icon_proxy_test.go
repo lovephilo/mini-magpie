@@ -26,9 +26,7 @@ func TestFetchIconGoesThroughTheProxy(t *testing.T) {
 	}))
 	defer proxy.Close()
 	t.Setenv("MAGPIE_ICON_PROXY", proxy.URL+"/api/icon")
-	client := iconClient
-	iconClient = proxy.Client
-	t.Cleanup(func() { iconClient = client })
+	t.Cleanup(setIconClient(proxy.Client))
 
 	// .invalid never resolves: reaching it straight fails the test
 	const pic = "https://author.invalid/logo.png?v=2"
