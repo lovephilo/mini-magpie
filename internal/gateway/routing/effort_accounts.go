@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 // An account's plan may not take every reasoning level its model has: a
 // Free ChatGPT account turns gpt-6-luna at high and above away with a 400,
@@ -17,7 +17,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // effortRemember is how long an account's refusal of a level is kept: a
@@ -35,14 +38,21 @@ type effortRefusal struct {
 	at      time.Time
 }
 
-func effortKey(c candidate) string { return c.who() + "|" + c.model }
+// ResetEffortRefusals clears cached per-account effort refusals (for tests).
+func ResetEffortRefusals() {
+	effortRefusals.Lock()
+	effortRefusals.m = map[string]effortRefusal{}
+	effortRefusals.Unlock()
+}
 
-// noteEffortRefused remembers c turning e away, with the levels it said
-// it takes.
-func noteEffortRefused(c candidate, e string, takes []string) {
+func effortKey(who, model string) string { return who + "|" + model }
+
+// NoteEffortRefused remembers who/model turning e away, with the levels it
+// said it takes.
+func NoteEffortRefused(who, model, e string, takes []string) {
 	effortRefusals.Lock()
 	defer effortRefusals.Unlock()
-	k := effortKey(c)
+	k := effortKey(who, model)
 	n := effortRefusals.m[k]
 	if time.Since(n.at) > effortRemember {
 		n = effortRefusal{}
@@ -57,15 +67,15 @@ func noteEffortRefused(c candidate, e string, takes []string) {
 	effortRefusals.m[k] = n
 }
 
-// takesEffort says whether c's account may be asked for reasoning e on its
-// model, as far as magpie knows: not when it turned e away within the hour,
-// or its own model list gives the model levels without e.
-func takesEffort(c candidate, e string) bool {
-	if e == "" || c.p.Account == nil {
+// TakesEffort says whether p's account (identified by who) may be asked for
+// reasoning e on model, as far as magpie knows: not when it turned e away
+// within the hour, or its own model list gives the model levels without e.
+func TakesEffort(who string, p provider.Provider, model, e string) bool {
+	if e == "" || p.Account == nil {
 		return true
 	}
 	effortRefusals.Lock()
-	n, ok := effortRefusals.m[effortKey(c)]
+	n, ok := effortRefusals.m[effortKey(who, model)]
 	effortRefusals.Unlock()
 	if ok && time.Since(n.at) <= effortRemember {
 		if slices.Contains(n.refused, e) || len(n.takes) > 0 && !slices.Contains(n.takes, e) {
@@ -77,19 +87,10 @@ func takesEffort(c candidate, e string) bool {
 	}
 	// the account's list names its models by the vendor's id, not one the
 	// user lists one by (SetModelID)
-	if levels, ok := c.p.Account.Levels(c.p.OwnModelID(c.model)); ok && !slices.Contains(levels, e) {
+	if levels, ok := p.Account.Levels(p.OwnModelID(model)); ok && !slices.Contains(levels, e) {
 		return false
 	}
 	return true
-}
-
-// effortMate is the first of left that is another account of c's member —
-// its provider and model, at its fixed effort — that may take e, or -1.
-func effortMate(left []candidate, c candidate, e string) int {
-	return slices.IndexFunc(left, func(x candidate) bool {
-		return x.p.Account != nil && x.p.ID == c.p.ID && x.model == c.model && x.effort == c.effort &&
-			x.who() != c.who() && takesEffort(x, e)
-	})
 }
 
 var (
@@ -103,10 +104,10 @@ var (
 	quotedLevel  = lazyre.New(`['"\x60]([a-z]+)['"\x60]`)
 )
 
-// effortRefused reads a vendor's 400 as the reasoning level sent turned
+// EffortRefused reads a vendor's 400 as the reasoning level sent turned
 // away, and the levels it says it takes, if it says. A refusal of some
 // other field's value — text.verbosity's 'high' — isn't one.
-func effortRefused(body []byte, sent string) (takes []string, ok bool) {
+func EffortRefused(body []byte, sent string) (takes []string, ok bool) {
 	if sent == "" || len(body) == 0 {
 		return nil, false
 	}
@@ -135,7 +136,7 @@ func effortRefused(body []byte, sent string) (takes []string, ok bool) {
 	}
 	if sm := supportedAre.FindStringSubmatch(s); sm != nil {
 		for _, q := range quotedLevel.FindAllStringSubmatch(sm[1], -1) {
-			if l := strings.ToLower(q[1]); slices.Contains(effortRank, l) && !slices.Contains(takes, l) {
+			if l := strings.ToLower(q[1]); slices.Contains(protocol.EffortRank, l) && !slices.Contains(takes, l) {
 				takes = append(takes, l)
 			}
 		}
@@ -143,18 +144,18 @@ func effortRefused(body []byte, sent string) (takes []string, ok bool) {
 	return takes, true
 }
 
-// modelTakes says whether c's model is known to have level e, or its
+// ModelTakes says whether p's model is known to have level e, or its
 // levels aren't known: a level the model has, turned away, is the
 // account's plan, not the request.
-func modelTakes(c candidate, e string) bool {
-	levels := c.p.Efforts(c.model)
+func ModelTakes(p provider.Provider, model, e string) bool {
+	levels := p.Efforts(model)
 	return len(levels) == 0 || slices.Contains(levels, e)
 }
 
-// effortError is what the agent is told when the account left turned the
+// EffortError is what the agent is told when the account left turned the
 // level away and none that takes it could answer.
-func effortError(c candidate, e string, takes []string, vendor string) string {
-	msg := fmt.Sprintf("%s doesn't take reasoning effort %q on %s", c.label(), e, c.model)
+func EffortError(label, model, e string, takes []string, vendor string) string {
+	msg := fmt.Sprintf("%s doesn't take reasoning effort %q on %s", label, e, model)
 	if len(takes) > 0 {
 		msg += " (it takes " + strings.Join(takes, ", ") + ")"
 	}
@@ -165,34 +166,22 @@ func effortError(c candidate, e string, takes []string, vendor string) string {
 	return msg
 }
 
-// askedTier is the service tier a Responses request asks for.
-func askedTier(body []byte) string {
+// AskedTier is the service tier a Responses request asks for.
+func AskedTier(body []byte) string {
 	var q struct {
 		Tier string `json:"service_tier"`
 	}
-	decodeJSON(body, &q)
+	wirejson.Decode(body, &q)
 	return q.Tier
 }
 
-// takesTier says whether c's account may be asked for service tier t on
-// its model: not when its own model list says which tiers the model has
+// TakesTier says whether p's account may be asked for service tier t on
+// model: not when its own model list says which tiers the model has
 // and t isn't one.
-func takesTier(c candidate, t string) bool {
-	if c.p.Account == nil {
+func TakesTier(p provider.Provider, model, t string) bool {
+	if p.Account == nil {
 		return true
 	}
-	tiers, ok := c.p.Account.Tiers(c.p.OwnModelID(c.model)) // by the vendor's id, as Levels
+	tiers, ok := p.Account.Tiers(p.OwnModelID(model)) // by the vendor's id, as Levels
 	return !ok || slices.Contains(tiers, t)
-}
-
-// tierMate is the first of left that is another account of c's member
-// whose list offers tier t on the model, or -1.
-func tierMate(left []candidate, c candidate, t string) int {
-	return slices.IndexFunc(left, func(x candidate) bool {
-		if x.p.Account == nil || x.p.ID != c.p.ID || x.model != c.model || x.effort != c.effort || x.who() == c.who() {
-			return false
-		}
-		tiers, ok := x.p.Account.Tiers(x.model)
-		return ok && slices.Contains(tiers, t)
-	})
 }

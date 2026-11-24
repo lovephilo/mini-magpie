@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 import (
 	"fmt"
@@ -9,7 +9,7 @@ import (
 
 // emptyGroup is the user's group an id names when it has no member now:
 // one whose patterns match no model magpie serves (#766).
-func emptyGroup(id string) (provider.Group, bool) {
+func EmptyGroup(id string) (provider.Group, bool) {
 	gid, ok := strings.CutPrefix(id, provider.GroupPrefix)
 	if !ok {
 		return provider.Group{}, false
@@ -22,7 +22,7 @@ func emptyGroup(id string) (provider.Group, bool) {
 	return provider.Group{}, false
 }
 
-func emptyGroupError(g provider.Group) string {
+func EmptyGroupError(g provider.Group) string {
 	if len(g.Match) == 0 {
 		return fmt.Sprintf("the group %s has no model in it", g.Name)
 	}

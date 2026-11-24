@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 // Careful caps (provider.Provider.CapCareful, plugins#349): a capped
 // account's usage is read again before a request goes to it near its cap,
@@ -13,36 +13,69 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // What careful means, as the thread pins no figures: an account within
-// carefulNear points of a cap is read again when its reading is older than
+// CarefulNear points of a cap is read again when its reading is older than
 // carefulFresh, any capped account when older than carefulOld, and a
-// request waits at most carefulWait for the reading.
+// request waits at most CarefulWait for the reading.
 const (
-	carefulNear  = 5.0
+	CarefulNear  = 5.0
 	carefulFresh = 15 * time.Second
 	carefulOld   = 5 * time.Minute
-	carefulWait  = 10 * time.Second
+	CarefulWait  = 10 * time.Second
 	// carefulRetry: an account whose reading failed is asked again at
 	// most this often, held meanwhile, so a vendor's usage endpoint that
 	// is down isn't asked at every request
 	carefulRetry = 15 * time.Second
 )
 
-// usageRead and readUsageNow are provider's, stood in for by tests.
 var (
-	usageRead    = provider.UsageRead
-	readUsageNow = provider.ReadUsageNow
+	usageReadHook    hook.Slot[func(agent, user string) (time.Time, bool, bool)]
+	readUsageNowHook hook.Slot[func(ctx context.Context, agent string, users ...string) bool]
 )
 
-// carefulDoubt says why the account of a careful provider, capped by caps,
+// SetUsageRead overrides provider.UsageRead for tests and returns a restore function.
+func SetUsageRead(fn func(agent, user string) (time.Time, bool, bool)) func() {
+	return usageReadHook.Set(fn)
+}
+
+// SetReadUsageNow overrides provider.ReadUsageNow for tests and returns a restore function.
+func SetReadUsageNow(fn func(ctx context.Context, agent string, users ...string) bool) func() {
+	return readUsageNowHook.Set(fn)
+}
+
+// UsageRead returns the last usage-read timestamp and status for agent/user.
+func UsageRead(agent, user string) (time.Time, bool, bool) {
+	if fn, ok := usageReadHook.Get(); ok {
+		return fn(agent, user)
+	}
+	return provider.UsageRead(agent, user)
+}
+
+// ReadUsageNow forces an immediate usage refresh for the listed accounts.
+func ReadUsageNow(ctx context.Context, agent string, users ...string) bool {
+	if fn, ok := readUsageNowHook.Get(); ok {
+		return fn(ctx, agent, users...)
+	}
+	return provider.ReadUsageNow(ctx, agent, users...)
+}
+
+// ResetCarefulTried clears the per-account careful-refresh rate limiter (for tests).
+func ResetCarefulTried() {
+	carefulTried.Lock()
+	carefulTried.at = nil
+	carefulTried.Unlock()
+}
+
+// CarefulDoubt says why the account of a careful provider, capped by caps,
 // can't be sent model at now on what is known of its usage: never read
 // well, its last read failed, its reading older than carefulOld, or older
-// than carefulFresh within carefulNear points of a cap; "" when it can.
-func carefulDoubt(a *provider.Account, al provider.Allowance, known bool, model string, caps provider.WindowCaps, now time.Time) string {
-	at, failed, ok := usageRead(a.UsageAgent(), a.User)
+// than carefulFresh within CarefulNear points of a cap; "" when it can.
+func CarefulDoubt(a *provider.Account, al provider.Allowance, known bool, model string, caps provider.WindowCaps, now time.Time) string {
+	at, failed, ok := UsageRead(a.UsageAgent(), a.User)
 	age := now.Sub(at)
 	switch {
 	case !ok:
@@ -53,7 +86,7 @@ func carefulDoubt(a *provider.Account, al provider.Allowance, known bool, model 
 		return "its usage hasn't been read yet"
 	case age > carefulOld:
 		return fmt.Sprintf("its usage was last read %s ago", age.Round(time.Second))
-	case age > carefulFresh && al.NearCap(model, caps, carefulNear, now):
+	case age > carefulFresh && al.NearCap(model, caps, CarefulNear, now):
 		return fmt.Sprintf("it is near its cap and its usage was last read %s ago", age.Round(time.Second))
 	}
 	return ""
@@ -66,11 +99,14 @@ var carefulTried struct {
 	at map[string]time.Time
 }
 
-// readCareful reads again, before a request is planned, the usage of each
+// ReadCareful reads again, before a request is planned, the usage of each
 // capped account of the careful providers among ps (with the model each
-// is asked for) that carefulDoubt would hold, and waits for it at most
-// carefulWait: a reading back in time lets the plan send to it.
-func readCareful(ctx context.Context, ps []provider.Provider, models []string) {
+// is asked for) that CarefulDoubt would hold, and waits for it at most
+// CarefulWait: a reading back in time lets the plan send to it.
+func ReadCareful(ctx context.Context, ps []provider.Provider, models []string, allowances func(string) map[string]provider.Allowance) {
+	if allowances == nil {
+		allowances = provider.Allowances
+	}
 	now := time.Now()
 	users := map[string][]string{} // usage agent → accounts
 	carefulTried.Lock()
@@ -91,7 +127,7 @@ func readCareful(ctx context.Context, ps []provider.Provider, models []string) {
 				continue
 			}
 			al, known := allowances(a.UsageAgent())[a.User]
-			if carefulDoubt(a, al, known, models[i], caps, now) == "" {
+			if CarefulDoubt(a, al, known, models[i], caps, now) == "" {
 				continue
 			}
 			key := a.UsageAgent() + "/" + strings.ToLower(a.User)
@@ -106,19 +142,19 @@ func readCareful(ctx context.Context, ps []provider.Provider, models []string) {
 	if len(users) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, carefulWait)
+	ctx, cancel := context.WithTimeout(ctx, CarefulWait)
 	defer cancel()
 	var wg sync.WaitGroup
 	for agent, us := range users {
-		wg.Go(func() { readUsageNow(ctx, agent, us...) })
+		wg.Go(func() { ReadUsageNow(ctx, agent, us...) })
 	}
 	wg.Wait()
 }
 
-// carefulOf is the providers a request for model on p may go to, with the
+// CarefulOf is the providers a request for model on p may go to, with the
 // model each is asked: p, then its fallbacks, as plan takes them; a
 // group's members.
-func carefulOf(p provider.Provider, model string, ms []provider.Member) ([]provider.Provider, []string) {
+func CarefulOf(p provider.Provider, model string, ms []provider.Member) ([]provider.Provider, []string) {
 	var ps []provider.Provider
 	var models []string
 	if ms != nil {
@@ -134,9 +170,9 @@ func carefulOf(p provider.Provider, model string, ms []provider.Member) ([]provi
 	return ps, models
 }
 
-// anyCareful says whether any of ps is careful, so a request to none of
+// AnyCareful says whether any of ps is careful, so a request to none of
 // them reads nothing more.
-func anyCareful(ps []provider.Provider) bool {
+func AnyCareful(ps []provider.Provider) bool {
 	for _, p := range ps {
 		if p.CapCareful {
 			return true
@@ -145,9 +181,9 @@ func anyCareful(ps []provider.Provider) bool {
 	return false
 }
 
-// capShare is the cap caps hold an account at, for saying so: its own,
+// CapShare is the cap caps hold an account at, for saying so: its own,
 // else the lowest a window of it has, else 100 (credits not spent).
-func capShare(caps provider.WindowCaps) int {
+func CapShare(caps provider.WindowCaps) int {
 	if caps.All >= provider.MinCap && caps.All <= provider.MaxCap {
 		return caps.All
 	}

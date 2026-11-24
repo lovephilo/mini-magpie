@@ -1,8 +1,7 @@
-package gateway
+package routing
 
 import (
 	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +11,12 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/edit"
+	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/steady"
 )
+
+// LongestMonthly is the upper horizon for monthly resets and limit notices.
+const LongestMonthly = 35 * 24 * time.Hour
 
 // A rate limit or quota refusal is shown on its account's or key's row
 // while it rests (RestsUnder, RestOf). A rest can end long before the
@@ -42,7 +45,7 @@ type LimitNotice struct {
 
 // noticeKeep: a notice with no time of its own is let go this long after
 // it was given, a key or account never asked again since included.
-const noticeKeep = longestMonthly
+const noticeKeep = LongestMonthly
 
 var limitNotices = struct {
 	sync.Mutex
@@ -55,7 +58,7 @@ var noticesSaving struct {
 	loaded     map[string]bool
 }
 
-func noticesPath() string { return filepath.Join(filepath.Dir(restsPath()), "limit-notices.json") }
+func noticesPath() string { return filepath.Join(filepath.Dir(provider.Path()), "limit-notices.json") }
 
 // live says n is still to be shown at now.
 func (n LimitNotice) live(now time.Time) bool {
@@ -65,41 +68,43 @@ func (n LimitNotice) live(now time.Time) bool {
 	return now.Sub(n.At) < noticeKeep
 }
 
-// limitEnd is when a refusal's limit lifts, as the vendor said it, not
-// cut to how long magpie rests on its word; zero when it said nothing.
-func limitEnd(r Rest, header http.Header, body []byte, now time.Time) time.Time {
-	var end time.Time
-	switch r.By {
-	case "resets", "retry-after", "window":
-		end = r.Until
-	}
-	if d := max(retryAfterSaid(header, now), resetsNoted(header, now), resetsAt(body, now)); d > 0 {
-		if t := now.Add(min(d, longestMonthly)); t.After(end) {
-			end = t
-		}
-	}
-	return end
-}
-
-// noteLimit keeps r, a rate limit or quota refusal just rested, as its
-// key's notice. A refusal naming no time keeps the time an earlier one
-// named, while that stands.
-func noteLimit(r Rest, header http.Header, body []byte, now time.Time) {
-	if r.Key == "" || r.Why != failRate && r.Why != failQuota {
+// RecordNotice stores n under n.Key; a refusal naming no time keeps the time
+// an earlier notice named while that still stands.
+func RecordNotice(n LimitNotice, now time.Time) {
+	if n.Key == "" {
 		return
 	}
-	n := LimitNotice{Key: r.Key, Why: r.Why, Status: r.Status, Error: r.Error, Rate: r.Rate, Model: r.Model, At: now, Until: limitEnd(r, header, body, now)}
 	limitNotices.Lock()
-	if prev, ok := limitNotices.m[r.Key]; ok && n.Until.IsZero() && prev.Until.After(now) {
+	if prev, ok := limitNotices.m[n.Key]; ok && n.Until.IsZero() && prev.Until.After(now) {
 		n.Until = prev.Until
 	}
-	limitNotices.m[r.Key] = n
+	limitNotices.m[n.Key] = n
 	limitNotices.Unlock()
-	saveNotices()
+	SaveNotices()
 }
 
-// dropNotice lets key's notice go, and says whether there was one.
-func dropNotice(key string) bool {
+// SetNoticeForTest replaces a notice entry in memory without writing to disk.
+func SetNoticeForTest(key string, n LimitNotice) {
+	limitNotices.Lock()
+	limitNotices.m[key] = n
+	limitNotices.Unlock()
+}
+
+// ResetNotices clears in-memory notices and persistence caches (for tests).
+func ResetNotices(clearLoaded bool) {
+	limitNotices.Lock()
+	limitNotices.m = map[string]LimitNotice{}
+	limitNotices.Unlock()
+	noticesDropped.Store(false)
+	if clearLoaded {
+		noticesSaving.Lock()
+		noticesSaving.path, noticesSaving.last, noticesSaving.loaded = "", "", nil
+		noticesSaving.Unlock()
+	}
+}
+
+// DropNotice lets key's notice go, and says whether there was one.
+func DropNotice(key string) bool {
 	limitNotices.Lock()
 	defer limitNotices.Unlock()
 	_, ok := limitNotices.m[key]
@@ -108,20 +113,23 @@ func dropNotice(key string) bool {
 }
 
 // noticesDropped: a notice was let go under restingUntil's lock
-// (liftedLocked), where no file is written; saveDropped writes it after.
+// (liftedLocked), where no file is written; SaveDropped writes it after.
 var noticesDropped atomic.Bool
 
-// saveDropped writes the notices once one was let go under the lock.
-func saveDropped() {
+// MarkNoticesDropped marks that a notice was dropped while holding another lock.
+func MarkNoticesDropped() { noticesDropped.Store(true) }
+
+// SaveDropped writes the notices once one was let go under the lock.
+func SaveDropped() {
 	if noticesDropped.Swap(false) {
-		saveNotices()
+		SaveNotices()
 	}
 }
 
-// clearNotice lets key's notice go after it answered a request.
-func clearNotice(key string) {
-	if dropNotice(key) {
-		saveNotices()
+// ClearNotice lets key's notice go after it answered a request.
+func ClearNotice(key string) {
+	if DropNotice(key) {
+		SaveNotices()
 	}
 }
 
@@ -157,10 +165,10 @@ func LimitNoticesUnder(prefix string) []LimitNotice {
 	return out
 }
 
-// saveNotices writes the notices standing to limit-notices.json through
+// SaveNotices writes the notices standing to limit-notices.json through
 // a file renamed over it, when they changed. A file another magpie wrote
 // before this one read it is read first, so its notices aren't lost.
-func saveNotices() {
+func SaveNotices() {
 	path := noticesPath()
 	noticesSaving.Lock()
 	defer noticesSaving.Unlock()
@@ -204,10 +212,10 @@ func saveNotices() {
 	noticesSaving.path, noticesSaving.last = path, string(b)
 }
 
-// loadNotices reads the notices a magpie before this one kept, once for
+// LoadNotices reads the notices a magpie before this one kept, once for
 // each file. A notice this process has already is kept over the file's;
 // one ended since, or a file that can't be read or parsed, adds nothing.
-func loadNotices() {
+func LoadNotices() {
 	noticesSaving.Lock()
 	defer noticesSaving.Unlock()
 	loadNoticesLocked(noticesPath())

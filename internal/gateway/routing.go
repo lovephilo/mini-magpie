@@ -1031,7 +1031,7 @@ func (s *Server) UnrestAll(key string) int {
 	// and the notices of its models whose rests ended already
 	for _, n := range LimitNoticesUnder(key + "/") {
 		if dropNotice(n.Key) {
-			noticesDropped.Store(true)
+			markNoticesDropped()
 		}
 	}
 	saveDropped()

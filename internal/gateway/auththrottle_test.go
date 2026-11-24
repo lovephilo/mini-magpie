@@ -14,9 +14,7 @@ func TestAuthThrottleBurstThenRefills(t *testing.T) {
 	resetAuthThrottle()
 	t.Cleanup(resetAuthThrottle)
 	cur := time.Unix(1_700_000_000, 0)
-	authThrottle.Lock()
-	authThrottle.now = func() time.Time { return cur }
-	authThrottle.Unlock()
+	setAuthThrottleClock(func() time.Time { return cur })
 
 	for i := 0; i < authFailBurst; i++ {
 		if over, _ := tooManyAuthFails(); over {
@@ -55,9 +53,7 @@ func TestAuthThrottleSparesValidAndLocal(t *testing.T) {
 	// Hold the clock so no token refills mid-test: the flood must stay
 	// clamped from the moment it fills the bucket.
 	cur := time.Unix(1_700_000_000, 0)
-	authThrottle.Lock()
-	authThrottle.now = func() time.Time { return cur }
-	authThrottle.Unlock()
+	setAuthThrottleClock(func() time.Time { return cur })
 	t.Cleanup(resetAuthThrottle)
 
 	call := func(from string, hdr ...string) (int, http.Header) {

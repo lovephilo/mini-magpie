@@ -1627,7 +1627,7 @@ func liftedLocked(key string, now time.Time) {
 	// the limit it was shown for is over too (limit_notice.go): written
 	// by saveDropped once the lock is let go
 	if dropNotice(key) {
-		noticesDropped.Store(true)
+		markNoticesDropped()
 	}
 }
 

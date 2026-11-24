@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 import (
 	"sync"
@@ -19,8 +19,8 @@ import (
 // because valid keys bypass it entirely.
 
 const (
-	authFailBurst  = 50              // wrong remote keys tolerated before 429s begin
-	authFailRefill = 1 * time.Second // one more wrong key is allowed per this
+	AuthFailBurst  = 50              // wrong remote keys tolerated before 429s begin
+	AuthFailRefill = 1 * time.Second // one more wrong key is allowed per this
 )
 
 var authThrottle = struct {
@@ -28,13 +28,23 @@ var authThrottle = struct {
 	tokens float64
 	last   time.Time
 	now    func() time.Time
-}{tokens: authFailBurst, now: time.Now}
+}{tokens: AuthFailBurst, now: time.Now}
 
-// tooManyAuthFails records one refused remote authentication and reports
+// SetAuthThrottleClock overrides the clock used by TooManyAuthFails (for tests).
+func SetAuthThrottleClock(now func() time.Time) {
+	if now == nil {
+		now = time.Now
+	}
+	authThrottle.Lock()
+	authThrottle.now = now
+	authThrottle.Unlock()
+}
+
+// TooManyAuthFails records one refused remote authentication and reports
 // whether the caller should now be turned away with 429 instead of the usual
 // 401, and for how long until a token frees. Only identifyCaller calls it,
 // and only for a remote request that presented no valid key.
-func tooManyAuthFails() (over bool, retry time.Duration) {
+func TooManyAuthFails() (over bool, retry time.Duration) {
 	t := &authThrottle
 	t.Lock()
 	defer t.Unlock()
@@ -42,9 +52,9 @@ func tooManyAuthFails() (over bool, retry time.Duration) {
 	if t.last.IsZero() {
 		t.last = now
 	}
-	t.tokens += now.Sub(t.last).Seconds() / authFailRefill.Seconds()
-	if t.tokens > authFailBurst {
-		t.tokens = authFailBurst
+	t.tokens += now.Sub(t.last).Seconds() / AuthFailRefill.Seconds()
+	if t.tokens > AuthFailBurst {
+		t.tokens = AuthFailBurst
 	}
 	t.last = now
 	if t.tokens >= 1 {
@@ -53,14 +63,14 @@ func tooManyAuthFails() (over bool, retry time.Duration) {
 	}
 	// No token left: say how long until one refills, so the client can back
 	// off. The failure is not charged again while the bucket is empty.
-	return true, time.Duration((1 - t.tokens) * float64(authFailRefill))
+	return true, time.Duration((1 - t.tokens) * float64(AuthFailRefill))
 }
 
-// resetAuthThrottle refills the bucket. fresh(t) calls it so the global
+// ResetAuthThrottle refills the bucket. fresh(t) calls it so the global
 // counter never carries wrong-key tries from one test into the next.
-func resetAuthThrottle() {
+func ResetAuthThrottle() {
 	t := &authThrottle
 	t.Lock()
-	t.tokens, t.last, t.now = authFailBurst, time.Time{}, time.Now
+	t.tokens, t.last, t.now = AuthFailBurst, time.Time{}, time.Now
 	t.Unlock()
 }

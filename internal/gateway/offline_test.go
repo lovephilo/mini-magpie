@@ -21,14 +21,10 @@ func TestOfflineRestsNobody(t *testing.T) {
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(k, "")
 	}
-	wasNear, wasNet := nearHost, hasNetwork
-	t.Cleanup(func() {
-		nearHost, hasNetwork = wasNear, wasNet
-		forgetNetwork()
-	})
+	t.Cleanup(setNearHost(func(string) bool { return false }))
+	t.Cleanup(func() { forgetNetwork() })
 	// the test's servers are all on loopback: they stand for the
 	// providers' hosts out on the network
-	nearHost = func(string) bool { return false }
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -53,7 +49,7 @@ func TestOfflineRestsNobody(t *testing.T) {
 		t.Helper()
 		fresh(t)
 		forgetNetwork()
-		hasNetwork = func() bool { return netUp }
+		t.Cleanup(setHasNetwork(func() bool { return netUp }))
 		for _, p := range []provider.Provider{
 			{ID: "a", Name: "A", Key: "ka", Models: []string{"m"}, Chat: "http://" + deadA + "/v1"},
 			{ID: "b", Name: "B", Key: "kb", Models: []string{"m"}, Chat: bURL},
@@ -132,12 +128,7 @@ func TestOfflineRestsNobody(t *testing.T) {
 }
 
 // forgetNetwork forgets what was heard of the network and the verdict kept.
-func forgetNetwork() {
-	lastHeard.Store(0)
-	offlineSeen.Lock()
-	offlineSeen.at, offlineSeen.off = time.Time{}, false
-	offlineSeen.Unlock()
-}
+func forgetNetwork() { resetOffline() }
 
 // A provider connected to addresses of the user's choosing (Resolve) is
 // dialled by its name here, which a managed network that works may not
@@ -153,9 +144,7 @@ func TestOtherHostsSkipResolved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wasNear := nearHost
-	t.Cleanup(func() { nearHost = wasNear })
-	nearHost = func(string) bool { return false }
+	t.Cleanup(setNearHost(func(string) bool { return false }))
 	me, _ := provider.Find("mine")
 	got := otherHosts(*me)
 	if len(got) != 1 || got[0] != "api.open.example.com:443" {

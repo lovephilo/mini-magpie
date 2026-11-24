@@ -3770,7 +3770,7 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 	// it, the summary is magpie's own, which Codex still takes (#5275)
 	client := r.Context()
 	budget, stop := context.WithCancelCause(client)
-	timer := time.AfterFunc(compactWithin, func() { stop(sideTimedOut{"compaction summary", compactWithin}) })
+	timer := time.AfterFunc(compactWithin, func() { stop(sideTimedOut{What: "compaction summary", After: compactWithin}) })
 	defer func() {
 		timer.Stop()
 		stop(context.Canceled)

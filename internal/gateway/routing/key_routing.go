@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 import (
 	"github.com/lovephilo/mini-magpie/internal/access"
@@ -11,7 +11,7 @@ import (
 // its card whatever the key says, and a group in g, or a provider in it
 // routed its own way, keeps its own routing as it always does (planLevel):
 // the key's routing, as the group's, picks between them.
-func keyRouted(who access.Identity, g provider.Group) provider.Group {
+func KeyRouted(who access.Identity, g provider.Group) provider.Group {
 	switch {
 	case who.Routing == "" || g.Routing == provider.Manual:
 	case who.Routing == access.RoutingSmart:

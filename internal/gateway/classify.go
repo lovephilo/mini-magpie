@@ -632,7 +632,7 @@ func readEffort(answer string) (string, float64, error) {
 // canceled the request", a 499 no failure, though no agent had
 // (ESern29751 on X).
 func (s *Server) askChat(wait time.Duration, held access.Identity, model string, body []byte) (string, error) {
-	ctx, cancel := context.WithTimeoutCause(context.Background(), wait, sideTimedOut{"decision model", wait})
+	ctx, cancel := context.WithTimeoutCause(context.Background(), wait, sideTimedOut{What: "decision model", After: wait})
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://magpie/v1/chat/completions", nil)
 	if err != nil {

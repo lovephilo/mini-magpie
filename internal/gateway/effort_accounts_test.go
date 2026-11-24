@@ -36,9 +36,7 @@ func effortAccounts(t *testing.T, freeLevels []string, plusOut *bool) func() []s
 	restingUntil.Lock()
 	restingUntil.m = map[string]time.Time{}
 	restingUntil.Unlock()
-	effortRefusals.Lock()
-	effortRefusals.m = map[string]effortRefusal{}
-	effortRefusals.Unlock()
+	resetEffortRefusals()
 	claims := func(m map[string]any) string {
 		b, _ := json.Marshal(m)
 		return "h." + base64.RawURLEncoding.EncodeToString(b) + ".s"

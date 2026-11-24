@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 // A connection that fails because this computer has no network says
 // nothing of the provider (usrname1833 on Discord: offline, a routing
@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -41,9 +42,17 @@ var lastHeard atomic.Int64
 // heardFresh is how long a reply from anywhere says the network is up.
 const heardFresh = 15 * time.Second
 
-// heardNet notes a reply from an upstream: whatever it said, the network
+// HeardNet notes a reply from an upstream: whatever it said, the network
 // reached it.
-func heardNet() { lastHeard.Store(time.Now().UnixNano()) }
+func HeardNet() { lastHeard.Store(time.Now().UnixNano()) }
+
+// ResetOffline clears cached offline verdicts and the last-heard timestamp (for tests).
+func ResetOffline() {
+	lastHeard.Store(0)
+	offlineSeen.Lock()
+	offlineSeen.at, offlineSeen.off = time.Time{}, false
+	offlineSeen.Unlock()
+}
 
 // offlineKeep is how long a verdict on the network is kept: the failures
 // of one request's members, and of the requests beside it, ask once.
@@ -59,9 +68,25 @@ var offlineSeen = struct {
 	busy chan struct{} // closed when the network being asked now is known
 }{}
 
-// hasNetwork says whether an interface is up with an address beyond its own
-// link; swapped in tests. Unknown is yes, as before.
-var hasNetwork = func() bool {
+var (
+	hasNetworkHook hook.Slot[func() bool]
+	nearHostHook   hook.Slot[func(string) bool]
+	dialHostHook   hook.Slot[func(context.Context, string) error]
+)
+
+// SetHasNetwork overrides the local-interface probe for tests and returns a restore function.
+func SetHasNetwork(fn func() bool) func() { return hasNetworkHook.Set(fn) }
+
+// SetNearHost overrides the loopback/local host filter for tests and returns a restore function.
+func SetNearHost(fn func(string) bool) func() { return nearHostHook.Set(fn) }
+
+// SetDialHost overrides the TCP probe dialer for tests and returns a restore function.
+func SetDialHost(fn func(context.Context, string) error) func() { return dialHostHook.Set(fn) }
+
+func hasNetwork() bool {
+	if fn, ok := hasNetworkHook.Get(); ok {
+		return fn()
+	}
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return true
@@ -83,10 +108,10 @@ var hasNetwork = func() bool {
 	return false
 }
 
-// nearHost says a host answers whether or not the network does: this
-// computer, the local network's. It tells nothing, so it isn't dialled;
-// swapped in tests, whose servers are all on loopback.
-var nearHost = func(host string) bool {
+func nearHost(host string) bool {
+	if fn, ok := nearHostHook.Get(); ok {
+		return fn(host)
+	}
 	h := strings.ToLower(host)
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || !strings.Contains(h, ".") && !strings.Contains(h, ":") {
 		return true
@@ -95,8 +120,10 @@ var nearHost = func(host string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified())
 }
 
-// dialHost dials one host:port; swapped in tests.
-var dialHost = func(ctx context.Context, hostport string) error {
+func dialHost(ctx context.Context, hostport string) error {
+	if fn, ok := dialHostHook.Get(); ok {
+		return fn(ctx, hostport)
+	}
 	c, err := (&net.Dialer{Timeout: offlineDial}).DialContext(ctx, "tcp", hostport)
 	if err == nil {
 		c.Close()
@@ -124,12 +151,12 @@ func hostsOf(p provider.Provider) []string {
 	return out
 }
 
-// otherHosts is up to three hosts of providers other than p, reached
+// OtherHosts is up to three hosts of providers other than p, reached
 // directly as p was, that tell whether the network is up: not p's own,
 // nor one reached through a proxy or at addresses of the user's choosing
 // (Resolve: dialled by name here, it may not resolve on a managed
 // network that works), nor a near one.
-func otherHosts(p provider.Provider) []string {
+func OtherHosts(p provider.Provider) []string {
 	own := map[string]bool{}
 	for _, h := range hostsOf(p) {
 		own[h] = true
@@ -169,12 +196,12 @@ func reachesNone(hosts []string) bool {
 	return true
 }
 
-// offlineFailure says the failure c met, status and body, is this
+// OfflineFailure says the failure on p, status and body, is this
 // computer having no network: no connection was made, nothing answered
 // lately, and the network is down or reaches none of the other providers.
-// With no other provider to ask, and an interface up, it is c's.
-func offlineFailure(c candidate, status int, body []byte) bool {
-	if status != http.StatusBadGateway || proxyDown.Match(body) || !connFailed.Match(body) {
+// With no other provider to ask, and an interface up, it is p's.
+func OfflineFailure(p provider.Provider, status int, body []byte, isProxyDown bool) bool {
+	if status != http.StatusBadGateway || isProxyDown || !connFailed.Match(body) {
 		return false
 	}
 	if time.Since(time.Unix(0, lastHeard.Load())) < heardFresh {
@@ -197,7 +224,7 @@ func offlineFailure(c candidate, status int, body []byte) bool {
 		offlineSeen.Unlock()
 		off := !hasNetwork()
 		if !off {
-			hosts := otherHosts(c.p)
+			hosts := OtherHosts(p)
 			off = len(hosts) > 0 && reachesNone(hosts)
 		}
 		offlineSeen.Lock()

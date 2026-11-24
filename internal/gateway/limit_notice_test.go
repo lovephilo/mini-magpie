@@ -11,12 +11,7 @@ import (
 // restartNotices is a magpie started again: the notices in memory are
 // gone, and the file is read as ListenAndServe reads it.
 func restartNotices() {
-	limitNotices.Lock()
-	limitNotices.m = map[string]LimitNotice{}
-	limitNotices.Unlock()
-	noticesSaving.Lock()
-	noticesSaving.path, noticesSaving.last, noticesSaving.loaded = "", "", nil
-	noticesSaving.Unlock()
+	resetNotices(true)
 	loadNotices()
 }
 
@@ -86,10 +81,8 @@ func TestLimitNoticeOutlivesItsRest(t *testing.T) {
 		t.Fatalf("after a restart: %+v (%v), want %+v", got, ok, n)
 	}
 	// till the time the vendor named
-	limitNotices.Lock()
 	got.Until = time.Now().Add(-time.Second)
-	limitNotices.m[id] = got
-	limitNotices.Unlock()
+	setNoticeForTest(id, got)
 	if _, ok := noticeOf(t, id); ok {
 		t.Fatal("a notice past its time is still shown")
 	}

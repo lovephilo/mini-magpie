@@ -29,15 +29,13 @@ type poolRead struct {
 func standInReads(t *testing.T) *poolRead {
 	t.Helper()
 	r := &poolRead{at: map[string]time.Time{}, failed: map[string]bool{}}
-	oldRead, oldNow := usageRead, readUsageNow
-	t.Cleanup(func() { usageRead, readUsageNow = oldRead, oldNow })
-	usageRead = func(_, user string) (time.Time, bool, bool) {
+	t.Cleanup(setUsageRead(func(_, user string) (time.Time, bool, bool) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		at, ok := r.at[user]
 		return at, r.failed[user], ok
-	}
-	readUsageNow = func(_ context.Context, _ string, users ...string) bool {
+	}))
+	t.Cleanup(setReadUsageNow(func(_ context.Context, _ string, users ...string) bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.asked = append(r.asked, users...)
@@ -47,10 +45,8 @@ func standInReads(t *testing.T) *poolRead {
 			}
 		}
 		return true
-	}
-	carefulTried.Lock()
-	carefulTried.at = nil
-	carefulTried.Unlock()
+	}))
+	resetCarefulTried()
 	return r
 }
 

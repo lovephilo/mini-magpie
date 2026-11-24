@@ -40,9 +40,7 @@ func TestPluginCarefulPool(t *testing.T) {
 	old := allowances
 	allowances = provider.Allowances
 	t.Cleanup(func() { allowances = old })
-	carefulTried.Lock()
-	carefulTried.at = nil
-	carefulTried.Unlock()
+	resetCarefulTried()
 
 	var mu sync.Mutex
 	var tried []string
@@ -174,9 +172,7 @@ func TestPluginCarefulPool(t *testing.T) {
 		if err := provider.SetCapCareful("factory", on); err != nil {
 			t.Fatal(err)
 		}
-		carefulTried.Lock()
-		carefulTried.at = nil
-		carefulTried.Unlock()
+		resetCarefulTried()
 	}
 
 	says(t, 40, 10, false)

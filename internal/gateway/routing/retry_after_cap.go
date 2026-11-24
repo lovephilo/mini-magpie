@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 import (
 	"net/http"
@@ -20,7 +20,7 @@ import (
 // limits' 429s alike. What magpie reads to rest an account (the held
 // try's header, restAfter) is read before here, so the account rests
 // exactly as long either way. Unset, nothing changes.
-func retryCapped(next http.Handler) http.Handler {
+func RetryCapped(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(&retryCapWriter{ResponseWriter: w}, r)
 	})
@@ -35,7 +35,7 @@ func (c *retryCapWriter) WriteHeader(code int) {
 	if !c.wrote {
 		c.wrote = true
 		if code >= 400 {
-			capRetryAfter(c.ResponseWriter.Header(), time.Now())
+			CapRetryAfter(c.ResponseWriter.Header(), time.Now())
 		}
 	}
 	c.ResponseWriter.WriteHeader(code)
@@ -52,10 +52,10 @@ func (c *retryCapWriter) Flush() { _ = http.NewResponseController(c.ResponseWrit
 // the connection's own writer (deadlines, Hijack).
 func (c *retryCapWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// capRetryAfter writes h's Retry-After, in seconds or as a date, down to
+// CapRetryAfter writes h's Retry-After, in seconds or as a date, down to
 // RetryAfterCap when it says to wait longer. A shorter one, or none, is
 // left as it is: the cap is never a floor.
-func capRetryAfter(h http.Header, now time.Time) {
+func CapRetryAfter(h http.Header, now time.Time) {
 	v := h.Get("Retry-After")
 	if v == "" {
 		return
