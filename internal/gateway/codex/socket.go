@@ -1,4 +1,4 @@
-package gateway
+package codex
 
 import (
 	"bytes"
@@ -52,13 +52,15 @@ import (
 // does too (codex_socket_keep.go). A message as big as one refused 1009
 // goes straight over HTTP to that host for codexSocketShun (codexTooBig).
 
-// codexSocketOff turns the socket off: the gateway's tests' fakes of the
-// ChatGPT backend speak HTTP, so TestMain sets it, and codex_socket_test
-// clears it.
-var codexSocketOff atomic.Bool
+// SocketOff controls whether Codex WebSocket turns are bypassed in favor of HTTP
+// (disabled by default in gateway integration tests whose fakes speak HTTP).
+var socketOff atomic.Bool
 
-// codexSocketBeta is the OpenAI-Beta Codex's WebSocket handshake carries.
-const codexSocketBeta = "responses_websockets=2026-02-06"
+// SetSocketOff enables or disables Codex WebSocket transport.
+func SetSocketOff(off bool) { socketOff.Store(off) }
+
+// SocketBeta is the OpenAI-Beta Codex's WebSocket handshake carries.
+const SocketBeta = "responses_websockets=2026-02-06"
 
 // codexSocketShun is how long a host that refused the handshake is
 // spoken HTTP before it is tried again.
@@ -112,7 +114,7 @@ func refusedTooBig(host string, size int) {
 	}
 }
 
-func codexShunned(host string) bool {
+func Shunned(host string) bool {
 	codexShunMu.Lock()
 	defer codexShunMu.Unlock()
 	until, ok := codexShun[host]
@@ -133,19 +135,53 @@ func shunCodexSocket(host string, why string) {
 	}
 }
 
-// codexSocket sends a streamed turn to the ChatGPT backend over its
+// ResetSocketState drains kept sockets and clears host shun and message-size
+// refusal caches (used by tests).
+func ResetSocketState() {
+	KeepDrain()
+	codexShunMu.Lock()
+	clear(codexShun)
+	clear(codexTooBig)
+	codexShunMu.Unlock()
+}
+
+// HopHeader reports whether k is an HTTP hop-by-hop header omitted from
+// upstream forwarding and WebSocket handshakes.
+func HopHeader(k string) bool {
+	switch http.CanonicalHeaderKey(k) {
+	case "Connection", "Keep-Alive", "Proxy-Connection", "Transfer-Encoding", "Upgrade", "Te", "Trailer", "Content-Length":
+		return true
+	}
+	return false
+}
+
+// SocketAccounting records upstream byte-transfer transitions between the
+// Responses WebSocket and HTTP fallback paths. Any nil callback is a no-op.
+type SocketAccounting struct {
+	ToSocket     func(context.Context)
+	ToHTTP       func(context.Context)
+	SentOnSocket func(ctx context.Context, only bool)
+	WroteSocket  func(ctx context.Context, n int)
+}
+
+// Socket sends a streamed turn to the ChatGPT backend over its
 // WebSocket, and one to a Responses provider whose Socket is set over
 // the same WebSocket at its Responses URL (#5781); every other request
-// goes through next.
-type codexSocket struct{ next http.RoundTripper }
+// goes through Next.
+type Socket struct {
+	Next       http.RoundTripper
+	BodyLimit  int
+	DecodeBody func(*http.Request) (io.ReadCloser, error)
+	Accounting SocketAccounting
+}
 
-func (t codexSocket) RoundTrip(req *http.Request) (*http.Response, error) {
-	if codexSocketOff.Load() || req.Method != http.MethodPost || req.GetBody == nil {
-		return t.next.RoundTrip(req)
+func (t Socket) RoundTrip(req *http.Request) (*http.Response, error) {
+	if socketOff.Load() || req.Method != http.MethodPost || req.GetBody == nil {
+		return t.Next.RoundTrip(req)
 	}
 	turn, shun := provider.SocketTurn(req)
-	if !turn || (shun && codexShunned(req.URL.Host)) {
-		return t.next.RoundTrip(req)
+	if !turn || (shun && Shunned(req.URL.Host)) {
+		return t.Next.RoundTrip(req)
 	}
 	res, err := t.overSocket(req, shun)
 	if res != nil && res.StatusCode == http.StatusOK && res.Header.Get("Content-Type") == "" &&
@@ -159,18 +195,24 @@ func (t codexSocket) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // overSocket is RoundTrip for a turn that may go over the socket; shun
 // says a refused handshake leaves the host to HTTP for a while.
-func (t codexSocket) overSocket(req *http.Request, shun bool) (*http.Response, error) {
+func (t Socket) overSocket(req *http.Request, shun bool) (*http.Response, error) {
 	overHTTP := false
-	toSocket(req.Context())
-	defer func() { sentOnSocket(req.Context(), !overHTTP) }()
+	if t.Accounting.ToSocket != nil {
+		t.Accounting.ToSocket(req.Context())
+	}
+	defer func() {
+		if t.Accounting.SentOnSocket != nil {
+			t.Accounting.SentOnSocket(req.Context(), !overHTTP)
+		}
+	}()
 	viaHTTP := func() (*http.Response, error) {
-		if !overHTTP {
-			toHTTP(req.Context())
+		if !overHTTP && t.Accounting.ToHTTP != nil {
+			t.Accounting.ToHTTP(req.Context())
 		}
 		overHTTP = true
-		return t.next.RoundTrip(req)
+		return t.Next.RoundTrip(req)
 	}
-	body, ok := codexSocketMessage(req)
+	body, ok := t.socketMessage(req)
 	if !ok {
 		return viaHTTP()
 	}
@@ -216,10 +258,10 @@ var (
 	errCodexSocketAgain = errors.New("codex: on a new socket")
 )
 
-// codexSocketMessage is req's turn as the body of the socket's
+// socketMessage is req's turn as the body of the socket's
 // response.create message, and false for a body that isn't a streamed
 // turn.
-func codexSocketMessage(req *http.Request) ([]byte, bool) {
+func (t Socket) socketMessage(req *http.Request) ([]byte, bool) {
 	rc, err := req.GetBody()
 	if err != nil {
 		return nil, false
@@ -227,17 +269,21 @@ func codexSocketMessage(req *http.Request) ([]byte, bool) {
 	defer rc.Close()
 	plain := rc
 	if enc := req.Header.Get("Content-Encoding"); enc != "" {
-		if !strings.EqualFold(enc, "zstd") {
+		if !strings.EqualFold(enc, "zstd") || t.DecodeBody == nil {
 			return nil, false
 		}
 		d := &http.Request{Header: http.Header{"Content-Encoding": {enc}}, Body: rc}
-		if plain, err = decodedBody(d); err != nil {
+		if plain, err = t.DecodeBody(d); err != nil {
 			return nil, false
 		}
 		defer plain.Close()
 	}
-	body, err := io.ReadAll(io.LimitReader(plain, defaultBodyLimit+1))
-	if err != nil || len(body) > defaultBodyLimit {
+	limit := t.BodyLimit
+	if limit <= 0 {
+		limit = 512 << 20
+	}
+	body, err := io.ReadAll(io.LimitReader(plain, int64(limit)+1))
+	if err != nil || len(body) > limit {
 		return nil, false
 	}
 	body = bytes.TrimSpace(body)
@@ -272,9 +318,9 @@ func codexCreate(body []byte) []byte {
 	return append(out, rest...)
 }
 
-// withoutClientMetadata is body with key gone from its client_metadata,
+// WithoutClientMetadata is body with key gone from its client_metadata,
 // every other byte as it was, and body itself when it has no such key.
-func withoutClientMetadata(body []byte, key string) []byte {
+func WithoutClientMetadata(body []byte, key string) []byte {
 	cm := gjson.GetBytes(body, "client_metadata")
 	if !cm.IsObject() || cm.Index <= 0 || !cm.Get(gjson.Escape(key)).Exists() {
 		return body
@@ -340,12 +386,12 @@ func codexSocketHeaders(req *http.Request) http.Header {
 			"X-Openai-Internal-Codex-Responses-Lite", "Host", "Openai-Beta":
 			continue
 		}
-		if hopHeader(k) || strings.HasPrefix(http.CanonicalHeaderKey(k), "Sec-Websocket-") {
+		if HopHeader(k) || strings.HasPrefix(http.CanonicalHeaderKey(k), "Sec-Websocket-") {
 			continue
 		}
 		h[k] = vs
 	}
-	h.Set("OpenAI-Beta", codexSocketBeta)
+	h.Set("OpenAI-Beta", SocketBeta)
 	return h
 }
 
@@ -353,7 +399,7 @@ func codexSocketHeaders(req *http.Request) http.Header {
 // carries on with key's conversation is kept for its next turn. A host
 // that refuses the handshake is left to HTTP for a while when shun says
 // so (a provider's Socket "on" never is).
-func (t codexSocket) socket(req *http.Request, msg []byte, key string, shape *codexTurnShape, shun bool) (*http.Response, error) {
+func (t Socket) socket(req *http.Request, msg []byte, key string, shape *codexTurnShape, shun bool) (*http.Response, error) {
 	// the socket may outlive the request, kept for the next turn: only
 	// the handshake ends with it
 	ctx, cancel := context.WithCancel(context.WithoutCancel(req.Context()))
@@ -361,7 +407,7 @@ func (t codexSocket) socket(req *http.Request, msg []byte, key string, shape *co
 	timer := time.AfterFunc(codexSocketDial, cancel)
 	u := *req.URL
 	c, hs, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
-		HTTPClient:      &http.Client{Transport: t.next, CheckRedirect: provider.KeepsCredentials},
+		HTTPClient:      &http.Client{Transport: t.Next, CheckRedirect: provider.KeepsCredentials},
 		HTTPHeader:      codexSocketHeaders(req),
 		CompressionMode: websocket.CompressionNoContextTakeover,
 	})
@@ -412,7 +458,7 @@ func (t codexSocket) socket(req *http.Request, msg []byte, key string, shape *co
 // turn sends msg on k and reads the frames ahead of the reply proper. On
 // a kept socket (reused), whatever fails before the reply is handed on
 // is errCodexSocketAgain.
-func (t codexSocket) turn(req *http.Request, k *codexKept, msg []byte, shape *codexTurnShape, reused bool) (*http.Response, error) {
+func (t Socket) turn(req *http.Request, k *codexKept, msg []byte, shape *codexTurnShape, reused bool) (*http.Response, error) {
 	ended := func(err error) error {
 		if req.Context().Err() != nil {
 			return req.Context().Err()
@@ -428,7 +474,9 @@ func (t codexSocket) turn(req *http.Request, k *codexKept, msg []byte, shape *co
 		k.close()
 		return nil, ended(err)
 	}
-	wroteSocket(req.Context(), len(msg))
+	if t.Accounting.WroteSocket != nil {
+		t.Accounting.WroteSocket(req.Context(), len(msg))
+	}
 	if trace != nil && trace.WroteRequest != nil {
 		trace.WroteRequest(httptrace.WroteRequestInfo{})
 	}
@@ -656,7 +704,7 @@ type codexSocketBody struct {
 	ctx     context.Context
 	k       *codexKept
 	shape   *codexTurnShape // nil: the socket isn't kept after the turn
-	output  []itemSum
+	output  []ItemSum
 	pending []byte
 	done    bool
 	err     error

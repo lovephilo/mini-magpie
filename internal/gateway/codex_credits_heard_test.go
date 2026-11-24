@@ -16,9 +16,12 @@ import (
 func heardUsage(t *testing.T, used map[string]float64) *sync.Map {
 	t.Helper()
 	var heard sync.Map
-	oldA, oldN := allowances, noteCodexCredits
-	t.Cleanup(func() { allowances, noteCodexCredits = oldA, oldN })
-	noteCodexCredits = func(agent, user string, on bool) { heard.Store(strings.ToLower(user), on) }
+	oldA := allowances
+	restoreCredits := setNoteCodexCredits(func(agent, user string, on bool) { heard.Store(strings.ToLower(user), on) })
+	t.Cleanup(func() {
+		allowances = oldA
+		restoreCredits()
+	})
 	allowances = func(string) map[string]provider.Allowance {
 		out := map[string]provider.Allowance{}
 		for u, n := range used {

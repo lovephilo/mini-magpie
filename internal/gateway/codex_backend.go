@@ -2132,14 +2132,6 @@ func apiKey(h http.Header) bool {
 	return strings.HasPrefix(strings.TrimPrefix(h.Get("Authorization"), "Bearer "), "sk-")
 }
 
-func hopHeader(k string) bool {
-	switch http.CanonicalHeaderKey(k) {
-	case "Connection", "Keep-Alive", "Proxy-Connection", "Transfer-Encoding", "Upgrade", "Te", "Trailer", "Content-Length":
-		return true
-	}
-	return false
-}
-
 // codexHeader is one of the headers Codex tells the ChatGPT backend about
 // a request by, which go on with it when a pool account signs it as they
 // do when Codex's own sign-in does (codexUpstream): x-openai-subagent (a
@@ -3765,7 +3757,7 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 	// which asks the turn's model itself, a summary where magpie's local
 	// one is only what was asked and the last reply
 	prev := !strings.HasPrefix(r.URL.Path, CodexPath+"/") && previousModelCompaction(r, body)
-	if msg, held := s.compactFails.held(key, model); held && !prev {
+	if msg, held := s.compactFails.Held(key, model); held && !prev {
 		log.Printf("codex compaction: %s", msg)
 		writeError(w, provider.Responses, http.StatusBadRequest, msg)
 		return
@@ -3892,7 +3884,7 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 		// nothing in it as "Unknown error" (outrageous_piglet on Discord);
 		// the vendor's code, param and Retry-After go with it
 		who, msg := compactFailure(body, rec)
-		s.compactFails.failed(key, rec.status, msg)
+		s.compactFails.Failed(key, rec.status, msg)
 		for k, vs := range rec.header {
 			if k != "Content-Length" && k != "Content-Type" {
 				w.Header()[k] = vs
@@ -3920,7 +3912,7 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 	if err != nil {
 		who, _ := compactFailure(body, rec)
 		msg := "compaction: " + who + ": " + err.Error() + ", so there is no summary"
-		s.compactFails.failed(key, http.StatusBadGateway, err.Error())
+		s.compactFails.Failed(key, http.StatusBadGateway, err.Error())
 		writeError(w, provider.Responses, 502, msg)
 		return
 	}
@@ -3968,7 +3960,7 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 	}
 	if strings.TrimSpace(sum.String()) == "" {
 		why := "the model wrote no summary" + answeredWith(res.Output)
-		s.compactFails.failed(key, http.StatusBadGateway, why)
+		s.compactFails.Failed(key, http.StatusBadGateway, why)
 		writeError(w, provider.Responses, 502, "compaction: "+why)
 		return
 	}
@@ -3981,10 +3973,10 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 			why += " (magpie's own)"
 		}
 		log.Printf("codex compaction: %s: %s", model, why)
-		s.compactFails.failed(key, 499, why)
+		s.compactFails.Failed(key, 499, why)
 		return
 	}
-	s.compactFails.done(key)
+	s.compactFails.Done(key)
 	id := res.ID
 	if id == "" {
 		id = fmt.Sprintf("resp_magpie_%d", time.Now().UnixNano())

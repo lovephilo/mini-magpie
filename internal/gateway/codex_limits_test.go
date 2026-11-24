@@ -118,7 +118,7 @@ func TestCodexLimitsHeard(t *testing.T) {
 		"event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\",\"rate_limits\":{\"primary\":{\"used_percent\":97.5,\"window_minutes\":300,\"reset_at\":1800003600},\"secondary\":{\"used_percent\":12}}}\n\n" +
 		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n"
 	var heard [][]provider.CodexLimit
-	tap := &codexLimitsTap{ReadCloser: io.NopCloser(&chunks{b: []byte(body), n: 7}), note: func(ls []provider.CodexLimit) { heard = append(heard, ls) }}
+	tap := &codexLimitsTap{ReadCloser: io.NopCloser(&chunks{b: []byte(body), n: 7}), Note: func(ls []provider.CodexLimit) { heard = append(heard, ls) }}
 	got, _ := io.ReadAll(tap)
 	if string(got) != body {
 		t.Fatalf("the reply changed:\n%s", got)

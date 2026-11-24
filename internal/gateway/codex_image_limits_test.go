@@ -17,13 +17,8 @@ import (
 // forgetImageHeard forgets every image window heard, now and when t ends.
 func forgetImageHeard(t *testing.T) {
 	t.Helper()
-	clear := func() {
-		codexImageHeard.Lock()
-		codexImageHeard.m = map[string]provider.CodexLimit{}
-		codexImageHeard.Unlock()
-	}
-	clear()
-	t.Cleanup(clear)
+	resetCodexImageHeard()
+	t.Cleanup(resetCodexImageHeard)
 }
 
 // imageRowOf is the image row of user's ChatGPT card as it is handed out.
@@ -64,9 +59,7 @@ func TestCodexImageRowFromA200sHeaders(t *testing.T) {
 	t.Cleanup(func() { provider.CodexBase = was })
 	var mu sync.Mutex
 	var chat []provider.CodexLimit
-	old := noteCodexLimits
-	noteCodexLimits = func(_, _ string, ls []provider.CodexLimit) { mu.Lock(); chat = append(chat, ls...); mu.Unlock() }
-	t.Cleanup(func() { noteCodexLimits = old })
+	t.Cleanup(setNoteCodexLimits(func(_, _ string, ls []provider.CodexLimit) { mu.Lock(); chat = append(chat, ls...); mu.Unlock() }))
 
 	if w := imageRowOf(t, "me@example.com"); w.Display != "Unknown" || w.ResetsAt != nil {
 		t.Fatalf("before any drawing the row = %+v", w)

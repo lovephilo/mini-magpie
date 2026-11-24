@@ -97,8 +97,7 @@ func TestCodexRelayedWindowsHeard(t *testing.T) {
 	t.Cleanup(func() { provider.CodexBase = was })
 	var mu sync.Mutex
 	var heard []string
-	old := noteCodexLimits
-	noteCodexLimits = func(agent, user string, ls []provider.CodexLimit) {
+	restore := setNoteCodexLimits(func(agent, user string, ls []provider.CodexLimit) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, l := range ls {
@@ -106,8 +105,8 @@ func TestCodexRelayedWindowsHeard(t *testing.T) {
 				heard = append(heard, agent+"/"+user)
 			}
 		}
-	}
-	t.Cleanup(func() { noteCodexLimits = old })
+	})
+	t.Cleanup(restore)
 
 	code, body := codexPost(t, `{"model":"gpt-5.5","stream":true,"input":"ping"}`)
 	if code != 200 || !strings.Contains(body, "pong") {

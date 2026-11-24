@@ -1,4 +1,4 @@
-package gateway
+package codex
 
 import (
 	"bytes"
@@ -8,11 +8,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/tidwall/gjson"
 )
+
+// ItemSum is a normalized SHA-256 digest of a Responses input/output item.
+type ItemSum [sha256.Size]byte
 
 // A conversation's socket to the ChatGPT backend is kept between its
 // turns, and a turn that carries on from the last one goes on it as only
@@ -47,11 +51,25 @@ import (
 // with no kept socket does.
 
 var (
-	// codexKeepIdle is how long a kept socket waits for its next turn
-	codexKeepIdle = 10 * time.Minute
+	// codexKeepIdleNS is how long a kept socket waits for its next turn (atomic nanoseconds).
+	codexKeepIdleNS atomic.Int64
 	// codexKeepAge is how long a socket is used, from its handshake
 	codexKeepAge = 55 * time.Minute
 )
+
+func init() {
+	codexKeepIdleNS.Store(int64(10 * time.Minute))
+}
+
+// KeepIdle returns how long an idle kept Codex WebSocket waits before closing.
+func KeepIdle() time.Duration { return time.Duration(codexKeepIdleNS.Load()) }
+
+// SetKeepIdle overrides the idle timeout for kept Codex WebSockets (for tests)
+// and returns a restore function.
+func SetKeepIdle(d time.Duration) func() {
+	prev := codexKeepIdleNS.Swap(int64(d))
+	return func() { codexKeepIdleNS.Store(prev) }
+}
 
 // codexKeepMax is how many sockets are kept at most.
 const codexKeepMax = 32
@@ -74,8 +92,8 @@ type codexKept struct {
 	once    sync.Once
 	timer   *time.Timer
 	fields  map[string]string
-	input   []itemSum
-	output  []itemSum
+	input   []ItemSum
+	output  []ItemSum
 	replyID string
 }
 
@@ -151,7 +169,7 @@ func codexKeepPut(k *codexKept) {
 		old.timer.Stop()
 	}
 	codexKeepPool[k.key] = k
-	k.timer = time.AfterFunc(codexKeepIdle, func() { codexKeepDrop(k) })
+	k.timer = time.AfterFunc(KeepIdle(), func() { codexKeepDrop(k) })
 	var evict *codexKept
 	if len(codexKeepPool) > codexKeepMax {
 		for _, e := range codexKeepPool {
@@ -184,8 +202,8 @@ func codexKeepDrop(k *codexKept) {
 	}
 }
 
-// codexKeepDrain lets every kept socket go.
-func codexKeepDrain() {
+// KeepDrain lets every kept socket go.
+func KeepDrain() {
 	codexKeepMu.Lock()
 	all := make([]*codexKept, 0, len(codexKeepPool))
 	for key, k := range codexKeepPool {
@@ -199,8 +217,8 @@ func codexKeepDrain() {
 	}
 }
 
-// codexKeptCount is how many sockets are kept.
-func codexKeptCount() int {
+// KeptCount is how many sockets are kept.
+func KeptCount() int {
 	codexKeepMu.Lock()
 	defer codexKeepMu.Unlock()
 	return len(codexKeepPool)
@@ -210,7 +228,7 @@ func codexKeptCount() int {
 type codexTurnShape struct {
 	fields map[string]string
 	input  []json.RawMessage
-	sums   []itemSum
+	sums   []ItemSum
 }
 
 // codexShape is body's shape, false for a body that is not continued
@@ -228,7 +246,7 @@ func codexShape(body []byte) (*codexTurnShape, bool) {
 	if json.Unmarshal(top["input"], &input) != nil {
 		return nil, false
 	}
-	s := &codexTurnShape{fields: map[string]string{}, input: input, sums: make([]itemSum, len(input))}
+	s := &codexTurnShape{fields: map[string]string{}, input: input, sums: make([]ItemSum, len(input))}
 	for k, v := range top {
 		switch k {
 		case "input", "client_metadata", "stream_options":
@@ -254,22 +272,22 @@ func codexShape(body []byte) (*codexTurnShape, bool) {
 // with neither its own id nor status (Codex sends its items back without
 // ids the backend gave), and nothing null, an empty list, annotations or
 // logprobs at any depth (Codex keeps none of them).
-func codexSocketItem(raw []byte) (itemSum, bool) {
+func codexSocketItem(raw []byte) (ItemSum, bool) {
 	var v any
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if d.Decode(&v) != nil {
-		return itemSum{}, false
+		return ItemSum{}, false
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return itemSum{}, false
+		return ItemSum{}, false
 	}
 	delete(m, "id")
 	delete(m, "status")
 	b, err := json.Marshal(codexSocketItemBare(m))
 	if err != nil {
-		return itemSum{}, false
+		return ItemSum{}, false
 	}
 	return sha256.Sum256(b), true
 }
@@ -359,10 +377,10 @@ func withField(body []byte, key string, raw []byte) []byte {
 }
 
 // codexReplyItem is a response.output_item.done frame's item's digest.
-func codexReplyItem(frame []byte) (itemSum, bool) {
+func codexReplyItem(frame []byte) (ItemSum, bool) {
 	it := gjson.GetBytes(frame, "item")
 	if !it.IsObject() {
-		return itemSum{}, false
+		return ItemSum{}, false
 	}
 	return codexSocketItem([]byte(it.Raw))
 }

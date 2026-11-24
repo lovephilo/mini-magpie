@@ -136,14 +136,10 @@ func (f *fakeSocketBackend) counts() (posts, sockets int) {
 
 func socketOn(t *testing.T) {
 	t.Helper()
-	codexSocketOff.Store(false)
+	setCodexSocketOff(false)
 	t.Cleanup(func() {
-		codexSocketOff.Store(true)
-		codexKeepDrain()
-		codexShunMu.Lock()
-		clear(codexShun)
-		clear(codexTooBig)
-		codexShunMu.Unlock()
+		setCodexSocketOff(true)
+		resetCodexSocketState()
 	})
 }
 

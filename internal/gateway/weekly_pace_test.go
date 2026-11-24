@@ -305,13 +305,5 @@ func TestUnknownCodexAccountIsAsked(t *testing.T) {
 // freshAnswered has no Codex account answered lately, until t ends.
 func freshAnswered(t *testing.T) {
 	t.Helper()
-	codexAnswered.Lock()
-	was := codexAnswered.m
-	codexAnswered.m = map[string]time.Time{}
-	codexAnswered.Unlock()
-	t.Cleanup(func() {
-		codexAnswered.Lock()
-		codexAnswered.m = was
-		codexAnswered.Unlock()
-	})
+	t.Cleanup(resetCodexAnswered())
 }

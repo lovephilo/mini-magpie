@@ -97,7 +97,7 @@ func TestCodexCompactLeftBeforeAnsweredStillCounts(t *testing.T) {
 	s := New()
 	key := compactKey([]byte(codexCompactOf("fake/m1", "thread-left")))
 	for range compactFailsMost - 1 {
-		s.compactFails.failed(key, 502, "the reply ended before it was complete")
+		s.compactFails.Failed(key, 502, "the reply ended before it was complete")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {

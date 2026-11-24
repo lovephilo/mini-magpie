@@ -1,4 +1,4 @@
-package gateway
+package codex
 
 import (
 	"net/http"
@@ -39,27 +39,27 @@ type codexTurnState struct {
 	at          time.Time
 }
 
-// codexTurnAccount is who a Codex account's request is signed as: the
+// TurnAccount is who a Codex account's request is signed as: the
 // account (agent and user) and the workspace it signs into, two seats of
 // one email being two accounts.
-func codexTurnAccount(p provider.Provider, signed http.Header) string {
+func TurnAccount(p provider.Provider, signed http.Header) string {
 	if p.Account == nil || p.Account.Agent != "codex" {
 		return ""
 	}
 	return p.Account.UsageAgent() + "\x00" + strings.ToLower(p.Account.User) + "\x00" + signed.Get("chatgpt-account-id")
 }
 
-// codexTurnOf is the turn a Codex request is of, "" when it doesn't say.
-func codexTurnOf(in http.Header, body []byte) string {
-	m := requestSessionMetadata(in, body)
-	if m.Turn == "" {
+// TurnKey encodes thread and turn into the turnstate lookup key, or "" if
+// turn is empty.
+func TurnKey(thread, turn string) string {
+	if turn == "" {
 		return ""
 	}
-	return m.Thread + "\x00" + m.Turn
+	return thread + "\x00" + turn
 }
 
-// heardCodexTurnState records the turn state acct's reply says for turn.
-func heardCodexTurnState(acct, turn string, res *http.Response) {
+// HeardTurnState records the turn state acct's reply says for turn.
+func HeardTurnState(acct, turn string, res *http.Response) {
 	if acct == "" || res == nil {
 		return
 	}
@@ -89,10 +89,10 @@ func heardCodexTurnState(acct, turn string, res *http.Response) {
 	}
 }
 
-// codexTurnStateOf is the turn state a request of turn goes to acct with:
+// TurnStateOf is the turn state a request of turn goes to acct with:
 // the one the agent sent (in, its headers) when acct's reply said it, else
 // the one acct's reply said for the turn, else "".
-func codexTurnStateOf(in http.Header, acct, turn string) string {
+func TurnStateOf(in http.Header, acct, turn string) string {
 	if acct == "" {
 		return ""
 	}

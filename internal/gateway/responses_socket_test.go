@@ -197,7 +197,7 @@ func TestResponsesProviderSocketReplyIsAStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := codexSocket{next: http.DefaultTransport}.RoundTrip(req)
+	res, err := newCodexSocket(http.DefaultTransport).RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}

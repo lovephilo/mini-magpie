@@ -186,9 +186,7 @@ func TestCodexKeptSocketIsTheAccounts(t *testing.T) {
 // one is let go once it has waited codexKeepIdle.
 func TestCodexKeptSocketLetGo(t *testing.T) {
 	socketOn(t)
-	was := codexKeepIdle
-	codexKeepIdle = 20 * time.Millisecond
-	t.Cleanup(func() { codexKeepIdle = was })
+	t.Cleanup(setCodexKeepIdle(20 * time.Millisecond))
 	f := &fakeSocketBackend{keep: true}
 	f.frames = keptReply(f)
 	chatgpt(t, f.ServeHTTP)

@@ -1,10 +1,13 @@
-package gateway
+package codex
 
 import (
 	"github.com/tidwall/gjson"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
+
+const additionalToolsItem = "additional_tools"
 
 // A ChatGPT account's backend refuses a tool name outside
 // ^[a-zA-Z0-9_.-]+\z, a call's in the history as much as a declared
@@ -14,9 +17,9 @@ import (
 // declared: from a translated reply's events (decoderFor), and from a
 // Responses reply relayed as it came (nsTidy's back).
 
-// codexNamesBack maps each declared tool's name the ChatGPT backend is
+// NamesBack maps each declared tool's name the ChatGPT backend is
 // given in its place back to the agent's; nil when none is renamed.
-func codexNamesBack(tools []Tool) map[string]string {
+func NamesBack(tools []protocol.Tool) map[string]string {
 	if len(tools) == 0 {
 		return nil
 	}
@@ -27,10 +30,10 @@ func codexNamesBack(tools []Tool) map[string]string {
 	return provider.CodexToolNamesBack(names)
 }
 
-// codexRenamedIn is codexNamesBack for body, a Responses request: the
+// RenamedIn is NamesBack for body, a Responses request: the
 // functions and custom tools it declares in tools or in an
 // additional_tools item.
-func codexRenamedIn(body []byte) map[string]string {
+func RenamedIn(body []byte) map[string]string {
 	var names []string
 	add := func(ts gjson.Result) {
 		ts.ForEach(func(_, t gjson.Result) bool {

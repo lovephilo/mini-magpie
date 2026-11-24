@@ -1,4 +1,4 @@
-package gateway
+package codex
 
 import (
 	"bytes"
@@ -36,10 +36,10 @@ import (
 // that has nothing left for Codex.
 var codexOutTypes = []string{"usage_limit_reached", "usage_not_included"}
 
-// codexOutRefusal is whether b, a refusal of a turn on p, is the ChatGPT
+// OutRefusal is whether b, a refusal of a turn on p, is the ChatGPT
 // backend saying p's account has nothing left for Codex, answered on the
 // Responses API it came on.
-func codexOutRefusal(p provider.Provider, proto provider.Protocol, status int, b []byte) bool {
+func OutRefusal(p provider.Provider, proto provider.Protocol, status int, b []byte) bool {
 	if proto != provider.Responses || p.Account == nil || p.Account.Agent != "codex" || status != http.StatusTooManyRequests && status != http.StatusForbidden {
 		return false
 	}
@@ -52,21 +52,22 @@ func codexOutRefusal(p provider.Provider, proto provider.Protocol, status int, b
 	return false
 }
 
-// writeCodexOut answers a codexOutRefusal as the backend did: its error
+// WriteOut answers an OutRefusal as the backend did: its error
 // object, its message magpie's msg, and the x-codex-* headers of h.
-func writeCodexOut(w http.ResponseWriter, h http.Header, status int, msg string, b []byte) int {
+// fallback is invoked when b cannot be rewritten in place.
+func WriteOut(w http.ResponseWriter, h http.Header, status int, msg string, b []byte, fallback func(http.ResponseWriter, provider.Protocol, int, string, []byte) int) int {
 	var e struct {
 		Error map[string]any `json:"error"`
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber() // resets_at as written, never through a float
 	if d.Decode(&e) != nil || e.Error == nil {
-		return writeVendorError(w, provider.Responses, status, msg, b)
+		return fallback(w, provider.Responses, status, msg, b)
 	}
 	e.Error["message"] = msg
 	out, err := json.Marshal(e)
 	if err != nil {
-		return writeVendorError(w, provider.Responses, status, msg, b)
+		return fallback(w, provider.Responses, status, msg, b)
 	}
 	for k, vs := range h {
 		if strings.HasPrefix(strings.ToLower(k), "x-codex-") {
