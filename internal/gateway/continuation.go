@@ -521,7 +521,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			// only reasoning nobody acts on: a text or a call the agent
 			// has would be said twice, and a continuation's prefill would
 			// be asked to go on with the loop
-			if !t.reasoning || spoke || cont.resume || reasks >= loopReasks || r.Context().Err() != nil || p.PassesErrors() {
+			if !t.Reasoning || spoke || cont.resume || reasks >= loopReasks || r.Context().Err() != nil || p.PassesErrors() {
 				return false
 			}
 			reasks++
@@ -543,8 +543,8 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			}
 			if h, ok := w.(*holdWriter); ok {
 				h.mu.Lock()
-				h.first.hidden = true
-				h.first.summarized = h.first.summarized || ev.Kind == KThink
+				h.first.Hidden = true
+				h.first.Summarized = h.first.Summarized || ev.Kind == KThink
 				h.mu.Unlock()
 			}
 		case KError:

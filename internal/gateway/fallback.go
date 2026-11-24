@@ -2677,7 +2677,7 @@ var errSlowStart = errors.New("let go: no first token in time")
 var errLooped = errors.New("ended: the reply was stuck in a loop")
 
 func newHoldWriter(w http.ResponseWriter, hold bool) *holdWriter {
-	return &holdWriter{w: w, hold: hold, header: http.Header{}, first: firstToken{start: time.Now()}}
+	return &holdWriter{w: w, hold: hold, header: http.Header{}, first: firstToken{Start: time.Now()}}
 }
 
 func (h *holdWriter) Header() http.Header { return h.header }
@@ -2762,7 +2762,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 		h.writeHeader(http.StatusOK)
 	}
 	if h.loop != nil && !h.whole && h.status < 400 {
-		if t, ok := h.loop.feed(b); ok {
+		if t, ok := h.loop.Feed(b); ok {
 			switch {
 			case h.reask != nil && h.reask(t):
 				h.reasked++
@@ -2775,7 +2775,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 		}
 	}
 	h.see(b)
-	h.first.see(b)
+	h.first.See(b)
 	h.heard = time.Now()
 	if h.wholeUnsure {
 		head := append(h.held.Bytes()[:h.held.Len():h.held.Len()], b...)
@@ -2800,7 +2800,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 		}
 		return len(b), nil
 	}
-	if h.first.first != 0 || h.passing {
+	if h.first.First != 0 || h.passing {
 		h.refusalAfter(b)
 	}
 	if h.passing {
@@ -2828,7 +2828,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 // answer: its loop was said as it came, unless the model's reasoning is
 // held for a refusal, and then it goes now.
 func (h *holdWriter) cutLoop(b []byte, t loopTrip) (int, error) {
-	msg := t.message()
+	msg := t.Message()
 	if h.passing {
 		h.sent(b)
 		h.w.Write(b)
@@ -2869,7 +2869,7 @@ func (h *holdWriter) cutLoop(b []byte, t loopTrip) (int, error) {
 // stream begun can't be followed by another's message_start or
 // response.created, so it ends with the loop's error, as before.
 func (h *holdWriter) mayReloop(t loopTrip) bool {
-	if !h.reloop || !t.reasoning || h.loop.spoke || h.alive == nil || h.ctx != nil && h.ctx.Err() != nil {
+	if !h.reloop || !t.Reasoning || h.loop.Spoke() || h.alive == nil || h.ctx != nil && h.ctx.Err() != nil {
 		return false
 	}
 	return !h.passing || h.alive.proto == provider.Chat
@@ -2882,7 +2882,7 @@ func (h *holdWriter) mayReloop(t loopTrip) bool {
 // found in, for the next try's stream to begin on a whole event.
 func (h *holdWriter) letGoLoop(b []byte) (int, error) {
 	if h.passing {
-		b = b[:max(len(b)-len(h.loop.pending), 0)]
+		b = b[:max(len(b)-h.loop.PendingLen(), 0)]
 		h.sent(b)
 		h.w.Write(b)
 		h.flush()
@@ -3166,7 +3166,7 @@ func (h *holdWriter) scan() {
 	}
 	// a group that asks the next member when one is slow to start holds
 	// the stream until then, for nothing of it to have reached the agent
-	waiting := h.firstWait > 0 && h.first.first == 0
+	waiting := h.firstWait > 0 && h.first.First == 0
 	if waiting {
 		longest = max(longest, h.firstWait+time.Second)
 	}
@@ -3824,7 +3824,7 @@ func (h *holdWriter) endStuck(quiet time.Duration) {
 // watch need know: its first content, anything sent on to the agent,
 // a failure, or a reply that isn't streamed.
 func (h *holdWriter) started() bool {
-	return h.first.first != 0 || h.passing || h.ended || h.failure != 0 || h.whole || h.status >= 400
+	return h.first.First != 0 || h.passing || h.ended || h.failure != 0 || h.whole || h.status >= 400
 }
 
 // endedIncomplete says a Responses event ends its reply cut short —
@@ -3866,22 +3866,6 @@ func endedIncomplete(ev []byte) (string, bool) {
 // incompleteReply opens what a reply wanted whole that ended incomplete
 // failed with (endedIncomplete).
 const incompleteReply = "the reply ended incomplete"
-
-// eventEnd is where the first whole event in b ends, or -1.
-func eventEnd(b []byte) int {
-	for i := 0; i+1 < len(b); i++ {
-		if b[i] != '\n' {
-			continue
-		}
-		if b[i+1] == '\n' {
-			return i + 2
-		}
-		if b[i+1] == '\r' && i+2 < len(b) && b[i+2] == '\n' {
-			return i + 3
-		}
-	}
-	return -1
-}
 
 const (
 	eventContent = iota

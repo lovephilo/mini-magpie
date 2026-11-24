@@ -4,6 +4,7 @@
 package wirejson
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -127,6 +128,27 @@ func InputItems(body []byte, f func(item []byte) bool) bool     { return inputIt
 func AnyInputItem(body []byte, f func(item []byte) bool) bool   { return anyInputItem(body, f) }
 func MemberOrNil(it []byte, key string) []byte                  { return memberOrNil(it, key) }
 func MarshalRaw(v any, escapeHTML bool) ([]byte, bool)          { return marshalRaw(v, escapeHTML) }
+
+// MarshalPlain is json.Marshal leaving <, > and & unescaped.
+func MarshalPlain(v any) ([]byte, error) {
+	if b, ok := marshalRaw(v, false); ok {
+		return b, nil
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(b.Bytes(), "\n"), nil
+}
+
+// DecodeNumbers decodes b into v preserving JSON numbers as json.Number.
+func DecodeNumbers(b []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	return dec.Decode(v)
+}
 func AppendJSONKey(dst []byte, key string, escapeHTML bool) ([]byte, bool) {
 	return appendJSONKey(dst, key, escapeHTML)
 }

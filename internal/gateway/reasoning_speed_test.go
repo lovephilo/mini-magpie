@@ -39,17 +39,17 @@ func TestReasoningSpeedEvidence(t *testing.T) {
 		{"no reasoning", []string{`data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n"}, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := firstToken{start: time.Now().Add(-time.Second)}
+			f := firstToken{Start: time.Now().Add(-time.Second)}
 			for _, ev := range c.events {
-				f.see([]byte(ev))
+				f.See([]byte(ev))
 			}
 			if c.paced {
-				f.start = f.start.Add(-time.Second)
+				f.Start = f.Start.Add(-time.Second)
 				for _, ev := range c.events {
-					f.see([]byte(ev))
+					f.See([]byte(ev))
 				}
 			}
-			if got := f.reasoningMs() > 0; got != c.want {
+			if got := f.ReasoningMs() > 0; got != c.want {
 				t.Fatalf("reasoning evidence=%v; want %v", got, c.want)
 			}
 		})
@@ -240,62 +240,62 @@ func TestReasoningPacingEdges(t *testing.T) {
 		{"below 100ms", 99 * time.Millisecond, false}, {"100ms", 100 * time.Millisecond, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := firstToken{start: time.Now().Add(-time.Second)}
-			f.see(thought)
-			f.start = time.Now().Add(-f.reasoning - c.gap)
-			f.see(thought)
-			if got := f.reasoningMs() > 0; got != c.want {
+			f := firstToken{Start: time.Now().Add(-time.Second)}
+			f.See(thought)
+			f.Start = time.Now().Add(-f.Reasoning - c.gap)
+			f.See(thought)
+			if got := f.ReasoningMs() > 0; got != c.want {
 				t.Fatalf("paced=%v; want %v", got, c.want)
 			}
 		})
 	}
-	f := firstToken{start: time.Now().Add(-time.Second)}
-	f.see(tool)
-	f.start = f.start.Add(-time.Second)
-	f.see(thought)
-	f.start = f.start.Add(-time.Second)
-	f.see(thought)
+	f := firstToken{Start: time.Now().Add(-time.Second)}
+	f.See(tool)
+	f.Start = f.Start.Add(-time.Second)
+	f.See(thought)
+	f.Start = f.Start.Add(-time.Second)
+	f.See(thought)
 	// reasoning after a tool call: the window still starts at the tool's
-	if got := f.reasoningMs(); got > 0 && got < f.first.Milliseconds() {
-		t.Fatalf("a tool-first turn's window starts at its later reasoning: %d < %d", got, f.first.Milliseconds())
+	if got := f.ReasoningMs(); got > 0 && got < f.First.Milliseconds() {
+		t.Fatalf("a tool-first turn's window starts at its later reasoning: %d < %d", got, f.First.Milliseconds())
 	}
 	// Two writes after a long quiet start still form a burst below the decode minimum.
-	f = firstToken{start: time.Now().Add(-14 * time.Second)}
-	f.see(thought)
-	f.see(thought)
-	if f.reasoningMs() != 0 {
+	f = firstToken{Start: time.Now().Add(-14 * time.Second)}
+	f.See(thought)
+	f.See(thought)
+	if f.ReasoningMs() != 0 {
 		t.Fatal("buffered reasoning acquired timing")
 	}
 }
 
 func TestSlowReleasedReasoningIsUntimed(t *testing.T) {
-	f := firstToken{start: time.Now().Add(-time.Second)}
+	f := firstToken{Start: time.Now().Add(-time.Second)}
 	thought := []byte(`data: {"choices":[{"delta":{"reasoning_content":"one visible thought"}}]}` + "\n\n")
-	f.see(thought)
-	first := f.reasoning
+	f.See(thought)
+	first := f.Reasoning
 	for i := 0; i < 40; i++ {
-		f.start = time.Now().Add(-first - 10*time.Second - time.Duration(i)*6*time.Millisecond)
-		f.see(thought)
+		f.Start = time.Now().Add(-first - 10*time.Second - time.Duration(i)*6*time.Millisecond)
+		f.See(thought)
 	}
 	end := first.Milliseconds() + 10250
-	n, w := usage.DecodeOf(500, 450, end, first.Milliseconds(), 0, f.flowFor(450), f.reasoningMs())
+	n, w := usage.DecodeOf(500, 450, end, first.Milliseconds(), 0, f.FlowFor(450), f.ReasoningMs())
 	if n != 0 || w != 0 {
-		t.Fatalf("held reasoning inflated speed: %d/%d flow=%d", n, w, f.flowFor(450))
+		t.Fatalf("held reasoning inflated speed: %d/%d flow=%d", n, w, f.FlowFor(450))
 	}
 }
 
 func TestEncryptedReasoningWithoutTokenDetails(t *testing.T) {
-	f := firstToken{start: time.Now().Add(-time.Second)}
-	f.see([]byte(`data: {"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"synthetic-seal"}}` + "\n\n"))
-	if !f.hidden {
+	f := firstToken{Start: time.Now().Add(-time.Second)}
+	f.See([]byte(`data: {"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"synthetic-seal"}}` + "\n\n"))
+	if !f.Hidden {
 		t.Fatal("encrypted reasoning discarded its hidden marker")
 	}
 }
 
 func TestGeminiSummaryWithoutThoughtCount(t *testing.T) {
-	f := firstToken{start: time.Now().Add(-time.Second)}
-	f.see([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"visible summary","thought":true}]}}]}` + "\n\n"))
-	if !f.hidesReasoning(provider.Gemini, 0) || !f.hidesReasoning(provider.Gemini, 7) || f.reasoningMs() != 0 {
+	f := firstToken{Start: time.Now().Add(-time.Second)}
+	f.See([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"visible summary","thought":true}]}}]}` + "\n\n"))
+	if !f.HidesReasoning(provider.Gemini, 0) || !f.HidesReasoning(provider.Gemini, 7) || f.ReasoningMs() != 0 {
 		t.Fatal("Gemini summary timed without its hidden thought count")
 	}
 }
@@ -347,7 +347,7 @@ func TestResponsesToolWithoutReasoningStillTimed(t *testing.T) {
 }
 
 func TestMultipleVisibleReasoningBlocks(t *testing.T) {
-	f := firstToken{start: time.Now().Add(-time.Second)}
+	f := firstToken{Start: time.Now().Add(-time.Second)}
 	for i, ev := range []string{
 		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
 		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"first thought"}}`,
@@ -355,12 +355,12 @@ func TestMultipleVisibleReasoningBlocks(t *testing.T) {
 		`data: {"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}`,
 		`data: {"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"second thought"}}`,
 	} {
-		f.start = time.Now().Add(-time.Second - time.Duration(i)*150*time.Millisecond)
-		f.see([]byte(ev + "\n\n"))
+		f.Start = time.Now().Add(-time.Second - time.Duration(i)*150*time.Millisecond)
+		f.See([]byte(ev + "\n\n"))
 	}
 	// from the first block's start, when the model began to think
-	if first := f.reasoningMs(); first < 1000 || first >= 1150 || first > f.first.Milliseconds() {
-		t.Fatalf("multiple visible blocks lost their first reasoning time: %d (first content %d)", first, f.first.Milliseconds())
+	if first := f.ReasoningMs(); first < 1000 || first >= 1150 || first > f.First.Milliseconds() {
+		t.Fatalf("multiple visible blocks lost their first reasoning time: %d (first content %d)", first, f.First.Milliseconds())
 	}
 }
 
@@ -393,13 +393,13 @@ func TestLiveVisibleReasoningFixture(t *testing.T) {
 	for i, e := range sample.Events {
 		delta, _ := json.Marshal(e.Delta)
 		set := time.Now()
-		f.start = set.Add(-time.Duration(e.At) * time.Millisecond)
-		f.see([]byte(`data: {"choices":[{"delta":{"reasoning_content":` + string(delta) + `}}]}` + "\n\n"))
+		f.Start = set.Add(-time.Duration(e.At) * time.Millisecond)
+		f.See([]byte(`data: {"choices":[{"delta":{"reasoning_content":` + string(delta) + `}}]}` + "\n\n"))
 		if i == 0 {
 			slack = time.Since(set).Milliseconds() + 1
 		}
 	}
-	if got, at := f.reasoningMs(), sample.Events[0].At; got < at || got > at+slack {
+	if got, at := f.ReasoningMs(), sample.Events[0].At; got < at || got > at+slack {
 		t.Fatalf("live reasoning fixture lost its start: %d/%d (+%d ms passing)", got, at, slack)
 	}
 	// its 731 ms came after a 6.8 s wait, which tells no speed: under a
@@ -448,27 +448,27 @@ func TestCodexPreambleThenReasoningTellsSpeed(t *testing.T) {
 		if reasoned == 0 && strings.Contains(string(e.Data), `"type":"reasoning"`) {
 			reasoned = e.At
 		}
-		f.start = time.Now().Add(-time.Duration(e.At) * time.Millisecond)
-		f.see([]byte("data: " + string(e.Data) + "\n\n"))
+		f.Start = time.Now().Add(-time.Duration(e.At) * time.Millisecond)
+		f.See([]byte("data: " + string(e.Data) + "\n\n"))
 	}
 	rec := sample.Record
-	ttft, text := f.ms()
-	if !f.hidesReasoning(provider.Responses, rec.Reasoning) {
+	ttft, text := f.Ms()
+	if !f.HidesReasoning(provider.Responses, rec.Reasoning) {
 		t.Fatal("the reasoning after the preamble was not seen")
 	}
-	think := f.reasoningMs()
+	think := f.ReasoningMs()
 	if think < reasoned || think > reasoned+50 {
 		t.Fatalf("reasoning seen from %d ms; want the reasoning item's start, %d", think, reasoned)
 	}
-	n, w := usage.DecodeOf(rec.Out, rec.Reasoning, rec.Ms, ttft, text, f.flowFor(rec.Reasoning), think)
+	n, w := usage.DecodeOf(rec.Out, rec.Reasoning, rec.Ms, ttft, text, f.FlowFor(rec.Reasoning), think)
 	if n != rec.Out || w < rec.Ms-ttft-50 || w > rec.Ms-ttft {
-		t.Fatalf("speed counted %d/%d; want all %d tokens from the first output, %d ms (ttft %d, text %d, flow %d)", n, w, rec.Out, rec.Ms-ttft, ttft, text, f.flowFor(rec.Reasoning))
+		t.Fatalf("speed counted %d/%d; want all %d tokens from the first output, %d ms (ttft %d, text %d, flow %d)", n, w, rec.Out, rec.Ms-ttft, ttft, text, f.FlowFor(rec.Reasoning))
 	}
 	// 1,239 tokens over about 18.4 s
 	if s := float64(n) / (float64(w) / 1000); s < 55 || s > 80 {
 		t.Fatalf("speed %.0f tok/s", s)
 	}
-	row := usage.Record{Output: rec.Out, Reasoning: rec.Reasoning, Millis: rec.Ms, TTFT: ttft, FirstText: text, Flow: f.flowFor(rec.Reasoning), FirstReasoning: think, ReasoningHidden: true, Status: 200}
+	row := usage.Record{Output: rec.Out, Reasoning: rec.Reasoning, Millis: rec.Ms, TTFT: ttft, FirstText: text, Flow: f.FlowFor(rec.Reasoning), FirstReasoning: think, ReasoningHidden: true, Status: 200}
 	if rn, rw := row.Decode(); rn != n || rw != w {
 		t.Fatalf("the row counts %d/%d, the stream %d/%d", rn, rw, n, w)
 	}

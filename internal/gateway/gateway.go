@@ -3819,8 +3819,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		if firstBegan.IsZero() {
 			firstBegan = began
 		}
-		hw.first.start = began
-		hw.first.onFirst = s.trace.firstContent(tr)
+		hw.first.Start = began
+		hw.first.OnFirst = s.trace.firstContent(tr)
 		// when the request that last went out began to (GetConn), and
 		// when its body was written
 		var asking, asked, wrote atomic.Int64
@@ -4388,18 +4388,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		wentAs = wireName(c.model, at.model, asName)
 		try.Wire = wentAs
 		try.Swapped, try.Routed = swapped(asName, call.Usage.Served) && !usage.ListedAs(c.p.ID, c.model, call.Usage.Served), usage.GroupRouted(asName, call.Usage.Served)
-		try.TTFT, try.FirstText = hw.first.ms()
-		try.FirstReasoning = hw.first.reasoningMs()
-		try.ReasoningHidden = hw.first.hidesReasoning(call.To, call.Usage.billed().Reasoning)
+		try.TTFT, try.FirstText = hw.first.Ms()
+		try.FirstReasoning = hw.first.ReasoningMs()
+		try.ReasoningHidden = hw.first.HidesReasoning(call.To, call.Usage.billed().Reasoning)
 		call.ReasoningHidden = try.ReasoningHidden
-		try.Flow = hw.first.flowFor(call.Usage.Reasoning)
+		try.Flow = hw.first.FlowFor(call.Usage.Reasoning)
 		call.Flow = try.Flow
 		// the request's, from when it came as its ms are: the time before
 		// this try, the ones that failed first, is in it
-		call.TTFT, call.FirstText = sinceStart(began.Sub(start), hw.first.first), sinceStart(began.Sub(start), hw.first.text)
+		call.TTFT, call.FirstText = sinceStart(began.Sub(start), hw.first.First), sinceStart(began.Sub(start), hw.first.Text)
 		call.FirstReasoning = 0
 		if try.FirstReasoning > 0 {
-			call.FirstReasoning = sinceStart(began.Sub(start), hw.first.think)
+			call.FirstReasoning = sinceStart(began.Sub(start), hw.first.Think)
 		}
 		// A try that fails from here and hands the request on, to another
 		// account or member or the same one again, is in the ledger with

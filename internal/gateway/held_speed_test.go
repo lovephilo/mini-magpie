@@ -236,13 +236,13 @@ func TestKimiHeldBurstAtJohnsTimes(t *testing.T) {
 			steps, out := sh.steps(first, end)
 			for _, s := range steps {
 				// as if the request were s.at ago
-				f.start = time.Now().Add(-s.at)
-				f.see([]byte(strings.Join(s.events, "\n\n") + "\n\n"))
+				f.Start = time.Now().Add(-s.at)
+				f.See([]byte(strings.Join(s.events, "\n\n") + "\n\n"))
 			}
 			reasoning := sh.reasoning
-			ttft, text := f.ms()
+			ttft, text := f.Ms()
 			ms := end.Milliseconds()
-			flow := f.flowFor(reasoning)
+			flow := f.FlowFor(reasoning)
 			n, w := usage.DecodeOf(out, reasoning, ms, ttft, text, flow)
 			got := 0.0
 			if w > 0 {

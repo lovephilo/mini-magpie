@@ -104,20 +104,6 @@ func undefer(tm map[string]any) {
 	}
 }
 
-// marshalPlain is json.Marshal leaving <, > and & as they are.
-func marshalPlain(v any) ([]byte, error) {
-	if b, ok := marshalRaw(v, false); ok {
-		return b, nil
-	}
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(b.Bytes(), "\n"), nil
-}
-
 // searchTidy turns, in a relayed Responses stream, the model's calls to the
 // tool_search function back into the tool_search_calls Codex runs. Lines
 // pass as they came unless one carries such a call.

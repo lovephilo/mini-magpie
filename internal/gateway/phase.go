@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"encoding/json"
 
 	"github.com/tidwall/gjson"
 )
@@ -114,26 +113,6 @@ func (t *phaseTidy) write(b []byte) []byte {
 	return out
 }
 
-// tidyEvents is each whole event in buf through event, and buf's part of
-// an event that hasn't ended, moved to buf's front so the next write
-// appends into the same bytes. What event gives may be its ev, a slice of
-// buf, so it is copied out before buf is written again.
-func tidyEvents(buf []byte, event func(ev []byte) []byte) (out, rest []byte) {
-	at := 0
-	for {
-		n := eventEnd(buf[at:])
-		if n < 0 {
-			break
-		}
-		if out == nil {
-			out = make([]byte, 0, len(buf))
-		}
-		out = append(out, event(buf[at:at+n])...)
-		at += n
-	}
-	return out, append(buf[:0], buf[at:]...)
-}
-
 func (t *phaseTidy) flush() []byte {
 	b := t.buf
 	t.buf = nil
@@ -147,54 +126,6 @@ func (t *phaseTidy) flush() []byte {
 	// ended the turn, so it goes as it came
 	out := t.release("")
 	return append(out, b...)
-}
-
-// eventData is an event's data, joined as SSE joins it. An event of one
-// data line, as nearly every upstream's is, gets ev's own bytes, so what
-// it gives is only read.
-func eventData(ev []byte) []byte {
-	var data, first []byte
-	n := 0
-	for rest := ev; len(rest) > 0; {
-		var line []byte
-		line, rest, _ = bytes.Cut(rest, []byte("\n"))
-		d, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r"), []byte("data:"))
-		if !ok {
-			continue
-		}
-		d = bytes.TrimPrefix(d, []byte(" "))
-		switch n {
-		case 0:
-			first = d
-		case 1:
-			data = append(append(append([]byte(nil), first...), '\n'), d...)
-		default:
-			data = append(append(data, '\n'), d...)
-		}
-		n++
-	}
-	if n == 1 {
-		return first
-	}
-	return data
-}
-
-// withData is ev with its data lines put back as data.
-func withData(ev, data []byte) []byte {
-	var out []byte
-	put := false
-	for _, line := range bytes.SplitAfter(ev, []byte("\n")) {
-		body := bytes.TrimRight(line, "\r\n")
-		if bytes.HasPrefix(body, []byte("data:")) {
-			if !put {
-				out = append(append(append(out, "data: "...), data...), line[len(body):]...)
-				put = true
-			}
-			continue
-		}
-		out = append(out, line...)
-	}
-	return out
 }
 
 func (t *phaseTidy) event(ev []byte) []byte {
@@ -302,10 +233,4 @@ func phaseWhole(b []byte) ([]byte, bool) {
 	}
 	nb, err := marshalPlain(res)
 	return nb, err == nil
-}
-
-func decodeNumbers(b []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	return dec.Decode(v)
 }

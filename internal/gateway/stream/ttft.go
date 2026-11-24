@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 // Time to first token (#196): how long a streamed reply took to begin —
 // the first of its text, reasoning or a tool call — and to show its first
@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -19,41 +20,41 @@ import (
 // that is all tool calls has no text to wait for.
 const firstMost = 8 << 20
 
-// firstToken times a stream's first content and first text from start,
+// FirstToken times a stream's first content and first text from Start,
 // and when the rest of its content came (flowMs).
-type firstToken struct {
-	onFirst                  func(int64)
-	start                    time.Time
-	first                    time.Duration // to the first content; 0 until it comes
-	text                     time.Duration // to the first text
-	reasoning, lastReasoning time.Duration
-	// think: the first sign of reasoning of any kind, seen or sealed — a
+type FirstToken struct {
+	OnFirst                  func(int64)
+	Start                    time.Time
+	First                    time.Duration // to the first content; 0 until it comes
+	Text                     time.Duration // to the first text
+	Reasoning, lastReasoning time.Duration
+	// Think: the first sign of reasoning of any kind, seen or sealed — a
 	// reasoning delta, a Responses reasoning item's start, an Anthropic
 	// thinking block's start, a Gemini thought — before or after the first
 	// text. A reply's speed is all its output over the time from its first
 	// output of any kind, this or its first content, to its end
 	// (usage.DecodeOf, Archivemylife on X: reasoning and tool calls are
 	// tokens too); 0 when the reply showed no sign of when it reasoned
-	think time.Duration
-	// marked: think is a reasoning item's or thinking block's start, or
+	Think time.Duration
+	// marked: Think is a reasoning item's or thinking block's start, or
 	// sealed thinking, which come as the model begins to think; else it is
 	// a reasoning delta, which tells when only once the deltas span 100 ms
-	// (reasoningMs)
+	// (ReasoningMs)
 	marked bool
-	// lastThink: the last sign of reasoning, which with think says whether
+	// lastThink: the last sign of reasoning, which with Think says whether
 	// the deltas were paced or one burst
 	lastThink time.Duration
-	hidden    bool // redacted thinking cannot be timed by its visible portion
-	// summarized: the reasoning shown was a summary translated from another
+	Hidden    bool // redacted thinking cannot be timed by its visible portion
+	// Summarized: the reasoning shown was a summary translated from another
 	// protocol (continuation's summaryUpstream), whose thinking block opens
 	// at the summary's first words, after the reasoning it sums up began, so
 	// it tells no start (#1463)
-	summarized bool
+	Summarized bool
 	// again: the reply reasoned again after its first text (a Codex
 	// preamble, "I'll look at the tests", then its thinking, then a tool
 	// call: Archivemylife on X), and nothing has come after that
 	// reasoning yet. The answer the speed is counted over starts at what
-	// comes next, so text then moves to it: counted from the preamble, the
+	// comes next, so Text then moves to it: counted from the preamble, the
 	// window held the thinking, and the reply read as one burst at its
 	// end and told no speed
 	again bool
@@ -67,14 +68,20 @@ type firstToken struct {
 	sum  int
 }
 
+// Off reports whether FirstToken stopped reading (non-stream reply or size cap hit).
+func (f *FirstToken) Off() bool { return f.off }
+
+// HasPending reports whether FirstToken still holds incomplete trailing SSE bytes.
+func (f *FirstToken) HasPending() bool { return f.pend != nil }
+
 // flowMark is how many bytes of content events had come by at.
 type flowMark struct {
 	at  time.Duration
 	sum int
 }
 
-// see reads what was written of the reply.
-func (f *firstToken) see(b []byte) {
+// See reads what was written of the reply.
+func (f *FirstToken) See(b []byte) {
 	if f.off || len(b) == 0 {
 		return
 	}
@@ -93,21 +100,21 @@ func (f *firstToken) see(b []byte) {
 		return
 	}
 	f.pend = append(f.pend, b...)
-	d := max(time.Since(f.start), time.Millisecond)
+	d := max(time.Since(f.Start), time.Millisecond)
 	for !f.off {
-		end := eventEnd(f.pend)
+		end := EventEnd(f.pend)
 		if end < 0 {
 			break
 		}
 		ev := f.pend[:end]
 		f.pend = f.pend[end:]
-		if f.text > 0 {
+		if f.Text > 0 {
 			// the first text is known: what is left to tell is when the
 			// rest came, which a quicker look tells, and whether the reply
 			// reasoned again after it (again)
 			if mayReason(ev) {
-				_, _, reasoning, hidden := timingKind(ev)
-				f.hidden = f.hidden || hidden
+				_, _, reasoning, hidden := TimingKind(ev)
+				f.Hidden = f.Hidden || hidden
 				if reasoning || hidden || reasoningItem(ev) || thinkingBlock(ev) {
 					f.again, f.lastReasoning = true, d
 					if !reasoning || hidden || !summaryPart(ev) {
@@ -122,36 +129,36 @@ func (f *firstToken) see(b []byte) {
 			if flowContent(ev) {
 				f.mark(d, len(ev))
 				if f.again {
-					f.text, f.again = d, false
+					f.Text, f.again = d, false
 				}
 			}
 			continue
 		}
-		content, text, reasoning, hidden := timingKind(ev)
-		f.hidden = f.hidden || hidden
+		content, text, reasoning, hidden := TimingKind(ev)
+		f.Hidden = f.Hidden || hidden
 		if hidden || mayReason(ev) && (reasoningItem(ev) || thinkingBlock(ev)) {
 			f.thought(d, true)
 		} else if reasoning && !summaryPart(ev) {
 			f.thought(d, false)
 		}
 		if reasoning {
-			if f.reasoning == 0 {
-				f.reasoning = d
+			if f.Reasoning == 0 {
+				f.Reasoning = d
 			}
 			f.lastReasoning = d
 		}
 		if !content && !text {
 			continue
 		}
-		if f.first == 0 {
-			f.first = d
-			if f.onFirst != nil {
-				f.onFirst(d.Milliseconds())
+		if f.First == 0 {
+			f.First = d
+			if f.OnFirst != nil {
+				f.OnFirst(d.Milliseconds())
 			}
 		}
 		f.mark(d, len(ev))
 		if text {
-			f.text = d
+			f.Text = d
 		}
 	}
 	if len(f.pend) == 0 {
@@ -161,23 +168,23 @@ func (f *firstToken) see(b []byte) {
 
 // mayReason: an event that can carry reasoning, or a reasoning item's
 // start or end, told by a look rather than a parse, so the events of an
-// answer after its first text are still only looked at (see).
+// answer after its first text are still only looked at (See).
 func mayReason(ev []byte) bool {
-	return bodyHas(ev, "reasoning") || bodyHas(ev, "thinking") || bodyHas(ev, "encrypted_content") || bodyHas(ev, `"thought"`)
+	return wirejson.BodyHas(ev, "reasoning") || wirejson.BodyHas(ev, "thinking") || wirejson.BodyHas(ev, "encrypted_content") || wirejson.BodyHas(ev, `"thought"`)
 }
 
 // summaryPart: a Responses reasoning summary's words or a Gemini thought,
 // a summary written after some of the reasoning it sums up, so its first
-// words tell no start of it (hidesReasoning, #1463). A Responses reasoning
+// words tell no start of it (HidesReasoning, #1463). A Responses reasoning
 // item's start, before its summary, does.
 func summaryPart(ev []byte) bool {
-	return bodyHas(ev, "reasoning_summary") || bodyHas(ev, `"candidates"`) && bodyHas(ev, `"thought"`)
+	return wirejson.BodyHas(ev, "reasoning_summary") || wirejson.BodyHas(ev, `"candidates"`) && wirejson.BodyHas(ev, `"thought"`)
 }
 
 // reasoningItem: a Responses reasoning item's start or end, which streams
 // nothing of the thinking it holds when its summary is off.
 func reasoningItem(ev []byte) bool {
-	if !bodyHas(ev, "output_item.") {
+	if !wirejson.BodyHas(ev, "output_item.") {
 		return false
 	}
 	_, data := eventParts(ev)
@@ -192,7 +199,7 @@ func reasoningItem(ev []byte) bool {
 // thinkingBlock: an Anthropic thinking block's start, which comes as the
 // model begins to think, whether its thinking then streams or is omitted.
 func thinkingBlock(ev []byte) bool {
-	if !bodyHas(ev, "content_block_start") {
+	if !wirejson.BodyHas(ev, "content_block_start") {
 		return false
 	}
 	_, data := eventParts(ev)
@@ -206,9 +213,9 @@ func thinkingBlock(ev []byte) bool {
 
 // thought notes a sign of reasoning at d, the first one kept; marked
 // says it is a start or sealed thinking rather than a delta.
-func (f *firstToken) thought(d time.Duration, marked bool) {
-	if f.think == 0 {
-		f.think, f.marked = d, marked
+func (f *FirstToken) thought(d time.Duration, marked bool) {
+	if f.Think == 0 {
+		f.Think, f.marked = d, marked
 	}
 	f.lastThink = d
 }
@@ -218,7 +225,7 @@ func (f *firstToken) thought(d time.Duration, marked bool) {
 const flowMost = 1 << 16
 
 // mark counts n bytes of content as come by d.
-func (f *firstToken) mark(d time.Duration, n int) {
+func (f *FirstToken) mark(d time.Duration, n int) {
 	f.sum += n
 	if k := len(f.flow); k > 0 && f.flow[k-1].at == d {
 		f.flow[k-1].sum = f.sum
@@ -236,7 +243,7 @@ func (f *firstToken) mark(d time.Duration, n int) {
 // The end of a reply (Responses' response.completed, which says the whole
 // reply again) carries none.
 func flowContent(ev []byte) bool {
-	return bodyHas(ev, "delta") || bodyHas(ev, `"parts"`)
+	return wirejson.BodyHas(ev, "delta") || wirejson.BodyHas(ev, `"parts"`)
 }
 
 // flowMs is how long the content of a reply took to come from its decode's
@@ -247,7 +254,7 @@ func flowContent(ev []byte) bool {
 // tok/s from Kimi Code) — gets next to none, and tells no speed
 // (usage.DecodeOf). At least 1 when told; 0 when it can't be: no content
 // after from, or a stream read too far to keep (flowMost, firstMost).
-func (f *firstToken) flowMs(from int64) int64 {
+func (f *FirstToken) flowMs(from int64) int64 {
 	if from <= 0 || len(f.flow) == 0 || f.read > firstMost {
 		return 0
 	}
@@ -274,25 +281,27 @@ func (f *firstToken) flowMs(from int64) int64 {
 	return max(span.Milliseconds()*10/8, 1)
 }
 
-// ms are the two as milliseconds from start, 0 for none.
-func (f *firstToken) ms() (first, text int64) {
-	return f.first.Milliseconds(), f.text.Milliseconds()
+// Ms returns first-content and first-text times as milliseconds from Start, 0 for none.
+func (f *FirstToken) Ms() (first, text int64) {
+	return f.First.Milliseconds(), f.Text.Milliseconds()
 }
 
-// firstKind says whether a server-sent event of a reply, in any protocol an
+// FirstKind says whether a server-sent event of a reply, in any protocol an
 // agent speaks, carries content — text, reasoning or a tool call — and
 // whether that is text the reader sees.
-func firstKind(ev []byte) (content, text bool) {
-	content, text, _, _ = timingKind(ev)
+func FirstKind(ev []byte) (content, text bool) {
+	content, text, _, _ = TimingKind(ev)
 	return
 }
 
-func timingKind(ev []byte) (content, text, reasoning, hidden bool) {
+// TimingKind classifies an SSE event across all gateway protocols for TTFT,
+// text, reasoning, and redacted/sealed reasoning timing.
+func TimingKind(ev []byte) (content, text, reasoning, hidden bool) {
 	name, data := eventParts(ev)
 	// only deltas, a tool call's start and Gemini's parts carry any: the
 	// rest go by unread
-	if len(data) == 0 || !(bodyHas(data, "delta") || bodyHas(data, `"parts"`) ||
-		bodyHas(data, "content_block_start") || bodyHas(data, "output_item.added") || bodyHas(data, "encrypted_content")) {
+	if len(data) == 0 || !(wirejson.BodyHas(data, "delta") || wirejson.BodyHas(data, `"parts"`) ||
+		wirejson.BodyHas(data, "content_block_start") || wirejson.BodyHas(data, "output_item.added") || wirejson.BodyHas(data, "encrypted_content")) {
 		return false, false, false, hidden
 	}
 	var v struct {
@@ -419,17 +428,17 @@ func filled(raw json.RawMessage) bool {
 	return true
 }
 
-// flowFor is flowMs from where a reply's speed is counted from, as
+// FlowFor is flowMs from where a reply's speed is counted from, as
 // usage.DecodeOf counts it: its first text when it reasoned, else its
 // first content.
-func (f *firstToken) flowFor(reasoning int) int64 {
-	if reasoning > 0 && f.text > 0 {
-		return f.flowMs(f.text.Milliseconds())
+func (f *FirstToken) FlowFor(reasoning int) int64 {
+	if reasoning > 0 && f.Text > 0 {
+		return f.flowMs(f.Text.Milliseconds())
 	}
-	return f.flowMs(f.first.Milliseconds())
+	return f.flowMs(f.First.Milliseconds())
 }
 
-// hidesReasoning excludes sealed thinking and Responses summaries even when
+// HidesReasoning excludes sealed thinking and Responses summaries even when
 // the upstream omits a separate reasoning-token count. It also marks a
 // reply whose reasoning streamed while counted, its usage's reasoning
 // tokens, is 0 (#4545): that count is unknown, not none. Anthropic's usage
@@ -437,18 +446,18 @@ func (f *firstToken) flowFor(reasoning int) int64 {
 // streamed 33 thinking deltas and said only output_tokens 35), and a Chat
 // vendor may send reasoning_content with no completion_tokens_details. The
 // record's Reasoning stays the vendor's 0, never an estimate.
-func (f *firstToken) hidesReasoning(proto provider.Protocol, counted int) bool {
-	return f.hidden || f.reasoning > 0 && (counted <= 0 || proto == provider.Responses || proto == provider.Gemini || proto == provider.CodeAssist)
+func (f *FirstToken) HidesReasoning(proto provider.Protocol, counted int) bool {
+	return f.Hidden || f.Reasoning > 0 && (counted <= 0 || proto == provider.Responses || proto == provider.Gemini || proto == provider.CodeAssist)
 }
 
-// reasoningMs is when the reply first showed it was reasoning, as ms from
-// start (think), in any protocol: 0 when it showed no sign of it, or its
+// ReasoningMs is when the reply first showed it was reasoning, as ms from
+// Start (Think), in any protocol: 0 when it showed no sign of it, or its
 // only signs were reasoning deltas that came at once, a buffered burst
 // whose writing the stream didn't show, or a summary (summaryPart, or one
-// translated from another protocol: summarized).
-func (f *firstToken) reasoningMs() int64 {
-	if f.think == 0 || f.summarized || !f.marked && f.lastThink-f.think < 100*time.Millisecond {
+// translated from another protocol: Summarized).
+func (f *FirstToken) ReasoningMs() int64 {
+	if f.Think == 0 || f.Summarized || !f.marked && f.lastThink-f.Think < 100*time.Millisecond {
 		return 0
 	}
-	return f.think.Milliseconds()
+	return f.Think.Milliseconds()
 }

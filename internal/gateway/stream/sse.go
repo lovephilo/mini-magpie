@@ -180,3 +180,86 @@ func (s *Writer) Event(name string, v any) {
 	s.Flush()
 	s.wrote = time.Now()
 }
+
+// EventEnd returns the byte index where the first whole SSE event in b ends,
+// or -1 if b does not yet contain a complete event boundary (\n\n or \n\r\n).
+func EventEnd(b []byte) int {
+	for i := 0; i+1 < len(b); i++ {
+		if b[i] != '\n' {
+			continue
+		}
+		if b[i+1] == '\n' {
+			return i + 2
+		}
+		if b[i+1] == '\r' && i+2 < len(b) && b[i+2] == '\n' {
+			return i + 3
+		}
+	}
+	return -1
+}
+
+// TidyEvents passes each complete SSE event in buf through event, returning
+// the rewritten output and the remaining incomplete trailing bytes moved to
+// the front of buf so subsequent writes can append into the same backing slice.
+func TidyEvents(buf []byte, event func(ev []byte) []byte) (out, rest []byte) {
+	at := 0
+	for {
+		n := EventEnd(buf[at:])
+		if n < 0 {
+			break
+		}
+		if out == nil {
+			out = make([]byte, 0, len(buf))
+		}
+		out = append(out, event(buf[at:at+n])...)
+		at += n
+	}
+	return out, append(buf[:0], buf[at:]...)
+}
+
+// EventData returns an SSE event's data payload joined across data lines.
+// Single-line events return a zero-copy subslice of ev.
+func EventData(ev []byte) []byte {
+	var data, first []byte
+	n := 0
+	for rest := ev; len(rest) > 0; {
+		var line []byte
+		line, rest, _ = bytes.Cut(rest, []byte("\n"))
+		d, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r"), []byte("data:"))
+		if !ok {
+			continue
+		}
+		d = bytes.TrimPrefix(d, []byte(" "))
+		switch n {
+		case 0:
+			first = d
+		case 1:
+			data = append(append(append([]byte(nil), first...), '\n'), d...)
+		default:
+			data = append(append(data, '\n'), d...)
+		}
+		n++
+	}
+	if n == 1 {
+		return first
+	}
+	return data
+}
+
+// WithData replaces ev's data lines with a single data line carrying data.
+func WithData(ev, data []byte) []byte {
+	var out []byte
+	put := false
+	for _, line := range bytes.SplitAfter(ev, []byte("\n")) {
+		body := bytes.TrimRight(line, "\r\n")
+		if bytes.HasPrefix(body, []byte("data:")) {
+			if !put {
+				out = append(append(append(out, "data: "...), data...), line[len(body):]...)
+				put = true
+			}
+			continue
+		}
+		out = append(out, line...)
+	}
+	return out
+}

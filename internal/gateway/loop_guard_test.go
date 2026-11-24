@@ -77,7 +77,7 @@ func chatEvent(field, s string) string {
 func feedAll(t *testing.T, g *loopGuard, field, text string) (loopTrip, bool) {
 	t.Helper()
 	for _, c := range pieces(text, 7) {
-		if trip, ok := g.feed([]byte(chatEvent(field, c))); ok {
+		if trip, ok := g.Feed([]byte(chatEvent(field, c))); ok {
 			return trip, true
 		}
 	}
@@ -93,11 +93,11 @@ func TestLoopGuardFindsTheReportersLoop(t *testing.T) {
 	}
 	var lines int
 	for lines = 0; lines < 2000; lines++ {
-		if trip, ok := g.feed([]byte(chatEvent("reasoning_content", deepseekLoop[lines%len(deepseekLoop)]+"\n\n"))); ok {
-			if !trip.reasoning || len(trip.units) > loopDistinct || trip.units[0] != "Now." && trip.units[0] != "Writing." {
+		if trip, ok := g.Feed([]byte(chatEvent("reasoning_content", deepseekLoop[lines%len(deepseekLoop)]+"\n\n"))); ok {
+			if !trip.Reasoning || len(trip.Units) > loopDistinct || trip.Units[0] != "Now." && trip.Units[0] != "Writing." {
 				t.Fatalf("trip %+v", trip)
 			}
-			msg := trip.message()
+			msg := trip.Message()
 			for _, w := range []string{`"Now."`, `"Writing."`, "reasoning", "loop", "Stop looping replies"} {
 				if !strings.Contains(msg, w) {
 					t.Errorf("message %q doesn't say %s", msg, w)
@@ -122,7 +122,7 @@ func TestLoopGuardFindsTheReportersLoop(t *testing.T) {
 	} {
 		g := &loopGuard{}
 		trip, ok := feedAll(t, g, "content", text)
-		if !ok || trip.reasoning {
+		if !ok || trip.Reasoning {
 			t.Errorf("%s: trip %+v %v", name, trip, ok)
 		}
 	}
@@ -145,16 +145,16 @@ func TestLoopGuardFindsARunOnLoop(t *testing.T) {
 			g := &loopGuard{}
 			before := "Let me look at the MCP servers configured for this project and pick the one that lists files"
 			trip, ok := feedAll(t, g, field, before+" "+strings.Repeat(loop, 20000/len(loop)))
-			if !ok || !trip.runOn || trip.reasoning != (field == "reasoning_content") {
+			if !ok || !trip.RunOn || trip.Reasoning != (field == "reasoning_content") {
 				t.Errorf("%s as %s: trip %+v %v", name, field, trip, ok)
 				continue
 			}
-			msg := trip.message()
+			msg := trip.Message()
 			if !strings.Contains(msg, "mcp") || !strings.Contains(msg, "without a break") || !strings.Contains(msg, "Stop looping replies") {
 				t.Errorf("%s: message %q", name, msg)
 			}
-			if trip.window > 3*unitMost {
-				t.Errorf("%s: found only after %d characters", name, trip.window)
+			if trip.Window > 3*unitMost {
+				t.Errorf("%s: found only after %d characters", name, trip.Window)
 			}
 		}
 	}
@@ -205,10 +205,10 @@ func TestLoopGuardReadsEveryProtocol(t *testing.T) {
 		g := &loopGuard{}
 		var found bool
 		for _, c := range pieces(loopText(400), 3) {
-			if trip, ok := g.feed([]byte(ev(c))); ok {
+			if trip, ok := g.Feed([]byte(ev(c))); ok {
 				found = true
-				if want := strings.Contains(name, "thinking") || strings.Contains(name, "reasoning") || strings.Contains(name, "thought"); trip.reasoning != want {
-					t.Errorf("%s: read as reasoning %v", name, trip.reasoning)
+				if want := strings.Contains(name, "thinking") || strings.Contains(name, "reasoning") || strings.Contains(name, "thought"); trip.Reasoning != want {
+					t.Errorf("%s: read as reasoning %v", name, trip.Reasoning)
 				}
 				break
 			}
@@ -227,7 +227,7 @@ func TestLoopGuardReadsEveryProtocol(t *testing.T) {
 			`data: {"type":"response.function_call_arguments.delta","delta":` + string(b) + `}` + "\n\n",
 			`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":` + string(b) + `}}]}}]}` + "\n\n",
 		} {
-			if _, ok := g.feed([]byte(ev)); ok {
+			if _, ok := g.Feed([]byte(ev)); ok {
 				t.Fatalf("a call's arguments read as a loop: %s", ev)
 			}
 		}
@@ -299,7 +299,7 @@ func TestLoopGuardLeavesOrdinaryRepliesAlone(t *testing.T) {
 		for _, field := range []string{"reasoning_content", "content"} {
 			g := &loopGuard{}
 			if trip, ok := feedAll(t, g, field, text); ok {
-				t.Errorf("%s as %s: taken for a loop: %s", name, field, trip.message())
+				t.Errorf("%s as %s: taken for a loop: %s", name, field, trip.Message())
 			}
 		}
 	}

@@ -1,4 +1,4 @@
-package gateway
+package stream
 
 import (
 	"bytes"
@@ -9,27 +9,29 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // A model can fall into a loop it never leaves: DeepSeek's reasoning went
 // on as "Now." "Writing." "Go." "Let me write." "OK." "Producing." … over
 // and over, with a word or two changing between rounds, until the reply's
 // token limit, and dsh and Pi waited on it the whole time (#1359,
-// Moody-Sin). loopGuard reads the reply as the agent is sent it, in any of
+// Moody-Sin). LoopGuard reads the reply as the agent is sent it, in any of
 // the protocols, and says when its reasoning or its text has become such a
 // loop, for the gateway to end the reply with an error the agent can act
 // on (holdWriter.cutLoop) rather than let it run on.
 //
 // The reply is cut into units, its lines and sentences. A loop is a long
-// run of units that are nearly all the same few: of the last loopWindow
-// units of reasoning, or of text, no more than loopDistinct different
+// run of units that are nearly all the same few: of the last LoopWindow
+// units of reasoning, or of text, no more than LoopDistinct different
 // ones. Ordinary writing doesn't come near it, even when lines repeat:
 // code, a table, a list or a log differs from line to line in its names,
 // numbers and cells, and a unit with no word in it (a brace, a rule, a
 // row of 0x00 or of numbers) isn't counted at all. The cycle need not be exact,
 // as the reporter's wasn't ("Here." "Produce." one round, "Final." or
 // "Producing." the next).
-type loopGuard struct {
+type LoopGuard struct {
 	pending []byte // what came of an event not yet whole
 	think   unitRun
 	text    unitRun
@@ -38,17 +40,23 @@ type loopGuard struct {
 	spoke bool
 }
 
+// Spoke reports whether the stream has already emitted user-visible text or a tool call.
+func (g *LoopGuard) Spoke() bool { return g.spoke }
+
+// PendingLen returns the number of trailing bytes buffered for an incomplete SSE event.
+func (g *LoopGuard) PendingLen() int { return len(g.pending) }
+
 const (
-	// loopWindow is how many units of a channel are looked at: 256 of the
+	// LoopWindow is how many units of a channel are looked at: 256 of the
 	// reporter's lines are about 600 tokens, a moment of a reply that runs
 	// to its limit of tens of thousands.
-	loopWindow = 256
-	// loopDistinct is the most different units the window may hold and
+	LoopWindow = 256
+	// LoopDistinct is the most different units the window may hold and
 	// still be a loop: the reporter's has 9.
-	loopDistinct = 24
-	// unitMost is how long a unit grows without a break before it is
+	LoopDistinct = 24
+	// UnitMost is how long a unit grows without a break before it is
 	// taken whole, and unitKept how much of it is told apart.
-	unitMost = 4096
+	UnitMost = 4096
 	unitKept = 256
 	// pendingMost bounds an event that never ends, which isn't read.
 	pendingMost = 1 << 20
@@ -61,10 +69,10 @@ type unitRun struct {
 	// lettered: cur has a letter in it, for a stop after it to end a
 	// sentence
 	lettered bool
-	ring     [loopWindow]uint64
+	ring     [LoopWindow]uint64
 	n        int // units seen
 	counts   map[uint64]*unitCount
-	// runOn is how many units in a row were cut at unitMost, with no break
+	// runOn is how many units in a row were cut at UnitMost, with no break
 	// in them, as the same few words over and over (runOnWords)
 	runOn int
 }
@@ -75,47 +83,47 @@ type unitCount struct {
 	at   int    // when it first came, to quote them in order
 }
 
-// loopTrip is what loopGuard found: which channel looped, and on what.
-type loopTrip struct {
-	reasoning bool
-	units     []string // the different units, the most frequent first
-	window    int
-	// runOn: the loop had no break in it, and units are its words and
-	// window how many characters it ran to
-	runOn bool
+// LoopTrip is what LoopGuard found: which channel looped, and on what.
+type LoopTrip struct {
+	Reasoning bool
+	Units     []string // the different units, the most frequent first
+	Window    int
+	// RunOn: the loop had no break in it, and Units are its words and
+	// Window how many characters it ran to
+	RunOn bool
 }
 
-// message is what the agent and the logs are told.
-func (t loopTrip) message() string {
+// Message is what the agent and the logs are told.
+func (t LoopTrip) Message() string {
 	what := "text"
-	if t.reasoning {
+	if t.Reasoning {
 		what = "reasoning"
 	}
 	quoted := make([]string, 0, 6)
-	for i, u := range t.units {
+	for i, u := range t.Units {
 		if i == 6 {
 			quoted = append(quoted, "…")
 			break
 		}
 		quoted = append(quoted, fmt.Sprintf("%q", u))
 	}
-	if t.runOn {
-		return fmt.Sprintf(loopGuardSaid+": the model's %s was stuck in a loop, its last %d characters the same over and over without a break (%s), and would have run on to its output limit. Ask again, or set Settings › Models › Replies › Stop looping replies off",
-			what, t.window, strings.Join(quoted, " "))
+	if t.RunOn {
+		return fmt.Sprintf(LoopGuardSaid+": the model's %s was stuck in a loop, its last %d characters the same over and over without a break (%s), and would have run on to its output limit. Ask again, or set Settings › Models › Replies › Stop looping replies off",
+			what, t.Window, strings.Join(quoted, " "))
 	}
-	return fmt.Sprintf(loopGuardSaid+": the model's %s was stuck in a loop, its last %d lines and sentences all among the same %d (%s), and would have run on to its output limit. Ask again, or set Settings › Models › Replies › Stop looping replies off",
-		what, t.window, len(t.units), strings.Join(quoted, " "))
+	return fmt.Sprintf(LoopGuardSaid+": the model's %s was stuck in a loop, its last %d lines and sentences all among the same %d (%s), and would have run on to its output limit. Ask again, or set Settings › Models › Replies › Stop looping replies off",
+		what, t.Window, len(t.Units), strings.Join(quoted, " "))
 }
 
-// loopGuardSaid begins what the loop guard tells the agent of a reply it
+// LoopGuardSaid begins what the loop guard tells the agent of a reply it
 // ended: magpie's words, not a vendor's (magpieSaid).
-const loopGuardSaid = "magpie ended this reply"
+const LoopGuardSaid = "magpie ended this reply"
 
-// feed reads b, the next of the reply as the agent is sent it.
-func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
+// Feed reads b, the next of the reply as the agent is sent it.
+func (g *LoopGuard) Feed(b []byte) (LoopTrip, bool) {
 	g.pending = append(g.pending, b...)
 	for {
-		end := eventEnd(g.pending)
+		end := EventEnd(g.pending)
 		if end < 0 {
 			break
 		}
@@ -124,12 +132,12 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 		g.pending = g.pending[end:]
 		if think != "" {
 			if t, ok := g.think.add(think); ok {
-				t.reasoning = true
+				t.Reasoning = true
 				return t, true
 			}
 		}
 		if !g.spoke {
-			content, said, reasoning, _ := timingKind(ev)
+			content, said, reasoning, _ := TimingKind(ev)
 			g.spoke = said || content && !reasoning
 		}
 		if text != "" {
@@ -143,13 +151,13 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 	} else if len(g.pending) > pendingMost {
 		g.pending = nil
 	}
-	return loopTrip{}, false
+	return LoopTrip{}, false
 }
 
 // eventWords is what one event of a reply says, in any protocol: its
 // reasoning and its text. Calls, starts, stops and usage say nothing here.
 func eventWords(ev []byte) (think, text string) {
-	if !bodyHas(ev, `delta`) && !bodyHas(ev, `candidates`) {
+	if !wirejson.BodyHas(ev, `delta`) && !wirejson.BodyHas(ev, `candidates`) {
 		return "", "" // most events that aren't content, without reading them
 	}
 	var data []byte
@@ -242,7 +250,7 @@ func cmpStr(a, b string) string {
 }
 
 // add reads s, the next of the channel.
-func (r *unitRun) add(s string) (loopTrip, bool) {
+func (r *unitRun) add(s string) (LoopTrip, bool) {
 	for _, c := range s {
 		switch {
 		case c == '\n':
@@ -270,13 +278,13 @@ func (r *unitRun) add(s string) (loopTrip, bool) {
 			r.stop = false
 			r.lettered = r.lettered || unicode.IsLetter(c)
 		}
-		if r.cur.Len() >= unitMost {
+		if r.cur.Len() >= UnitMost {
 			// a unit this long has had no break: a loop with none in it
 			// ("mcp mcp mcp …", #1489) is never 256 of them before the
 			// reply's limit, so it is read on its own
 			if words, ok := runOnWords(r.cur.String()); ok {
 				if r.runOn++; r.runOn >= runOnUnits {
-					return loopTrip{units: words, window: r.runOn * unitMost, runOn: true}, true
+					return LoopTrip{Units: words, Window: r.runOn * UnitMost, RunOn: true}, true
 				}
 			} else {
 				r.runOn = 0
@@ -287,17 +295,17 @@ func (r *unitRun) add(s string) (loopTrip, bool) {
 			continue
 		}
 	}
-	return loopTrip{}, false
+	return LoopTrip{}, false
 }
 
 // end takes the unit written so far, and says whether the window has
 // become a loop with it.
-func (r *unitRun) end() (loopTrip, bool) {
+func (r *unitRun) end() (LoopTrip, bool) {
 	raw := r.cur.String()
-	if r.cur.Len() < unitMost {
+	if r.cur.Len() < UnitMost {
 		// a break; a long unit before it that still runs on keeps the count
-		// (a loop broken into lines longer than unitMost)
-		if len(raw) < unitMost/8 {
+		// (a loop broken into lines longer than UnitMost)
+		if len(raw) < UnitMost/8 {
 			r.runOn = 0
 		} else if _, ok := runOnWords(raw); !ok {
 			r.runOn = 0
@@ -307,7 +315,7 @@ func (r *unitRun) end() (loopTrip, bool) {
 	r.stop, r.lettered = false, false
 	key, ok := unitKey(raw)
 	if !ok {
-		return loopTrip{}, false
+		return LoopTrip{}, false
 	}
 	h := fnv.New64a()
 	h.Write([]byte(key))
@@ -315,8 +323,8 @@ func (r *unitRun) end() (loopTrip, bool) {
 	if r.counts == nil {
 		r.counts = map[uint64]*unitCount{}
 	}
-	slot := r.n % loopWindow
-	if r.n >= loopWindow {
+	slot := r.n % LoopWindow
+	if r.n >= LoopWindow {
 		old := r.ring[slot]
 		if c := r.counts[old]; c != nil {
 			if c.n--; c.n == 0 {
@@ -336,8 +344,8 @@ func (r *unitRun) end() (loopTrip, bool) {
 	}
 	c.n++
 	r.n++
-	if r.n < loopWindow || len(r.counts) > loopDistinct {
-		return loopTrip{}, false
+	if r.n < LoopWindow || len(r.counts) > LoopDistinct {
+		return LoopTrip{}, false
 	}
 	all := make([]*unitCount, 0, len(r.counts))
 	for _, c := range r.counts {
@@ -349,9 +357,9 @@ func (r *unitRun) end() (loopTrip, bool) {
 		}
 		return all[i].at < all[j].at
 	})
-	t := loopTrip{window: loopWindow}
+	t := LoopTrip{Window: LoopWindow}
 	for _, c := range all {
-		t.units = append(t.units, c.text)
+		t.Units = append(t.Units, c.text)
 	}
 	return t, true
 }

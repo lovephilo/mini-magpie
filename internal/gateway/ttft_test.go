@@ -303,19 +303,19 @@ func TestFirstTokenKinds(t *testing.T) {
 	}
 
 	// split across writes, \r\n-ended
-	f := firstToken{start: time.Now().Add(-time.Second)}
+	f := firstToken{Start: time.Now().Add(-time.Second)}
 	stream := "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0}]}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\r\n\r\n"
 	for i := 0; i < len(stream); i += 7 {
-		f.see([]byte(stream[i:min(i+7, len(stream))]))
+		f.See([]byte(stream[i:min(i+7, len(stream))]))
 	}
 	// read on past its first text, for when the rest came (flowMs)
-	if first, text := f.ms(); first < 1000 || text < first || f.off || f.pend != nil || f.flowFor(0) < 1 {
+	if first, text := f.Ms(); first < 1000 || text < first || f.Off() || f.HasPending() || f.FlowFor(0) < 1 {
 		t.Errorf("split: %d %d %+v", first, text, f)
 	}
 	// a JSON reply is not read
-	j := firstToken{start: time.Now()}
-	j.see([]byte(`{"choices":[{"message":{"content":"hi"}}]}` + "\n\n"))
-	if first, _ := j.ms(); first != 0 || !j.off {
+	j := firstToken{Start: time.Now()}
+	j.See([]byte(`{"choices":[{"message":{"content":"hi"}}]}` + "\n\n"))
+	if first, _ := j.Ms(); first != 0 || !j.Off() {
 		t.Errorf("json: %+v", j)
 	}
 }

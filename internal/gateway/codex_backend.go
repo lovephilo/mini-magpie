@@ -1073,7 +1073,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 	// out through magpie's own client, as a routed try's does, so the
 	// Routing page says whose time a slow turn was here too
 	nt := &netTrace{}
-	first := firstToken{start: start} // the reply's first tokens (#196), counted as ms are
+	first := firstToken{Start: start} // the reply's first tokens (#196), counted as ms are
 	served := ""                      // the model the reply says answered
 	var uu Usage
 	metadata := requestSessionMetadata(r.Header, body)
@@ -1121,13 +1121,13 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		if m := noteMasked(r, "chat", maskedHits, sentOf(maskedHits, body), tr.ID, "openai", model); m != nil {
 			s.trace.update(tr, func(t *Route) { t.Masked = m })
 		}
-		first.onFirst = s.trace.firstContent(tr)
+		first.OnFirst = s.trace.firstContent(tr)
 		live = liveBegin(inflightOf(r.Context()), model, provider.Responses)
 		live.routed("openai", model)
 		promptRead := s.inspectPrompt(tr, provider.Responses, body, body, sentWhole)
 		end = func(status int, msg string, tokens, out int) {
 			ms := time.Since(start).Milliseconds()
-			ttft, text := first.ms()
+			ttft, text := first.Ms()
 			prompt := promptRead() // outside the trace's lock, which reading it takes
 			sentPrompt = prompt
 			s.trace.update(tr, func(t *Route) {
@@ -1147,14 +1147,14 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 					return max(ms-before, 1)
 				}
 				try.TTFT, try.FirstText = fromTry(ttft), fromTry(text)
-				try.FirstReasoning = fromTry(first.reasoningMs())
+				try.FirstReasoning = fromTry(first.ReasoningMs())
 				try.Net = nt.Timing(try.Start, 0)
-				t.ReasoningHidden = first.hidesReasoning(provider.Responses, uu.Reasoning)
+				t.ReasoningHidden = first.HidesReasoning(provider.Responses, uu.Reasoning)
 				try.ReasoningHidden = t.ReasoningHidden
 				t.Done, t.Status, t.Error, t.Millis, t.Tokens = true, status, msg, ms, tokens
 				t.Output, t.Reasoning, t.TTFT, t.FirstText = out, uu.Reasoning, ttft, text
-				t.FirstReasoning = first.reasoningMs()
-				flow := first.flowFor(uu.Reasoning)
+				t.FirstReasoning = first.ReasoningMs()
+				flow := first.FlowFor(uu.Reasoning)
 				t.Flow, try.Flow = flow, flow
 				t.Usage = routeUsage("openai", model, uu)
 				if prompt != nil {
@@ -1225,7 +1225,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			again := t.Tries[0]
 			t.Tries = append(t.Tries, Try{ID: again.ID, Model: again.Model, Effort: again.Effort, Tier: again.Tier, Start: began})
 		})
-		first = firstToken{start: start, onFirst: s.trace.firstContent(tr)}
+		first = firstToken{Start: start, OnFirst: s.trace.firstContent(tr)}
 		return true
 	}
 	var sniff *usageSniffer
@@ -1537,7 +1537,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			if n > 0 {
 				if sniff != nil {
 					sniff.write(buf[:n])
-					first.see(buf[:n])
+					first.See(buf[:n])
 					tools.add(buf[:n])
 				}
 				if res.StatusCode >= 400 && len(refusal) < 8<<10 {
@@ -1606,12 +1606,12 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		call.Fallback = strings.Join(append(tried, call.Fallback), "; ")
 		call.Fallback = strings.TrimSuffix(call.Fallback, "; ")
 	}
-	call.TTFT, call.FirstText = first.ms()
-	call.FirstReasoning = first.reasoningMs()
+	call.TTFT, call.FirstText = first.Ms()
+	call.FirstReasoning = first.ReasoningMs()
 	uu.add(sniff.usage())
-	call.ReasoningHidden = first.hidesReasoning(provider.Responses, uu.Reasoning)
+	call.ReasoningHidden = first.HidesReasoning(provider.Responses, uu.Reasoning)
 	uu.Tier = servedTierAt(provider.HostOf(base), uu.Tier)
-	call.Flow = first.flowFor(uu.Reasoning)
+	call.Flow = first.FlowFor(uu.Reasoning)
 	call.Usage, served = uu, uu.Served
 	errType := ""
 	if res.StatusCode >= 400 {
