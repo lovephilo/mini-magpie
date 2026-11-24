@@ -1,4 +1,4 @@
-package gateway
+package observability
 
 // GET /v1/magpie/cpu: a Go CPU profile of the process serving the gateway,
 // recorded for some seconds while the user goes on using magpie, for a
@@ -56,53 +56,64 @@ type CPUStats struct {
 	GOMAXPROCS int     `json:"gomaxprocs"`
 }
 
-// cpuRecording is true while a CPU profile records: runtime/pprof keeps
+// CPURecording is true while a CPU profile records: runtime/pprof keeps
 // one at a time, so a second ask is told so rather than racing the first.
-var cpuRecording atomic.Bool
+var CPURecording atomic.Bool
 
-// cpuSecond is one second of recording; tests shorten it.
-var cpuSecond = time.Second
+// cpuSecond is one second of recording; tests shorten it via SetCPUSecond.
+var cpuSecond atomic.Int64
 
-// cpuRefused says why r may not have the CPU profile, "" when it may: the
-// same callers as the heap profile (heapRefused).
-func cpuRefused(r *http.Request) string {
-	return profileRefused(r, "CPU profile", "magpie cpu")
+func init() {
+	cpuSecond.Store(int64(time.Second))
 }
 
-// cpuProfile answers CPUPath: the "cpu" profile (gzipped protobuf, as go
+// SetCPUSecond overrides one second of CPU profile recording for tests,
+// returning a restore function.
+func SetCPUSecond(d time.Duration) (restore func()) {
+	prev := cpuSecond.Swap(int64(d))
+	return func() { cpuSecond.Store(prev) }
+}
+
+// CPURefused says why r may not have the CPU profile, "" when it may: the
+// same callers as the heap profile (HeapRefused).
+func CPURefused(r *http.Request) string {
+	return ProfileRefused(r, "CPU profile", "magpie cpu")
+}
+
+// ServeCPUProfile answers CPUPath: the "cpu" profile (gzipped protobuf, as go
 // tool pprof reads it) over ?seconds= (CPUSeconds by default), with
 // CPUStats in CPUStatsHeader. It holds only its own request: the gateway
 // goes on serving while it records, which is what it records. A caller
 // that hangs up ends the recording, and nothing is sent.
-func (s *Server) cpuProfile(w http.ResponseWriter, r *http.Request) {
-	if why := cpuRefused(r); why != "" {
+func ServeCPUProfile(w http.ResponseWriter, r *http.Request, cfg ProfileConfig) {
+	if why := CPURefused(r); why != "" {
 		log.Printf("refused %s %s from %s: %s", r.Method, r.URL.Path, r.RemoteAddr, why)
-		writeError(w, provider.Chat, http.StatusForbidden, why)
+		cfg.WriteError(w, provider.Chat, http.StatusForbidden, why)
 		return
 	}
 	secs := CPUSeconds
 	if v := r.URL.Query().Get("seconds"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < CPUMinSeconds || n > CPUMaxSeconds {
-			writeError(w, provider.Chat, http.StatusBadRequest, "seconds is a whole number from "+strconv.Itoa(CPUMinSeconds)+" to "+strconv.Itoa(CPUMaxSeconds)+", not "+strconv.Quote(v))
+			cfg.WriteError(w, provider.Chat, http.StatusBadRequest, "seconds is a whole number from "+strconv.Itoa(CPUMinSeconds)+" to "+strconv.Itoa(CPUMaxSeconds)+", not "+strconv.Quote(v))
 			return
 		}
 		secs = n
 	}
-	if !cpuRecording.CompareAndSwap(false, true) {
-		writeError(w, provider.Chat, http.StatusConflict, "magpie is recording a CPU profile already: wait for that one to finish, then run magpie cpu again")
+	if !CPURecording.CompareAndSwap(false, true) {
+		cfg.WriteError(w, provider.Chat, http.StatusConflict, "magpie is recording a CPU profile already: wait for that one to finish, then run magpie cpu again")
 		return
 	}
-	defer cpuRecording.Store(false)
+	defer CPURecording.Store(false)
 	var buf bytes.Buffer
-	before, known := processCPU()
+	before, known := ProcessCPU()
 	start := time.Now()
 	if err := pprof.StartCPUProfile(&buf); err != nil {
 		// another profiler of this process (a test's -cpuprofile)
-		writeError(w, provider.Chat, http.StatusConflict, "magpie couldn't start a CPU profile: "+err.Error())
+		cfg.WriteError(w, provider.Chat, http.StatusConflict, "magpie couldn't start a CPU profile: "+err.Error())
 		return
 	}
-	t := time.NewTimer(time.Duration(secs) * cpuSecond)
+	t := time.NewTimer(time.Duration(secs) * time.Duration(cpuSecond.Load()))
 	defer t.Stop()
 	select {
 	case <-t.C:
@@ -114,11 +125,11 @@ func (s *Server) cpuProfile(w http.ResponseWriter, r *http.Request) {
 	goroutines := runtime.NumGoroutine()
 	pprof.StopCPUProfile()
 	took := time.Since(start)
-	after, known2 := processCPU()
+	after, known2 := ProcessCPU()
 	st := CPUStats{
 		PID:        os.Getpid(),
-		Version:    Version,
-		Window:     Window,
+		Version:    cfg.Version,
+		Window:     cfg.Window,
 		Uptime:     time.Since(processStarted).Round(time.Second).String(),
 		Seconds:    took.Round(time.Millisecond).Seconds(),
 		CPUKnown:   known && known2,

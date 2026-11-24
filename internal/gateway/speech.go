@@ -66,7 +66,7 @@ func (sp *speechRequest) mask(ctx context.Context, w http.ResponseWriter) (http.
 		if err != nil {
 			return w, func() {}, maskHits{}, "", err
 		}
-		all.add(h)
+		all.Add(h)
 		sent = append(sent, masked)
 		if masked != v {
 			sp.req[k], _ = json.Marshal(masked)

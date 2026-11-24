@@ -117,3 +117,24 @@ func CallerKeys(r *http.Request) []string {
 func ManagedKey(r *http.Request) bool {
 	return slices.ContainsFunc(CallerKeys(r), access.Named)
 }
+
+// FromBrowser reports whether the request carries headers a browser puts on
+// every request and a page's script cannot remove.
+func FromBrowser(r *http.Request) bool {
+	return r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" ||
+		r.Header.Get("Sec-Fetch-Mode") != "" || strings.HasPrefix(r.UserAgent(), "Mozilla/")
+}
+
+// LoopbackHost reports whether a Host header names this computer: localhost or
+// a loopback address, with or without a port.
+func LoopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

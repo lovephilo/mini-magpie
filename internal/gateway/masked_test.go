@@ -134,11 +134,11 @@ func TestMaskedBodyCopiedOnlyWhenKept(t *testing.T) {
 	if n := allocated(func() { _ = sentOf(maskHits{}, body) }); n > 64<<10 {
 		t.Fatalf("nothing masked: %d bytes allocated for a %d byte body", n, len(body))
 	}
-	if got := sentOf(maskHits{n: 1}, body); got != string(body) {
+	if got := sentOf(maskHits{N: 1}, body); got != string(body) {
 		t.Fatal("a masked body under SentMax isn't kept as sent")
 	}
 	big := []byte(strings.Repeat("y", maskrec.SentMax+1))
-	if n := allocated(func() { _ = sentOf(maskHits{n: 1}, big) }); n > 64<<10 {
+	if n := allocated(func() { _ = sentOf(maskHits{N: 1}, big) }); n > 64<<10 {
 		t.Fatalf("over SentMax: %d bytes allocated", n)
 	}
 }

@@ -24,6 +24,16 @@ func TestPeerLocalityAndCallerKeys(t *testing.T) {
 	if !Local(r) {
 		t.Fatal("loopback request should be local")
 	}
+	if FromBrowser(r) {
+		t.Fatal("plain request should not be FromBrowser")
+	}
+	r.Header.Set("Sec-Fetch-Mode", "cors")
+	if !FromBrowser(r) {
+		t.Fatal("Sec-Fetch-Mode request should be FromBrowser")
+	}
+	if !LoopbackHost("localhost:3425") || !LoopbackHost("[::1]:3425") || LoopbackHost("evil.localhost:3425") {
+		t.Fatal("LoopbackHost mismatch")
+	}
 	if got := ClientIP(r); got != "127.0.0.1" {
 		t.Fatalf("ClientIP = %q, want 127.0.0.1", got)
 	}

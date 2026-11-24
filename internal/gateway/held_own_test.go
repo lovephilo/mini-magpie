@@ -109,13 +109,13 @@ func TestHeldOfFindsItsGoroutine(t *testing.T) {
 		"github.com/lovephilo/mini-magpie/internal/gateway.(*Server).pick(0xc000123, {0x10, 0x2})\n\t/m/internal/gateway/x.go:7 +0x1c\n" +
 		"created by net/http.(*Server).Serve in goroutine 9\n\t/go/net/http/server.go:3 +0x5\n"
 	got := heldOf(dump, 1)
-	if got.at != "gateway.(*Server).pick (sync.Mutex.Lock, 2 minutes)" {
-		t.Fatalf("at %q", got.at)
+	if got.At != "gateway.(*Server).pick (sync.Mutex.Lock, 2 minutes)" {
+		t.Fatalf("at %q", got.At)
 	}
-	if strings.Contains(got.stack, "0x") || !strings.Contains(got.stack, "/m/internal/gateway/x.go:7") || strings.Contains(got.stack, "main.x") {
-		t.Fatalf("stack:\n%s", got.stack)
+	if strings.Contains(got.Stack, "0x") || !strings.Contains(got.Stack, "/m/internal/gateway/x.go:7") || strings.Contains(got.Stack, "main.x") {
+		t.Fatalf("stack:\n%s", got.Stack)
 	}
-	if heldOf(dump, 2).stack != "" || heldOf(dump, 13).stack != "" {
+	if heldOf(dump, 2).Stack != "" || heldOf(dump, 13).Stack != "" {
 		t.Fatal("found a goroutine that isn't in the dump")
 	}
 }

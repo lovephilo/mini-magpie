@@ -703,7 +703,7 @@ func (s *Server) images(edit bool) http.HandlerFunc {
 			if err == nil {
 				var extra maskHits
 				err = maskStrings(r.Context(), d.Extra, &extra)
-				hits.add(extra)
+				hits.Add(extra)
 			}
 			if err != nil {
 				fail(maskStatus(err), err.Error())

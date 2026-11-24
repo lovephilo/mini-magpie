@@ -1,7 +1,8 @@
-package gateway
+package observability
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,8 +31,8 @@ import (
 // many requests were in flight, and where every goroutine stood (function
 // names and lines, no values). Never the request's body or headers.
 
-// heldKept is how many reports are kept, the newest.
-const heldKept = 5
+// HeldKept is how many reports are kept, the newest.
+const HeldKept = 5
 
 // heldStacksMost bounds the stacks in one report.
 const heldStacksMost = 128 << 10
@@ -39,8 +40,8 @@ const heldStacksMost = 128 << 10
 // HeldDir is the folder the reports of held requests are saved in.
 func HeldDir() string { return filepath.Join(appdir.Cache(), "held") }
 
-// heldWhere is HeldDir as the error says it: home as ~.
-func heldWhere() string {
+// HeldWhere is HeldDir as the error says it: home as ~.
+func HeldWhere() string {
 	p := HeldDir()
 	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home+string(filepath.Separator)) {
 		return "~" + p[len(home):]
@@ -59,9 +60,9 @@ var (
 	heldLast time.Time
 )
 
-// writeHeld saves report in HeldDir, through a temp file renamed into
-// place, keeps the newest heldKept, and answers its file name.
-func writeHeld(report string) (string, error) {
+// WriteHeld saves report in HeldDir, through a temp file renamed into
+// place, keeps the newest HeldKept, and answers its file name.
+func WriteHeld(report string) (string, error) {
 	heldMu.Lock()
 	defer heldMu.Unlock()
 	dir := HeldDir()
@@ -99,7 +100,7 @@ func writeHeld(report string) (string, error) {
 			}
 		}
 		slices.Sort(names)
-		for len(names) > heldKept {
+		for len(names) > HeldKept {
 			os.Remove(filepath.Join(dir, names[0]))
 			names = names[1:]
 		}
@@ -118,58 +119,52 @@ func HeldReport(name string) (string, error) {
 	return string(b), err
 }
 
-// heldReport is the report of u's request, held for held and stopped.
-func (s *Server) heldReport(u *unroutedHold, held time.Duration, status int, who, asked, where string, own heldStack) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "magpie held a request before routing it, and stopped it with %d\n\n", status)
-	fmt.Fprintf(&b, "time: %s\n", time.Now().UTC().Format(time.RFC3339))
-	fmt.Fprintf(&b, "magpie: %s (%s/%s, served by %s)\n", cmpOr(Version, "dev"), runtime.GOOS, runtime.GOARCH, cmpOr(Serves, "?"))
-	fmt.Fprintf(&b, "request: %s %s\n", u.r.Method, u.r.URL.Path)
-	fmt.Fprintf(&b, "model: %s\n", cmpOr(asked, "? (not read yet)"))
-	fmt.Fprintf(&b, "agent: %s\n", who)
-	fmt.Fprintf(&b, "held: %s,%s\n", held, where)
-	fmt.Fprintf(&b, "known waits:%s\n", cmpOr(strings.TrimPrefix(u.waitsSaid(), ";"), " none"))
-	// the step that held it, by name, though it is no wait magpie knows
-	// of: the first of magpie's own functions on its handler's stack
-	fmt.Fprintf(&b, "stood at: %s\n", cmpOr(own.at, "? (its goroutine not found)"))
-	// a slow body from a body that stopped coming: what had come, and
-	// when the last of it did
-	fmt.Fprintf(&b, "body read: %s\n", u.bodySaid())
-	bHeld, bRoom, bWhy, bWaiting := bodyRoom.Snapshot()
-	fmt.Fprintf(&b, "body room: %d of %d bytes held (%s), %d waiting\n", bHeld, bRoom, cmpOr(bWhy, "unset"), bWaiting)
-	s.active.mu.Lock()
-	n := len(s.active.m)
-	s.active.mu.Unlock()
-	fmt.Fprintf(&b, "requests in flight: %d\n", n)
-	if own.stack != "" {
-		fmt.Fprintf(&b, "\nwhere this request stood:\n%s\n", own.stack)
-	}
-	fmt.Fprintf(&b, "\nwhere every goroutine stood:\n%s", heldStacks())
-	return b.String()
+// HeldReportParams carries the facts formatted into a held-request report.
+type HeldReportParams struct {
+	Status      int
+	Version     string
+	Serves      string
+	Method      string
+	Path        string
+	Model       string
+	Agent       string
+	Held        time.Duration
+	Where       string
+	Waits       string
+	BodyRead    string
+	BodyHeld    int64
+	BodyRoom    int64
+	BodyWhy     string
+	BodyWaiting int
+	InFlight    int
+	Own         HeldStack
 }
 
-// waitsSaid is each kind of known wait the request was in and the time
-// spent there, "; " before it, or "" when it was in none.
-func (u *unroutedHold) waitsSaid() string {
-	u.wmu.Lock()
-	defer u.wmu.Unlock()
-	if len(u.kinds) == 0 {
-		return ""
+// FormatHeldReport renders a held-request diagnostic report from p plus a
+// bounded snapshot of all goroutines.
+func FormatHeldReport(p HeldReportParams) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "magpie held a request before routing it, and stopped it with %d\n\n", p.Status)
+	fmt.Fprintf(&b, "time: %s\n", time.Now().UTC().Format(time.RFC3339))
+	fmt.Fprintf(&b, "magpie: %s (%s/%s, served by %s)\n", cmp.Or(p.Version, "dev"), runtime.GOOS, runtime.GOARCH, cmp.Or(p.Serves, "?"))
+	fmt.Fprintf(&b, "request: %s %s\n", p.Method, p.Path)
+	fmt.Fprintf(&b, "model: %s\n", cmp.Or(p.Model, "? (not read yet)"))
+	fmt.Fprintf(&b, "agent: %s\n", p.Agent)
+	fmt.Fprintf(&b, "held: %s,%s\n", p.Held, p.Where)
+	fmt.Fprintf(&b, "known waits:%s\n", cmp.Or(strings.TrimPrefix(p.Waits, ";"), " none"))
+	// the step that held it, by name, though it is no wait magpie knows
+	// of: the first of magpie's own functions on its handler's stack
+	fmt.Fprintf(&b, "stood at: %s\n", cmp.Or(p.Own.At, "? (its goroutine not found)"))
+	// a slow body from a body that stopped coming: what had come, and
+	// when the last of it did
+	fmt.Fprintf(&b, "body read: %s\n", p.BodyRead)
+	fmt.Fprintf(&b, "body room: %d of %d bytes held (%s), %d waiting\n", p.BodyHeld, p.BodyRoom, cmp.Or(p.BodyWhy, "unset"), p.BodyWaiting)
+	fmt.Fprintf(&b, "requests in flight: %d\n", p.InFlight)
+	if p.Own.Stack != "" {
+		fmt.Fprintf(&b, "\nwhere this request stood:\n%s\n", p.Own.Stack)
 	}
-	now := time.Now()
-	parts := make([]string, 0, len(u.kinds))
-	for _, k := range u.kinds {
-		d := k.spent
-		if k.n > 0 {
-			d += now.Sub(k.since)
-		}
-		p := fmt.Sprintf("%s %s", k.kind, d.Round(100*time.Millisecond))
-		if k.n > 0 {
-			p += " (under way)"
-		}
-		parts = append(parts, p)
-	}
-	return "; in " + strings.Join(parts, ", ")
+	fmt.Fprintf(&b, "\nwhere every goroutine stood:\n%s", HeldStacks())
+	return b.String()
 }
 
 // heldStacksAt and heldStacksLast are the last dump of the goroutines for
@@ -180,9 +175,9 @@ var (
 	heldStacksLast string
 )
 
-// heldStacks is every goroutine's stack, alike ones counted once, at most
+// HeldStacks is every goroutine's stack, alike ones counted once, at most
 // heldStacksMost of it.
-func heldStacks() string {
+func HeldStacks() string {
 	heldStacksMu.Lock()
 	defer heldStacksMu.Unlock()
 	if heldStacksLast != "" && time.Since(heldStacksAt) < 10*time.Second {
@@ -198,15 +193,15 @@ func heldStacks() string {
 	return heldStacksLast
 }
 
-// heldStack is where a held request's handler stood: its stack, with no
-// values, and at, the first of magpie's own functions on it with what it
+// HeldStack is where a held request's handler stood: its stack, with no
+// values, and At, the first of magpie's own functions on it with what it
 // waited in ("gateway.(*Server).serveAgent (sync.Mutex.Lock, 2 minutes)").
-type heldStack struct {
-	stack string
-	at    string
+type HeldStack struct {
+	Stack string
+	At    string
 }
 
-// heldOwnMost bounds the dump heldOwn looks for one goroutine in.
+// heldOwnMost bounds the dump HeldOwn looks for one goroutine in.
 const heldOwnMost = 64 << 20
 
 // heldModule is magpie's own functions' prefix.
@@ -219,8 +214,8 @@ var (
 	heldPC   = lazyre.New(` \+0x[0-9a-f]+$`)
 )
 
-// goroutineID is the calling goroutine's id, as its stack names it.
-func goroutineID() uint64 {
+// GoroutineID is the calling goroutine's id, as its stack names it.
+func GoroutineID() uint64 {
 	var buf [64]byte
 	n := runtime.Stack(buf[:], false)
 	rest, ok := strings.CutPrefix(string(buf[:n]), "goroutine ")
@@ -232,10 +227,10 @@ func goroutineID() uint64 {
 	return v
 }
 
-// heldOwn is where goroutine gid stands now; zero when it isn't found.
-func heldOwn(gid uint64) heldStack {
+// HeldOwn is where goroutine gid stands now; zero when it isn't found.
+func HeldOwn(gid uint64) HeldStack {
 	if gid == 0 {
-		return heldStack{}
+		return HeldStack{}
 	}
 	buf := make([]byte, 1<<20)
 	for {
@@ -246,18 +241,18 @@ func heldOwn(gid uint64) heldStack {
 		}
 		buf = make([]byte, 2*len(buf))
 	}
-	return heldOf(string(buf), gid)
+	return HeldOf(string(buf), gid)
 }
 
-// heldOf is goroutine gid's stack in dump, every goroutine's as
+// HeldOf is goroutine gid's stack in dump, every goroutine's as
 // runtime.Stack writes them.
-func heldOf(dump string, gid uint64) heldStack {
+func HeldOf(dump string, gid uint64) HeldStack {
 	head := fmt.Sprintf("goroutine %d [", gid)
 	i := 0
 	if !strings.HasPrefix(dump, head) {
 		j := strings.Index(dump, "\n"+head)
 		if j < 0 {
-			return heldStack{}
+			return HeldStack{}
 		}
 		i = j + 1
 	}
@@ -270,7 +265,7 @@ func heldOf(dump string, gid uint64) heldStack {
 	if l := lines[0]; strings.HasSuffix(l, "]:") {
 		state = l[len(head) : len(l)-2]
 	}
-	var out heldStack
+	var out HeldStack
 	for k, l := range lines {
 		switch {
 		case k == 0:
@@ -278,15 +273,15 @@ func heldOf(dump string, gid uint64) heldStack {
 			l = heldPC.ReplaceAllString(l, "")
 		default:
 			l = heldArgs.ReplaceAllString(l, "")
-			if fn, ok := strings.CutPrefix(l, heldModule); ok && out.at == "" && !strings.HasPrefix(l, "created by ") {
-				out.at = fn
+			if fn, ok := strings.CutPrefix(l, heldModule); ok && out.At == "" && !strings.HasPrefix(l, "created by ") {
+				out.At = fn
 				if state != "" {
-					out.at += " (" + state + ")"
+					out.At += " (" + state + ")"
 				}
 			}
 		}
 		lines[k] = l
 	}
-	out.stack = strings.Join(lines, "\n")
+	out.Stack = strings.Join(lines, "\n")
 	return out
 }

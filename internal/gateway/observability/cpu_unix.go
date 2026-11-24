@@ -1,15 +1,15 @@
 //go:build unix
 
-package gateway
+package observability
 
 import (
 	"syscall"
 	"time"
 )
 
-// processCPU is the user and system time this process used since it
+// ProcessCPU is the user and system time this process used since it
 // started, and whether the system said.
-func processCPU() (time.Duration, bool) {
+func ProcessCPU() (time.Duration, bool) {
 	var ru syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
 		return 0, false

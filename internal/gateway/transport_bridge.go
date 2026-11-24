@@ -65,6 +65,8 @@ func proxied(r *http.Request) bool               { return transport.Proxied(r) }
 func trustProxy() bool                           { return transport.TrustProxy() }
 func callerKeys(r *http.Request) []string        { return transport.CallerKeys(r) }
 func managedKey(r *http.Request) bool            { return transport.ManagedKey(r) }
+func fromBrowser(r *http.Request) bool           { return transport.FromBrowser(r) }
+func loopbackHost(host string) bool              { return transport.LoopbackHost(host) }
 
 func AllowIPs() ([]string, bool)    { return transport.AllowIPs() }
 func AllowedFrom(a netip.Addr) bool { return transport.AllowedFrom(a) }

@@ -1,7 +1,6 @@
-package gateway
+package observability
 
 import (
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,63 +34,61 @@ func SetOnMasked(fn func(maskrec.Record)) (restore func()) {
 	return onMasked.Set(fn)
 }
 
-// maskHits are what a masker swapped: each value from a gwmw.Teller, and
+// MaskHits are what a masker swapped: each value from a gwmw.Teller, and
 // how many places in all.
-type maskHits struct {
-	n    int
-	hits []gwmw.Hit
-	took time.Duration // how long masking took
-	// key is where noteMasked puts the record's key, for the answer's
+type MaskHits struct {
+	N    int
+	Hits []gwmw.Hit
+	Took time.Duration // how long masking took
+	// Key is where NoteMasked puts the record's key, for the answer's
 	// writer to tell it what it put back once it is done (redactedHits)
-	key *int64
+	Key *int64
 }
 
-func (h *maskHits) add(o maskHits) {
-	h.n += o.n
-	h.hits = append(h.hits, o.hits...)
-	h.took += o.took
+// Add merges another MaskHits batch into h.
+func (h *MaskHits) Add(o MaskHits) {
+	h.N += o.N
+	h.Hits = append(h.Hits, o.Hits...)
+	h.Took += o.Took
 }
 
-// sentOf is a masked body as noteMasked takes it: copied only for a
+// SentOf is a masked body as NoteMasked takes it: copied only for a
 // record that keeps it. With nothing masked no record is made, and one
 // over maskrec.SentMax keeps none of it, so a 45 MiB Codex turn was
 // copied whole on every request for nothing (#4004).
-func sentOf(h maskHits, body []byte) string {
-	if h.n == 0 && len(h.hits) == 0 || len(body) > maskrec.SentMax {
+func SentOf(h MaskHits, body []byte) string {
+	if h.N == 0 && len(h.Hits) == 0 || len(body) > maskrec.SentMax {
 		return ""
 	}
 	return string(body)
 }
 
-// noteMasked records what masking swapped in a request that went to a
+// NoteMasked records what masking swapped in a request that went to a
 // vendor as sent: what it was (chat, search, image…), who sent it, the
 // route it is in the trace (0 for none), and the provider and model it
 // went to. It returns its summary, nil when nothing was masked.
-func noteMasked(r *http.Request, what string, h maskHits, sent string, route int64, prov, model string) *Masked {
-	m, done := noteMaskedUntil(r, what, h, sent, route, prov, model)
+func NoteMasked(agent, session, what string, h MaskHits, sent string, route int64, prov, model string) *Masked {
+	m, done := NoteMaskedUntil(agent, session, what, h, sent, route, prov, model)
 	done("", "")
 	return m
 }
 
-// noteMaskedUntil is noteMasked for a request with more than one provider
+// NoteMaskedUntil is NoteMasked for a request with more than one provider
 // to try: prov and model are the first planned, and done, called once the
 // request is over, names the provider and model that had it last, which
 // the record keeps (maskrec.Hold).
-func noteMaskedUntil(r *http.Request, what string, h maskHits, sent string, route int64, prov, model string) (*Masked, func(prov, model string)) {
-	if h.n == 0 && len(h.hits) == 0 {
+func NoteMaskedUntil(agent, session, what string, h MaskHits, sent string, route int64, prov, model string) (*Masked, func(prov, model string)) {
+	if h.N == 0 && len(h.Hits) == 0 {
 		return nil, func(string, string) {}
 	}
-	rec := maskrec.Record{What: what, Route: route, Provider: prov, Model: model, N: h.n}
-	if r != nil {
-		rec.Agent, rec.Session = callerOf(r).agent, sessionOf(r.Header)
-	}
-	rec.Values = valuesOf(h.hits)
-	rec.Snips = snipsOf(sent, h.hits)
-	rec.Took = h.took.Microseconds()
+	rec := maskrec.Record{What: what, Route: route, Provider: prov, Model: model, N: h.N, Agent: agent, Session: session}
+	rec.Values = ValuesOf(h.Hits)
+	rec.Snips = SnipsOf(sent, h.Hits)
+	rec.Took = h.Took.Microseconds()
 	rec.Sent = sent
 	rec, done := maskrec.Hold(rec)
-	if h.key != nil {
-		*h.key = rec.Key
+	if h.Key != nil {
+		*h.Key = rec.Key
 	}
 	if f, ok := onMasked.Get(); ok {
 		told := rec
@@ -114,26 +111,14 @@ func noteMaskedUntil(r *http.Request, what string, h maskHits, sent string, rout
 	return m, done
 }
 
-// noteChecked counts r's turn (a chat turn, or a native API call) for
-// the Masking page while masking is on for it (maskrec.Checked): looked
-// over, and whether it changed something (h, which noteMasked records),
-// or sent as written (whole) to a model the user set to go unmasked. A turn with nothing to mask has no
-// record, and without the count an agent's page read the same as one
-// never masked (eiyuuzaki2333 on X).
-func noteChecked(r *http.Request, whole bool, h maskHits) {
-	if !redactionWantedFor(r.Context()) {
-		return
-	}
-	maskrec.Checked(callerOf(r).agent, !whole, h.n > 0 || len(h.hits) > 0)
-}
-
-// noteBlocked records a request held back for a value the user set to
+// NoteBlocked records a request held back for a value the user set to
 // block: what it had, nothing of what it would have sent.
-func noteBlocked(h maskHits) {
-	maskrec.Add(maskrec.Record{What: "blocked", N: h.n, Values: valuesOf(h.hits), Blocked: true})
+func NoteBlocked(h MaskHits) {
+	maskrec.Add(maskrec.Record{What: "blocked", N: h.N, Values: ValuesOf(h.Hits), Blocked: true})
 }
 
-func valuesOf(hits []gwmw.Hit) []maskrec.Value {
+// ValuesOf converts gwmw hits into maskrec values.
+func ValuesOf(hits []gwmw.Hit) []maskrec.Value {
 	var out []maskrec.Value
 	for _, x := range hits {
 		out = append(out, maskrec.Value{Placeholder: x.Placeholder, Kind: x.Kind, By: x.By, Head: x.Head, Len: x.Len, Action: x.Action})
@@ -144,10 +129,10 @@ func valuesOf(hits []gwmw.Hit) []maskrec.Value {
 // snipRunes is how much of the text on each side of a value its snip has.
 const snipRunes = 56
 
-// snipsOf are, by placeholder, the text around the first place sent has
+// SnipsOf are, by placeholder, the text around the first place sent has
 // each of hits, as the vendor saw it: what the record shows of a value,
 // in memory only.
-func snipsOf(sent string, hits []gwmw.Hit) map[string]string {
+func SnipsOf(sent string, hits []gwmw.Hit) map[string]string {
 	if sent == "" || len(hits) == 0 {
 		return nil
 	}

@@ -441,7 +441,7 @@ func maskedState(ctx context.Context, text, user, reply string) (string, string,
 			return "", "", "", err
 		}
 		out[i] = m
-		all.add(h)
+		all.Add(h)
 	}
 	noteMasked(nil, "decide", all, strings.Join(out[:], "\n"), 0, "", "")
 	return out[0], out[1], out[2], nil

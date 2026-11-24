@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -209,18 +208,4 @@ func mcpRefused(w http.ResponseWriter, name string, err error) {
 		msg = "magpie's sign-in to the MCP server " + name + " has run out: sign in to it again in magpie's Library"
 	}
 	http.Error(w, msg, status)
-}
-
-// loopbackHost: a Host header naming this computer, localhost or a loopback
-// address, with or without a port.
-func loopbackHost(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }

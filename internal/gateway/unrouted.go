@@ -802,7 +802,7 @@ func (u *unroutedHold) giveUp(unknown bool) {
 		(*hook)(u)
 	}
 	u.cancel(errUnrouted)
-	log.Printf("gateway: %s %s for %s from %s held %s before routing,%s%s, standing at %s; stopped with %d%s%s", u.r.Method, u.r.URL.Path, cmpOr(asked, "?"), who, held, said, waits, cmpOr(own.at, "?"), status, saved, unroutedStacks())
+	log.Printf("gateway: %s %s for %s from %s held %s before routing,%s%s, standing at %s; stopped with %d%s%s", u.r.Method, u.r.URL.Path, cmpOr(asked, "?"), who, held, said, waits, cmpOr(own.At, "?"), status, saved, unroutedStacks())
 }
 
 // unroutedMsg is the error of a request held for held before routing:

@@ -726,10 +726,10 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	n := extra.n
-	hits.add(extra)
+	n := extra.N
+	hits.Add(extra)
 	sent := f.Prompt
-	if b, e := json.Marshal(f.Extra); e == nil && extra.n > 0 {
+	if b, e := json.Marshal(f.Extra); e == nil && extra.N > 0 {
 		sent += " " + string(b)
 	}
 	// the record names the member that had it last (noteMaskedUntil)
@@ -1036,7 +1036,7 @@ func (s *Server) remoteVideoContent(ctx context.Context, w http.ResponseWriter, 
 func maskStrings(ctx context.Context, v any, h *maskHits) error {
 	one := func(str string) (string, error) {
 		_, m, got, err := maskTextHits(ctx, str)
-		h.add(got)
+		h.Add(got)
 		return m, err
 	}
 	var err error

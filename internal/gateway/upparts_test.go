@@ -67,7 +67,7 @@ func TestPromptKnowsWhatItsBytesWere(t *testing.T) {
 // by it; none where the bytes up aren't the body's.
 func TestUpPartsScaleToTheWire(t *testing.T) {
 	p := &Prompt{sent: sentSizes{system: 100, tools: 200, images: 300, all: 1000}}
-	got := upParts(p, &upBytes{wire: 500})
+	got := upParts(p, &upBytes{Wire: 500})
 	if got == nil || *got != (usage.UpParts{System: 50, Tools: 100, Images: 150}) {
 		t.Fatalf("got %+v", got)
 	}
@@ -75,10 +75,10 @@ func TestUpPartsScaleToTheWire(t *testing.T) {
 		p *Prompt
 		u *upBytes
 	}{
-		"not read":       {nil, &upBytes{wire: 500}},
+		"not read":       {nil, &upBytes{Wire: 500}},
 		"nothing went":   {p, &upBytes{}},
-		"a socket delta": {p, &upBytes{wire: 500, socket: true}},
-		"empty body":     {&Prompt{}, &upBytes{wire: 500}},
+		"a socket delta": {p, &upBytes{Wire: 500, Socket: true}},
+		"empty body":     {&Prompt{}, &upBytes{Wire: 500}},
 	} {
 		if got := upParts(c.p, c.u); got != nil {
 			t.Errorf("%s: %+v, want none", name, got)

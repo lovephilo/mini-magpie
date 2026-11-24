@@ -453,7 +453,7 @@ wire, `sentUp`) and `DownBytes` (the bytes read from the vendors' replies,
 counted per `Read` by `downCount`, so a stream is counted as it arrives and
 nothing is buffered). The same two places add to the gateway's running
 totals (`Server.Traffic`, atomic, in
-[`upbytes.go`](../../internal/gateway/upbytes.go)), so the totals and the rows
+[`upbytes.go`](../../internal/gateway/observability/upbytes.go)), so the totals and the rows
 count the same bytes once. Rows sum into `Totals` and into each chart
 point's `Part` (`add` from rows, `plus` from the request page's cells).
 The Requests chart's Traffic metric draws them per hour/day by model,

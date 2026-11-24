@@ -1,4 +1,4 @@
-package gateway
+package observability
 
 // GET /v1/magpie/goroutines: every goroutine of the process serving the
 // gateway, with its stack and how long it has waited, for a report of
@@ -44,54 +44,54 @@ type GoroutineStats struct {
 	Goroutines int    `json:"goroutines"`
 }
 
-// goroutinesRefused says why r may not have the goroutine dump, "" when it
-// may: the same callers as the heap profile (heapRefused).
-func goroutinesRefused(r *http.Request) string {
-	return profileRefused(r, "goroutine dump", "magpie goroutines")
+// GoroutinesRefused says why r may not have the goroutine dump, "" when it
+// may: the same callers as the heap profile (HeapRefused).
+func GoroutinesRefused(r *http.Request) string {
+	return ProfileRefused(r, "goroutine dump", "magpie goroutines")
 }
 
-// dumpFirst answers the goroutine dump ahead of next, for every caller
-// goroutinesRefused lets in; everything else, the dump's refusals too, goes
+// DumpFirst answers the goroutine dump ahead of next, for every caller
+// GoroutinesRefused lets in; everything else, the dump's refusals too, goes
 // to next as before. The dump is asked for when magpie hangs while it runs,
 // and what the gateway's requests pass through first takes locks that a
 // stuck request can hold: lanGuard's allow list reads settings.json under
 // settings' file lock, holdCatalog takes provider.Hold's and filememo's,
-// and each stats files under them. goroutinesRefused and goroutineDump
+// and each stats files under them. GoroutinesRefused and ServeGoroutineDump
 // read only the request, the environment and the runtime, so the dump
 // answers while any of those is stuck, and names who holds it. A caller it
 // lets in is one lanGuard and corsGuard let in too: loopback, which the
 // allow list always passes, unproxied, no Origin or other browser mark, a
 // loopback Host.
-func (s *Server) dumpFirst(next http.Handler) http.Handler {
+func DumpFirst(next http.Handler, cfg func() ProfileConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == GoroutinesPath && goroutinesRefused(r) == "" {
-			s.goroutineDump(w, r)
+		if r.Method == http.MethodGet && r.URL.Path == GoroutinesPath && GoroutinesRefused(r) == "" {
+			ServeGoroutineDump(w, r, cfg())
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// goroutineDump answers GoroutinesPath: the dump as text, with
+// ServeGoroutineDump answers GoroutinesPath: the dump as text, with
 // GoroutineStats in GoroutineStatsHeader.
-func (s *Server) goroutineDump(w http.ResponseWriter, r *http.Request) {
-	if why := goroutinesRefused(r); why != "" {
+func ServeGoroutineDump(w http.ResponseWriter, r *http.Request, cfg ProfileConfig) {
+	if why := GoroutinesRefused(r); why != "" {
 		log.Printf("refused %s %s from %s: %s", r.Method, r.URL.Path, r.RemoteAddr, why)
-		writeError(w, provider.Chat, http.StatusForbidden, why)
+		cfg.WriteError(w, provider.Chat, http.StatusForbidden, why)
 		return
 	}
 	goroutines := runtime.NumGoroutine()
 	var buf bytes.Buffer
 	if err := pprof.Lookup("goroutine").WriteTo(&buf, 2); err != nil {
-		writeError(w, provider.Chat, http.StatusInternalServerError, "the goroutine dump couldn't be written: "+err.Error())
+		cfg.WriteError(w, provider.Chat, http.StatusInternalServerError, "the goroutine dump couldn't be written: "+err.Error())
 		return
 	}
 	exe, _ := os.Executable()
 	stats, _ := json.Marshal(GoroutineStats{
 		PID:        os.Getpid(),
 		Program:    filepath.Base(exe),
-		Version:    Version,
-		Window:     Window,
+		Version:    cfg.Version,
+		Window:     cfg.Window,
 		Uptime:     time.Since(processStarted).Round(time.Second).String(),
 		Goroutines: goroutines,
 	})

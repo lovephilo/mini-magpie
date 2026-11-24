@@ -35,18 +35,18 @@ func liveChatEvent(s string) []byte {
 func TestLiveCountsBytesAndContent(t *testing.T) {
 	freshRates(t)
 	live := liveFor(nil, provider.Chat)
-	if b, c, at := live.totals(); b != 0 || c != 0 || at != 0 {
+	if b, c, at := live.Totals(); b != 0 || c != 0 || at != 0 {
 		t.Fatalf("a request with no byte yet: %d bytes, %d content, content at %d", b, c, at)
 	}
 	first := liveChatEvent("hello")
-	live.observe(first)
-	b, c, at := live.totals()
+	live.Observe(first)
+	b, c, at := live.Totals()
 	if b != int64(len(first)) || c != 5 || at == 0 {
 		t.Fatalf("after %q: %d bytes, %d content, content at %d", first, b, c, at)
 	}
-	live.finish(false, 42)
-	live.finish(false, 42)
-	if _, c, _ := live.totals(); c != 5 {
+	live.Finish(false, 42)
+	live.Finish(false, 42)
+	if _, c, _ := live.Totals(); c != 5 {
 		t.Fatalf("content after it ended twice: %d, want 5", c)
 	}
 }
@@ -55,17 +55,17 @@ func TestLiveCountsBytesAndContent(t *testing.T) {
 // content time: a stuck reply must look still.
 func TestLiveHeartbeatIsBytesNotContent(t *testing.T) {
 	live := liveFor(nil, provider.Chat)
-	live.observe(liveChatEvent("a"))
-	b0, c0, at0 := live.totals()
+	live.Observe(liveChatEvent("a"))
+	b0, c0, at0 := live.Totals()
 	time.Sleep(5 * time.Millisecond)
 	beat := []byte(": keepalive\n")
-	live.observe(beat)
-	b, c, at := live.totals()
+	live.Observe(beat)
+	b, c, at := live.Totals()
 	if b != b0+int64(len(beat)) || c != c0 || at != at0 {
 		t.Fatalf("a keepalive: bytes %d→%d, content %d→%d, content at %d→%d", b0, b, c0, c, at0, at)
 	}
-	live.observe(liveChatEvent("b"))
-	if _, _, back := live.totals(); back <= at0 {
+	live.Observe(liveChatEvent("b"))
+	if _, _, back := live.Totals(); back <= at0 {
 		t.Fatalf("content didn't move the time forward: %d then %d", at0, back)
 	}
 }
@@ -151,12 +151,12 @@ func TestContentCounterLeavesAWholeReply(t *testing.T) {
 	freshRates(t)
 	for i := 0; i < liveRateMin+1; i++ {
 		live := liveFor(nil, provider.Chat)
-		live.routed("vendor", "m")
-		live.observe([]byte(`{"choices":[{"message":{"content":"pong"}}],"usage":{"completion_tokens":2}}`))
-		if live.counter.IsSSE() || live.counter.Total() != 0 {
-			t.Fatalf("a whole reply was read as a stream or counted: %+v", live.counter)
+		live.Routed("vendor", "m")
+		live.Observe([]byte(`{"choices":[{"message":{"content":"pong"}}],"usage":{"completion_tokens":2}}`))
+		if _, c, _ := live.Totals(); live.IsSSE() || c != 0 {
+			t.Fatalf("a whole reply was read as a stream or counted: sse=%v content=%d", live.IsSSE(), c)
 		}
-		live.finish(false, 2)
+		live.Finish(false, 2)
 	}
 	if got := liveRates.Estimate("vendor", "m", 100); got != 0 {
 		t.Fatalf("whole replies were learned from: estimate %d", got)
@@ -203,9 +203,9 @@ func TestRatesLearnFromRepliesTheVendorFinished(t *testing.T) {
 		{"v-ok", false, 10, true},
 	} {
 		live := liveFor(nil, provider.Chat)
-		live.routed(c.vendor, "m")
-		live.observe(liveChatEvent("hello"))
-		live.finish(c.failed, c.output)
+		live.Routed(c.vendor, "m")
+		live.Observe(liveChatEvent("hello"))
+		live.Finish(c.failed, c.output)
 		got, _ := liveRates.Sample(c.vendor, "m")
 		if c.learn != (got.Seen == 1) || c.learn && (got.Bytes != 5 || got.Output != 10) {
 			t.Errorf("%s: learned %+v, want learned=%v", c.vendor, got, c.learn)
@@ -220,9 +220,9 @@ func TestLiveIsOptional(t *testing.T) {
 		t.Fatal("a request not in flight was counted")
 	}
 	var live *liveRow
-	live.observe([]byte("x"))
-	live.routed("p", "m")
-	live.finish(true, 0)
+	live.Observe([]byte("x"))
+	live.Routed("p", "m")
+	live.Finish(true, 0)
 	if liveOfInflight(nil) != nil || liveOfInflight(&inflight{}) != nil {
 		t.Fatal("a request with no counter has one")
 	}
@@ -239,23 +239,23 @@ func TestLiveWritesReachTheRoute(t *testing.T) {
 	rt := &Route{Agent: "a", Model: "m", Time: time.Now()}
 	live := liveFor(rt, provider.Chat)
 	first := liveChatEvent("hello")
-	live.observe(first)
+	live.Observe(first)
 	if rt.Bytes != int64(len(first)) || rt.ContentAt == 0 || rt.Seq == 0 {
 		t.Fatalf("the route didn't hear the first bytes: %+v", rt)
 	}
 	at, seq := rt.ContentAt, rt.Seq
 	beat := []byte(": keepalive\n")
-	live.observe(beat)
+	live.Observe(beat)
 	if rt.Bytes != int64(len(first)+len(beat)) || rt.ContentAt != at || rt.Seq <= seq {
 		t.Fatalf("after a keepalive the route has %d bytes, content at %d (was %d), seq %d (was %d)", rt.Bytes, rt.ContentAt, at, rt.Seq, seq)
 	}
 
 	f := &inflight{tr: &trace{}}
 	late := liveBegin(f, "m", provider.Chat)
-	late.observe(first)
+	late.Observe(first)
 	lateRoute := &Route{Agent: "a", Model: "m", Time: time.Now()}
 	f.route.Store(lateRoute)
-	late.observe(first)
+	late.Observe(first)
 	if want := int64(2 * len(first)); lateRoute.Bytes != want {
 		t.Fatalf("a route begun late got %d bytes, want the running total %d", lateRoute.Bytes, want)
 	}
@@ -267,18 +267,18 @@ func TestRouteGetsTheEstimateOnlyOnceItIsCalibrated(t *testing.T) {
 	freshRates(t)
 	rt := &Route{Agent: "a", Model: "m", Time: time.Now()}
 	live := liveFor(rt, provider.Chat)
-	live.routed("vendor", "m")
-	live.observe(liveChatEvent("hello"))
+	live.Routed("vendor", "m")
+	live.Observe(liveChatEvent("hello"))
 	if rt.EstTok != 0 {
 		t.Fatalf("estimated %d tokens with no sample", rt.EstTok)
 	}
 	for i := 0; i < liveRateMin; i++ {
 		done := liveFor(nil, provider.Chat)
-		done.routed("vendor", "m")
-		done.observe(liveChatEvent("hello"))
-		done.finish(false, 2)
+		done.Routed("vendor", "m")
+		done.Observe(liveChatEvent("hello"))
+		done.Finish(false, 2)
 	}
-	live.observe(liveChatEvent("hello"))
+	live.Observe(liveChatEvent("hello"))
 	// 10 content bytes at 15 bytes for 6 tokens
 	if rt.EstTok != 4 {
 		t.Fatalf("10 content bytes at 2.5 bytes a token is 4; got %d", rt.EstTok)

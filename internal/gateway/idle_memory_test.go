@@ -16,9 +16,9 @@ func TestRestingGatewayHandsMemoryBack(t *testing.T) {
 	fresh(t)
 	s := New()
 	var released atomic.Int32
-	s.idle.rest = 20 * time.Millisecond
-	s.idle.release = func() { released.Add(1) }
-	t.Cleanup(s.idle.stop)
+	s.idle.Rest = 20 * time.Millisecond
+	s.idle.Release = func() { released.Add(1) }
+	t.Cleanup(s.idle.Stop)
 	hold, held := make(chan struct{}), make(chan struct{})
 	h := s.counted(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/hold" {
@@ -50,15 +50,15 @@ func TestRestingGatewayHandsMemoryBack(t *testing.T) {
 		t.Fatalf("released %d times with a request in flight, want 1", n)
 	}
 	// a request just ended: the rest is not long enough yet
-	s.idle.rest = time.Hour
+	s.idle.Rest = time.Hour
 	post("/v1/messages")
-	s.idle.stop()
+	s.idle.Stop()
 	s.releaseIfResting()
 	if n := released.Load(); n != 1 {
 		t.Fatalf("released %d times right after a request, want 1", n)
 	}
-	s.idle.stop()
-	s.idle.rest = 20 * time.Millisecond
+	s.idle.Stop()
+	s.idle.Rest = 20 * time.Millisecond
 	close(hold)
 	for s.Busy().Requests != 0 {
 		time.Sleep(time.Millisecond)
@@ -66,10 +66,7 @@ func TestRestingGatewayHandsMemoryBack(t *testing.T) {
 	waitReleased(2)
 	// a GET (the model list another magpie asks for) is not work to rest from
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/models", nil))
-	s.idle.mu.Lock()
-	armed := s.idle.due != nil
-	s.idle.mu.Unlock()
-	if armed {
+	if s.idle.Armed() {
 		t.Fatal("a GET armed a release")
 	}
 }

@@ -1,7 +1,9 @@
 package observability
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/filelock"
+	"github.com/lovephilo/mini-magpie/internal/gwmw"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/usage"
 )
@@ -178,5 +181,68 @@ func TestTurnsAndToolScan(t *testing.T) {
 	cut.Add([]byte(`data: {"type":"response.output_text.delta","delta":"hi"}`))
 	if !cut.Unfinished() || TurnFinal(200, "", cut) {
 		t.Fatalf("expected canceled mid-stream to be unfinished")
+	}
+}
+
+func TestProfileGuardsTrafficAndMaskingHelpers(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, HeapPath, nil)
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Host = "127.0.0.1:3425"
+	if why := HeapRefused(req); why != "" {
+		t.Fatalf("local loopback heap request refused: %q", why)
+	}
+	req.Header.Set("Origin", "http://localhost:3000")
+	if why := CPURefused(req); why == "" {
+		t.Fatal("browser CPU profile request should be refused")
+	}
+	rec := httptest.NewRecorder()
+	badCPU := httptest.NewRequest(http.MethodGet, CPUPath+"?seconds=999", nil)
+	badCPU.RemoteAddr = "127.0.0.1:50000"
+	badCPU.Host = "127.0.0.1:3425"
+	ServeCPUProfile(rec, badCPU, ProfileConfig{
+		WriteError: func(w http.ResponseWriter, _ provider.Protocol, status int, msg string) {
+			http.Error(w, msg, status)
+		},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("out-of-range CPU seconds status = %d, want 400", rec.Code)
+	}
+
+	var tc TrafficCounter
+	ctx := CountBytes(context.Background(), &tc)
+	SentUp(ctx, 100, 120)
+	res := GotDown(ctx, &http.Response{Body: io.NopCloser(bytes.NewBufferString("hello"))})
+	_, _ = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	snap := tc.Snapshot()
+	if snap.Up != 100 || snap.Down != 5 {
+		t.Fatalf("Traffic = %+v, want Up=100 Down=5", snap)
+	}
+	parts := UpParts(1000, 100, 200, 300, UpBytesOf(ctx))
+	if parts == nil || *parts != (usage.UpParts{System: 10, Tools: 20, Images: 30}) {
+		t.Fatalf("UpParts = %+v", parts)
+	}
+
+	var mh MaskHits
+	mh.Add(MaskHits{N: 1, Hits: []gwmw.Hit{{Placeholder: "{{KEY_1}}"}}})
+	snips := SnipsOf(`{"k":"{{KEY_1}}"}`, mh.Hits)
+	if snips["{{KEY_1}}"] != "{{KEY_1}}" {
+		t.Fatalf("SnipsOf = %+v", snips)
+	}
+
+	var idle IdleMemory
+	idle.Rest = 15 * time.Millisecond
+	released := make(chan struct{}, 1)
+	idle.Release = func() { released <- struct{}{} }
+	defer idle.Stop()
+	last := time.Now().Add(-time.Second).UnixNano()
+	idle.Arm(idle.RestFor(), func() int64 { return 0 }, func() int64 { return last })
+	if !idle.Armed() {
+		t.Fatal("expected IdleMemory to be armed")
+	}
+	select {
+	case <-released:
+	case <-time.After(2 * time.Second):
+		t.Fatal("IdleMemory did not trigger release")
 	}
 }

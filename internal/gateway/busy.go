@@ -58,7 +58,7 @@ func (s *Server) counted(h http.Handler) http.Handler {
 			done()
 			s.lastDone.Store(time.Now().UnixNano())
 			if s.inFlight.Add(-1) == 0 {
-				s.armRelease(s.idle.restFor())
+				s.armRelease(s.idle.RestFor())
 			}
 		}()
 		h.ServeHTTP(w, r)

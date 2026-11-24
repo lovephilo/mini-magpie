@@ -83,16 +83,16 @@ func redactedHits(ctx context.Context, w http.ResponseWriter, body []byte) (http
 			return out{b, hitsOf(hits)}
 		}
 		b, n := m.JSON(body)
-		return out{b, maskHits{n: n}}
+		return out{b, maskHits{N: n}}
 	})
-	o.h.took = time.Since(began)
+	o.h.Took = time.Since(began)
 	if err == nil {
 		err = blocked(o.h)
 	}
 	if err != nil {
 		return w, body, func() {}, maskHits{}, err
 	}
-	if o.h.n == 0 { // only values sent as written: told, nothing masked
+	if o.h.N == 0 { // only values sent as written: told, nothing masked
 		o.b = body
 	}
 	// put back even when this request masked nothing: a conversation
@@ -113,7 +113,7 @@ func toldBack(rw http.ResponseWriter, done func(), h *maskHits) func() {
 		return done
 	}
 	key := new(int64)
-	h.key = key
+	h.Key = key
 	return func() {
 		done()
 		maskrec.Restored(*key, c.Put())
@@ -134,7 +134,7 @@ func redactedPromptHits(ctx context.Context, w http.ResponseWriter, prompt strin
 	if err != nil || m == nil { // masking off: nothing to put back
 		return w, prompt, func() {}, h, err
 	}
-	if h.n == 0 {
+	if h.N == 0 {
 		masked = prompt
 	}
 	// put back even with nothing masked, as redactedHits does
@@ -147,7 +147,7 @@ func redactedPromptHits(ctx context.Context, w http.ResponseWriter, prompt strin
 // swapped; an error when it can't be (fail closed).
 func maskedText(ctx context.Context, s string) (string, int, error) {
 	_, masked, h, err := maskTextHits(ctx, s)
-	return masked, h.n, err
+	return masked, h.N, err
 }
 
 // maskTextHits is maskedText with the masker that masked it and what it
@@ -174,9 +174,9 @@ func maskTextHits(ctx context.Context, s string) (gwmw.Masker, string, maskHits,
 			return out{got, hitsOf(hits)}
 		}
 		got, n := m.Text(s)
-		return out{got, maskHits{n: n}}
+		return out{got, maskHits{N: n}}
 	})
-	o.h.took = time.Since(began)
+	o.h.Took = time.Since(began)
 	if err == nil {
 		err = blocked(o.h)
 	}
@@ -189,10 +189,10 @@ func maskTextHits(ctx context.Context, s string) (gwmw.Masker, string, maskHits,
 // hitsOf are a Teller's hits, counting the places masked: a value the
 // user set to warn about goes as written, so it is told, not counted.
 func hitsOf(hits []gwmw.Hit) maskHits {
-	h := maskHits{hits: hits}
+	h := maskHits{Hits: hits}
 	for _, x := range hits {
 		if x.Action != "warn" {
-			h.n++
+			h.N++
 		}
 	}
 	return h
@@ -214,7 +214,7 @@ func (e maskBlocked) Error() string {
 // blocked is the error for hits with a value to hold the request back
 // for, recorded as a request held back; nil without one.
 func blocked(h maskHits) error {
-	for _, x := range h.hits {
+	for _, x := range h.Hits {
 		if x.Action == "block" {
 			noteBlocked(h)
 			return maskBlocked{x}
@@ -547,7 +547,7 @@ func MaskRoute(id string) bool {
 // can go on to is only where the user set requests to go unmasked, and
 // the request is never handed back to be masked and sent to a vendor.
 func maskRouteFor(r *http.Request, h maskHits) string {
-	if h.n == 0 || !isAgentTurn(r) {
+	if h.N == 0 || !isAgentTurn(r) {
 		return ""
 	}
 	to := strings.TrimSpace(settings.Shared().RedactRouteTo)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/observability"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -32,9 +33,7 @@ func TestCPUProfileOnlyToThisComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := secrets[0]
-	old := cpuSecond
-	cpuSecond = time.Millisecond
-	t.Cleanup(func() { cpuSecond = old })
+	t.Cleanup(observability.SetCPUSecond(time.Millisecond))
 	srv := New()
 	call := func(guarded bool, remote, host string, hdr ...string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -181,9 +180,7 @@ func TestCPUProfileOneAtATime(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	old := cpuSecond
-	cpuSecond = time.Millisecond
-	t.Cleanup(func() { cpuSecond = old })
+	t.Cleanup(observability.SetCPUSecond(time.Millisecond))
 	res, err = c.Get(ts.URL + CPUPath + "?seconds=5")
 	if err != nil {
 		t.Fatal(err)

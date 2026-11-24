@@ -282,7 +282,7 @@ func (s *Server) nativeAny(w http.ResponseWriter, r *http.Request, p provider.Pr
 				fail(maskStatus(err), err.Error())
 				return
 			}
-			if hits.n > 0 {
+			if hits.N > 0 {
 				v = box[0]
 				var b bytes.Buffer
 				enc := json.NewEncoder(&b)

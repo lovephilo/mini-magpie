@@ -191,7 +191,7 @@ func TestMaskRouteTakesOnlyUnmaskedRoutes(t *testing.T) {
 // not one of the key's models.
 func TestMaskRouteOnlyForTheAgentsTurn(t *testing.T) {
 	maskRouteSetup(t, "near/qwen", nil)
-	hit := maskHits{n: 1}
+	hit := maskHits{N: 1}
 	r := httptest.NewRequest("POST", "/v1/messages", nil)
 	if got := maskRouteFor(r, hit); got != "" {
 		t.Fatalf("not an agent's turn: %q", got)
