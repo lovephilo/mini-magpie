@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/proc"
 )
 
@@ -39,12 +40,46 @@ type PortHeld struct {
 	Alt string `json:"alt,omitempty"`
 }
 
-// readHolder and readServes are the system readers, vars for the tests.
 var (
-	readHolder = proc.PortHolder
-	readServes = proc.TailscaleServes
-	readOwn    = ownMagpie
+	readHolderHook hook.Slot[func(context.Context, int) (proc.Holder, bool)]
+	readServesHook hook.Slot[func(context.Context, int) bool]
+	readOwnHook    hook.Slot[func(proc.Holder) bool]
 )
+
+// SetPortReaders overrides port-holder detection hooks (for tests) and
+// returns a restore function.
+func SetPortReaders(holder func(context.Context, int) (proc.Holder, bool), serves func(context.Context, int) bool) (restore func()) {
+	r1 := readHolderHook.Set(holder)
+	r2 := readServesHook.Set(serves)
+	return func() { r1(); r2() }
+}
+
+// SetOwnMagpie overrides own-binary detection for port holders (for tests)
+// and returns a restore function.
+func SetOwnMagpie(fn func(proc.Holder) bool) (restore func()) {
+	return readOwnHook.Set(fn)
+}
+
+func currentHolderReader() func(context.Context, int) (proc.Holder, bool) {
+	if fn, ok := readHolderHook.Get(); ok {
+		return fn
+	}
+	return proc.PortHolder
+}
+
+func currentServesReader() func(context.Context, int) bool {
+	if fn, ok := readServesHook.Get(); ok {
+		return fn
+	}
+	return proc.TailscaleServes
+}
+
+func isOwnMagpie(h proc.Holder) bool {
+	if fn, ok := readOwnHook.Get(); ok {
+		return fn(h)
+	}
+	return ownMagpie(h)
+}
 
 // ownMagpie says h is a magpie running this install's program: the same
 // file as this process's, symlinks followed (the service starts
@@ -59,11 +94,11 @@ func ownMagpie(h proc.Holder) bool {
 	if err != nil {
 		return false
 	}
-	return sameProgram(h.Path, exe)
+	return SameProgram(h.Path, exe)
 }
 
-// sameProgram is whether two paths name one file, symlinks followed.
-func sameProgram(a, b string) bool {
+// SameProgram is whether two paths name one file, symlinks followed.
+func SameProgram(a, b string) bool {
 	if r, err := filepath.EvalSymlinks(a); err == nil {
 		a = r
 	}
@@ -87,12 +122,12 @@ func LastHeld() *PortHeld { return lastHeld.Load() }
 // ClearHeld forgets LastHeld: the port is free, or served.
 func ClearHeld() { lastHeld.Store(nil) }
 
-// NoteHeld reads who holds the gateway's port and keeps it for LastHeld.
+// NoteHeld reads who holds port and keeps it for LastHeld.
 // false when that can't be told.
-func NoteHeld() (PortHeld, bool) {
+func NoteHeld(port string) (PortHeld, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	b, ok := whoHolds(ctx, Port(), readHolder, readServes)
+	b, ok := WhoHolds(ctx, port, currentHolderReader(), currentServesReader())
 	if !ok {
 		ClearHeld()
 		return b, false
@@ -101,8 +136,8 @@ func NoteHeld() (PortHeld, bool) {
 	return b, true
 }
 
-// whoHolds, with the readers given for the tests.
-func whoHolds(ctx context.Context, port string,
+// WhoHolds resolves who holds port using the supplied readers.
+func WhoHolds(ctx context.Context, port string,
 	holder func(context.Context, int) (proc.Holder, bool),
 	serves func(context.Context, int) bool) (PortHeld, bool) {
 	n, err := strconv.Atoi(port)
@@ -113,7 +148,7 @@ func whoHolds(ctx context.Context, port string,
 	if h, ok := holder(ctx, n); ok {
 		b.Name, b.PID, b.Path = h.Name, h.PID, h.Path
 		b.Tailscale = h.IsTailscale()
-		b.Own = !b.Tailscale && readOwn(h)
+		b.Own = !b.Tailscale && isOwnMagpie(h)
 		// a holder that isn't Tailscale's own process may still be
 		// Tailscale's serve (a forwarder it runs): only its own list says
 	} else if serves(ctx, n) {
@@ -153,9 +188,9 @@ func (b PortHeld) Sentence() string {
 	return s
 }
 
-// addrInUse says whether err is a listen that failed because another
+// AddrInUse says whether err is a listen that failed because another
 // program has the address.
-func addrInUse(err error) bool {
+func AddrInUse(err error) bool {
 	if errors.Is(err, syscall.EADDRINUSE) {
 		return true
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -29,10 +30,10 @@ func TestCodexBackendOverHTTP1(t *testing.T) {
 	pool := x509.NewCertPool()
 	pool.AddCert(chatgpt.Certificate())
 	pool.AddCert(other.Certificate())
-	was, wasTLS := provider.CodexBase, upstreamTLS
+	was := provider.CodexBase
 	provider.CodexBase = chatgpt.URL + "/backend-api/codex"
-	upstreamTLS = &tls.Config{RootCAs: pool}
-	t.Cleanup(func() { provider.CodexBase, upstreamTLS = was, wasTLS })
+	t.Cleanup(func() { provider.CodexBase = was })
+	t.Cleanup(transport.SetUpstreamTLS(&tls.Config{RootCAs: pool}))
 	s := New()
 	got := func(u string) string {
 		t.Helper()

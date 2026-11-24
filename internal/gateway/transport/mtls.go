@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"crypto/tls"
@@ -45,18 +45,18 @@ func MTLSOn() bool { return settings.Shared().MTLS }
 // kept.
 func MTLSStore() mtls.Store { return mtls.Store{Dir: filepath.Join(settings.Dir(), "mtls")} }
 
-// clientCertAdmitted: r came over TLS with a client certificate magpie's
+// ClientCertAdmitted: r came over TLS with a client certificate magpie's
 // CA verified at the handshake, which is still on the issued list.
-func clientCertAdmitted(r *http.Request) bool {
+func ClientCertAdmitted(r *http.Request) bool {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
 		return false
 	}
 	return MTLSStore().Admits(r.TLS.PeerCertificates[0]) == nil
 }
 
-// ownAddress: r is this computer calling one of its own addresses (the
+// OwnAddress: r is this computer calling one of its own addresses (the
 // kernel answers it without the network), not through a proxy.
-func ownAddress(r *http.Request) bool {
+func OwnAddress(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false
@@ -64,14 +64,14 @@ func ownAddress(r *http.Request) bool {
 	ip := net.ParseIP(host)
 	la, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	tcp, ok := la.(*net.TCPAddr)
-	return ip != nil && ok && tcp.IP.Equal(ip) && !proxied(r) && !viaPagePort(r)
+	return ip != nil && ok && tcp.IP.Equal(ip) && !Proxied(r) && !ViaPagePort(r)
 }
 
-// mtlsRefuses gives the refusal reason if mTLS is on and the request
+// MTLSRefuses gives the refusal reason if mTLS is on and the request
 // needs a valid client certificate.
 // Whether r would be let through is asked first, so this computer's own
 // requests never wait on settings.json for the switch.
-func mtlsRefuses(r *http.Request) string {
+func MTLSRefuses(r *http.Request) string {
 	why := NeedsClientCert(r)
 	if why == "" || !MTLSOn() {
 		return ""
@@ -83,12 +83,12 @@ func mtlsRefuses(r *http.Request) string {
 // would be let through: the page turning it on is asked, so it never
 // shuts out the computer it is open on.
 func NeedsClientCert(r *http.Request) string {
-	if clientCertAdmitted(r) || local(r) || ownAddress(r) {
+	if ClientCertAdmitted(r) || Local(r) || OwnAddress(r) {
 		return ""
 	}
 	why := "magpie asks other computers for a client certificate it issued (Settings → Network and sharing → Require a client certificate), and this request came without a good one"
 	switch {
-	case r.TLS == nil && proxied(r):
+	case r.TLS == nil && Proxied(r):
 		why += ": it came through a proxy or tunnel, which can't pass a certificate on; reach magpie directly over https://, or have the proxy check client certificates itself and set MAGPIE_TRUST_PROXY=1"
 	case r.TLS == nil:
 		why += ": it came over plain HTTP; call magpie at https://"
@@ -100,10 +100,10 @@ func NeedsClientCert(r *http.Request) string {
 	return why
 }
 
-// refuseWithoutClientCert answers a gateway request mtlsRefuses, in the
+// RefuseWithoutClientCert answers a gateway request MTLSRefuses, in the
 // error shape agents show; true when it did.
-func refuseWithoutClientCert(w http.ResponseWriter, r *http.Request) bool {
-	why := mtlsRefuses(r)
+func RefuseWithoutClientCert(w http.ResponseWriter, r *http.Request) bool {
+	why := MTLSRefuses(r)
 	if why == "" {
 		return false
 	}
@@ -112,28 +112,28 @@ func refuseWithoutClientCert(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// ClientCertGuard refuses a request mtlsRefuses, for a server other than
+// ClientCertGuard refuses a request MTLSRefuses, for a server other than
 // the gateway's own (magpie web's page).
 func ClientCertGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if refuseWithoutClientCert(w, r) {
+		if RefuseWithoutClientCert(w, r) {
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// tlsServer is what a listener serves TLS with: the files --tls-cert
+// TLSServer is what a listener serves TLS with: the files --tls-cert
 // names, or with mTLS on and none named, a certificate magpie's CA signs.
 // It is asked for each connection, so turning mTLS on or off takes effect
 // for the next one without listening again.
-type tlsServer struct {
+type TLSServer struct {
 	files *certFiles // nil without --tls-cert
 }
 
-// config is the TLS config for a connection, nil when serving plain HTTP.
+// Config is the TLS config for a connection, nil when serving plain HTTP.
 // With mTLS on, strict requires a client certificate from a remote peer.
-func (t *tlsServer) config(strict bool) *tls.Config {
+func (t *TLSServer) Config(strict bool) *tls.Config {
 	on := MTLSOn()
 	if t == nil || (t.files == nil && !on && !HTTPSOn()) {
 		return nil

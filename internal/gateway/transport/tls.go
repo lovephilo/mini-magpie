@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"bytes"
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/hook"
 )
 
 // TLS: `magpie serve --tls-cert <file> --tls-key <file>` (or
@@ -178,8 +180,8 @@ func (f *certFiles) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return f.served, nil
 }
 
-// tlsConfig is the server's TLS for the files set, nil with none set.
-func tlsConfig() (*tlsServer, error) {
+// TLSConfig is the server's TLS for the files set, nil with none set.
+func TLSConfig() (*TLSServer, error) {
 	if err := CheckTLS(); err != nil {
 		return nil, err
 	}
@@ -191,18 +193,18 @@ func tlsConfig() (*tlsServer, error) {
 	if _, err := f.get(nil); err != nil {
 		return nil, err
 	}
-	return &tlsServer{files: f}, nil
+	return &TLSServer{files: f}, nil
 }
 
-// serverTLS is what a listener serves with: the files set, or nothing
-// until mTLS is turned on (tlsServer.config asks on each connection).
-func serverTLS() (*tlsServer, error) {
-	t, err := tlsConfig()
+// ServerTLS is what a listener serves with: the files set, or nothing
+// until mTLS is turned on (TLSServer.Config asks on each connection).
+func ServerTLS() (*TLSServer, error) {
+	t, err := TLSConfig()
 	if err != nil {
 		return nil, err
 	}
 	if t == nil {
-		t = &tlsServer{}
+		t = &TLSServer{}
 	}
 	return t, nil
 }
@@ -211,19 +213,29 @@ func serverTLS() (*tlsServer, error) {
 // this computer's own connections, when the files are set or mTLS is on,
 // as each connection comes.
 func ServeTLS(ln net.Listener) (net.Listener, error) {
-	t, err := serverTLS()
+	t, err := ServerTLS()
 	if err != nil {
 		return ln, err
 	}
-	return newTLSListener(ln, t), nil
+	return NewTLSListener(ln, t), nil
+}
+
+var fromThisComputerHook hook.Slot[func(net.Conn) bool]
+
+// SetFromThisComputer overrides peer-locality connection detection (for
+// tests) and returns a restore function.
+func SetFromThisComputer(fn func(net.Conn) bool) (restore func()) {
+	return fromThisComputerHook.Set(fn)
 }
 
 // fromThisComputer: the connection's peer is this computer — loopback, or
 // this computer calling one of its own addresses, which the kernel answers
 // without the network (a MAGPIE_ADDR on one interface's address, which
-// the agents wired here then call). A var for the tests, which have no
-// other computer to call from.
-var fromThisComputer = func(c net.Conn) bool {
+// the agents wired here then call).
+func fromThisComputer(c net.Conn) bool {
+	if fn, ok := fromThisComputerHook.Get(); ok {
+		return fn(c)
+	}
 	r, ok := c.RemoteAddr().(*net.TCPAddr)
 	if !ok {
 		return false
@@ -235,18 +247,18 @@ var fromThisComputer = func(c net.Conn) bool {
 	return ok && l.IP.Equal(r.IP)
 }
 
-// sniffWait is how long a connection from this computer has to send its
+// SniffWait is how long a connection from this computer has to send its
 // first byte, which says whether it speaks TLS.
-const sniffWait = 10 * time.Second
+const SniffWait = 10 * time.Second
 
-// tlsListener hands the server each connection as TLS, unless it comes
+// TLSListener hands the server each connection as TLS, unless it comes
 // from this computer and its first byte isn't a TLS handshake's. The
 // first byte is waited for on a goroutine of the connection's own, so a
 // client that connects and says nothing (a browser's preconnect) never
 // holds up the next.
-type tlsListener struct {
+type TLSListener struct {
 	net.Listener
-	serve   *tlsServer
+	serve   *TLSServer
 	conns   chan net.Conn
 	done    chan struct{}
 	stopped chan struct{}
@@ -254,13 +266,13 @@ type tlsListener struct {
 	once    sync.Once
 }
 
-func newTLSListener(ln net.Listener, serve *tlsServer) *tlsListener {
-	l := &tlsListener{Listener: ln, serve: serve, conns: make(chan net.Conn), done: make(chan struct{}), stopped: make(chan struct{})}
+func NewTLSListener(ln net.Listener, serve *TLSServer) *TLSListener {
+	l := &TLSListener{Listener: ln, serve: serve, conns: make(chan net.Conn), done: make(chan struct{}), stopped: make(chan struct{})}
 	go l.accept()
 	return l
 }
 
-func (l *tlsListener) accept() {
+func (l *TLSListener) accept() {
 	var wait time.Duration
 	for {
 		c, err := l.Listener.Accept()
@@ -280,7 +292,7 @@ func (l *tlsListener) accept() {
 		}
 		wait = 0
 		here := fromThisComputer(c)
-		cfg := l.serve.config(!here)
+		cfg := l.serve.Config(!here)
 		switch {
 		case cfg == nil:
 			l.taken(c)
@@ -292,8 +304,8 @@ func (l *tlsListener) accept() {
 	}
 }
 
-func (l *tlsListener) sniff(c net.Conn, cfg *tls.Config) {
-	c.SetReadDeadline(time.Now().Add(sniffWait))
+func (l *TLSListener) sniff(c net.Conn, cfg *tls.Config) {
+	c.SetReadDeadline(time.Now().Add(SniffWait))
 	first := make([]byte, 1)
 	if _, err := io.ReadFull(c, first); err != nil {
 		c.Close()
@@ -308,7 +320,7 @@ func (l *tlsListener) sniff(c net.Conn, cfg *tls.Config) {
 	l.hand(p)
 }
 
-func (l *tlsListener) hand(c net.Conn) {
+func (l *TLSListener) hand(c net.Conn) {
 	select {
 	case l.conns <- c:
 	case <-l.done:
@@ -321,7 +333,7 @@ func (l *tlsListener) hand(c net.Conn) {
 // being taken: the server's Accept waits for the loop to stop, so a
 // connection taken just before the end began (a handover's) is served,
 // not reset. It waits a second at most for a server no longer accepting.
-func (l *tlsListener) taken(c net.Conn) {
+func (l *TLSListener) taken(c net.Conn) {
 	select {
 	case l.conns <- c:
 	case <-l.done:
@@ -335,7 +347,7 @@ func (l *tlsListener) taken(c net.Conn) {
 
 // Accept returns the next connection, and an error only once the loop
 // taking them has stopped (Close ends it), so none it took is lost.
-func (l *tlsListener) Accept() (net.Conn, error) {
+func (l *TLSListener) Accept() (net.Conn, error) {
 	select {
 	case c := <-l.conns:
 		return c, nil
@@ -344,7 +356,7 @@ func (l *tlsListener) Accept() (net.Conn, error) {
 	}
 }
 
-func (l *tlsListener) Close() error {
+func (l *TLSListener) Close() error {
 	l.once.Do(func() { close(l.done) })
 	return l.Listener.Close()
 }

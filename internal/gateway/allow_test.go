@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/lastgood"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -183,13 +184,8 @@ func TestAllowListUnreadableSettings(t *testing.T) {
 	fresh(t)
 	t.Setenv("MAGPIE_ADDR", "0.0.0.0:3499")
 	t.Setenv(AllowIPsEnv, "")
-	forgetAllow := func() {
-		lastAllow.Lock()
-		lastAllow.list, lastAllow.read, lastAllow.warned = nil, false, false
-		lastAllow.Unlock()
-	}
-	forgetAllow()
-	t.Cleanup(forgetAllow)
+	transport.ResetAllowCache()
+	t.Cleanup(transport.ResetAllowCache)
 	secret, err := access.Update("add-key", access.Change{Name: "Laptop"})
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +234,7 @@ func TestAllowListUnreadableSettings(t *testing.T) {
 	}
 
 	// garbled before any read: only this computer
-	forgetAllow()
+	transport.ResetAllowCache()
 	check("garbled, never read", "203.0.113.9:5000", 403, "settings.json")
 	check("garbled, never read", "198.51.100.7:5000", 403, "settings.json")
 	check("garbled, never read", "[2001:db8::9]:5000", 403, "settings.json")

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 )
 
 // writeCert writes a self-signed certificate for name, as certbot's
@@ -64,9 +66,7 @@ func writeCert(t *testing.T, certFile, keyFile, name string) *x509.CertPool {
 // a connection counts as another computer's.
 func serveTLSGateway(t *testing.T, other bool) (addr string) {
 	t.Helper()
-	was := fromThisComputer
-	fromThisComputer = func(net.Conn) bool { return !other }
-	t.Cleanup(func() { fromThisComputer = was })
+	t.Cleanup(transport.SetFromThisComputer(func(net.Conn) bool { return !other }))
 	cfg, err := tlsConfig()
 	if err != nil || cfg == nil {
 		t.Fatalf("tlsConfig: %v, %v", cfg, err)
@@ -263,9 +263,7 @@ func TestTLSRelistenKeepsTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	was := fromThisComputer
-	fromThisComputer = func(net.Conn) bool { return false }
-	t.Cleanup(func() { fromThisComputer = was })
+	t.Cleanup(transport.SetFromThisComputer(func(net.Conn) bool { return false }))
 	s := New()
 	s.tls = cfg
 	first, err := s.listen("127.0.0.1:0")

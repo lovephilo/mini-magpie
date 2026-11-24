@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
 
@@ -207,12 +208,10 @@ func (v *pingPolicyVendor) serve(c *tls.Conn) {
 func policyPings(t *testing.T, vendor *pingPolicyVendor) {
 	pool := x509.NewCertPool()
 	pool.AddCert(vendor.cert)
-	wasTLS := upstreamTLS
 	wasAfter, wasWait, wasAgain := netproxy.PingAfter, netproxy.PingWait, netproxy.PingAgain
-	upstreamTLS = &tls.Config{RootCAs: pool, ServerName: "127.0.0.1"}
+	t.Cleanup(transport.SetUpstreamTLS(&tls.Config{RootCAs: pool, ServerName: "127.0.0.1"}))
 	netproxy.PingAfter, netproxy.PingWait, netproxy.PingAgain = 100*time.Millisecond, time.Second, time.Second
 	t.Cleanup(func() {
-		upstreamTLS = wasTLS
 		netproxy.PingAfter, netproxy.PingWait, netproxy.PingAgain = wasAfter, wasWait, wasAgain
 	})
 }

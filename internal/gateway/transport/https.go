@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"crypto/sha256"
@@ -47,7 +47,7 @@ const CAPath = "/magpie-ca.crt"
 
 // FromThisComputer: r came from this computer, over loopback or to one of
 // its own addresses, not through a proxy.
-func FromThisComputer(r *http.Request) bool { return local(r) || ownAddress(r) }
+func FromThisComputer(r *http.Request) bool { return Local(r) || OwnAddress(r) }
 
 func httpsDir() string { return filepath.Join(settings.Dir(), "https") }
 
@@ -253,14 +253,14 @@ func Fingerprint(der []byte) string {
 	return strings.Join(parts, ":")
 }
 
-// caFileOpen: r asks for magpie's CA, which is answered without a key.
-func caFileOpen(r *http.Request) bool {
+// CAFileOpen: r asks for magpie's CA, which is answered without a key.
+func CAFileOpen(r *http.Request) bool {
 	return r.URL.Path == CAPath && r.URL.RawPath == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead)
 }
 
-// caFile serves magpie's CA. One isn't made for a request: until HTTPS or
-// mTLS made it, there is none to trust.
-func (s *Server) caFile(w http.ResponseWriter, r *http.Request) {
+// ServeCAFile serves magpie's CA. One isn't made for a request: until HTTPS
+// or mTLS made it, there is none to trust.
+func ServeCAFile(w http.ResponseWriter, r *http.Request) {
 	st := MTLSStore()
 	if !st.HasCA() {
 		http.Error(w, "this magpie has no CA yet: turn on HTTPS in Settings → Network and sharing (magpie https on)", http.StatusNotFound)

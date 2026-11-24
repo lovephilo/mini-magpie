@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/sessions"
 	"github.com/lovephilo/mini-magpie/internal/settings"
@@ -458,9 +459,7 @@ func TestLocalhostSubdomainNeedsAKey(t *testing.T) {
 	const gw = "127.0.0.1:3425"
 	for _, os := range []string{"darwin", "linux", "windows"} {
 		t.Run(os, func(t *testing.T) {
-			was := webviewOS
-			webviewOS = os
-			t.Cleanup(func() { webviewOS = was })
+			t.Cleanup(transport.SetWebviewOS(os))
 			hits.Store(0)
 			// cross-origin, from a page at any subdomain; on macOS and
 			// Linux the two webview names too, which a hostile resolver

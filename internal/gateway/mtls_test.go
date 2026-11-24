@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/mtls"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -93,9 +94,7 @@ func asFrom(addr string, next http.Handler) http.Handler {
 // from remote ("" keeps the real loopback peer).
 func serveMTLSGateway(t *testing.T, other bool, remote string) string {
 	t.Helper()
-	was := fromThisComputer
-	fromThisComputer = func(net.Conn) bool { return !other }
-	t.Cleanup(func() { fromThisComputer = was })
+	t.Cleanup(transport.SetFromThisComputer(func(net.Conn) bool { return !other }))
 	srvTLS, err := serverTLS()
 	if err != nil {
 		t.Fatal(err)

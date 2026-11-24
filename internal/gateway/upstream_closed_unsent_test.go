@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 )
 
 // closingUpstream is a TLS vendor whose first closeFirst new connections are
@@ -127,16 +129,14 @@ func (l *chanListener) Addr() net.Addr { return l.addr }
 // trusting any certificate, with short pauses between tries.
 func closedUnsentClient(t *testing.T) *http.Client {
 	t.Helper()
-	was := unsentAgain
-	unsentAgain = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
-	t.Cleanup(func() { unsentAgain = was })
+	t.Cleanup(transport.SetUnsentAgain([]time.Duration{5 * time.Millisecond, 5 * time.Millisecond}))
 	tr := plainVendorTransport(time.Minute)
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	var h1 http.Protocols
 	h1.SetHTTP1(true)
 	tr.Protocols, tr.ForceAttemptHTTP2 = &h1, false
 	t.Cleanup(tr.CloseIdleConnections)
-	return &http.Client{Transport: replayable{tr}}
+	return &http.Client{Transport: replayable{RoundTripper: tr}}
 }
 
 // closedUnsentPost is a Codex-sized turn: a large body, as with an image
@@ -206,7 +206,7 @@ func TestEndedBeforeWriteBeganIsSentAgain(t *testing.T) {
 	reset := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
 	for _, end := range []error{io.EOF, reset} {
 		g := &goEnded{ends: 2, err: end}
-		res, err := closedUnsentPost(t, &http.Client{Transport: replayable{g}}, "127.0.0.1:1")
+		res, err := closedUnsentPost(t, &http.Client{Transport: replayable{RoundTripper: g}}, "127.0.0.1:1")
 		if err != nil {
 			t.Fatalf("a request whose first two new connections ended (%v) before its write began failed: %v", end, err)
 		}
@@ -222,7 +222,7 @@ func TestEndedBeforeWriteBeganIsSentAgain(t *testing.T) {
 func TestEndedAfterWriteIsNotSentAgain(t *testing.T) {
 	closedUnsentClient(t)
 	g := &goEnded{ends: 2, wrote: true, err: io.EOF}
-	_, err := closedUnsentPost(t, &http.Client{Transport: replayable{g}}, "127.0.0.1:1")
+	_, err := closedUnsentPost(t, &http.Client{Transport: replayable{RoundTripper: g}}, "127.0.0.1:1")
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("err = %v, want the EOF as it was", err)
 	}
@@ -244,8 +244,8 @@ func TestClosedBeforeSentEveryTimeSaysWhy(t *testing.T) {
 	if !errors.As(err, &cu) {
 		t.Fatalf("err = %v, want errClosedUnsent", err)
 	}
-	if cu.tries != 3 || !strings.Contains(err.Error(), closedUnsentWords) || !strings.Contains(err.Error(), "proxy or VPN") {
-		t.Errorf("err = %v (tries %d), want 3 tries and why", err, cu.tries)
+	if cu.Tries != 3 || !strings.Contains(err.Error(), closedUnsentWords) || !strings.Contains(err.Error(), "proxy or VPN") {
+		t.Errorf("err = %v (tries %d), want 3 tries and why", err, cu.Tries)
 	}
 	if n := u.accepts.Load(); n != 3 {
 		t.Errorf("%d connections, want 3", n)

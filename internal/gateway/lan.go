@@ -833,43 +833,6 @@ func callerKey(r *http.Request) string {
 	return ""
 }
 
-// callerKeys are the API keys a request carries, in the order they are
-// read: Authorization's bearer token, x-api-key, x-goog-api-key, ?key=. A
-// header that carries none ("Authorization: Bearer ", sent beside an
-// x-api-key by a client with no token set) is passed over, and a client
-// that sends two different values — a stale or placeholder token in
-// Authorization (ANTHROPIC_AUTH_TOKEN left at magpie), the key in x-api-key
-// — is let in by whichever is an enabled gateway key. Loopback takes any
-// token, so this mattered only from another computer, which was refused
-// what this one was answered (悠悠哥 on Discord: a client's model list from
-// magpie shared on a NAS failed, from magpie on 127.0.0.1 it came).
-func callerKeys(r *http.Request) []string {
-	var out []string
-	add := func(v string) {
-		if v = strings.TrimSpace(v); v != "" && !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	a := strings.TrimSpace(r.Header.Get("Authorization"))
-	if len(a) >= 7 && strings.EqualFold(a[:7], "Bearer ") {
-		a = a[7:]
-	} else if strings.EqualFold(a, "Bearer") {
-		a = ""
-	}
-	add(a)
-	for _, h := range []string{"x-api-key", "x-goog-api-key"} {
-		add(r.Header.Get(h))
-	}
-	add(r.URL.Query().Get("key"))
-	return out
-}
-
-// managedKey: the request carries a named gateway key's form (sk-magpie-…),
-// or a key's own value a user gave it, in any of the places a key is read.
-func managedKey(r *http.Request) bool {
-	return slices.ContainsFunc(callerKeys(r), access.Named)
-}
-
 // refusedKey says why a caller's key was turned away: none came, or the
 // one that came (its last four characters, and only of a long one) is no enabled
 // gateway key, so a client that drops its key is told apart from a wrong
@@ -883,40 +846,4 @@ func refusedKey(key string) string {
 		which = "the API key ending in " + key[len(key)-4:]
 	}
 	return which + " is not an enabled magpie gateway key: it is disabled, removed or mistyped"
-}
-
-// local is a request from this computer: one that reached the gateway on
-// loopback, wasn't passed on by a proxy or tunnel running here, and didn't
-// come through `magpie web`'s page port (viaPagePort).
-func local(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback() && !proxied(r) && !viaPagePort(r)
-}
-
-// forwardHeaders are what a proxy or tunnel adds to a request it passes
-// on: cloudflared (Cf-Connecting-IP, and X-Forwarded-For beside it),
-// ngrok, Tailscale serve and funnel, frp's and Caddy's and nginx's HTTP
-// proxies. An agent calling magpie sends none of them.
-var forwardHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "Cf-Connecting-IP", "True-Client-IP", "Tailscale-User-Login"}
-
-// proxied: the request came to loopback through a proxy or tunnel on this
-// computer (#1022, znjhahaha: a Cloudflare Tunnel to 127.0.0.1:3425), so it
-// is someone else's, from wherever the proxy reaches, and is treated as
-// from another machine: answered only while magpie is shared, with an
-// enabled gateway key. MAGPIE_TRUST_PROXY=1 says a proxy here signs its
-// clients in itself, and keeps what it forwards local, as before.
-func proxied(r *http.Request) bool {
-	if trustProxy() {
-		return false
-	}
-	return slices.ContainsFunc(forwardHeaders, func(h string) bool { return r.Header.Get(h) != "" })
-}
-
-func trustProxy() bool {
-	v, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("MAGPIE_TRUST_PROXY")))
-	return v
 }

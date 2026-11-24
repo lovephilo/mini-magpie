@@ -1,6 +1,7 @@
-package gateway
+package transport
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -13,40 +14,74 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
 
-// upstreamTLS is what the gateway's transports dial TLS with: nil, the
-// system's roots, but for a test trusting its own server.
-var upstreamTLS *tls.Config
+var upstreamTLSHook hook.Slot[*tls.Config]
 
-// upstreamTransport is the gateway's transport to the vendors: a provider
-// with a proxy of its own is sent through a transport kept for that proxy
-// (#237), and the ChatGPT backend over HTTP/1.1 (netproxy.HTTP1), a
-// streamed turn to it over its WebSocket (codexSocket), as one to a
-// Responses provider whose Socket is set is (#5781). Every
-// other vendor is spoken HTTP/2 to wherever it offers it. A large body
-// whose connection was dropped for a lost ping goes again through a
-// transport that does not ping (#3909), and so do the large bodies after
-// it for a while (slowFor). A connection a vendor refused a request on
-// for where it comes from is not used again (regionFresh). A request that
-// finds its kept-alive connection dropped is sent again on a new one
-// (replayable). A vendor is given upstreamHeaderWait to begin answering,
-// but for a drawing, which an images API answers only once it has drawn:
-// it goes through a transport of its own that waits as long as Settings'
-// Image generation timeout gives it (drawWithin), up to 60 minutes.
-func upstreamTransport() http.RoundTripper {
-	return drawsApart{
-		any:     newCodexSocket(replayable{freshAfterRegion(newStallGuard(netproxy.Dispatch(vendorTransport(upstreamHeaderWait))))}),
-		draws:   replayable{freshAfterRegion(newStallGuard(netproxy.Dispatch(vendorTransport(0))))},
-		uploads: newCodexSocket(replayable{freshAfterRegion(newStallGuard(netproxy.Dispatch(uploadTransport(upstreamHeaderWait))))}),
-		slow:    new(atomic.Int64),
+// UpstreamTLS returns the TLS config used for dialing upstream vendors
+// (nil uses the system roots).
+func UpstreamTLS() *tls.Config {
+	cfg, _ := upstreamTLSHook.Get()
+	return cfg
+}
+
+// SetUpstreamTLS overrides the TLS config for dialing upstream vendors
+// (for tests trusting a local server) and returns a restore function.
+func SetUpstreamTLS(cfg *tls.Config) (restore func()) {
+	return upstreamTLSHook.Set(cfg)
+}
+
+// UpstreamConfig supplies gateway-level hooks for NewUpstream.
+type UpstreamConfig struct {
+	// WrapSocket wraps the non-drawing transports with WebSocket handling
+	// (Codex/Responses), if non-nil.
+	WrapSocket func(http.RoundTripper) http.RoundTripper
+	// IsDraw reports whether a request is an image drawing request that
+	// should bypass the default header wait timeout.
+	IsDraw func(context.Context) bool
+	// IsRegionError reports whether an error response body indicates a
+	// per-edge regional refusal whose idle connections should be dropped.
+	IsRegionError func([]byte) bool
+}
+
+// NewUpstream builds the gateway's transport to upstream vendors.
+func NewUpstream(cfg UpstreamConfig) http.RoundTripper {
+	wrapSock := cfg.WrapSocket
+	if wrapSock == nil {
+		wrapSock = func(rt http.RoundTripper) http.RoundTripper { return rt }
+	}
+	wait := UpstreamHeaderWait()
+	return DrawsApart{
+		Any:     wrapSock(Replayable{FreshAfterRegion(stream.NewStallGuard(netproxy.Dispatch(VendorTransport(wait))), cfg.IsRegionError)}),
+		Draws:   Replayable{FreshAfterRegion(stream.NewStallGuard(netproxy.Dispatch(VendorTransport(0))), cfg.IsRegionError)},
+		Uploads: wrapSock(Replayable{FreshAfterRegion(stream.NewStallGuard(netproxy.Dispatch(UploadTransport(wait))), cfg.IsRegionError)}),
+		Slow:    new(atomic.Int64),
+		IsDraw:  cfg.IsDraw,
 	}
 }
 
 // upstreamHeaderWait is how long a vendor is given to begin answering a
-// request that isn't a drawing.
-var upstreamHeaderWait = 10 * time.Minute
+// request that isn't a drawing (in ns; 0 uses default 10m).
+var upstreamHeaderWait atomic.Int64
+
+// UpstreamHeaderWait returns the response header timeout for non-drawing
+// upstream requests.
+func UpstreamHeaderWait() time.Duration {
+	if d := time.Duration(upstreamHeaderWait.Load()); d > 0 {
+		return d
+	}
+	return 10 * time.Minute
+}
+
+// SetUpstreamHeaderWait overrides the upstream response header wait (for
+// tests) and returns a restore function.
+func SetUpstreamHeaderWait(d time.Duration) (restore func()) {
+	prev := upstreamHeaderWait.Swap(int64(d))
+	return func() { upstreamHeaderWait.Store(prev) }
+}
 
 // uploadBytes is the body size from which a request goes to a vendor over
 // a connection the read-idle ping does not watch: on an uplink under about
@@ -65,37 +100,37 @@ var slowFor = 30 * time.Minute
 // ping cannot tell apart from a body still being delivered.
 var uploadStall = time.Minute
 
-// vendorTransport is a transport to the vendors that gives one wait to
+// VendorTransport is a transport to the vendors that gives one wait to
 // begin answering, none for 0: the request's context then bounds it.
 // A silent HTTP/2 connection is pinged and dropped (#2843), by a health
 // check that doesn't ping a vendor still thinking into ending the
 // connection (netproxy.CalmHTTP2).
-func vendorTransport(wait time.Duration) *http.Transport {
-	t := plainVendorTransport(wait)
+func VendorTransport(wait time.Duration) *http.Transport {
+	t := PlainVendorTransport(wait)
 	netproxy.CalmHTTP2(t)
 	return t
 }
 
-func plainVendorTransport(wait time.Duration) *http.Transport {
+func PlainVendorTransport(wait time.Duration) *http.Transport {
 	return &http.Transport{
 		Proxy:                 netproxy.Func,
 		ResponseHeaderTimeout: wait,
 		MaxIdleConnsPerHost:   8,
 		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
-		TLSClientConfig:       upstreamTLS,
+		TLSClientConfig:       UpstreamTLS(),
 	}
 }
 
-// uploadTransport is vendorTransport for a request whose body may still be
+// UploadTransport is VendorTransport for a request whose body may still be
 // under way when the connection has had no frame for a while: an HTTP/2
 // ping is written behind that body's own DATA, so its answer comes only
 // after the last byte a slow uplink is still delivering, and the health
 // check closed a connection that was working (#3909). No ping here; a
 // write that moves no bytes ends the connection (WriteByteTimeout), and a
 // vendor that never begins answering is ended by the response header wait.
-func uploadTransport(wait time.Duration) *http.Transport {
-	t := plainVendorTransport(wait)
+func UploadTransport(wait time.Duration) *http.Transport {
+	t := PlainVendorTransport(wait)
 	t.HTTP2 = &http.HTTP2Config{WriteByteTimeout: uploadStall}
 	return t
 }
@@ -107,34 +142,27 @@ func uploading(r *http.Request) bool {
 		(r.ContentLength < 0 || r.ContentLength >= uploadBytes)
 }
 
-// drawsApart sends a drawing's request (drawWaitOf) through draws, every
-// other through any, but for a large body (uploading) on an uplink found
-// slow: through uploads.
-//
-// The ping stays on a large body by default, as a silent connection
-// (#2843) takes a body that fits its send buffer and answers nothing for
-// the 10-minute header wait. When the ping is lost under a large body, the
-// body may still have been on its way (#3909), so it is sent once more
-// through uploads, on a new connection, and the large bodies until
-// slowFor has passed go there first. A connection that really was dead
-// costs nothing more: the new one is dialled either way.
-type drawsApart struct {
-	any, draws, uploads http.RoundTripper
-	// slow is when the uplink was last found slow, in Unix nanoseconds.
-	slow *atomic.Int64
+// DrawsApart sends a drawing's request through Draws, every other through
+// Any, but for a large body (uploading) on an uplink found slow: through
+// Uploads.
+type DrawsApart struct {
+	Any, Draws, Uploads http.RoundTripper
+	// Slow is when the uplink was last found slow, in Unix nanoseconds.
+	Slow   *atomic.Int64
+	IsDraw func(context.Context) bool
 }
 
-func (t drawsApart) RoundTrip(r *http.Request) (*http.Response, error) {
-	if _, ok := drawWaitOf(r.Context()); ok {
-		return t.draws.RoundTrip(r)
+func (t DrawsApart) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.IsDraw != nil && t.IsDraw(r.Context()) {
+		return t.Draws.RoundTrip(r)
 	}
-	if !uploading(r) || t.slow == nil {
-		return t.any.RoundTrip(r)
+	if !uploading(r) || t.Slow == nil {
+		return t.Any.RoundTrip(r)
 	}
-	if time.Since(time.Unix(0, t.slow.Load())) < slowFor {
-		return t.uploads.RoundTrip(r)
+	if time.Since(time.Unix(0, t.Slow.Load())) < slowFor {
+		return t.Uploads.RoundTrip(r)
 	}
-	res, err := t.any.RoundTrip(r)
+	res, err := t.Any.RoundTrip(r)
 	if err == nil || !lostPing(err) || r.GetBody == nil || r.Context().Err() != nil {
 		return res, err
 	}
@@ -142,10 +170,10 @@ func (t drawsApart) RoundTrip(r *http.Request) (*http.Response, error) {
 	if gerr != nil {
 		return nil, err
 	}
-	t.slow.Store(time.Now().UnixNano())
+	t.Slow.Store(time.Now().UnixNano())
 	again := r.Clone(r.Context())
 	again.Body = body
-	return t.uploads.RoundTrip(again)
+	return t.Uploads.RoundTrip(again)
 }
 
 // lostPing says err is Go's HTTP/2 transport closing a connection whose
@@ -166,21 +194,21 @@ func lostPing(err error) bool {
 // no value, which Go reads and never sends: the vendor sees the request as
 // before. magpie already asked the same request again after these errors,
 // so nothing is sent that wasn't before, only sooner.
-type replayable struct{ http.RoundTripper }
+type Replayable struct{ http.RoundTripper }
 
 // RoundTrip sends req, marked so. A new connection closed by the far side
 // as soon as it opened — right after the TLS handshake, while the request
 // was being written — Go gives up on at once, as it isn't a kept-alive
 // one: "write tcp …: use of closed network connection". The vendor never
 // had the whole request, so it is sent again on another new connection,
-// after a moment, up to unsentAgain times (dealyang_ on X: a Codex turn through a TUN proxy's
+// after a moment, up to UnsentAgain times (dealyang_ on X: a Codex turn through a TUN proxy's
 // fake IP, 198.18.0.17, failed with it on every reconnect). When the
 // reader saw the close before the write began, as on a busy machine, Go
 // says only "EOF"; that too goes again, as long as the request's write
 // had not finished (#5519). Still closed,
-// the error says why (errClosedUnsent), and the routing rests nobody for
+// the error says why (ErrClosedUnsent), and the routing rests nobody for
 // it (failProxy).
-func (t replayable) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t Replayable) RoundTrip(req *http.Request) (*http.Response, error) {
 	_, marked := req.Header["Idempotency-Key"]
 	if _, ok := req.Header["X-Idempotency-Key"]; ok {
 		marked = true
@@ -192,6 +220,7 @@ func (t replayable) RoundTrip(req *http.Request) (*http.Response, error) {
 		r = req.Clone(req.Context())
 		r.Header["X-Idempotency-Key"] = nil
 	}
+	delays := UnsentAgain()
 	for n := 0; ; n++ {
 		var fresh, h2, wrote atomic.Bool
 		trace := &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
@@ -208,13 +237,13 @@ func (t replayable) RoundTrip(req *http.Request) (*http.Response, error) {
 			!closedBeforeSent(err) && (wrote.Load() || !endedUnwritten(err)) {
 			return res, err
 		}
-		if n >= len(unsentAgain) || (r.Body != nil && r.Body != http.NoBody && r.GetBody == nil) {
-			return nil, errClosedUnsent{err: err, tries: n + 1}
+		if n >= len(delays) || (r.Body != nil && r.Body != http.NoBody && r.GetBody == nil) {
+			return nil, ErrClosedUnsent{Err: err, Tries: n + 1}
 		}
 		select {
 		case <-req.Context().Done():
 			return nil, err
-		case <-time.After(unsentAgain[n]):
+		case <-time.After(delays[n]):
 		}
 		again := r.Clone(r.Context())
 		if r.GetBody != nil {
@@ -228,9 +257,23 @@ func (t replayable) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
-// unsentAgain is the pause before each new try of a request whose new
-// connection was closed before the whole of it was sent.
-var unsentAgain = []time.Duration{250 * time.Millisecond, time.Second}
+var defaultUnsentAgain = []time.Duration{250 * time.Millisecond, time.Second}
+var unsentAgainHook hook.Slot[[]time.Duration]
+
+// UnsentAgain returns the backoff delays before retrying an unsent closed
+// connection.
+func UnsentAgain() []time.Duration {
+	if d, ok := unsentAgainHook.Get(); ok {
+		return d
+	}
+	return defaultUnsentAgain
+}
+
+// SetUnsentAgain overrides the unsent-closed retry delays (for tests) and
+// returns a restore function.
+func SetUnsentAgain(delays []time.Duration) (restore func()) {
+	return unsentAgainHook.Set(delays)
+}
 
 // closedBeforeSent says err is Go's HTTP/1.1 transport failing to write
 // the request: the far side had closed the connection, so the write found
@@ -265,50 +308,41 @@ func endedUnwritten(err error) bool {
 	return errors.Is(err, io.EOF) || errors.As(err, &op) && op.Op == "read" && !op.Timeout()
 }
 
-// errClosedUnsent is a request's error once every new connection it was
+// ErrClosedUnsent is a request's error once every new connection it was
 // tried on was closed before the whole of it was sent: what went wrong and
-// where to look, read by failure as nobody's fault (closedUnsentWords).
-type errClosedUnsent struct {
-	err   error
-	tries int
+// where to look, read by failure as nobody's fault (ClosedUnsentWords).
+type ErrClosedUnsent struct {
+	Err   error
+	Tries int
 }
 
-func (e errClosedUnsent) Error() string {
-	return fmt.Sprintf("%v (%s, %d times: the connection was closed by the network or a proxy before the whole request was sent, so the vendor had nothing to act on; check the proxy or VPN this computer goes through)", e.err, closedUnsentWords, e.tries)
+func (e ErrClosedUnsent) Error() string {
+	return fmt.Sprintf("%v (%s, %d times: the connection was closed by the network or a proxy before the whole request was sent, so the vendor had nothing to act on; check the proxy or VPN this computer goes through)", e.Err, ClosedUnsentWords, e.Tries)
 }
 
-func (e errClosedUnsent) Unwrap() error { return e.err }
+func (e ErrClosedUnsent) Unwrap() error { return e.Err }
 
-// closedUnsentWords mark errClosedUnsent in a failure's message.
-const closedUnsentWords = "closed before sent"
+// ClosedUnsentWords mark ErrClosedUnsent in a failure's message.
+const ClosedUnsentWords = "closed before sent"
 
-// regionFresh drops the kept-alive connections of next once a vendor has
-// refused a request on one of them for where it comes from (regionWords):
-// Google's 400 "User location is not supported for the API use." is
-// decided per connection by the edge it reached, and the next request on
-// that connection, whatever account it carries, was refused the same,
-// while a new connection, to another edge, was answered (#5182, ggdayup:
-// every Antigravity account of a pool refused within 10s on one reused
-// connection, a new one answered 12s later). The refused reply's body is
-// watched as it is read; when it ends, the idle connections are closed,
-// so the try after it dials a new one. A connection another request is
-// still reading at that moment is left to finish, and dropped before the
-// next request through next instead (pending), if it is idle by then.
-type regionFresh struct {
-	next    http.RoundTripper
-	pending *atomic.Bool
+// RegionFresh drops the kept-alive connections of next once a vendor has
+// refused a request on one of them for where it comes from.
+type RegionFresh struct {
+	next     http.RoundTripper
+	pending  *atomic.Bool
+	isRegion func([]byte) bool
 }
 
-func freshAfterRegion(next http.RoundTripper) regionFresh {
-	return regionFresh{next: next, pending: new(atomic.Bool)}
+func FreshAfterRegion(next http.RoundTripper, isRegion func([]byte) bool) RegionFresh {
+	return RegionFresh{next: next, pending: new(atomic.Bool), isRegion: isRegion}
 }
 
-func (t regionFresh) RoundTrip(r *http.Request) (*http.Response, error) {
+func (t RegionFresh) RoundTrip(r *http.Request) (*http.Response, error) {
 	if t.pending.CompareAndSwap(true, false) {
 		t.CloseIdleConnections()
 	}
 	res, err := t.next.RoundTrip(r)
-	if err != nil || res.StatusCode < 400 || res.Body == nil || res.Body == http.NoBody {
+	if err != nil || res.StatusCode < 400 || res.Body == nil || res.Body == http.NoBody || t.isRegion == nil {
 		return res, err
 	}
 	res.Body = &regionWatch{ReadCloser: res.Body, t: t}
@@ -316,7 +350,7 @@ func (t regionFresh) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // CloseIdleConnections closes next's, where it keeps any.
-func (t regionFresh) CloseIdleConnections() {
+func (t RegionFresh) CloseIdleConnections() {
 	if c, ok := t.next.(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
@@ -328,10 +362,10 @@ const regionWatchBytes = 8 << 10
 
 // regionWatch is a failed reply's body, its first bytes kept: once it is
 // read to its end or closed, a region refusal in them has the
-// connections dropped (regionFresh).
+// connections dropped (RegionFresh).
 type regionWatch struct {
 	io.ReadCloser
-	t    regionFresh
+	t    RegionFresh
 	mu   sync.Mutex
 	head []byte
 	done bool
@@ -344,7 +378,7 @@ func (b *regionWatch) Read(p []byte) (int, error) {
 	if room := regionWatchBytes - len(b.head); room > 0 && n > 0 {
 		b.head = append(b.head, p[:min(n, room)]...)
 	}
-	if err == io.EOF && !b.done && regionWords.Match(wordsOf(b.head)) {
+	if err == io.EOF && !b.done && b.t.isRegion(b.head) {
 		// HTTP/1.1 puts the connection back as the body ends, before any
 		// Close: the next request through the transport finds it gone
 		b.t.pending.Store(true)
@@ -355,7 +389,7 @@ func (b *regionWatch) Read(p []byte) (int, error) {
 func (b *regionWatch) Close() error {
 	err := b.ReadCloser.Close()
 	b.mu.Lock()
-	refused := !b.done && regionWords.Match(wordsOf(b.head))
+	refused := !b.done && b.t.isRegion(b.head)
 	b.done = true
 	b.mu.Unlock()
 	if refused {

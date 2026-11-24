@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -94,9 +95,10 @@ func TestImageTimeoutSettingReachesTheVendor(t *testing.T) {
 // given to begin (upstreamHeaderWait), draws when Settings gives it 30;
 // with the default it is said not to have answered in 5.
 func TestLongImageTimeoutLetsASlowVendorFinish(t *testing.T) {
-	wasUnit, wasHead := drawUnit, upstreamHeaderWait
-	drawUnit, upstreamHeaderWait = 20*time.Millisecond, 100*time.Millisecond // 5 minutes 100ms, 30 600ms, 10 minutes 100ms
-	t.Cleanup(func() { drawUnit, upstreamHeaderWait = wasUnit, wasHead })
+	wasUnit := drawUnit
+	drawUnit = 20 * time.Millisecond // 5 minutes 100ms, 30 600ms, 10 minutes 100ms
+	t.Cleanup(func() { drawUnit = wasUnit })
+	t.Cleanup(transport.SetUpstreamHeaderWait(100 * time.Millisecond))
 	const slow = 300 * time.Millisecond
 
 	s := slowDrawer(t, 30, slow)
@@ -131,9 +133,7 @@ func TestImageDownloadGetsTheSetMinutes(t *testing.T) {
 // A request that isn't a drawing still has upstreamHeaderWait to begin
 // answering: only drawings wait longer.
 func TestOnlyDrawingsWaitPastTheHeaderWait(t *testing.T) {
-	was := upstreamHeaderWait
-	upstreamHeaderWait = 100 * time.Millisecond
-	t.Cleanup(func() { upstreamHeaderWait = was })
+	t.Cleanup(transport.SetUpstreamHeaderWait(100 * time.Millisecond))
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():

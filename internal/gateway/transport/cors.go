@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"log"
@@ -10,9 +10,25 @@ import (
 	"strings"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
-	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
+
+// CORSConfig supplies gateway-level error writing, session header exposure,
+// and site-origin exceptions to CORSGuard.
+type CORSConfig struct {
+	SessionHeader string
+	SiteOrigin    func(string) bool
+	WriteError    func(http.ResponseWriter, int, string)
+}
+
+func (c CORSConfig) writeErr(w http.ResponseWriter, status int, msg string) {
+	if c.WriteError != nil {
+		c.WriteError(w, status, msg)
+		return
+	}
+	http.Error(w, msg, status)
+}
 
 // corsGuard lets the web pages and browser extensions the user listed
 // in Settings › Network (settings.CORSOrigins, #1051) call the gateway
@@ -47,24 +63,24 @@ import (
 // window sends, and Copilot for Obsidian's streaming chat goes through
 // the window's fetch, which reads no reply without them (the agent
 // "obsidian" wires it keyless, shirotokiren on X).
-func corsGuard(next http.Handler) http.Handler {
+func CORSGuard(cfg CORSConfig, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		app := appOrigin(origin)
-		if origin == "" || !app && !corsAllowed(origin) {
-			if foreignPage(r, origin) {
+		app := AppOrigin(origin)
+		if origin == "" || !app && !CORSAllowed(origin) {
+			if ForeignPage(r, origin, cfg.SiteOrigin) {
 				log.Printf("refused %s %s from the web page %s: not one listed in Settings", r.Method, r.URL.Path, origin)
-				writeError(w, provider.Chat, http.StatusForbidden, "magpie doesn't answer the web page "+origin+": list it in Settings → Network and sharing → Web pages to let it call magpie with a gateway key")
+				cfg.writeErr(w, http.StatusForbidden, "magpie doesn't answer the web page "+origin+": list it in Settings → Network and sharing → Web pages to let it call magpie with a gateway key")
 				return
 			}
-			if origin == "null" && !keyedCaller(r) {
+			if origin == "null" && !KeyedCaller(r) {
 				log.Printf("refused %s %s from Origin: null: a sandboxed frame or a local page, with no gateway key", r.Method, r.URL.Path)
-				writeError(w, provider.Chat, http.StatusForbidden, "magpie doesn't answer a sandboxed frame or a local page (Origin: null) without a gateway key: create one in magpie's Gateway page and send it as Authorization: Bearer <key> (or x-api-key)")
+				cfg.writeErr(w, http.StatusForbidden, "magpie doesn't answer a sandboxed frame or a local page (Origin: null) without a gateway key: create one in magpie's Gateway page and send it as Authorization: Bearer <key> (or x-api-key)")
 				return
 			}
-			if localhostSubdomain(origin) && !keyedCaller(r) {
+			if LocalhostSubdomain(origin) && !KeyedCaller(r) {
 				log.Printf("refused %s %s from the web page %s: a localhost subdomain, with no gateway key", r.Method, r.URL.Path, origin)
-				writeError(w, provider.Chat, http.StatusForbidden, "magpie doesn't answer the web page "+origin+" without a gateway key: Safari and other WebKit browsers ask the network's DNS for a localhost subdomain, so the page may not be on this computer. Open it at localhost or 127.0.0.1, or create a key in magpie's Gateway page and send it as Authorization: Bearer <key> (or x-api-key)")
+				cfg.writeErr(w, http.StatusForbidden, "magpie doesn't answer the web page "+origin+" without a gateway key: Safari and other WebKit browsers ask the network's DNS for a localhost subdomain, so the page may not be on this computer. Open it at localhost or 127.0.0.1, or create a key in magpie's Gateway page and send it as Authorization: Bearer <key> (or x-api-key)")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -72,11 +88,13 @@ func corsGuard(next http.Handler) http.Handler {
 		}
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
-		h.Add("Access-Control-Expose-Headers", SessionHeader)
+		if cfg.SessionHeader != "" {
+			h.Add("Access-Control-Expose-Headers", cfg.SessionHeader)
+		}
 		h.Add("Vary", "Origin")
-		if corsPreflight(r) {
+		if CORSPreflight(r) {
 			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			if asked := corsHeaders(r.Header.Get("Access-Control-Request-Headers")); asked != "" {
+			if asked := CORSHeaders(r.Header.Get("Access-Control-Request-Headers")); asked != "" {
 				h.Set("Access-Control-Allow-Headers", asked)
 			}
 			// Chrome asks before a public page reaches this computer
@@ -91,20 +109,20 @@ func corsGuard(next http.Handler) http.Handler {
 		// taken the key and put magpie's own token in its place. An app's
 		// window is no page: it is held to the network's rules alone, as
 		// the app's own requests without an Origin are.
-		if !app && !keyedCaller(r) {
-			writeError(w, provider.Chat, http.StatusUnauthorized, "a web page or browser extension calls magpie with a gateway key: create one in magpie's Gateway page and send it as Authorization: Bearer <key> (or x-api-key)")
+		if !app && !KeyedCaller(r) {
+			cfg.writeErr(w, http.StatusUnauthorized, "a web page or browser extension calls magpie with a gateway key: create one in magpie's Gateway page and send it as Authorization: Bearer <key> (or x-api-key)")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// keyedCaller: the request carries an enabled gateway key — the caller
+// KeyedCaller: the request carries an enabled gateway key — the caller
 // lanGuard recorded, or one in its own headers, which is where a handler
 // called without lanGuard finds it (the web app's embedded calls, tests).
-func keyedCaller(r *http.Request) bool {
+func KeyedCaller(r *http.Request) bool {
 	return access.Caller(r.Context()).KeyID != "" ||
-		slices.ContainsFunc(callerKeys(r), func(k string) bool { _, ok := access.Authenticate(k); return ok })
+		slices.ContainsFunc(CallerKeys(r), func(k string) bool { _, ok := access.Authenticate(k); return ok })
 }
 
 // foreignPage: origin is an http(s) web page that is neither on this
@@ -124,7 +142,7 @@ func keyedCaller(r *http.Request) bool {
 // sends it too, which corsGuard judges (a gateway key, or 403). A
 // subdomain of localhost isn't foreign here either, but corsGuard asks a
 // gateway key of it (localhostSubdomain).
-func foreignPage(r *http.Request, origin string) bool {
+func ForeignPage(r *http.Request, origin string, siteOrigin func(string) bool) bool {
 	if origin == "" {
 		return false
 	}
@@ -144,18 +162,29 @@ func foreignPage(r *http.Request, origin string) bool {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return false
 	}
-	if hostPort(u.Host, scheme) == hostPort(r.Host, scheme) {
+	if HostPort(u.Host, scheme) == HostPort(r.Host, scheme) {
 		return false
 	}
-	if r.URL.Path == "/v1/magpie/omarchy" && siteOrigin(origin) {
+	if r.URL.Path == "/v1/magpie/omarchy" && siteOrigin != nil && siteOrigin(origin) {
 		return false
 	}
 	return true
 }
 
-// webviewOS is the system magpie runs on, which localhostSubdomain asks;
-// a variable so a test can be each.
-var webviewOS = runtime.GOOS
+var webviewOSHook hook.Slot[string]
+
+// SetWebviewOS overrides the OS checked by LocalhostSubdomain (for tests)
+// and returns a restore function.
+func SetWebviewOS(goos string) (restore func()) {
+	return webviewOSHook.Set(goos)
+}
+
+func currentWebviewOS() string {
+	if v, ok := webviewOSHook.Get(); ok {
+		return v
+	}
+	return runtime.GOOS
+}
 
 // localhostSubdomain: origin is an http(s) page at a subdomain of
 // localhost (#2256, ggbdpq), which may not be on this computer. Chrome and
@@ -172,7 +201,7 @@ var webviewOS = runtime.GOOS
 // plugins send that Origin outside CORS, and no browser on Windows asks the
 // DNS for them. On macOS and Linux those apps use tauri:// and wails://, so
 // the two names are any page's there.
-func localhostSubdomain(origin string) bool {
+func LocalhostSubdomain(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil {
 		return false
@@ -184,12 +213,12 @@ func localhostSubdomain(origin string) bool {
 	if !strings.HasSuffix(host, ".localhost") {
 		return false
 	}
-	return webviewOS != "windows" || host != "tauri.localhost" && host != "wails.localhost"
+	return currentWebviewOS() != "windows" || host != "tauri.localhost" && host != "wails.localhost"
 }
 
-// hostPort is host[:port] lower-cased with the scheme's port filled in, so
+// HostPort is host[:port] lower-cased with the scheme's port filled in, so
 // https://a.example and a Host of a.example:443 compare equal.
-func hostPort(hp, scheme string) string {
+func HostPort(hp, scheme string) string {
 	hp = strings.ToLower(hp)
 	if hp == "" {
 		return ""
@@ -212,13 +241,13 @@ func hostPort(hp, scheme string) string {
 // without an Origin are.
 var appOrigins = []string{"app://obsidian.md"}
 
-// appOrigin: origin is one of appOrigins.
-func appOrigin(origin string) bool {
+// AppOrigin: origin is one of appOrigins.
+func AppOrigin(origin string) bool {
 	return slices.Contains(appOrigins, strings.ToLower(strings.TrimRight(origin, "/")))
 }
 
-// corsAllowed: origin is one the user listed.
-func corsAllowed(origin string) bool {
+// CORSAllowed: origin is one the user listed.
+func CORSAllowed(origin string) bool {
 	saved := settings.Load().CORSOrigins
 	if len(saved) == 0 {
 		return false
@@ -229,18 +258,18 @@ func corsAllowed(origin string) bool {
 	return err == nil && len(o) == 1 && slices.Contains(list, o[0])
 }
 
-// corsPreflight: r is a browser's CORS preflight, an OPTIONS that
+// CORSPreflight: r is a browser's CORS preflight, an OPTIONS that
 // declares the actual call to come. A browser puts no key on one —
 // neither an Origin-headered one on the headers it asks for — which is
 // why lanGuard passes one to this file's guard before asking for a key
 // (#4931).
-func corsPreflight(r *http.Request) bool {
+func CORSPreflight(r *http.Request) bool {
 	return r.Method == http.MethodOptions && r.Header.Get("Origin") != "" && r.Header.Get("Access-Control-Request-Method") != ""
 }
 
-// corsHeaders is a preflight's Access-Control-Request-Headers as the
+// CORSHeaders is a preflight's Access-Control-Request-Headers as the
 // answer allows them: the header names asked for, nothing else.
-func corsHeaders(asked string) string {
+func CORSHeaders(asked string) string {
 	var out []string
 	for _, f := range strings.Split(asked, ",") {
 		f = strings.TrimSpace(f)

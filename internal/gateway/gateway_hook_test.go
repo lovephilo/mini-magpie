@@ -15,6 +15,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/access"
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/testenv"
@@ -305,9 +306,7 @@ func TestAsyncGatewayOrigin(t *testing.T) {
 	}
 	// A direct request from this computer's network address has the same
 	// provenance as one from loopback.
-	oldOwn := ownAddr
-	ownAddr = func(a netip.Addr) bool { return a == netip.MustParseAddr("192.168.50.7") }
-	t.Cleanup(func() { ownAddr = oldOwn })
+	t.Cleanup(transport.SetOwnAddr(func(a netip.Addr) bool { return a == netip.MustParseAddr("192.168.50.7") }))
 	abs := filepath.Join(t.TempDir(), "origin.hooks.mjs")
 	script := `export function onRequest(body,ctx){ctx.state.origin=ctx.origin;body.origin=ctx.origin;return body}
 export async function onResponse(reply,ctx){await fetch(ctx.options.url,{method:"POST",body:JSON.stringify({origin:ctx.origin,before:ctx.state.origin}),signal:ctx.signal})}`

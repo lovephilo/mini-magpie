@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -73,9 +74,7 @@ func (v *edgeVendor) asked() (conns, who []string) {
 func trustVendor(t *testing.T, v *httptest.Server) {
 	pool := x509.NewCertPool()
 	pool.AddCert(v.Certificate())
-	was := upstreamTLS
-	upstreamTLS = &tls.Config{RootCAs: pool, ServerName: "127.0.0.1"}
-	t.Cleanup(func() { upstreamTLS = was })
+	t.Cleanup(transport.SetUpstreamTLS(&tls.Config{RootCAs: pool, ServerName: "127.0.0.1"}))
 }
 
 // #5182: the gateway's own transport (upstreamTransport) doesn't send a

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -114,10 +115,10 @@ func (p *silentPath) conns() int {
 func quickPings(t *testing.T, vendor *httptest.Server) {
 	pool := x509.NewCertPool()
 	pool.AddCert(vendor.Certificate())
-	wasTLS, wasAfter, wasWait := upstreamTLS, netproxy.PingAfter, netproxy.PingWait
-	upstreamTLS = &tls.Config{RootCAs: pool, ServerName: "127.0.0.1"}
+	wasAfter, wasWait := netproxy.PingAfter, netproxy.PingWait
+	t.Cleanup(transport.SetUpstreamTLS(&tls.Config{RootCAs: pool, ServerName: "127.0.0.1"}))
 	netproxy.PingAfter, netproxy.PingWait = 200*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { upstreamTLS, netproxy.PingAfter, netproxy.PingWait = wasTLS, wasAfter, wasWait })
+	t.Cleanup(func() { netproxy.PingAfter, netproxy.PingWait = wasAfter, wasWait })
 }
 
 func h2Vendor(t *testing.T, h http.HandlerFunc) *httptest.Server {

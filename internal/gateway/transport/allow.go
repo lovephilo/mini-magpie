@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"log"
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -48,6 +48,13 @@ var lastAllow struct {
 	list   []string
 	read   bool // list was read from a good settings.json
 	warned bool // the unknown read is logged, once until one reads again
+}
+
+// ResetAllowCache forgets the last-known allow list, for tests.
+func ResetAllowCache() {
+	lastAllow.Lock()
+	lastAllow.list, lastAllow.read, lastAllow.warned = nil, false, false
+	lastAllow.Unlock()
 }
 
 // allowList is AllowIPs, and unknown when settings.json couldn't be read
@@ -99,9 +106,9 @@ func allowPrefixes() (ps []netip.Prefix, on, unknown bool) {
 	return ps, len(list) > 0, false
 }
 
-// peerAddr is the address r's connection came from; false when
+// PeerAddr is the address r's connection came from; false when
 // RemoteAddr holds none.
-func peerAddr(r *http.Request) (netip.Addr, bool) {
+func PeerAddr(r *http.Request) (netip.Addr, bool) {
 	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		return ap.Addr().WithZone("").Unmap(), true
 	}
@@ -116,10 +123,21 @@ func peerAddr(r *http.Request) (netip.Addr, bool) {
 	return a.WithZone("").Unmap(), true
 }
 
-// ownAddr: a is one of this computer's own addresses, which a connection
+var ownAddrHook hook.Slot[func(netip.Addr) bool]
+
+// SetOwnAddr overrides own-interface address detection (for tests) and
+// returns a restore function.
+func SetOwnAddr(fn func(netip.Addr) bool) (restore func()) {
+	return ownAddrHook.Set(fn)
+}
+
+// OwnAddr: a is one of this computer's own addresses, which a connection
 // comes from only when it was made here (an agent calling the address
 // MAGPIE_ADDR names, which isn't loopback).
-var ownAddr = func(a netip.Addr) bool {
+func OwnAddr(a netip.Addr) bool {
+	if fn, ok := ownAddrHook.Get(); ok {
+		return fn(a)
+	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return false
@@ -151,7 +169,7 @@ func allowedIn(ps []netip.Prefix, on bool, a netip.Addr) bool {
 			return true
 		}
 	}
-	return ownAddr(a)
+	return OwnAddr(a)
 }
 
 // allowedListFrom is AllowedFrom for a list not yet in force (Settings
@@ -165,13 +183,13 @@ func allowedListFrom(list []string, a netip.Addr) bool {
 			return true
 		}
 	}
-	return ownAddr(a)
+	return OwnAddr(a)
 }
 
 // KeepsOut: the allow list list would refuse r, a request that came in
 // from elsewhere; it names r's address.
 func KeepsOut(list []string, r *http.Request) (string, bool) {
-	a, ok := peerAddr(r)
+	a, ok := PeerAddr(r)
 	if !ok {
 		return "", false
 	}
@@ -185,7 +203,7 @@ func allowed(r *http.Request) (addr, why string, ok bool) {
 	if !on {
 		return "", "", true
 	}
-	a, ok := peerAddr(r)
+	a, ok := PeerAddr(r)
 	if !ok {
 		return r.RemoteAddr, notAllowed(r.RemoteAddr, unknown), false
 	}
@@ -217,14 +235,18 @@ func AllowGuard(next http.Handler) http.Handler {
 	})
 }
 
-// refuseNotAllowed answers a gateway request from an address the allow
+// RefuseNotAllowed answers a gateway request from an address the allow
 // list leaves out, in the error shape agents show; true when it did.
-func refuseNotAllowed(w http.ResponseWriter, r *http.Request) bool {
+func RefuseNotAllowed(w http.ResponseWriter, r *http.Request, writeErr func(http.ResponseWriter, int, string)) bool {
 	addr, why, ok := allowed(r)
 	if ok {
 		return false
 	}
 	log.Printf("refused %s %s from %s: not on the allow list", r.Method, r.URL.Path, addr)
-	writeError(w, provider.Chat, http.StatusForbidden, why)
+	if writeErr != nil {
+		writeErr(w, http.StatusForbidden, why)
+	} else {
+		http.Error(w, why, http.StatusForbidden)
+	}
 	return true
 }

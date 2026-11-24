@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/netguard"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/provider"
@@ -242,8 +243,8 @@ func (pt publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	byName := fake && proxy != nil && onThisComputer(proxy)
 	var tc *tls.Config
-	if upstreamTLS != nil {
-		tc = upstreamTLS.Clone()
+	if ut := transport.UpstreamTLS(); ut != nil {
+		tc = ut.Clone()
 	} else {
 		tc = &tls.Config{}
 	}

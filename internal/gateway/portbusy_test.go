@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/proc"
 )
 
@@ -81,15 +82,11 @@ func TestListenErrorNamesTheHolder(t *testing.T) {
 	t.Setenv("MAGPIE_ADDR", taken.Addr().String())
 	_, port, _ := net.SplitHostPort(taken.Addr().String())
 
-	wasHolder, wasServes := readHolder, readServes
-	defer func() {
-		readHolder, readServes = wasHolder, wasServes
-		ClearHeld()
-	}()
-	readHolder = func(context.Context, int) (proc.Holder, bool) {
+	defer ClearHeld()
+	restore := transport.SetPortReaders(func(context.Context, int) (proc.Holder, bool) {
 		return proc.Holder{PID: 612, Name: "tailscaled", Path: "/usr/sbin/tailscaled"}, true
-	}
-	readServes = noServe
+	}, noServe)
+	defer restore()
 
 	err = New().ListenAndServe(t.Context())
 	if err == nil {
@@ -106,7 +103,8 @@ func TestListenErrorNamesTheHolder(t *testing.T) {
 	}
 
 	// nobody read: the system's words alone, and nothing kept
-	readHolder = noHolder
+	restore2 := transport.SetPortReaders(noHolder, noServe)
+	defer restore2()
 	err = New().ListenAndServe(t.Context())
 	if err == nil || !addrInUse(err) || strings.Contains(err.Error(), "held by") {
 		t.Fatalf("an unread holder changed the error: %v", err)
@@ -128,17 +126,17 @@ func TestAddrInUseIsOnlyThat(t *testing.T) {
 // held the port and the page said another program had it. A holder that is
 // this install's own magpie is marked, one that isn't, not.
 func TestWhoHoldsOwnMagpie(t *testing.T) {
-	was := readOwn
-	defer func() { readOwn = was }()
 	svc := func(context.Context, int) (proc.Holder, bool) {
 		return proc.Holder{PID: 47634, Name: "magpie", Path: "/home/u/.local/bin/magpie"}, true
 	}
-	readOwn = func(h proc.Holder) bool { return h.PID == 47634 }
+	r1 := transport.SetOwnMagpie(func(h proc.Holder) bool { return h.PID == 47634 })
+	defer r1()
 	b, ok := whoHolds(context.Background(), "3425", svc, noServe)
 	if !ok || !b.Own {
 		t.Fatalf("own service: %+v %v", b, ok)
 	}
-	readOwn = func(proc.Holder) bool { return false }
+	r2 := transport.SetOwnMagpie(func(proc.Holder) bool { return false })
+	defer r2()
 	if b, _ := whoHolds(context.Background(), "3425", svc, noServe); b.Own {
 		t.Fatalf("another magpie marked own: %+v", b)
 	}
