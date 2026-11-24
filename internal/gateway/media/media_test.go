@@ -87,3 +87,36 @@ func TestCodexImageSizeAndRefit(t *testing.T) {
 		t.Fatalf("FitInHand batches = %v", batches)
 	}
 }
+
+func TestImageTokensTierAndGeminiSpeech(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 800, 500))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	src := []byte(`"data:image/png;base64,` + base64.StdEncoding.EncodeToString(buf.Bytes()) + `"`)
+	if got := ImageTokensOf(provider.Responses, "gpt-6.1-terra", "", src); got != 480 {
+		t.Fatalf("ImageTokensOf = %d, want 480", got)
+	}
+	if got := ImageTokensOf(provider.Responses, "gpt-6.1-terra", "", []byte(`"https://example.com/a.png"`)); got != ImageTokens {
+		t.Fatalf("fallback ImageTokensOf = %d, want %d", got, ImageTokens)
+	}
+
+	if tier, err := SettleTier("16:9", "4k"); err != nil || tier != "4K" {
+		t.Fatalf("SettleTier = %q, %v", tier, err)
+	}
+	if cfg := ImageConfigOf("gemini-3-pro-image-preview", "16:9", "4K"); cfg["aspectRatio"] != "16:9" || cfg["imageSize"] != "4K" {
+		t.Fatalf("ImageConfigOf = %v", cfg)
+	}
+	if got := ImagesAPISize(provider.Provider{}, "gpt-image-2", "16:9", "4K"); got != "3840x2160" {
+		t.Fatalf("ImagesAPISize = %q, want 3840x2160", got)
+	}
+
+	if got := GeminiVoice("coral"); got != "Sulafat" {
+		t.Fatalf("GeminiVoice(coral) = %q, want Sulafat", got)
+	}
+	wav := PCMWAV([]byte{1, 2, 3, 4}, 24000)
+	if len(wav) != 48 || string(wav[:4]) != "RIFF" {
+		t.Fatalf("unexpected PCMWAV len=%d", len(wav))
+	}
+}

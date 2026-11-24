@@ -14,9 +14,11 @@ type (
 	imageAt     = media.ImageAt
 	imageLimits = media.ImageLimits
 	fitEntry    = media.FitEntry
+	vendorAsk   = media.VendorAsk
 )
 
 const (
+	imageTokens        = media.ImageTokens
 	imageOmitted       = media.ImageOmitted
 	imageRef           = media.ImageRef
 	webpRefused        = media.WebPRefused
@@ -68,3 +70,36 @@ func imageHolds(cfg image.Config, format string) (int, bool) {
 }
 func fitHolds(url string) int                    { return media.FitHolds(url) }
 func fitInHand(holds []int, budget int) [][2]int { return media.FitInHand(holds, budget) }
+
+func imageTokensOf(from provider.Protocol, model, detail string, src []byte) int {
+	return media.ImageTokensOf(from, model, detail, src)
+}
+func inlineImageSize(src []byte) (w, h int, ok bool) { return media.InlineImageSize(src) }
+
+func tierOf(s string) string                     { return media.TierOf(s) }
+func isPixels(size string) bool                  { return media.IsPixels(size) }
+func bareModel(model string) string              { return media.BareModel(model) }
+func ImageTier(arg, size string) (string, error) { return media.ImageTier(arg, size) }
+func drawsCodex(p provider.Provider) bool        { return media.DrawsCodex(p) }
+func senseNovaDrawer(model string) bool          { return media.SenseNovaDrawer(model) }
+func aspectOf(size string) string                { return media.AspectOf(size) }
+func aspectAmong(size string, ratios []string) string {
+	return media.AspectAmong(size, ratios)
+}
+func imageSizeOf(size string) string { return media.ImageSizeOf(size) }
+func imageConfigOf(model, size, tier string) map[string]string {
+	return media.ImageConfigOf(model, size, tier)
+}
+func takesImageSize(model string) bool { return media.TakesImageSize(model) }
+func imagesAPISize(p provider.Provider, model string, d drawing) string {
+	return media.ImagesAPISize(p, model, d.Size, d.Tier)
+}
+func chatImageConfig(model string, d drawing) map[string]string {
+	return media.ChatImageConfig(model, d.Size, d.Tier)
+}
+func tierRefused(d drawing, code int, err error) bool { return media.TierRefused(d.Tier, code, err) }
+func PixelsOf(img []byte) string                      { return media.PixelsOf(img) }
+func PixelsSaid(sizes []string, tier string) string   { return media.PixelsSaid(sizes, tier) }
+func AskedTier(tier, size string) string              { return media.AskedTier(tier, size) }
+
+func pcmWAV(pcm []byte, rate int) []byte { return media.PCMWAV(pcm, rate) }

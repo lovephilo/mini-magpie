@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/media"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -97,6 +98,11 @@ func (sp *speechRequest) answerType(got string) string {
 
 // streams: the answer is copied to the client as it comes.
 func (sp *speechRequest) streams() bool { return true }
+
+// nativeAt delegates Gemini generateContent speech requests to media.GeminiSpeechAsk.
+func (sp *speechRequest) nativeAt(p provider.Provider, model string) (*vendorAsk, string) {
+	return media.GeminiSpeechAsk(p, model, sp.req)
+}
 
 // streamedRetrieval is a retrieval whose answer goes to the client as it comes,
 // not read whole first (serveRetrieval).

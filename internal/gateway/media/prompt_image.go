@@ -1,4 +1,4 @@
-package gateway
+package media
 
 // What an image a request sends inline takes of the model's context, by
 // the rule of the vendor whose protocol the request speaks, from the
@@ -32,15 +32,19 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-// imageTokensOf is what an inline image takes of the context: src as the
+// ImageTokens is what an image is taken to cost when its dimensions cannot be
+// read: about what Anthropic counts for a 1092×1092 one.
+const ImageTokens = 1600
+
+// ImageTokensOf is what an inline image takes of the context: src as the
 // request sent it (an Anthropic source, a Responses image_url, a Chat
 // image_url object, Gemini's inlineData), at detail when the request
 // named one, to model, by the rule of the vendor of protocol from.
-// imageTokens when its size can't be read.
-func imageTokensOf(from provider.Protocol, model, detail string, src []byte) int {
-	w, h, ok := inlineImageSize(src)
+// ImageTokens when its size can't be read.
+func ImageTokensOf(from provider.Protocol, model, detail string, src []byte) int {
+	w, h, ok := InlineImageSize(src)
 	if !ok {
-		return imageTokens
+		return ImageTokens
 	}
 	if detail == "" {
 		detail = jsonField(src, "detail")
@@ -51,11 +55,11 @@ func imageTokensOf(from provider.Protocol, model, detail string, src []byte) int
 	case provider.Responses, provider.Chat:
 		return openAIImageTokens(w, h, detail, model)
 	}
-	return imageTokens
+	return ImageTokens
 }
 
-// inlineImageSize is an inline image's width and height, read from its header.
-func inlineImageSize(src []byte) (w, h int, ok bool) {
+// InlineImageSize is an inline image's width and height, read from its header.
+func InlineImageSize(src []byte) (w, h int, ok bool) {
 	b64 := imageBase64(src)
 	if len(b64) == 0 {
 		return 0, 0, false
@@ -64,9 +68,9 @@ func inlineImageSize(src []byte) (w, h int, ok bool) {
 	if bytes.IndexByte(b64, '\\') >= 0 {
 		r = unescaped{r} // a JSON encoder's \/
 	}
-	if ref, isRef := bytes.CutPrefix(b64, []byte(imageRef)); isRef {
-		// a picture a lean body kept apart (leanImages)
-		data, found := keptImageOf(string(ref))
+	if ref, isRef := bytes.CutPrefix(b64, []byte(ImageRef)); isRef {
+		// a picture a lean body kept apart (LeanImages)
+		data, found := KeptImageOf(string(ref))
 		if !found {
 			return 0, 0, false
 		}

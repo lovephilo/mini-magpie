@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/access"
 	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway/media"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/usage"
@@ -275,12 +275,6 @@ func ListedDrawer(ref string) string {
 // codexDrawer is the image model Codex CLI asks a ChatGPT account for, the
 // one Automatic picks there.
 const codexDrawer = "gpt-image-2"
-
-// drawsCodex is whether p is a ChatGPT account, which draws at its Codex
-// backend's images API.
-func drawsCodex(p provider.Provider) bool {
-	return p.Account != nil && p.Account.Agent == "codex" && p.Base(provider.Responses) != ""
-}
 
 // Drawers are the models a provider can draw with: its catalogs' models
 // that make images, those its own model list names that do, those of its
@@ -571,11 +565,16 @@ type drawing struct {
 
 // shape is d's size without a tier given as size: a ratio, WIDTHxHEIGHT,
 // or "".
-func (d drawing) shape() string {
-	if tierOf(d.Size) != "" {
-		return ""
+func (d drawing) shape() string { return media.Shape(d.Size) }
+
+// settleTier reads a drawing's tier from resolution or size.
+func (d *drawing) settleTier(resolution string) error {
+	t, err := media.SettleTier(d.Size, resolution)
+	if err != nil {
+		return err
 	}
-	return d.Size
+	d.Tier = t
+	return nil
 }
 
 // drawingRead are the fields of an images request magpie reads itself.
@@ -1668,15 +1667,6 @@ func (s *Server) drawImages(ctx context.Context, p provider.Provider, model stri
 	return readImagesAnswer(p, url, b, code)
 }
 
-// senseNovaDrawer is whether model is one of SenseNova's U1 image models
-// (sensenova-u1.5-lite, sensenova-u1.5-fast), whose /images/edits takes
-// JSON alone, the images as [{"image_url": "data:…"}], and whose answer
-// is a link for 24 hours unless response_format asks for b64_json
-// (lileo0668 on Discord).
-func senseNovaDrawer(model string) bool {
-	return strings.Contains(strings.ToLower(model), "sensenova-u1")
-}
-
 // readImagesAnswer reads an images API's answer to url: its images, as bytes
 // or the URLs the vendor keeps them at, and what they cost.
 func readImagesAnswer(p provider.Provider, url string, b []byte, code int) (drawn, int, error) {
@@ -2131,108 +2121,4 @@ func (s *Server) eachDrawing(n int, ask func() (drawn, int, error)) (drawn, int,
 		return out, code, firstErr
 	}
 	return out, 200, nil
-}
-
-// aspectOf is the ratio an images API size ("1536x1024") is, as the models
-// that take a ratio name it: the nearest of those they take. "" for none
-// or "auto".
-func aspectOf(size string) string {
-	return aspectAmong(size, []string{"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"})
-}
-
-// imageSizeOf is the Gemini imageSize bucket an images API size asks for:
-// the smallest whose long side covers the size asked, and "" when there is
-// nothing to ask. Only 2K and 4K go out: a size at or under the model's 1K
-// default is drawn at anyway, and imageSize isn't every image model's
-// (Vertex lists 1K, 2K, 4K), so the buckets under 1K aren't asked for what
-// the default already gives. A ratio given as one ("16:9") says nothing in
-// pixels, and is "" too.
-func imageSizeOf(size string) string {
-	w, h, ok := strings.Cut(strings.ToLower(strings.TrimSpace(size)), "x")
-	if !ok {
-		return ""
-	}
-	x, err1 := strconv.ParseFloat(w, 64)
-	y, err2 := strconv.ParseFloat(h, 64)
-	if err1 != nil || err2 != nil || x <= 0 || y <= 0 {
-		return ""
-	}
-	switch m := math.Max(x, y); {
-	case m > 2048:
-		return "4K"
-	case m > 1024:
-		return "2K"
-	}
-	return ""
-}
-
-// imageConfigOf is the imageConfig an images API size asks a Gemini image
-// model to draw at: the ratio the size is nearest, with the imageSize
-// beside it when a tier is asked, or the size asks past the model's 1K
-// default, and the model takes one (takesImageSize). nil for none.
-func imageConfigOf(model, size, tier string) map[string]string {
-	c := map[string]string{}
-	if r := aspectOf(size); r != "" {
-		c["aspectRatio"] = r
-	}
-	if tier == "" {
-		tier = imageSizeOf(size)
-	}
-	if tier != "" && takesImageSize(model) {
-		c["imageSize"] = tier
-	}
-	if len(c) == 0 {
-		return nil
-	}
-	return c
-}
-
-// takesImageSize is whether a model can be asked for an imageSize past 1K.
-// A Gemini image model that draws at 1K alone refuses one: Gemini 2.x's
-// (Google documents imageSize for the Gemini 3 image models only), and a
-// Lite's, which answers 2K with 400 "Image size 2K is not supported for
-// this model" (gemini-3.1-flash-lite-image, Nano Banana 2 Lite: Dani
-// Ariyanto on Discord). Such a model is sent the ratio alone and draws at
-// its own 1K, as it does with no size asked. The id is read as Google
-// names it, without models/ or a relay's google/; any other model is
-// asked as before.
-func takesImageSize(model string) bool {
-	m := strings.ToLower(strings.TrimSpace(model))
-	if i := strings.LastIndex(m, "/"); i >= 0 {
-		m = m[i+1:]
-	}
-	switch {
-	case strings.HasPrefix(m, "gemini-2"):
-		return false
-	case strings.HasPrefix(m, "gemini-") || strings.HasPrefix(m, "nano-banana"):
-		return !strings.Contains(m, "lite")
-	}
-	return true
-}
-
-// aspectAmong is size as the nearest of the aspect ratios in ratios: a
-// ratio given as one passes through, WIDTHxHEIGHT is matched to the closest.
-func aspectAmong(size string, ratios []string) string {
-	w, h, ok := strings.Cut(strings.ToLower(strings.TrimSpace(size)), "x")
-	if !ok {
-		if strings.Contains(size, ":") {
-			return strings.TrimSpace(size)
-		}
-		return ""
-	}
-	x, err1 := strconv.ParseFloat(w, 64)
-	y, err2 := strconv.ParseFloat(h, 64)
-	if err1 != nil || err2 != nil || x <= 0 || y <= 0 {
-		return ""
-	}
-	best, bestD := "", math.Inf(1)
-	for _, r := range ratios {
-		a, b, _ := strings.Cut(r, ":")
-		ra, _ := strconv.ParseFloat(a, 64)
-		rb, _ := strconv.ParseFloat(b, 64)
-		if d := math.Abs(math.Log(x/y) - math.Log(ra/rb)); d < bestD {
-			best, bestD = r, d
-		}
-	}
-	return best
 }

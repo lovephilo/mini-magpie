@@ -1,4 +1,4 @@
-package gateway
+package media
 
 import (
 	"bytes"
@@ -15,31 +15,20 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-// nativeRetrieval is a retrieval some providers are asked in their own
-// API's shape rather than OpenAI's: Gemini's text-to-speech, which Google
-// serves on generateContent alone (Pedram on Discord: a Vertex AI TTS
-// model added by hand was sent to …/audio/speech, which Google has not).
-type nativeRetrieval interface {
-	// nativeAt is how p is asked for model in its own shape: nil when p
-	// takes the OpenAI shape, or why it can't be asked at all ("" when it
-	// can)
-	nativeAt(p provider.Provider, model string) (*vendorAsk, string)
-}
-
-// vendorAsk is one request in a vendor's own shape: where it goes, the
+// VendorAsk is one request in a vendor's own shape: where it goes, the
 // body, the API it is signed for, and how the vendor's whole answer is
 // turned into what the client is given (bytes, Content-Type and the
 // tokens it counted).
-type vendorAsk struct {
-	url    string
-	body   []byte
-	proto  provider.Protocol
-	answer func(ctx context.Context, b []byte) (out []byte, ctype string, in, outTokens int, err error)
+type VendorAsk struct {
+	URL    string
+	Body   []byte
+	Proto  provider.Protocol
+	Answer func(ctx context.Context, b []byte) (out []byte, ctype string, in, outTokens int, err error)
 }
 
-// geminiSpeechBase is the configured generateContent base for a Gemini
+// GeminiSpeechBase is the configured generateContent base for a Gemini
 // TTS model when a provider has no OpenAI-style speech endpoint.
-func geminiSpeechBase(p provider.Provider, model string) string {
+func GeminiSpeechBase(p provider.Provider, model string) string {
 	if p.IsPlugin() || p.IsRemoteMagpie() || p.Account != nil || catalog.ServesOf(model) != catalog.ServesSpeech || !strings.Contains(strings.ToLower(model), "gemini") {
 		return ""
 	}
@@ -73,10 +62,10 @@ var openAIVoices = map[string]string{
 // or OpenAI's: the one Google's own examples use.
 const defaultGeminiVoice = "Kore"
 
-// geminiVoice is the Gemini voice for one an OpenAI client named: a Gemini
+// GeminiVoice is the Gemini voice for one an OpenAI client named: a Gemini
 // voice by its name in any case, an OpenAI voice by the one nearest it,
 // anything else Kore.
-func geminiVoice(v string) string {
+func GeminiVoice(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if g, ok := geminiVoices[v]; ok {
 		return g
@@ -87,23 +76,23 @@ func geminiVoice(v string) string {
 	return defaultGeminiVoice
 }
 
-// nativeAt asks a Gemini TTS model on generateContent: the input to read,
-// after the instructions on how (Gemini takes them in the prompt: "Say
-// cheerfully: …"), in one prebuilt voice, answered with audio alone. speed
-// has no Gemini field and is left out. The answer is 24 kHz PCM, given back
-// as a WAV, or raw for response_format pcm; mp3, opus, aac and flac are
-// answered as a WAV too, with its own Content-Type, since magpie has no
-// encoder for them and OpenAI's clients ask mp3 by default (a 400 would
-// fail them all, while players read a WAV by its header). A streamed
-// answer (stream_format sse) is turned away: generateContent's is whole.
-func (sp *speechRequest) nativeAt(p provider.Provider, model string) (*vendorAsk, string) {
-	base := strings.TrimRight(geminiSpeechBase(p, model), "/")
+// GeminiSpeechAsk builds a generateContent request for a Gemini TTS model:
+// the input to read, after the instructions on how (Gemini takes them in the
+// prompt: "Say cheerfully: …"), in one prebuilt voice, answered with audio
+// alone. speed has no Gemini field and is left out. The answer is 24 kHz PCM,
+// given back as a WAV, or raw for response_format pcm; mp3, opus, aac and flac
+// are answered as a WAV too, with its own Content-Type, since magpie has no
+// encoder for them and OpenAI's clients ask mp3 by default (a 400 would fail
+// them all, while players read a WAV by its header). A streamed answer
+// (stream_format sse) is turned away: generateContent's is whole.
+func GeminiSpeechAsk(p provider.Provider, model string, req map[string]json.RawMessage) (*VendorAsk, string) {
+	base := strings.TrimRight(GeminiSpeechBase(p, model), "/")
 	if base == "" {
 		return nil, ""
 	}
 	str := func(k string) string {
 		var v string
-		json.Unmarshal(sp.req[k], &v)
+		json.Unmarshal(req[k], &v)
 		return v
 	}
 	format := strings.ToLower(str("response_format"))
@@ -127,20 +116,20 @@ func (sp *speechRequest) nativeAt(p provider.Provider, model string) (*vendorAsk
 		"contents": []map[string]any{{"role": "user", "parts": []map[string]string{{"text": text}}}},
 		"generationConfig": map[string]any{
 			"responseModalities": []string{"AUDIO"},
-			"speechConfig":       map[string]any{"voiceConfig": map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": geminiVoice(str("voice"))}}},
+			"speechConfig":       map[string]any{"voiceConfig": map[string]any{"prebuiltVoiceConfig": map[string]string{"voiceName": GeminiVoice(str("voice"))}}},
 		},
 	})
 	url := base + provider.GeminiPath(model, false)
-	return &vendorAsk{url: url, body: body, proto: provider.Gemini, answer: func(_ context.Context, b []byte) ([]byte, string, int, int, error) {
-		return geminiAudio(b, format == "pcm")
+	return &VendorAsk{URL: url, Body: body, Proto: provider.Gemini, Answer: func(_ context.Context, b []byte) ([]byte, string, int, int, error) {
+		return GeminiAudio(b, format == "pcm")
 	}}, ""
 }
 
-// geminiAudio is the audio a generateContent answer holds, its inlineData
+// GeminiAudio is the audio a generateContent answer holds, its inlineData
 // parts' PCM (audio/L16;codec=pcm;rate=24000) one after another: in a WAV,
 // or raw when pcm, with the tokens it counted. An answer with no audio is
 // an error naming why Gemini stopped, and any text it gave instead.
-func geminiAudio(b []byte, pcm bool) ([]byte, string, int, int, error) {
+func GeminiAudio(b []byte, pcm bool) ([]byte, string, int, int, error) {
 	var res struct {
 		Candidates []struct {
 			FinishReason string `json:"finishReason"`
@@ -183,7 +172,7 @@ func geminiAudio(b []byte, pcm bool) ([]byte, string, int, int, error) {
 			if err != nil {
 				return nil, "", 0, 0, fmt.Errorf("Gemini's audio isn't base64: %v", err)
 			}
-			if r := pcmRate(part.InlineData.MimeType); r > 0 {
+			if r := PCMRate(part.InlineData.MimeType); r > 0 {
 				rate = r
 			}
 			audio = append(audio, data...)
@@ -206,12 +195,12 @@ func geminiAudio(b []byte, pcm bool) ([]byte, string, int, int, error) {
 	if pcm {
 		return audio, "audio/pcm", in, out, nil
 	}
-	return pcmWAV(audio, rate), "audio/wav", in, out, nil
+	return PCMWAV(audio, rate), "audio/wav", in, out, nil
 }
 
-// pcmRate is the rate a PCM type names (audio/L16;codec=pcm;rate=24000),
+// PCMRate is the rate a PCM type names (audio/L16;codec=pcm;rate=24000),
 // 0 when it names none.
-func pcmRate(mime string) int {
+func PCMRate(mime string) int {
 	for _, f := range strings.Split(mime, ";") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(strings.ToLower(f)), "rate="); ok {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -222,9 +211,9 @@ func pcmRate(mime string) int {
 	return 0
 }
 
-// pcmWAV is 16-bit little-endian mono PCM at rate, as Gemini speaks it, in
+// PCMWAV is 16-bit little-endian mono PCM at rate, as Gemini speaks it, in
 // a WAV file.
-func pcmWAV(pcm []byte, rate int) []byte {
+func PCMWAV(pcm []byte, rate int) []byte {
 	var b bytes.Buffer
 	b.Grow(44 + len(pcm))
 	w := func(v any) { _ = binary.Write(&b, binary.LittleEndian, v) }

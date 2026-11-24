@@ -107,10 +107,6 @@ func tokensOf(s string) int {
 
 func rawTokens(b json.RawMessage) int { return (len(b) + 3) / 4 }
 
-// imageTokens is what an image is taken to cost: about what Anthropic
-// counts for a 1092×1092 one.
-const imageTokens = 1600
-
 // promptBuilder reads a body through decodeJSONView: what it keeps of
 // the body, a piece's raw JSON, lives only as long as the builder, which
 // the body outlives (promptOf's request; promptPieces' kept body, its

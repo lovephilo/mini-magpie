@@ -70,6 +70,12 @@ type refusingRetrieval interface {
 	refuses(p provider.Provider) string
 }
 
+// nativeRetrieval is a retrieval some providers are asked in their own
+// API's shape rather than OpenAI's (such as Gemini TTS on generateContent).
+type nativeRetrieval interface {
+	nativeAt(p provider.Provider, model string) (*vendorAsk, string)
+}
+
 // countedRetrieval is a retrieval request whose answer's usage is read
 // its own way, cached tokens apart (decisionRequest).
 type countedRetrieval interface {
@@ -284,7 +290,7 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 		}
 		out, ctype, err := req.forModel(c.model)
 		if nat != nil {
-			out, ctype = nat.body, "application/json"
+			out, ctype = nat.Body, "application/json"
 		}
 		if err != nil {
 			tried(400, err)
@@ -309,9 +315,9 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 			res, b, got, code, err = s.retrieveOpen(ctx, c.p, provider.Chat, base+path, ctype, "", out)
 		} else if nat != nil {
 			// whole, then put in the client's shape
-			if b, got, code, err = s.retrieveAs(ctx, c.p, nat.proto, nat.url, ctype, out); err == nil {
-				if b, got, natIn, natOut, err = nat.answer(ctx, b); err != nil {
-					code, err = 502, fmt.Errorf("%s: %v", provider.HostOf(nat.url), err)
+			if b, got, code, err = s.retrieveAs(ctx, c.p, nat.Proto, nat.URL, ctype, out); err == nil {
+				if b, got, natIn, natOut, err = nat.Answer(ctx, b); err != nil {
+					code, err = 502, fmt.Errorf("%s: %v", provider.HostOf(nat.URL), err)
 				}
 			}
 		} else {
