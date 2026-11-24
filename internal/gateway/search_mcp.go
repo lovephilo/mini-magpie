@@ -6,12 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"math"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
@@ -59,41 +56,6 @@ func searchMCPSchema(n int) string {
 		`"count":{"type":"integer","minimum":1,"maximum":%d,"default":%d,"description":"How many results to return, 1 to %d (%d when not given)"},`+
 		searchScopeSchema+`},"required":["query"]}`,
 		searchHitsMost, n, searchHitsMost, n)
-}
-
-// searchCountArg is the count a web_search call names: a number, or a
-// number in a string, as a model may write it; nil when it names none, or
-// something that isn't a number, which is searched for as if not given.
-func searchCountArg(raw json.RawMessage) *int {
-	if t := bytes.TrimSpace(raw); len(t) == 0 || bytes.Equal(t, []byte("null")) {
-		return nil
-	}
-	var f float64
-	if json.Unmarshal(raw, &f) != nil {
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return nil
-		}
-		var err error
-		if f, err = strconv.ParseFloat(strings.TrimSpace(s), 64); err != nil {
-			return nil
-		}
-	}
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return nil
-	}
-	n := int(max(min(f, 1e6), -1e6))
-	return &n
-}
-
-type mcpMessage struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	// a client's answer to a request of the server's (askClient)
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  json.RawMessage `json:"error,omitempty"`
 }
 
 func (s *Server) searchMCP(w http.ResponseWriter, r *http.Request) {
@@ -156,8 +118,8 @@ func serveMCP(w http.ResponseWriter, r *http.Request, what, server string, limit
 	if r.Header.Get("Mcp-Session-Id") == "" && slices.ContainsFunc(msgs, func(m mcpMessage) bool { return m.Method == "initialize" }) {
 		w.Header().Set("Mcp-Session-Id", newMCPSession())
 	}
-	x := &mcpExchange{w: w, canStream: !batch && strings.Contains(r.Header.Get("Accept"), "text/event-stream")}
-	r = r.WithContext(context.WithValue(r.Context(), mcpExchangeKey{}, x))
+	x := newMCPExchange(w, !batch && strings.Contains(r.Header.Get("Accept"), "text/event-stream"))
+	r = r.WithContext(withMCPExchange(r.Context(), x))
 	var out []any
 	for _, m := range msgs {
 		// a notification (no id) or a response to the server is answered
@@ -190,8 +152,8 @@ func serveMCP(w http.ResponseWriter, r *http.Request, what, server string, limit
 		}
 		out = append(out, reply)
 	}
-	if x.streamed {
-		x.send(out[0])
+	if x.Streamed() {
+		x.Send(out[0])
 		return
 	}
 	if len(out) == 0 {
@@ -243,7 +205,7 @@ func (s *Server) searchMCPCall(r *http.Request, m mcpMessage) (any, map[string]a
 		var err error
 		switch p.Name {
 		case searchMCPTool:
-			said, err = s.searchMCPRun(r, strings.TrimSpace(p.Arguments.Query), searchCountArg(p.Arguments.Count), p.Arguments.searchArgs.scope())
+			said, err = s.searchMCPRun(r, strings.TrimSpace(p.Arguments.Query), searchCountArg(p.Arguments.Count), p.Arguments.searchArgs.Scope())
 		case fetchMCPTool:
 			said, err = s.fetchMCPRun(r, p.Arguments.fetchArgs)
 		default:
@@ -310,31 +272,4 @@ func (s *Server) searchMCPRun(r *http.Request, query string, count *int, scope *
 	// what was masked on the way out (maskedQuery, or the searcher's
 	// request) is the agent's own: it gets it back
 	return restored(said, false), nil
-}
-
-// readMCPBody reads a request body of at most limit bytes, answering 413
-// for a longer one. A LimitReader alone ends at the limit as if the body
-// had, so a valid message padded past it was read as its prefix and run
-// (#1766); one byte more tells a body that ended from one that was cut.
-func readMCPBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
-	if r.Body == nil {
-		return nil, true
-	}
-	tooLarge := func() ([]byte, bool) {
-		w.Header().Set("Connection", "close")
-		http.Error(w, "the request body is longer than this server takes", http.StatusRequestEntityTooLarge)
-		return nil, false
-	}
-	if r.ContentLength > limit {
-		return tooLarge()
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return nil, false
-	}
-	if int64(len(body)) > limit {
-		return tooLarge()
-	}
-	return body, true
 }

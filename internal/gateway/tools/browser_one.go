@@ -1,4 +1,4 @@
-package gateway
+package tools
 
 import (
 	"bytes"
@@ -22,12 +22,12 @@ import (
 // and the eighteen names are still taken from a client that listed them
 // before.
 
-type browserAction struct {
-	tool string
-	set  map[string]any // arguments the action stands for
+type BrowserAction struct {
+	Tool string
+	Set  map[string]any // arguments the action stands for
 }
 
-var browserActions = map[string]browserAction{
+var BrowserActions = map[string]BrowserAction{
 	"tabs":        {"browser_tabs", nil},
 	"tab_new":     {"browser_tabs", map[string]any{"action": "new"}},
 	"tab_select":  {"browser_tabs", map[string]any{"action": "select"}},
@@ -54,18 +54,18 @@ var browserActions = map[string]browserAction{
 	"console":     {"browser_console", nil},
 	"dialog":      {"browser_dialog", nil},
 	// the gateway's own: browserRecord
-	"record_start": {browserRecordTool, map[string]any{"action": "start"}},
-	"record_stop":  {browserRecordTool, map[string]any{"action": "stop"}},
+	"record_start": {BrowserRecordTool, map[string]any{"action": "start"}},
+	"record_stop":  {BrowserRecordTool, map[string]any{"action": "stop"}},
 }
 
-// browserRecordTool is the record actions' tool, which the gateway answers
+// BrowserRecordTool is the record actions' tool, which the gateway answers
 // itself.
-const browserRecordTool = "record"
+const BrowserRecordTool = "record"
 
-// browserActionOrder is the order the schema lists them in.
-var browserActionOrder = []string{"tabs", "tab_new", "tab_select", "tab_close", "browsers", "use_browser", "navigate", "back", "forward", "reload", "snapshot", "click", "type", "press", "hover", "select", "scroll", "drag", "upload", "wait", "screenshot", "evaluate", "text", "console", "dialog", "record_start", "record_stop"}
+// BrowserActionOrder is the order the schema lists them in.
+var BrowserActionOrder = []string{"tabs", "tab_new", "tab_select", "tab_close", "browsers", "use_browser", "navigate", "back", "forward", "reload", "snapshot", "click", "type", "press", "hover", "select", "scroll", "drag", "upload", "wait", "screenshot", "evaluate", "text", "console", "dialog", "record_start", "record_stop"}
 
-func browserOneTool() map[string]any {
+func BrowserOneTool() map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	boolean := func(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
 	num := func(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
@@ -86,7 +86,7 @@ func browserOneTool() map[string]any {
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":      map[string]any{"type": "string", "enum": browserActionOrder},
+				"action":      map[string]any{"type": "string", "enum": BrowserActionOrder},
 				"tab":         str("t123, from tabs. Default: this session's own tab, else a new one behind the user's."),
 				"ref":         str("An element's ref from the latest snapshot (e12)."),
 				"url":         str("navigate, tab_new: the address; wait: until the address contains this."),
@@ -127,9 +127,9 @@ func browserOneTool() map[string]any {
 	}
 }
 
-// browserUnfold turns a browser call into the extension's tool and its
+// BrowserUnfold turns a browser call into the extension's tool and its
 // arguments, and says whether a picture is wanted after it.
-func browserUnfold(raw json.RawMessage) (tool string, args json.RawMessage, shot bool, err error) {
+func BrowserUnfold(raw json.RawMessage) (tool string, args json.RawMessage, shot bool, err error) {
 	m := map[string]any{}
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -137,18 +137,18 @@ func browserUnfold(raw json.RawMessage) (tool string, args json.RawMessage, shot
 		}
 	}
 	name, _ := m["action"].(string)
-	a, ok := browserActions[name]
+	a, ok := BrowserActions[name]
 	if !ok {
-		return "", nil, false, errors.New("BAD_ARGS: action is one of " + strings.Join(browserActionOrder, ", "))
+		return "", nil, false, errors.New("BAD_ARGS: action is one of " + strings.Join(BrowserActionOrder, ", "))
 	}
 	shot, _ = m["screenshot"].(bool)
 	delete(m, "action")
 	delete(m, "screenshot")
-	for k, v := range a.set {
+	for k, v := range a.Set {
 		m[k] = v
 	}
 	args, _ = json.Marshal(m)
-	return a.tool, args, shot, nil
+	return a.Tool, args, shot, nil
 }
 
 // the extension's answers name its own tools; through browser they are
@@ -164,29 +164,29 @@ var browserNameSay = strings.NewReplacer(
 	"browser_navigate", "the navigate action",
 )
 
-func browserSay(s string) string {
+func BrowserSay(s string) string {
 	return browserNameRe.ReplaceAllString(browserNameSay.Replace(s), "the $1 action")
 }
 
-// browserSays rewrites the text of a result's content for browser.
-func browserSays(result map[string]any) {
+// BrowserSays rewrites the text of a result's content for browser.
+func BrowserSays(result map[string]any) {
 	content, _ := result["content"].([]any)
 	for _, c := range content {
 		if m, ok := c.(map[string]any); ok && m["type"] == "text" {
 			if s, ok := m["text"].(string); ok {
-				m["text"] = browserSay(s)
+				m["text"] = BrowserSay(s)
 			}
 		}
 	}
 }
 
-// browserShotWidth is the widest picture added to an answer: about a
+// BrowserShotWidth is the widest picture added to an answer: about a
 // thousand tokens for a window, where a Retina one is several times that.
-const browserShotWidth = 1024
+const BrowserShotWidth = 1024
 
-// browserSmall is a screenshot made small enough to come with every
-// answer: no wider than browserShotWidth, a JPEG.
-func browserSmall(data string) (string, bool) {
+// BrowserSmall is a screenshot made small enough to come with every
+// answer: no wider than BrowserShotWidth, a JPEG.
+func BrowserSmall(data string) (string, bool) {
 	b, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return "", false
@@ -196,9 +196,9 @@ func browserSmall(data string) (string, bool) {
 		return "", false
 	}
 	r := img.Bounds()
-	if r.Dx() > browserShotWidth {
-		h := r.Dy() * browserShotWidth / r.Dx()
-		dst := image.NewRGBA(image.Rect(0, 0, browserShotWidth, max(1, h)))
+	if r.Dx() > BrowserShotWidth {
+		h := r.Dy() * BrowserShotWidth / r.Dx()
+		dst := image.NewRGBA(image.Rect(0, 0, BrowserShotWidth, max(1, h)))
 		draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, r, draw.Src, nil)
 		img = dst
 	}

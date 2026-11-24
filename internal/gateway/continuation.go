@@ -607,9 +607,9 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					defer wmu.Unlock()
 					heard()
 					tail.see([]byte(data))
-					found.see(actual, []byte(data))
+					found.See(actual, []byte(data))
 					st := upstreamStop([]byte(data))
-					u.Add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data)), Searches: found.count()})
+					u.Add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data)), Searches: found.Count()})
 					ended = ended || replyEnds(actual, data, st)
 					if err := dec(data, attemptSee); err != nil {
 						return err

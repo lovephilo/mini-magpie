@@ -300,12 +300,12 @@ func TestKeyMCPRun(t *testing.T) {
 // to a key held to some tools: the tools it lists couldn't be cut.
 func TestKeyMCPFilterRefusesUnreadable(t *testing.T) {
 	rec := httptest.NewRecorder()
-	f := &mcpToolsFilter{w: rec, keep: func(string) bool { return false }}
+	f := &mcpToolsFilter{W: rec, Keep: func(string) bool { return false }}
 	f.Header().Set("Content-Type", "application/json")
 	f.Header().Set("Content-Encoding", "zstd")
 	f.WriteHeader(200)
 	f.Write([]byte(`{"result":{"tools":[{"name":"x"}]}}`))
-	f.finish()
+	f.Finish()
 	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), `"x"`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}

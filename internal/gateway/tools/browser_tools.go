@@ -1,11 +1,11 @@
-package gateway
+package tools
 
 // The extension's tools (internal/browserext/ext/background.js), whose
 // argument names these schemas give. The server lists one tool, browser
 // (browser_one.go), whose actions are these; their names are still taken
 // from a client that listed them before.
 
-const browserInstructions = `The browser tool uses the user's own browser (Chrome, Edge or another Chromium browser with Magpie Browser installed): its real tabs, signed in to the sites the user is signed in to. Use it when a task needs the user's sessions or a real browser.
+const BrowserInstructions = `The browser tool uses the user's own browser (Chrome, Edge or another Chromium browser with Magpie Browser installed): its real tabs, signed in to the sites the user is signed in to. Use it when a task needs the user's sessions or a real browser.
 How to work:
 - Start with tab_new (with a url) or snapshot. You work in tabs of your own, opened behind the user's in your own tab group ("Magpie", or "Magpie 2" and on beside other agents), so the user goes on using their browser undisturbed. Naming one of the user's own tabs opens its page in a tab of yours, signed in the same; theirs is left alone. Leave the tabs that tabs marks ~ to the agents working in them.
 - Clicks, typing and scrolling go at a person's pace, so a step takes a second or two: don't hurry them with repeated calls. console starts reading a tab's console the first time it is asked (except on localhost and other development hosts, read from the start).
@@ -36,7 +36,7 @@ func browserTool(name, title, desc string, readOnly bool, props map[string]any, 
 	}
 }
 
-func browserTools() []any {
+func BrowserTools() []any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	boolean := func(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
 	num := func(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
@@ -129,8 +129,8 @@ func browserTools() []any {
 	}
 }
 
-func browserToolNamed(name string) bool {
-	for _, t := range browserTools() {
+func BrowserToolNamed(name string) bool {
+	for _, t := range BrowserTools() {
 		if t.(map[string]any)["name"] == name {
 			return true
 		}

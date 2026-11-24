@@ -8821,8 +8821,8 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	})
 	err = readSSE(rd, func(_, data string) error {
 		tail.see([]byte(data))
-		found.see(actual, []byte(data))
-		u.Add(Usage{Upstream: upstreamOf([]byte(data)), Tier: upstreamTier([]byte(data)), Searches: found.count()})
+		found.See(actual, []byte(data))
+		u.Add(Usage{Upstream: upstreamOf([]byte(data)), Tier: upstreamTier([]byte(data)), Searches: found.Count()})
 		ended = ended || replyEnds(actual, data, upstreamStop([]byte(data)))
 		return dec(data, see)
 	})

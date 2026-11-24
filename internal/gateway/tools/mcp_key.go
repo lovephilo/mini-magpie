@@ -1,4 +1,4 @@
-package gateway
+package tools
 
 import (
 	"bytes"
@@ -31,17 +31,17 @@ import (
 //     the answer for a tools/list (mcpToolsFilter);
 //   - OwnMCPPath lists only the servers the key may use.
 
-// hubServerName is what serveMCP names the hub by; its tools are the
+// HubServerName is what serveMCP names the hub by; its tools are the
 // Library's servers', which the hub holds to the key itself.
-const hubServerName = "magpie"
+const HubServerName = "magpie"
 
-// keyMCPServerRefused is what a key is told of a server it may not use.
-func keyMCPServerRefused(who access.Identity, server string) string {
+// KeyMCPServerRefused is what a key is told of a server it may not use.
+func KeyMCPServerRefused(who access.Identity, server string) string {
 	return "the gateway key " + quoteName(who.KeyName) + " may not use the MCP server " + server + ": its owner picks the MCP servers it may use in Gateway → Gateway keys"
 }
 
-// keyMCPToolRefused is what a key is told of a tool it may not use.
-func keyMCPToolRefused(who access.Identity, server, tool string) string {
+// KeyMCPToolRefused is what a key is told of a tool it may not use.
+func KeyMCPToolRefused(who access.Identity, server, tool string) string {
 	return "the gateway key " + quoteName(who.KeyName) + " may not use the tool " + tool + " of the MCP server " + server + ": its owner picks the MCP tools it may use in Gateway → Gateway keys"
 }
 
@@ -56,10 +56,10 @@ func mcpCallName(params json.RawMessage) string {
 	return p.Name
 }
 
-// mcpKeyServe is whether serveMCP may answer r for server at all: a key
+// MCPKeyServe is whether serveMCP may answer r for server at all: a key
 // held to MCP servers that may not use it is refused, and told so.
-func mcpKeyServe(w http.ResponseWriter, r *http.Request, server string) bool {
-	if server == hubServerName {
+func MCPKeyServe(w http.ResponseWriter, r *http.Request, server string) bool {
+	if server == HubServerName {
 		return true
 	}
 	who := access.Caller(r.Context())
@@ -67,28 +67,28 @@ func mcpKeyServe(w http.ResponseWriter, r *http.Request, server string) bool {
 		return true
 	}
 	log.Printf("refused %s %s: gateway key %q may not use the MCP server %s", r.Method, r.URL.Path, who.KeyName, server)
-	http.Error(w, keyMCPServerRefused(who, server), http.StatusForbidden)
+	http.Error(w, KeyMCPServerRefused(who, server), http.StatusForbidden)
 	return false
 }
 
-// mcpKeyCall is the JSON-RPC error a tools/call of server is refused
+// MCPKeyCall is the JSON-RPC error a tools/call of server is refused
 // with for r's key; nil when it may run. The hub's calls are held by the
 // server behind each (hubMCPRun).
-func mcpKeyCall(r *http.Request, server string, m mcpMessage) map[string]any {
-	if server == hubServerName {
+func MCPKeyCall(r *http.Request, server string, m MCPMessage) map[string]any {
+	if server == HubServerName {
 		return nil
 	}
 	who := access.Caller(r.Context())
 	if tool := mcpCallName(m.Params); !who.MCPAllows(server, tool) {
-		return map[string]any{"code": -32602, "message": keyMCPToolRefused(who, server, tool)}
+		return map[string]any{"code": -32602, "message": KeyMCPToolRefused(who, server, tool)}
 	}
 	return nil
 }
 
-// mcpKeyList is result, a tools/list's of server, without the tools r's
+// MCPKeyList is result, a tools/list's of server, without the tools r's
 // key may not use.
-func mcpKeyList(r *http.Request, server string, result any) any {
-	if server == hubServerName {
+func MCPKeyList(r *http.Request, server string, result any) any {
+	if server == HubServerName {
 		return result
 	}
 	who := access.Caller(r.Context())
@@ -99,7 +99,7 @@ func mcpKeyList(r *http.Request, server string, result any) any {
 	if err != nil {
 		return map[string]any{"tools": []any{}}
 	}
-	out, changed := keepTools(b, func(tool string) bool { return who.MCPAllows(server, tool) })
+	out, changed := KeepTools(b, func(tool string) bool { return who.MCPAllows(server, tool) })
 	if !changed {
 		return result
 	}
@@ -112,10 +112,10 @@ func mcpKeyList(r *http.Request, server string, result any) any {
 	return m.Result
 }
 
-// keepTools is b, a JSON-RPC message or a batch of them, with each
+// KeepTools is b, a JSON-RPC message or a batch of them, with each
 // result's tools (a tools/list's answer) cut to those keep names, and
 // whether anything was cut. A tools list that can't be read is none.
-func keepTools(b []byte, keep func(string) bool) ([]byte, bool) {
+func KeepTools(b []byte, keep func(string) bool) ([]byte, bool) {
 	t := bytes.TrimSpace(b)
 	if len(t) > 0 && t[0] == '[' {
 		var msgs []json.RawMessage
@@ -124,7 +124,7 @@ func keepTools(b []byte, keep func(string) bool) ([]byte, bool) {
 		}
 		changed := false
 		for i, m := range msgs {
-			if out, ok := keepTools(m, keep); ok {
+			if out, ok := KeepTools(m, keep); ok {
 				msgs[i], changed = out, true
 			}
 		}
@@ -179,7 +179,7 @@ func keepTools(b []byte, keep func(string) bool) ([]byte, bool) {
 // answers are passed through mcpToolsFilter. It is the writer to answer
 // through, the request (its body read again), and done, to call once the
 // answer is written; ok false when it answered r itself.
-func mcpKeyGuard(w http.ResponseWriter, r *http.Request, server string) (_ http.ResponseWriter, _ *http.Request, done func(), ok bool) {
+func MCPKeyGuard(w http.ResponseWriter, r *http.Request, server string) (_ http.ResponseWriter, _ *http.Request, done func(), ok bool) {
 	who := access.Caller(r.Context())
 	if !who.MCPHeld() {
 		return w, r, func() {}, true
@@ -187,21 +187,21 @@ func mcpKeyGuard(w http.ResponseWriter, r *http.Request, server string) (_ http.
 	allowed, every := who.MCPServer(server)
 	if !allowed {
 		log.Printf("refused %s %s: gateway key %q may not use the MCP server %s", r.Method, r.URL.Path, who.KeyName, server)
-		http.Error(w, keyMCPServerRefused(who, server), http.StatusForbidden)
+		http.Error(w, KeyMCPServerRefused(who, server), http.StatusForbidden)
 		return nil, nil, nil, false
 	}
 	if every {
 		return w, r, func() {}, true
 	}
 	if r.Method == http.MethodPost {
-		body, ok := readMCPBody(w, r, 32<<20)
+		body, ok := ReadMCPBody(w, r, 32<<20)
 		if !ok {
 			return nil, nil, nil, false
 		}
 		// the server is sent the body as checked: one read the server could
 		// read another way (a key in another case, which Go's decoder
 		// matches, or a key twice) is refused
-		body, msgs, err := strictMCPBody(body)
+		body, msgs, err := StrictMCPBody(body)
 		// a message that can't be read can't be told a tool it may use
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error: the body isn't a JSON-RPC message magpie can read one way: " + err.Error()}})
@@ -214,25 +214,25 @@ func mcpKeyGuard(w http.ResponseWriter, r *http.Request, server string) (_ http.
 			if tool := mcpCallName(m.Params); !who.MCPAllows(server, tool) {
 				log.Printf("refused %s %s: gateway key %q may not use the tool %s of the MCP server %s", r.Method, r.URL.Path, who.KeyName, tool, server)
 				if len(msgs) > 1 {
-					http.Error(w, keyMCPToolRefused(who, server, tool), http.StatusForbidden)
+					http.Error(w, KeyMCPToolRefused(who, server, tool), http.StatusForbidden)
 					return nil, nil, nil, false
 				}
-				writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": keyMCPToolRefused(who, server, tool)}})
+				writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": KeyMCPToolRefused(who, server, tool)}})
 				return nil, nil, nil, false
 			}
 		}
 		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	}
-	f := &mcpToolsFilter{w: w, keep: func(tool string) bool { return who.MCPAllows(server, tool) }}
-	return f, r, f.finish, true
+	f := &MCPToolsFilter{W: w, Keep: func(tool string) bool { return who.MCPAllows(server, tool) }}
+	return f, r, f.Finish, true
 }
 
-// mcpToolsFilter writes a relayed server's answers with the tools its
+// MCPToolsFilter writes a relayed server's answers with the tools its
 // caller's key may not use left out of each tools/list's: a JSON answer
 // whole once written (done), an event stream event by event.
-type mcpToolsFilter struct {
-	w    http.ResponseWriter
-	keep func(string) bool
+type MCPToolsFilter struct {
+	W    http.ResponseWriter
+	Keep func(string) bool
 	// mode is how the body is written, decided by its Content-Type
 	mode   int
 	status int
@@ -248,40 +248,40 @@ const (
 	mcpFilterRefused
 )
 
-func (f *mcpToolsFilter) Header() http.Header { return f.w.Header() }
+func (f *MCPToolsFilter) Header() http.Header { return f.W.Header() }
 
-func (f *mcpToolsFilter) WriteHeader(code int) {
+func (f *MCPToolsFilter) WriteHeader(code int) {
 	if f.mode != mcpFilterUndecided {
 		return
 	}
-	ct := strings.ToLower(f.w.Header().Get("Content-Type"))
-	enc := strings.ToLower(strings.TrimSpace(f.w.Header().Get("Content-Encoding")))
+	ct := strings.ToLower(f.W.Header().Get("Content-Type"))
+	enc := strings.ToLower(strings.TrimSpace(f.W.Header().Get("Content-Encoding")))
 	readable := enc == "" || enc == "identity"
 	switch {
 	case !readable && (strings.HasPrefix(ct, "application/json") || strings.HasPrefix(ct, "text/event-stream")):
 		// an answer that can't be read can't be told to list only the
 		// tools the key may use
 		f.mode = mcpFilterRefused
-		f.w.Header().Del("Content-Encoding")
-		f.w.Header().Del("Content-Length")
-		f.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		f.w.WriteHeader(http.StatusBadGateway)
-		io.WriteString(f.w, "the MCP server answered in an encoding ("+enc+") magpie can't read, so it can't hold the answer to the tools this gateway key may use\n")
+		f.W.Header().Del("Content-Encoding")
+		f.W.Header().Del("Content-Length")
+		f.W.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		f.W.WriteHeader(http.StatusBadGateway)
+		io.WriteString(f.W, "the MCP server answered in an encoding ("+enc+") magpie can't read, so it can't hold the answer to the tools this gateway key may use\n")
 		return
 	case strings.HasPrefix(ct, "application/json"):
 		f.mode, f.status = mcpFilterJSON, code
-		f.w.Header().Del("Content-Length")
+		f.W.Header().Del("Content-Length")
 		return
 	case strings.HasPrefix(ct, "text/event-stream"):
 		f.mode = mcpFilterEvents
-		f.w.Header().Del("Content-Length")
+		f.W.Header().Del("Content-Length")
 	default:
 		f.mode = mcpFilterPass
 	}
-	f.w.WriteHeader(code)
+	f.W.WriteHeader(code)
 }
 
-func (f *mcpToolsFilter) Write(b []byte) (int, error) {
+func (f *MCPToolsFilter) Write(b []byte) (int, error) {
 	if f.mode == mcpFilterUndecided {
 		f.WriteHeader(http.StatusOK)
 	}
@@ -297,11 +297,11 @@ func (f *mcpToolsFilter) Write(b []byte) (int, error) {
 	case mcpFilterRefused:
 		return len(b), nil
 	}
-	return f.w.Write(b)
+	return f.W.Write(b)
 }
 
 // lines writes each event of the stream that has ended.
-func (f *mcpToolsFilter) lines() error {
+func (f *MCPToolsFilter) lines() error {
 	for {
 		i := bytes.IndexByte(f.buf.Bytes(), '\n')
 		if i < 0 {
@@ -319,7 +319,7 @@ func (f *mcpToolsFilter) lines() error {
 }
 
 // endEvent writes the event read, its data's tools cut, then end.
-func (f *mcpToolsFilter) endEvent(end []byte) error {
+func (f *MCPToolsFilter) endEvent(end []byte) error {
 	var data [][]byte
 	for _, l := range f.event {
 		if v, ok := bytes.CutPrefix(bytes.TrimRight(l, "\r\n"), []byte("data:")); ok {
@@ -329,7 +329,7 @@ func (f *mcpToolsFilter) endEvent(end []byte) error {
 	var out bytes.Buffer
 	cut := false
 	if len(data) > 0 {
-		if kept, changed := keepTools(bytes.Join(data, []byte("\n")), f.keep); changed {
+		if kept, changed := KeepTools(bytes.Join(data, []byte("\n")), f.Keep); changed {
 			cut = true
 			for _, l := range f.event {
 				if !bytes.HasPrefix(l, []byte("data:")) {
@@ -348,32 +348,32 @@ func (f *mcpToolsFilter) endEvent(end []byte) error {
 	}
 	out.Write(end)
 	f.event = nil
-	_, err := f.w.Write(out.Bytes())
+	_, err := f.W.Write(out.Bytes())
 	return err
 }
 
-func (f *mcpToolsFilter) Flush() {
+func (f *MCPToolsFilter) Flush() {
 	if f.mode == mcpFilterJSON || f.mode == mcpFilterRefused {
 		return
 	}
-	if fl, ok := f.w.(http.Flusher); ok {
+	if fl, ok := f.W.(http.Flusher); ok {
 		fl.Flush()
 	}
 }
 
-// finish writes what is held: a JSON answer, cut, or the end of a stream
+// Finish writes what is held: a JSON answer, cut, or the end of a stream
 // that stopped mid-event.
-func (f *mcpToolsFilter) finish() {
+func (f *MCPToolsFilter) Finish() {
 	switch f.mode {
 	case mcpFilterJSON:
-		out, _ := keepTools(f.buf.Bytes(), f.keep)
-		f.w.WriteHeader(f.status)
-		f.w.Write(out)
+		out, _ := KeepTools(f.buf.Bytes(), f.Keep)
+		f.W.WriteHeader(f.status)
+		f.W.Write(out)
 	case mcpFilterEvents:
 		for _, l := range f.event {
-			f.w.Write(l)
+			f.W.Write(l)
 		}
-		f.w.Write(f.buf.Bytes())
+		f.W.Write(f.buf.Bytes())
 	}
 }
 
@@ -390,7 +390,7 @@ var (
 // server reads keys as written and may keep the first: so a key that is
 // one of the envelope's or params' in another case is refused, and a key
 // given twice reaches the server once, with the value magpie checked.
-func strictMCPBody(body []byte) ([]byte, []mcpMessage, error) {
+func StrictMCPBody(body []byte) ([]byte, []MCPMessage, error) {
 	t := bytes.TrimSpace(body)
 	if len(t) > 0 && t[0] == '[' {
 		var raws []json.RawMessage
@@ -400,7 +400,7 @@ func strictMCPBody(body []byte) ([]byte, []mcpMessage, error) {
 		if len(raws) == 0 {
 			return nil, nil, errors.New("an empty batch")
 		}
-		msgs := make([]mcpMessage, len(raws))
+		msgs := make([]MCPMessage, len(raws))
 		for i, raw := range raws {
 			out, m, err := strictMCPMessage(raw)
 			if err != nil {
@@ -415,52 +415,52 @@ func strictMCPBody(body []byte) ([]byte, []mcpMessage, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return out, []mcpMessage{m}, nil
+	return out, []MCPMessage{m}, nil
 }
 
-func strictMCPMessage(raw []byte) (json.RawMessage, mcpMessage, error) {
+func strictMCPMessage(raw []byte) (json.RawMessage, MCPMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, mcpMessage{}, err
+		return nil, MCPMessage{}, err
 	}
 	if m == nil {
-		return nil, mcpMessage{}, errors.New("a message that is null")
+		return nil, MCPMessage{}, errors.New("a message that is null")
 	}
 	if err := exactKeys(m, mcpEnvelopeKeys); err != nil {
-		return nil, mcpMessage{}, err
+		return nil, MCPMessage{}, err
 	}
-	var msg mcpMessage
+	var msg MCPMessage
 	if v, ok := m["method"]; ok {
 		if err := json.Unmarshal(v, &msg.Method); err != nil {
-			return nil, mcpMessage{}, errors.New("a method that isn't a string")
+			return nil, MCPMessage{}, errors.New("a method that isn't a string")
 		}
 	}
 	if p := bytes.TrimSpace(m["params"]); len(p) > 0 && p[0] == '{' {
 		var pm map[string]json.RawMessage
 		if err := json.Unmarshal(p, &pm); err != nil {
-			return nil, mcpMessage{}, err
+			return nil, MCPMessage{}, err
 		}
 		if err := exactKeys(pm, mcpParamsKeys); err != nil {
-			return nil, mcpMessage{}, err
+			return nil, MCPMessage{}, err
 		}
 		if v, ok := pm["name"]; ok {
 			var name string
 			if err := json.Unmarshal(v, &name); err != nil {
-				return nil, mcpMessage{}, errors.New("a tool name that isn't a string")
+				return nil, MCPMessage{}, errors.New("a tool name that isn't a string")
 			}
 		}
 		out, err := json.Marshal(pm)
 		if err != nil {
-			return nil, mcpMessage{}, err
+			return nil, MCPMessage{}, err
 		}
 		m["params"] = out
 	} else if strings.EqualFold(msg.Method, "tools/call") {
-		return nil, mcpMessage{}, errors.New("a tools/call whose params aren't an object")
+		return nil, MCPMessage{}, errors.New("a tools/call whose params aren't an object")
 	}
 	msg.ID, msg.Params = m["id"], m["params"]
 	out, err := json.Marshal(m)
 	if err != nil {
-		return nil, mcpMessage{}, err
+		return nil, MCPMessage{}, err
 	}
 	return out, msg, nil
 }

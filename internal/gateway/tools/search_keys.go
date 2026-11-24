@@ -1,4 +1,4 @@
-package gateway
+package tools
 
 import (
 	"cmp"
@@ -22,23 +22,23 @@ import (
 // isn't resting, the one whose rest ends first before the others, so a
 // search still has every key to fall back on.
 
-// keyRest is why a key rests, and until when.
-type keyRest struct {
+// KeyRest is why a key rests, and until when.
+type KeyRest struct {
 	Until time.Time
 	Why   string // "turned away", "out of credit", "rate limited", "used up"
 }
 
 var (
-	// searchRests is, by searchKeyID, the keyRest of each key resting
+	// searchRests is, by SearchKeyID, the KeyRest of each key resting
 	searchRests sync.Map
 	// searchTurns is, by vendor, how many searches have taken a turn: the
 	// key the next one starts from
 	searchTurns sync.Map
 )
 
-// searchKeyID is how a key is known here: its vendor and a hash, so no
+// SearchKeyID is how a key is known here: its vendor and a hash, so no
 // map, log or dump holds the key itself.
-func searchKeyID(vendor, key string) string {
+func SearchKeyID(vendor, key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return vendor + " " + hex.EncodeToString(sum[:8])
 }
@@ -48,74 +48,79 @@ func searchKeyID(vendor, key string) string {
 // be fixed by the user, so it is tried again in a few minutes; one out of
 // credit gets its credit back no sooner than a top-up, so it rests longer.
 const (
-	rateLimitRest    = time.Minute
-	rateLimitRestMin = 30 * time.Second
-	rateLimitRestMax = 10 * time.Minute
-	turnedAwayRest   = 10 * time.Minute
-	outOfCreditRest  = time.Hour
+	RateLimitRest    = time.Minute
+	RateLimitRestMin = 30 * time.Second
+	RateLimitRestMax = 10 * time.Minute
+	TurnedAwayRest   = 10 * time.Minute
+	OutOfCreditRest  = time.Hour
 )
 
-// searchRestFor is how long a key a search API refused with this status rests,
+// SearchRestFor is how long a key a search API refused with this status rests,
 // and why. 432 and 433 are Tavily's own (its plan's and its pay-as-you-go
 // limit), out of credit there; from any other API they are only a refusal,
 // and rest as a rate limit does.
-func searchRestFor(vendor string, status int, retryAfter string, now time.Time) (time.Duration, string) {
+func SearchRestFor(vendor string, status int, retryAfter string, now time.Time) (time.Duration, string) {
 	switch {
 	case status == 401 || status == 403:
-		return turnedAwayRest, "turned away"
+		return TurnedAwayRest, "turned away"
 	case status == 402, vendor == "tavily" && (status == 432 || status == 433):
-		return outOfCreditRest, "out of credit"
+		return OutOfCreditRest, "out of credit"
 	}
-	d := rateLimitRest
+	d := RateLimitRest
 	if s, err := strconv.Atoi(retryAfter); err == nil && s >= 0 {
 		d = time.Duration(s) * time.Second
 	} else if at, err := http.ParseTime(retryAfter); err == nil {
 		d = at.Sub(now)
 	}
-	return min(max(d, rateLimitRestMin), rateLimitRestMax), "rate limited"
+	return min(max(d, RateLimitRestMin), RateLimitRestMax), "rate limited"
 }
 
-// restSearchKey sets a key resting for d; a rest it has that ends later
+// RestSearchKey sets a key resting for d; a rest it has that ends later
 // is kept.
-func restSearchKey(vendor, key string, d time.Duration, why string, now time.Time) {
-	r := keyRest{Until: onWall(now.Add(d)), Why: why}
-	if was, ok := searchKeyRest(vendor, key, now); ok && was.Until.After(r.Until) {
+func RestSearchKey(vendor, key string, d time.Duration, why string, now time.Time) {
+	r := KeyRest{Until: now.Add(d).Round(0), Why: why}
+	if was, ok := SearchKeyRestAt(vendor, key, now); ok && was.Until.After(r.Until) {
 		return
 	}
-	searchRests.Store(searchKeyID(vendor, key), r)
+	searchRests.Store(SearchKeyID(vendor, key), r)
 }
 
-// wakeSearchKey ends a key's rest: it answered, or a quota read found it
-// has credit.
-func wakeSearchKey(vendor, key string) { searchRests.Delete(searchKeyID(vendor, key)) }
+// SetSearchKeyRest directly stores a rest record for tests (e.g. expired entries).
+func SetSearchKeyRest(vendor, key string, r KeyRest) {
+	searchRests.Store(SearchKeyID(vendor, key), r)
+}
 
-// searchKeyRest is the rest a key is in now, if it is.
-func searchKeyRest(vendor, key string, now time.Time) (keyRest, bool) {
-	v, ok := searchRests.Load(searchKeyID(vendor, key))
+// WakeSearchKey ends a key's rest: it answered, or a quota read found it
+// has credit.
+func WakeSearchKey(vendor, key string) { searchRests.Delete(SearchKeyID(vendor, key)) }
+
+// SearchKeyRestAt is the rest a key is in at now, if it is.
+func SearchKeyRestAt(vendor, key string, now time.Time) (KeyRest, bool) {
+	v, ok := searchRests.Load(SearchKeyID(vendor, key))
 	if !ok {
-		return keyRest{}, false
+		return KeyRest{}, false
 	}
-	r := v.(keyRest)
+	r := v.(KeyRest)
 	if !now.Before(r.Until) {
-		return keyRest{}, false
+		return KeyRest{}, false
 	}
 	return r, true
 }
 
-// SearchKeyRest is why a search API's key rests now (searchKeyOrder asks
+// SearchKeyRest is why a search API's key rests now (SearchKeyOrder asks
 // it last), and until when; "" when it doesn't.
 func SearchKeyRest(vendor, key string) (string, time.Time) {
-	if r, ok := searchKeyRest(vendor, key, time.Now()); ok {
+	if r, ok := SearchKeyRestAt(vendor, key, time.Now()); ok {
 		return r.Why, r.Until
 	}
 	return "", time.Time{}
 }
 
-// searchKeyOrder is the order a search asks a's keys in, by their index:
+// SearchKeyOrder is the order a search asks a's keys in, by their index:
 // from the key whose turn it is (the first, for SearchPickOrder), each
 // key resting put after those that aren't, the soonest awake first.
 // Taking turns, each call moves the next search on by one.
-func searchKeyOrder(a provider.SearchAPI, keys []string, now time.Time) []int {
+func SearchKeyOrder(a provider.SearchAPI, keys []string, now time.Time) []int {
 	n := len(keys)
 	start := 0
 	if a.Pick != provider.SearchPickOrder && n > 1 {
@@ -127,7 +132,7 @@ func searchKeyOrder(a provider.SearchAPI, keys []string, now time.Time) []int {
 	until := map[int]time.Time{}
 	for k := range n {
 		i := (start + k) % n
-		if r, ok := searchKeyRest(a.Vendor, keys[i], now); ok {
+		if r, ok := SearchKeyRestAt(a.Vendor, keys[i], now); ok {
 			resting, until[i] = append(resting, i), r.Until
 			continue
 		}
@@ -137,14 +142,25 @@ func searchKeyOrder(a provider.SearchAPI, keys []string, now time.Time) []int {
 	return append(order, resting...)
 }
 
-// forgetSearchKeys forgets every rest and turn: a test's fresh start.
-func forgetSearchKeys() {
+// ForgetSearchKeys forgets every rest and turn: a test's fresh start.
+func ForgetSearchKeys() {
 	searchRests.Clear()
 	searchTurns.Clear()
 }
 
-// keyLabel is how an error names one of several keys: its place in the
+// VisitSearchKeyState visits every entry stored in the search key rest and
+// rotation tables (used by tests verifying raw keys are never stored).
+func VisitSearchKeyState(fn func(k, v any)) {
+	for _, m := range []*sync.Map{&searchRests, &searchTurns} {
+		m.Range(func(k, v any) bool {
+			fn(k, v)
+			return true
+		})
+	}
+}
+
+// KeyLabel is how an error names one of several keys: its place in the
 // list and the key masked.
-func keyLabel(i int, key string) string {
+func KeyLabel(i int, key string) string {
 	return "key " + strconv.Itoa(i+1) + " (" + cmp.Or(provider.MaskSearchKey(key), "none") + ")"
 }

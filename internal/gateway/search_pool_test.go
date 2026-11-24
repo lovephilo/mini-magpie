@@ -236,7 +236,7 @@ func TestSearchKeyRefusedRests(t *testing.T) {
 	}
 
 	// its rest over, it is asked again in its turn
-	searchRests.Store(searchKeyID("tavily", "tvly-bad"), keyRest{Until: time.Now().Add(-time.Second), Why: "turned away"})
+	setSearchKeyRest("tavily", "tvly-bad", keyRest{Until: time.Now().Add(-time.Second), Why: "turned away"})
 	got = nil
 	for range 3 {
 		s.apiSearch(context.Background(), "q")
@@ -389,9 +389,8 @@ func TestSearchKeyNeverInFull(t *testing.T) {
 	for _, q := range SearchQuotas(context.Background(), a, true) {
 		said = append(said, fmt.Sprintf("%+v", q))
 	}
-	for _, m := range []*sync.Map{&searchRests, &searchQuotas, &searchTurns} {
-		m.Range(func(k, v any) bool { said = append(said, fmt.Sprintf("%v %+v", k, v)); return true })
-	}
+	visitSearchKeyState(func(k, v any) { said = append(said, fmt.Sprintf("%v %+v", k, v)) })
+	searchQuotas.Range(func(k, v any) bool { said = append(said, fmt.Sprintf("%v %+v", k, v)); return true })
 	all := strings.Join(said, "\n")
 	for _, k := range []string{k1, k2, "SECRET"} {
 		if strings.Contains(all, k) {

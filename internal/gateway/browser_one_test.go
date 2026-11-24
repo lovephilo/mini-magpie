@@ -31,13 +31,13 @@ func TestBrowserActionsCoverTheTools(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is listed but unknown", name)
 		}
-		if a.tool == browserRecordTool {
+		if a.Tool == browserRecordTool {
 			continue // the gateway's own
 		}
-		if !strings.Contains(string(src), "  async "+a.tool+"(session, args) {") {
-			t.Errorf("%s's %s isn't in background.js", name, a.tool)
+		if !strings.Contains(string(src), "  async "+a.Tool+"(session, args) {") {
+			t.Errorf("%s's %s isn't in background.js", name, a.Tool)
 		}
-		used[a.tool] = true
+		used[a.Tool] = true
 	}
 	props := browserOneTool()["inputSchema"].(map[string]any)["properties"].(map[string]any)
 	desc := browserOneTool()["description"].(string)

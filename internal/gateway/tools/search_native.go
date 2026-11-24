@@ -1,4 +1,4 @@
-package gateway
+package tools
 
 import (
 	"cmp"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/access"
 	"github.com/lovephilo/mini-magpie/internal/budget"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/usage"
 	"github.com/tidwall/gjson"
@@ -23,20 +24,20 @@ import (
 // once as it goes (a block's start, an item done) and may list them all
 // again at its end, so what it streamed, what it listed whole and what
 // its usage said are counted apart, and the most of them is the count.
-type searchTally struct {
+type SearchTally struct {
 	ids    map[string]bool
 	anon   int // streamed blocks or items with no id
 	listed int // in a whole reply's content or output
 	said   int // what the reply's usage counted itself
 }
 
-// see reads one event of a reply, or a whole reply, of proto. Only one
+// See reads one event of a reply, or a whole reply, of proto. Only one
 // that names a search is parsed: every event of every relayed reply goes
 // by here.
-func (t *searchTally) see(proto provider.Protocol, b []byte) {
+func (t *SearchTally) See(proto provider.Protocol, b []byte) {
 	switch proto {
 	case provider.Anthropic:
-		if !bodyHas(b, "server_tool_use") {
+		if !wirejson.BodyHas(b, "server_tool_use") {
 			return
 		}
 		v := gjson.ParseBytes(b)
@@ -48,7 +49,7 @@ func (t *searchTally) see(proto provider.Protocol, b []byte) {
 			t.said = max(t.said, int(u.Get("server_tool_use.web_search_requests").Int()))
 		}
 	case provider.Responses:
-		if !bodyHas(b, "web_search_call") {
+		if !wirejson.BodyHas(b, "web_search_call") {
 			return
 		}
 		v := gjson.ParseBytes(b)
@@ -75,7 +76,7 @@ func countOf(list gjson.Result, is func(gjson.Result) bool) int {
 	return n
 }
 
-func (t *searchTally) streamed(id string) {
+func (t *SearchTally) streamed(id string) {
 	if id == "" {
 		t.anon++
 		return
@@ -86,8 +87,8 @@ func (t *searchTally) streamed(id string) {
 	t.ids[id] = true
 }
 
-// count is how many searches the reply ran.
-func (t *searchTally) count() int {
+// Count is how many searches the reply ran.
+func (t *SearchTally) Count() int {
 	return max(len(t.ids)+t.anon, t.listed, t.said)
 }
 
@@ -95,13 +96,13 @@ func (t *searchTally) count() int {
 // it searched a thousand times is not a thousand rows.
 const maxNativeSearchRows = 20
 
-// logNativeSearches writes a row of the request log for each web search
+// LogNativeSearches writes a row of the request log for each web search
 // the provider's model ran with its own provider's tool, beside the
 // request's own row: the Web search purpose, under the provider, its
 // model, and how it ended (the reply came, so 200). The query is never
 // kept, as no search row keeps one, and the row is counted nowhere: its
 // tokens are the request's.
-func logNativeSearches(ctx context.Context, n int, at time.Time, agent, providerID, host, model string) {
+func LogNativeSearches(ctx context.Context, n int, at time.Time, agent, providerID, host, model string) {
 	who := access.Caller(ctx)
 	for range min(n, maxNativeSearchRows) {
 		budget.Append(usage.Record{Time: at, Agent: cmp.Or(agent, "magpie"), Kind: "web_search", Source: usage.SourceSearch,

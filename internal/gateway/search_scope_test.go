@@ -19,7 +19,7 @@ func TestSearchScopeReachesCodexSearch(t *testing.T) {
 	s := New()
 	args := searchArgs{AllowedDomains: []string{"https://www.Go.dev/doc", "bad domain"}, BlockedDomains: []string{"spam.example"},
 		RecencyDays: json.RawMessage(`"30"`), Images: true, ContextSize: "high"}
-	ctx := withScope(withSearchCount(context.Background(), 4), args.scope())
+	ctx := withScope(withSearchCount(context.Background(), 4), args.Scope())
 	if _, _, err := s.webSearch(ctx, "go gopher"); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestSearchScopeReachesCodexSearch(t *testing.T) {
 
 func TestSearchScopeOperatorsForOtherSearchers(t *testing.T) {
 	args := searchArgs{AllowedDomains: []string{"go.dev", "pkg.go.dev"}, BlockedDomains: []string{"x.com"}}
-	ctx := withScope(context.Background(), args.scope())
+	ctx := withScope(context.Background(), args.Scope())
 	ctx, q := searchScoped(ctx, "gopher")
 	if q != "gopher (site:go.dev OR site:pkg.go.dev) -site:x.com" || unscoped(ctx, q) != "gopher" {
 		t.Fatalf("query %q, own %q", q, unscoped(ctx, q))
@@ -58,7 +58,7 @@ func TestSearchScopeOperatorsForOtherSearchers(t *testing.T) {
 	if _, q := searchScoped(context.Background(), "gopher"); q != "gopher" {
 		t.Fatalf("no scope: %q", q)
 	}
-	if (searchArgs{RecencyDays: json.RawMessage(`0`), ContextSize: "huge"}).scope() != nil {
+	if (searchArgs{RecencyDays: json.RawMessage(`0`), ContextSize: "huge"}).Scope() != nil {
 		t.Fatal("empty arguments made a scope")
 	}
 }

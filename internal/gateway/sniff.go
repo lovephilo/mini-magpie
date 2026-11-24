@@ -147,7 +147,7 @@ func (s *usageSniffer) parse(b []byte) {
 			}
 		}
 	}
-	s.found.see(s.proto, b)
+	s.found.See(s.proto, b)
 	if up := upstreamOf(b); up != "" {
 		s.u.Upstream = up
 	}
@@ -317,6 +317,6 @@ func (s *usageSniffer) usage() Usage {
 	}
 	u := s.u
 	u.Served = s.served
-	u.Searches = s.found.count()
+	u.Searches = s.found.Count()
 	return u
 }

@@ -798,8 +798,8 @@ func rememberMemoryClient(r *http.Request, m mcpMessage) {
 	}
 	agent := memoryAgent(usage.AgentOf(p.ClientInfo.Name))
 	sid := r.Header.Get("Mcp-Session-Id")
-	if x, _ := r.Context().Value(mcpExchangeKey{}).(*mcpExchange); x != nil && sid == "" {
-		sid = x.w.Header().Get("Mcp-Session-Id")
+	if x := mcpExchangeFrom(r.Context()); x != nil && sid == "" {
+		sid = x.Header().Get("Mcp-Session-Id")
 	}
 	memoryClients.set(sid, agent)
 }
