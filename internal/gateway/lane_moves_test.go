@@ -101,7 +101,7 @@ func waitingGoesBack(t *testing.T, mode, aff string, lift bool) {
 		// look once more (as when they queued) and find them resting, so
 		// what moves them is the end itself, well before laneRecheck
 		restFor(300 * time.Millisecond)
-		g.s.lanes.signal()
+		g.s.lanes.Signal()
 	}
 	// back: the six waiting go to the two, three each, at once, while
 	// the third's three are still out

@@ -1,4 +1,4 @@
-package gateway
+package routing
 
 // Sinking (01huadalang, a WorkBuddy user with several accounts): an
 // account kept answering until it is rate limited, then given every
@@ -28,37 +28,38 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-type sinking struct {
-	at time.Time // when it was rate limited
-	n  uint64    // in what order it sank
+// Sinking records when and in what order a key or model was rate-limited.
+type Sinking struct {
+	At time.Time // when it was rate limited
+	N  uint64    // in what order it sank
 }
 
 var sunk = struct {
 	sync.Mutex
-	m map[string]sinking // candidate restKey → when it sank
+	m map[string]Sinking // candidate restKey → when it sank
 	n uint64
-}{m: map[string]sinking{}}
+}{m: map[string]Sinking{}}
 
-// sink sends what rests by key to the back of the orders that sink.
-func sink(key string, now time.Time) {
+// Sink sends what rests by key to the back of the orders that sink.
+func Sink(key string, now time.Time) {
 	sunk.Lock()
 	sunk.n++
-	sunk.m[key] = sinking{now, sunk.n}
+	sunk.m[key] = Sinking{At: now, N: sunk.n}
 	sunk.Unlock()
 }
 
-// unsink takes what rests by key off the back of the orders that sink,
+// Unsink takes what rests by key off the back of the orders that sink,
 // its rest lifted by hand (Unrest): the next request asks it in its
 // place, as the lift says.
-func unsink(key string) {
+func Unsink(key string) {
 	sunk.Lock()
 	delete(sunk.m, key)
 	sunk.Unlock()
 }
 
-// unsinkAll is unsink for key and each of its models (restID, key/model):
+// UnsinkAll is Unsink for key and each of its models (restID, key/model):
 // UnrestAll's lift of them all.
-func unsinkAll(key string) {
+func UnsinkAll(key string) {
 	sunk.Lock()
 	for k := range sunk.m {
 		if k == key || strings.HasPrefix(k, key+"/") {
@@ -68,36 +69,53 @@ func unsinkAll(key string) {
 	sunk.Unlock()
 }
 
-// sunkAt is when a candidate sank, if it did: its model alone, as
-// another magpie's model rate limited there sinks (remoteModelRest,
-// #2167), or its whole key or account.
-func sunkAt(c candidate) (sinking, bool) {
+// IsSunk reports whether key is currently sunk.
+func IsSunk(key string) bool {
 	sunk.Lock()
 	defer sunk.Unlock()
-	if s, ok := sunk.m[c.restID()]; ok {
+	_, ok := sunk.m[key]
+	return ok
+}
+
+// ResetSunk clears all recorded sink state (for tests).
+func ResetSunk() {
+	sunk.Lock()
+	sunk.m = map[string]Sinking{}
+	sunk.n = 0
+	sunk.Unlock()
+}
+
+// SunkAt is when a candidate sank, if it did: its model alone (restID), as
+// another magpie's model rate limited there sinks (remoteModelRest, #2167),
+// or its whole key or account (restKey).
+func SunkAt(restID, restKey string) (Sinking, bool) {
+	sunk.Lock()
+	defer sunk.Unlock()
+	if s, ok := sunk.m[restID]; ok {
 		return s, true
 	}
-	s, ok := sunk.m[c.restKey()]
+	s, ok := sunk.m[restKey]
 	return s, ok
 }
 
-// sinks says whether an order routed so sends the rate limited back:
+// Sinks says whether an order routed so sends the rate limited back:
 // in turn and by weight go round already, and a manual group has one
 // member.
-func sinks(on bool, routing string) bool {
-	return on && !goesRound(routing) && routing != provider.Manual
+func Sinks(on bool, routing string) bool {
+	return on && !GoesRound(routing) && routing != provider.Manual
 }
 
-// sinkOrder is the order of n candidates with those that sank moved
+// SinkOrder is the order of n candidates with those that sank moved
 // behind the others, the one that sank first first; the others keep
-// theirs.
-func sinkOrder(n int, at func(int) candidate) []int {
+// theirs. keys returns (restID, restKey) for index i.
+func SinkOrder(n int, keys func(int) (restID, restKey string)) []int {
 	idx := make([]int, n)
 	seq := make([]uint64, n) // 0: never sank
 	for i := range idx {
 		idx[i] = i
-		if s, ok := sunkAt(at(i)); ok {
-			seq[i] = s.n
+		id, k := keys(i)
+		if s, ok := SunkAt(id, k); ok {
+			seq[i] = s.N
 		}
 	}
 	slices.SortStableFunc(idx, func(a, b int) int {
@@ -114,41 +132,4 @@ func sinkOrder(n int, at func(int) candidate) []int {
 		return 1
 	})
 	return idx
-}
-
-// sinkLast is cs with those that sank moved behind the others.
-func sinkLast(cs []candidate) []candidate {
-	if len(cs) < 2 {
-		return cs
-	}
-	idx := sinkOrder(len(cs), func(i int) candidate { return cs[i] })
-	out := make([]candidate, len(cs))
-	for i, j := range idx {
-		out[i] = cs[j]
-	}
-	return out
-}
-
-// sinkPlanned is sinkLast over a group's planned candidates and what the
-// trace says of each, kept together.
-func sinkPlanned(out []candidate, order []Weighed) ([]candidate, []Weighed) {
-	if len(out) < 2 || len(order) < len(out) {
-		return out, order
-	}
-	idx := sinkOrder(len(out), func(i int) candidate { return out[i] })
-	cs, ws := make([]candidate, len(out)), make([]Weighed, len(order))
-	copy(ws[len(out):], order[len(out):])
-	for i, j := range idx {
-		cs[i], ws[i] = out[j], order[j]
-		markSunk(&ws[i], out[j])
-	}
-	return cs, ws
-}
-
-// markSunk tells, in the trace, that c sank and when.
-func markSunk(w *Weighed, c candidate) {
-	if s, ok := sunkAt(c); ok {
-		at := s.at
-		w.Sunk = &at
-	}
 }

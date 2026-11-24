@@ -893,6 +893,37 @@ func (s *Server) markThinkingNeeded(p provider.Provider, to provider.Protocol, m
 
 func unknownModel(asked, what string) string { return protocol.UnknownModel(asked, what) }
 
+// Anthropic auto-mode safeguards and classifier fitting (protocol/automode.go).
+func isServerReviewBeta(b string) bool { return protocol.IsServerReviewBeta(b) }
+func (s *Server) serverReview(p provider.Provider, asked []string, body []byte) ([]string, []byte) {
+	return protocol.ServerReview(serverUnfit{s}, p, asked, body)
+}
+func AutoModeReviewed(p provider.Provider, model string) bool {
+	return protocol.AutoModeReviewed(p, model)
+}
+func AutoModeReviewable(p provider.Provider, model string) bool {
+	return protocol.AutoModeReviewable(p, model)
+}
+func AutoModeAnswered(p provider.Provider, model string) bool {
+	return protocol.AutoModeAnswered(p, model)
+}
+func autoModeClassifier(req *Request) bool { return protocol.AutoModeClassifier(req) }
+func hasReply(msgs []Message) bool         { return protocol.HasReply(msgs) }
+func fitAutoModeClassifier(p provider.Provider, model string, req *Request) {
+	protocol.FitAutoModeClassifier(p, model, req)
+}
+func ownEffortField(model string) string { return protocol.OwnEffortField(model) }
+func ownEffortRefused(status int, body []byte, sent string) (refused, value bool) {
+	return protocol.OwnEffortRefused(status, body, sent, func(b []byte, s string) bool {
+		_, named := effortRefused(b, s)
+		return named
+	})
+}
+func autoModeClassifierBody(model string, body []byte) []byte {
+	return protocol.AutoModeClassifierBody(model, body)
+}
+func autoModeClassifierAsk(body []byte) bool { return protocol.AutoModeClassifierAsk(body) }
+
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {
 	b, _ := json.Marshal(v)

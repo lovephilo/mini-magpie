@@ -386,14 +386,14 @@ func TestModelCoolingDownRestsTheModelOnly(t *testing.T) {
 		if _, ok := restOf(key("model-b").restKey()); ok {
 			t.Fatalf("%s: model-a cooling down rested the whole key", tc.name)
 		}
-		if _, ok := sunk.m[a.restKey()]; ok {
+		if isSunk(a.restKey()) {
 			t.Fatalf("%s: model-a cooling down sank the whole key", tc.name)
 		}
 		if (tc.why == failRate || tc.why == failCredit) && r.Failures != 1 {
 			t.Fatalf("%s: model-a's rest is rung %d of the key's ladder, want the model's first", tc.name, r.Failures)
 		}
 		if tc.why == failRate {
-			if _, ok := sunk.m[a.restID()]; !ok {
+			if !isSunk(a.restID()) {
 				t.Fatalf("%s: model-a, rate limited with quota left, didn't sink", tc.name)
 			}
 		}

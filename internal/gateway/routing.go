@@ -1007,7 +1007,7 @@ func (s *Server) Unrest(key string) bool {
 	}
 	unsink(key)
 	s.trace.lifted()
-	s.lanes.signal() // a request waiting in a full lane may go to it now (waitMate)
+	s.lanes.Signal() // a request waiting in a full lane may go to it now (waitMate)
 	return ok
 }
 
@@ -1040,7 +1040,7 @@ func (s *Server) UnrestAll(key string) int {
 	}
 	unsinkAll(key)
 	s.trace.lifted()
-	s.lanes.signal() // a request waiting in a full lane may go to it now (waitMate)
+	s.lanes.Signal() // a request waiting in a full lane may go to it now (waitMate)
 	return n
 }
 
@@ -2477,34 +2477,6 @@ func weigh(p provider.Provider, cs []candidate, model string, from provider.Prot
 		cs = sinkLast(cs)
 	}
 	return cs, wg
-}
-
-// routingOf is how a pool routed so is routed now. A routing no strategy
-// serves (routes.Find: plugins/rotation off) is its listed order, In
-// order's, and so is what the core does for one besides ordering it: a
-// turn's mark, spreading a group's sessions, sending the rate limited back
-// and a group's heads.
-func routingOf(routing string) string {
-	if routing == "" || routing == provider.Manual || routes.Served(routing) {
-		return routing
-	}
-	return provider.Ordered
-}
-
-// keepsWeek: routed so, a pool keeps an account running low on its week
-// alone with those that have room (routes.Seat.WeekLow): Smart and Use
-// before expiry, which spend what a reset would lose.
-func keepsWeek(routing string) bool {
-	r := routingOf(routing)
-	return r == "" || r == provider.Pace
-}
-
-// goesRound: routed so, a pool goes round by itself (in turn, by weight),
-// so its first is marked as the turn's and the rate limited aren't sent
-// back.
-func goesRound(routing string) bool {
-	r := routingOf(routing)
-	return r == provider.Rotate || r == provider.Weighted
 }
 
 // weighRouted is weigh by the routing alone.

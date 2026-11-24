@@ -563,7 +563,7 @@ func keptSmallCands(p provider.Provider, kind string, keep func(catalog.Model) b
 	if a := p.Account; a != nil {
 		k.agent, k.user, k.plan = a.Agent, a.User, a.Plan
 	}
-	return smallKept.get(k, func() []smallCand { return smallCands(p, keep) })
+	return smallKept.Get(k, func() []smallCand { return smallCands(p, keep) })
 }
 
 // smallWords name a vendor's small tier: GPT-6's is Luna, the list has

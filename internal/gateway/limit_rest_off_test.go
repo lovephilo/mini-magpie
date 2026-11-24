@@ -91,9 +91,7 @@ func TestLimitRestOffRestsNothingForALimit(t *testing.T) {
 			delete(routed.failures, id)
 			delete(routed.failures, c.restID())
 			routed.Unlock()
-			sunk.Lock()
-			delete(sunk.m, id)
-			sunk.Unlock()
+			unsink(id)
 		}
 		clean()
 		t.Cleanup(clean)
@@ -109,9 +107,7 @@ func TestLimitRestOffRestsNothingForALimit(t *testing.T) {
 			routed.Lock()
 			f := routed.failures[id]
 			routed.Unlock()
-			sunk.Lock()
-			_, sank := sunk.m[id]
-			sunk.Unlock()
+			sank := isSunk(id)
 			if off && (f != 0 || sank) {
 				t.Fatalf("off, %d: %d failures counted, sunk %v", k.status, f, sank)
 			}

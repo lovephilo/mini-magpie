@@ -213,21 +213,19 @@ func TestMaxConcurrency(t *testing.T) {
 // lets whoever waits go at once.
 func TestLanesLimitLifted(t *testing.T) {
 	var l lanes
-	r1, ok := l.acquire(context.Background(), "p", 1)
+	r1, ok := l.Acquire(context.Background(), "p", 1, notePhase)
 	if !ok {
 		t.Fatal("first slot refused")
 	}
 	got := make(chan func(), 1)
 	go func() {
-		r, _ := l.acquire(context.Background(), "p", 1)
+		r, _ := l.Acquire(context.Background(), "p", 1, notePhase)
 		got <- r
 	}()
 	within(t, "second queued", func() bool {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return l.m["p"] != nil && len(l.m["p"].queue) == 1
+		return l.Snapshot("")["p"].Waiting == 1
 	})
-	r3, ok := l.acquire(context.Background(), "p", 0)
+	r3, ok := l.Acquire(context.Background(), "p", 0, notePhase)
 	if !ok {
 		t.Fatal("no limit refused")
 	}
@@ -240,10 +238,8 @@ func TestLanesLimitLifted(t *testing.T) {
 	r1()
 	r1() // twice is once
 	r3()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.m) != 0 {
-		t.Fatalf("lanes left: %+v", l.m["p"])
+	if snap := l.Snapshot(""); len(snap) != 0 {
+		t.Fatalf("lanes left: %+v", snap["p"])
 	}
 }
 

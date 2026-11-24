@@ -207,7 +207,7 @@ func TestNearCapReadsAgainAfterATurnCameBack(t *testing.T) {
 	nearCapAccounts(t, 90, 88)
 	srv := New()
 	replies := postAtOnce(t, srv, 2)
-	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.waiting() == 1 })
+	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.Waiting() == 1 })
 	close(b.open)
 	codes := map[int]int{}
 	for range 2 {
@@ -241,7 +241,7 @@ func TestNearCapWaitsForTurnsAlreadyOut(t *testing.T) {
 		return n == 88
 	})
 	second := postAtOnce(t, srv, 1)
-	waitFor(t, "the second sent or waiting", func() bool { return len(b.sent()) == 2 || srv.lanes.idling() == 1 })
+	waitFor(t, "the second sent or waiting", func() bool { return len(b.sent()) == 2 || srv.lanes.Idling() == 1 })
 	close(b.open)
 	if r := <-first; r.code != 200 {
 		t.Fatalf("first: %d %s", r.code, r.body)
@@ -261,7 +261,7 @@ func TestNearCapWaitsThenHolds(t *testing.T) {
 	nearCapAccounts(t, 90, 89)
 	srv := New()
 	replies := postAtOnce(t, srv, 2)
-	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.waiting() == 1 })
+	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.Waiting() == 1 })
 	close(b.open)
 	codes := map[int]int{}
 	var held string
@@ -289,7 +289,7 @@ func TestNearCapReadsAgainAfterASilentReply(t *testing.T) {
 	nearCapAccounts(t, 90, 89)
 	srv := New()
 	replies := postAtOnce(t, srv, 2)
-	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.waiting() == 1 })
+	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.Waiting() == 1 })
 	close(b.open)
 	codes := map[int]int{}
 	for range 2 {
@@ -326,7 +326,7 @@ func TestNearCapWaitSaysQueued(t *testing.T) {
 	nearCapAccounts(t, 90, 89)
 	srv := New()
 	replies := postAtOnce(t, srv, 2)
-	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.waiting() == 1 })
+	waitFor(t, "one turn sent, one waiting", func() bool { return len(b.sent()) == 1 && srv.nearCap.Waiting() == 1 })
 	queued := func() (n int) {
 		for _, r := range srv.Trace(context.Background(), 0, 0).Routes {
 			if r.Phase == phaseQueue && len(r.Tries) == 0 {
@@ -366,7 +366,7 @@ func TestNearCapOnlyCreditsOffOneAccountSendsAtOnce(t *testing.T) {
 	srv := New()
 	replies := postAtOnce(t, srv, 2)
 	waitFor(t, "both turns out at the vendor at once", func() bool { return len(b.sent()) == 2 })
-	if n := srv.nearCap.waiting(); n != 0 {
+	if n := srv.nearCap.Waiting(); n != 0 {
 		t.Fatalf("%d turns waiting for a turn; want none", n)
 	}
 	close(b.open)

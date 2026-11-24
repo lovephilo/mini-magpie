@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"slices"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -57,25 +58,26 @@ import (
 // (dangerous-tool-use-2026-09-03).
 const serverReviewBeta = "dangerous-tool-use-"
 
-func isServerReviewBeta(b string) bool { return strings.HasPrefix(b, serverReviewBeta) }
+// IsServerReviewBeta reports whether b is Claude Code's auto-mode server review beta.
+func IsServerReviewBeta(b string) bool { return strings.HasPrefix(b, serverReviewBeta) }
 
-// serverReview fits auto mode's review to what a request to an Anthropic
-// endpoint reaches: the betas asked, fitted to p (betas), and the body.
+// ServerReview fits auto mode's review to what a request to an Anthropic
+// endpoint reaches: the betas asked, fitted to p (Betas), and the body.
 // Only Claude reviews actions, so a body naming another vendor's model
 // (DeepSeek's, Kimi's, behind their Anthropic APIs) goes without the beta
 // and the safeguards: a vendor that checks the fields it is sent turns the
 // whole request away over them. If the provider refuses the review beta,
 // the retry drops its safeguards too.
-func (s *Server) serverReview(p provider.Provider, asked []string, body []byte) ([]string, []byte) {
+func ServerReview(u UnfitTracker, p provider.Provider, asked []string, body []byte) ([]string, []byte) {
 	model := gjson.GetBytes(body, "model").String()
 	claude := model == "" || AutoModeReviewed(p, model)
 	if !claude {
-		asked = slices.DeleteFunc(slices.Clone(asked), isServerReviewBeta)
+		asked = slices.DeleteFunc(slices.Clone(asked), IsServerReviewBeta)
 	}
-	betas := s.betas(p, asked)
-	if !claude || slices.ContainsFunc(asked, isServerReviewBeta) && !slices.ContainsFunc(betas, isServerReviewBeta) {
+	betas := Betas(u, p, asked)
+	if !claude || slices.ContainsFunc(asked, IsServerReviewBeta) && !slices.ContainsFunc(betas, IsServerReviewBeta) {
 		if gjson.GetBytes(body, "safeguards").Exists() {
-			body = withoutFields(body, "safeguards")
+			body = wirejson.WithoutFields(body, "safeguards")
 		}
 	}
 	return betas, body
@@ -87,7 +89,7 @@ func AutoModeReviewed(p provider.Provider, model string) bool {
 	if provider.HostOf(p.Base(provider.Anthropic)) == "api.anthropic.com" {
 		return true
 	}
-	return p.Account == nil && anthropicModel.MatchString(model)
+	return p.Account == nil && AnthropicModel.MatchString(model)
 }
 
 // AutoModeReviewable reports whether Claude Code, asking for model at p
@@ -114,9 +116,9 @@ func AutoModeAnswered(p provider.Provider, model string) bool {
 	return AutoModeReviewable(p, model) && provider.HostOf(p.Base(provider.Anthropic)) == "api.anthropic.com"
 }
 
-// autoModeClassifier reports whether req is Claude Code's auto mode
+// AutoModeClassifier reports whether req is Claude Code's auto mode
 // classifier asking about an action.
-func autoModeClassifier(req *Request) bool {
+func AutoModeClassifier(req *Request) bool {
 	if len(req.Tools) > 0 || !strings.Contains(req.System, "<block>") && !strings.Contains(req.System, "<severity>") {
 		return false
 	}
@@ -133,9 +135,9 @@ func autoModeClassifier(req *Request) bool {
 	return false
 }
 
-// hasReply reports whether msgs hold a reply: without one, a request is
+// HasReply reports whether msgs hold a reply: without one, a request is
 // a one-off ask however many user messages it comes in.
-func hasReply(msgs []Message) bool {
+func HasReply(msgs []Message) bool {
 	for _, m := range msgs {
 		if m.Role == "assistant" {
 			return true
@@ -144,7 +146,7 @@ func hasReply(msgs []Message) bool {
 	return false
 }
 
-// fitAutoModeClassifier asks a model that isn't Claude, for Claude Code's
+// FitAutoModeClassifier asks a model that isn't Claude, for Claude Code's
 // auto mode classifier, to reason least — none when it can go without, its
 // lowest level otherwise — with room for that reasoning and the verdict.
 // A model whose levels aren't known (one on a relay the user added, under
@@ -155,25 +157,25 @@ func hasReply(msgs []Message) bool {
 // request first (CyberCaius on Discord: every classifier request 499 on
 // a new-api relay's gpt6.1-sol). One that turns none away is asked at
 // low, and one that takes no effort at all without it (forwardTranslated).
-func fitAutoModeClassifier(p provider.Provider, model string, req *Request) {
-	if anthropicModel.MatchString(model) || !autoModeClassifier(req) {
+func FitAutoModeClassifier(p provider.Provider, model string, req *Request) {
+	if AnthropicModel.MatchString(model) || !AutoModeClassifier(req) {
 		return
 	}
-	if req.MaxTokens > 0 && req.MaxTokens < classifierRoom {
-		req.MaxTokens += classifierRoom
+	if req.MaxTokens > 0 && req.MaxTokens < ClassifierRoom {
+		req.MaxTokens += ClassifierRoom
 	}
 	if req.Effort == "" {
 		if levels := p.Efforts(model); len(levels) > 0 {
-			req.Effort = fitEffort("none", levels)
+			req.Effort = FitEffort("none", levels)
 		} else {
 			req.Effort, req.OwnEffort = "none", true
 		}
 	}
 }
 
-// ownEffortField is the effort magpie added (OwnEffort), remembered in
+// OwnEffortField is the effort magpie added (OwnEffort), remembered in
 // unfit for a model whose upstream turned the field away.
-func ownEffortField(model string) string { return "own effort\x00" + model }
+func OwnEffortField(model string) string { return "own effort\x00" + model }
 
 var (
 	// effortFieldUnknown is an upstream that doesn't know the effort's
@@ -182,14 +184,15 @@ var (
 	effortFieldUnknown = lazyre.New(`(?i)(?:unrecogni[sz]ed|unknown|unsupported|unexpected|extra)\s+(?:request\s+)?(?:argument|parameter|field|property|name|key)s?(?:\s+supplied)?\W{0,4}reasoning(?:[._]effort)?\b|\breasoning(?:[._]effort)?['"\x60]?\W{0,4}(?:extra inputs are not permitted|is not (?:supported|allowed|permitted)|unsupported)`)
 )
 
-// ownEffortRefused reads a 400 to the effort magpie added (OwnEffort) as
+// OwnEffortRefused reads a 400 to the effort magpie added (OwnEffort) as
 // turned away, and whether it was the level sent (value) rather than the
-// field. Anything else is the request's own fault and reaches the client.
-func ownEffortRefused(status int, body []byte, sent string) (refused, value bool) {
-	if !badRequest(status) || sent == "" {
+// field. effortNamed reports whether body explicitly refused the sent level.
+// Anything else is the request's own fault and reaches the client.
+func OwnEffortRefused(status int, body []byte, sent string, effortNamed func([]byte, string) bool) (refused, value bool) {
+	if !BadRequest(status) || sent == "" {
 		return false, false
 	}
-	_, named := effortRefused(body, sent)
+	named := effortNamed != nil && effortNamed(body, sent)
 	if !named && !effortFieldUnknown.Match(body) {
 		return false, false
 	}
@@ -202,27 +205,27 @@ func ownEffortRefused(status int, body []byte, sent string) (refused, value bool
 	return true, false
 }
 
-// autoModeClassifierBody is fitAutoModeClassifier for a request relayed to
+// AutoModeClassifierBody is FitAutoModeClassifier for a request relayed to
 // an Anthropic endpoint as it was sent: a model that isn't Claude gets the
 // room to reason in. The rest of the body is left alone.
-func autoModeClassifierBody(model string, body []byte) []byte {
-	if anthropicModel.MatchString(model) || !autoModeClassifierAsk(body) {
+func AutoModeClassifierBody(model string, body []byte) []byte {
+	if AnthropicModel.MatchString(model) || !AutoModeClassifierAsk(body) {
 		return body
 	}
 	asked := gjson.GetBytes(body, "max_tokens").Int()
-	if asked <= 0 || asked >= classifierRoom {
+	if asked <= 0 || asked >= ClassifierRoom {
 		return body
 	}
-	return withFields(body, map[string]any{"max_tokens": asked + classifierRoom})
+	return wirejson.WithFields(body, map[string]any{"max_tokens": asked + ClassifierRoom})
 }
 
-// autoModeClassifierAsk reports whether body, a Messages API request, is
+// AutoModeClassifierAsk reports whether body, a Messages API request, is
 // Claude Code's auto mode classifier asking about an action. The bytes
 // are looked at before the body is parsed: every request passes here.
-func autoModeClassifierAsk(body []byte) bool {
-	if !bodyHas(body, "<transcript>") || !bodyHas(body, "<block>") && !bodyHas(body, "<severity>") {
+func AutoModeClassifierAsk(body []byte) bool {
+	if !wirejson.BodyHas(body, "<transcript>") || !wirejson.BodyHas(body, "<block>") && !wirejson.BodyHas(body, "<severity>") {
 		return false
 	}
-	req, err := parseAnthropic(body)
-	return err == nil && autoModeClassifier(req)
+	req, err := ParseAnthropic(body)
+	return err == nil && AutoModeClassifier(req)
 }

@@ -216,11 +216,11 @@ func TestUnrestAllUnsinksTheModels(t *testing.T) {
 	sink("officer/glm/glm-5", now)
 	New().UnrestAll("office")
 	for _, k := range []string{"office/glm/glm-5", "office"} {
-		if _, ok := sunk.m[k]; ok {
+		if isSunk(k) {
 			t.Errorf("%s still sunk after UnrestAll", k)
 		}
 	}
-	if _, ok := sunk.m["officer/glm/glm-5"]; !ok {
+	if !isSunk("officer/glm/glm-5") {
 		t.Errorf("another key's sink was lifted")
 	}
 }

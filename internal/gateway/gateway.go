@@ -171,7 +171,7 @@ func unserved(asked string) bool {
 		return false
 	}
 	id := strings.TrimSuffix(asked, "[1m]")
-	if catalogNames.get(struct{}{}, namesInCatalog)[id] {
+	if catalogNames.Get(struct{}{}, namesInCatalog)[id] {
 		return false
 	}
 	if pid, _, ok := strings.Cut(id, "/"); ok {
@@ -1085,7 +1085,7 @@ func (s *Server) responsesOverHTTP(w http.ResponseWriter, r *http.Request) {
 var catalogSize stamped[struct{}, int]
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"name": "magpie", "version": Version, "models": catalogSize.get(struct{}{}, func() int { return len(provider.Catalog()) }), "window": Window,
+	out := map[string]any{"name": "magpie", "version": Version, "models": catalogSize.Get(struct{}{}, func() int { return len(provider.Catalog()) }), "window": Window,
 		"apis": []string{"/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/systemone", "/v1beta/models/{model}:generateContent", "/v1/images/generations", "/v1/images/edits", "/v1/videos", NativePath + "{provider}/{path}", "/v1/embeddings", "/v1/rerank", "/v1/decisions", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/audio/speech", "/v1/realtime", "/v1/magpie/quotas", "/v1/magpie/quotas/history", AccountsPath, "/v1/magpie/usage", "/v1/magpie/usage/requests", "/v1/magpie/route", StatuslinePath, "/v1/magpie/trace", OwnMCPPath, SearchMCPPath, VisionMCPPath, MemoryMCPPath, SessionsMCPPath, ImageMCPPath, BrowserMCPPath, ToolsMCPPath, HubMCPAll, HubMCPPath + "{agent}"}}
 	// which process serves, for another magpie on this computer to name it
 	// on its Routing page (#2606); not told to another machine
@@ -2111,7 +2111,7 @@ func (s *Server) countOn(w http.ResponseWriter, r *http.Request, p provider.Prov
 		// a count doesn't wait for room in a MaxRPM's minute: one with
 		// none now is left out, and where none has room the estimate
 		// below says the count (rpm.go)
-		counts = slices.DeleteFunc(counts, func(c candidate) bool { return !s.rpms.free(c.who(), c.p.RPMLimit()) })
+		counts = slices.DeleteFunc(counts, func(c candidate) bool { return !s.rpms.Free(c.who(), c.p.RPMLimit()) })
 		// of those resting, only the one back soonest (#1799)
 		counts = probeOne(counts)
 		// a conversation that stays strictly where it is is counted
@@ -3616,15 +3616,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				call.Status, call.Error = canceled(r.Context())
 				break
 			}
-			s.nearCap.check.Lock()
+			s.nearCap.Check.Lock()
 			nearUsed, nearAhead, near = s.nearCapOf(c, time.Now())
 			if !near {
-				onWay = s.lanes.plan(c.who())
+				onWay = s.lanes.Plan(c.who())
 			}
-			s.nearCap.check.Unlock()
-			if nearChecked != nil {
-				nearChecked(near)
-			}
+			s.nearCap.Check.Unlock()
+			notifyNearChecked(near)
 		}
 		if near && aff.Why != "strict" && (len(cands) > 1 || userCapped(c)) && capHeld(c.p, c.p, c.model, time.Now()) == nil {
 			// within nearCapPoints of its usage cap, the account takes one
@@ -3648,7 +3646,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				call.Status, call.Error = canceled(r.Context())
 				break
 			}
-			done, ok := s.nearCap.tryTake(c.who())
+			done, ok := s.nearCap.TryTake(c.who())
 			// a slot of its lane this request took already, handed it
 			// as it left another's queue (waitMate), is its own turn,
 			// not one out on the account
@@ -3656,7 +3654,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if handed.release != nil && handed.who == c.who() {
 				own = 1
 			}
-			out, _, _ := s.lanes.out(c.who())
+			out, _, _ := s.lanes.Out(c.who())
 			if (!ok || out > own) && i < len(cands)-1 && !nearBehind[c.who()] {
 				if ok {
 					done()
@@ -3672,7 +3670,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// says the turn is queued, not that routing goes on
 				// (tmr11235 on X: "路由中" until the turn before it ended)
 				stopQueue := s.showQueued(r.Context(), tr)
-				done, err = s.nearCap.take(r.Context(), c.who())
+				done, err = s.nearCap.Take(r.Context(), c.who())
 				stopQueue()
 				if err != nil {
 					// the agent went away while it waited: nothing was sent
@@ -3681,13 +3679,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				}
 				held = true
 			}
-			if out, _, _ := s.lanes.out(c.who()); out > own {
+			if out, _, _ := s.lanes.Out(c.who()); out > own {
 				// turns sent before it came near its cap are still out
 				// on it, other sessions' among them: no reading has what
 				// they spend, so they end first (yalifesign on X: capped
 				// at 90%, five sessions at once, used to 100%)
 				stopQueue := s.showQueued(r.Context(), tr)
-				err = s.lanes.idle(r.Context(), c.who(), own)
+				err = s.lanes.Idle(r.Context(), c.who(), own)
 				stopQueue()
 				if err != nil {
 					done()
@@ -3696,7 +3694,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				}
 				held = true
 			}
-			_, ended, _ := s.lanes.out(c.who())
+			_, ended, _ := s.lanes.Out(c.who())
 			nearCapAgain(r.Context(), c, nearUsed, nearAhead, held, ended)
 			nearDone = done
 			if h := capHeld(c.p, c.p, c.model, time.Now()); h != nil {
@@ -4216,19 +4214,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// room, not resting, once there is one (01huadalang on
 				// Discord: the requests already waiting for a third ZCode
 				// account waited on once the first two were back)
-				release, inLane, err = s.lanes.take(ctx, c.who(), c.p.LaneLimit(), c.p.QueueLimit, time.Duration(c.p.QueueWait)*time.Second, func() (bool, time.Time) {
+				release, inLane, err = s.lanes.Take(ctx, c.who(), c.p.LaneLimit(), c.p.QueueLimit, time.Duration(c.p.QueueWait)*time.Second, func() (bool, time.Time) {
 					m, rel, next, ok := s.waitMate(cands, i, isGroup, gaveWay, all)
 					if !ok {
 						return false, next
 					}
 					mate, handed.who, handed.release = m, m.who(), rel
 					return true, time.Time{}
-				})
+				}, notePhase)
 			}
 			if err == nil {
 				// the reply's reading has the turns come back by now
 				// (turnSpends), and its lane counts it
-				s.lanes.began(c.who())
+				s.lanes.Began(c.who())
 				if onWay != nil {
 					onWay()
 					onWay = nil
@@ -4256,7 +4254,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// with a MaxRPM, it then waits for room in the minute, and
 				// goes counted in it; the requests it makes on the way
 				// count too (rpm.go)
-				if inMinute, err = s.rpms.wait(ctx, c.who(), c.p.RPMLimit(), rpmWait(c.p)); err != nil {
+				if inMinute, err = s.rpms.Wait(ctx, c.who(), c.p.RPMLimit(), rpmWait(c.p), notePhase); err != nil {
 					release()
 				} else {
 					ctx = s.paidFor(ctx, c.p, c.who())
@@ -4312,7 +4310,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if !kept.sent {
 				after := "1"
 				if e := (*errRPM)(nil); errors.As(laneErr, &e) {
-					after = e.retryAfter() // when the minute has room
+					after = e.RetryAfter() // when the minute has room
 				}
 				w.Header().Set("Retry-After", after)
 			}

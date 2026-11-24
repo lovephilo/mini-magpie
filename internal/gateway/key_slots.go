@@ -165,7 +165,7 @@ func (h *keyHold) take(ctx context.Context) (waited time.Duration, err error) {
 		if k == nil || k.MaxConcurrency <= 0 {
 			continue
 		}
-		rel, w, err := h.s.keyLanes.take(ctx, keyLane(k.KeyID), k.MaxConcurrency, 0, 0, nil)
+		rel, w, err := h.s.keyLanes.Take(ctx, keyLane(k.KeyID), k.MaxConcurrency, 0, 0, nil, notePhase)
 		waited += w
 		if err != nil {
 			for _, f := range rels {
@@ -218,11 +218,5 @@ func keySlot(ctx context.Context) (time.Duration, error) {
 // KeyLanes is how each gateway key with a MaxConcurrency stands, by its
 // id: its requests in flight and those waiting their turn.
 func (s *Server) KeyLanes() map[string]Lane {
-	s.keyLanes.mu.Lock()
-	defer s.keyLanes.mu.Unlock()
-	out := map[string]Lane{}
-	for who, ln := range s.keyLanes.m {
-		out[strings.TrimPrefix(who, "key:")] = Lane{Busy: ln.busy, Waiting: len(ln.queue), Limit: ln.limit}
-	}
-	return out
+	return s.keyLanes.Snapshot("key:")
 }

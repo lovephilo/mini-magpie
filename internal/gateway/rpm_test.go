@@ -83,9 +83,9 @@ func (v *minuteVendor) times() []time.Time {
 // test, with no slack unless the test gives it one (slackMinute).
 func shortMinute(t *testing.T, w, longest time.Duration) {
 	t.Helper()
-	ow, ol, os := rpmWindow, rpmLongest, rpmSlack
-	rpmWindow, rpmLongest, rpmSlack = w, longest, 0
-	t.Cleanup(func() { rpmWindow, rpmLongest, rpmSlack = ow, ol, os })
+	t.Cleanup(setRPMWindow(w))
+	t.Cleanup(setRPMLongest(longest))
+	t.Cleanup(setRPMSlack(0))
 }
 
 // slackMinute is shortMinute with a slack of a sixth of the window, as the
@@ -93,7 +93,7 @@ func shortMinute(t *testing.T, w, longest time.Duration) {
 func slackMinute(t *testing.T, w, longest time.Duration) {
 	t.Helper()
 	shortMinute(t, w, longest)
-	rpmSlack = w / 6
+	t.Cleanup(setRPMSlack(w / 6))
 }
 
 // minuteClock is MaxRPM's clock and timer held still: it moves only when the
@@ -120,9 +120,7 @@ type minuteWait struct {
 func holdMinute(t *testing.T) *minuteClock {
 	t.Helper()
 	c := &minuteClock{now: time.Now()}
-	on, ot := rpmNow, rpmTimer
-	rpmNow, rpmTimer = c.Now, c.timer
-	t.Cleanup(func() { rpmNow, rpmTimer = on, ot })
+	t.Cleanup(setRPMClock(c.Now, c.timer))
 	return c
 }
 
@@ -319,7 +317,7 @@ func TestMaxRPMWaitsForRoomInTheMinute(t *testing.T) {
 	}
 	third := askRPM(context.Background(), gw, rlPath, rlBody)
 	until := clk.waitsUntil(t, "the third")
-	if want := t0.Add(window + rpmSlack); !until.Equal(want) {
+	if want := t0.Add(window + rpmSlack()); !until.Equal(want) {
 		t.Fatalf("the third waits to go %s after the first, want the window and slack, %s", until.Sub(t0), want.Sub(t0))
 	}
 	if n := len(v.times()); n != 2 {
@@ -386,14 +384,14 @@ func TestMaxRPMAgentGoneWhileWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	second := askRPM(ctx, gw, rlPath, rlBody)
 	clk.waitsUntil(t, "the second")
-	if n := s.rpms.used(who); n != 2 {
+	if n := s.rpms.Used(who); n != 2 {
 		t.Fatalf("%d counted with the second waiting, want 2", n)
 	}
 	cancel()
 	if r := rpmAnswered(t, "the canceled request", second); r.err == nil {
 		t.Fatal("the canceled request answered")
 	}
-	rpmEventually(t, "its place given back", func() bool { return s.rpms.used(who) == 1 })
+	rpmEventually(t, "its place given back", func() bool { return s.rpms.Used(who) == 1 })
 	// its wait ended with its place given back, so nothing is left to send
 	// it once the minute has room
 	if w := clk.waiting(); len(w) != 0 {
@@ -440,7 +438,7 @@ func TestMaxRPMCountsRetriesAndCounts(t *testing.T) {
 	}
 	last := askRPM(context.Background(), gw, rlPath, rlBody)
 	until := clk.waitsUntil(t, "the last")
-	if want := t0.Add(window + rpmSlack); !until.Equal(want) {
+	if want := t0.Add(window + rpmSlack()); !until.Equal(want) {
 		t.Fatalf("the last waits to go %s after the first, want the window and slack, %s: the retry or the count wasn't counted", until.Sub(t0), want.Sub(t0))
 	}
 	clk.advance(until.Sub(clk.Now()))
@@ -523,8 +521,8 @@ func TestMaxRPMGroupPrefersMemberWithRoom(t *testing.T) {
 	}
 	// A wait for A's minute would be the whole of it (20s): half of it
 	// leaves room on both sides.
-	if d := time.Since(began); d > rpmWindow/2 {
-		t.Fatalf("the second took %s, as long as a wait for A's %s minute", d, rpmWindow)
+	if d := time.Since(began); d > rpmWindow()/2 {
+		t.Fatalf("the second took %s, as long as a wait for A's %s minute", d, rpmWindow())
 	}
 }
 
@@ -540,7 +538,7 @@ func TestRPMWaitsAndGiveBacksTogether(t *testing.T) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(i%4)*100*time.Millisecond+50*time.Millisecond)
 			defer cancel()
-			l.wait(ctx, "x", 3, 0)
+			l.Wait(ctx, "x", 3, 0, nil)
 		}()
 	}
 	done := make(chan struct{})
@@ -561,7 +559,7 @@ func TestRPMReserve(t *testing.T) {
 	var l rpms
 	t0 := time.Now()
 	at := func(d time.Duration, longest time.Duration) (time.Duration, error) {
-		got, err := l.reserve("x", 2, longest, t0.Add(d))
+		got, err := l.Reserve("x", 2, longest, t0.Add(d))
 		return got.Sub(t0), err
 	}
 	for _, c := range []struct{ now, want time.Duration }{
@@ -580,15 +578,15 @@ func TestRPMReserve(t *testing.T) {
 	}
 	_, err = at(30*time.Second, 90*time.Second) // at 180s: 150s away
 	e, ok := err.(*errRPM)
-	if !ok || e.retryAfter() != "150" {
+	if !ok || e.RetryAfter() != "150" {
 		t.Fatalf("past the longest: %v, want an errRPM in 150s", err)
 	}
-	l.giveBack("x", t0.Add(130*time.Second))
-	l.giveBack("x", t0.Add(120*time.Second))
+	l.GiveBack("x", t0.Add(130*time.Second))
+	l.GiveBack("x", t0.Add(120*time.Second))
 	if got, err := at(31*time.Second, 2*time.Minute); err != nil || got != 120*time.Second {
 		t.Fatalf("after two given back: %s %v, want 120s", got, err)
 	}
-	if l.free("x", 0) != true {
+	if l.Free("x", 0) != true {
 		t.Fatal("no limit isn't free")
 	}
 }
@@ -598,21 +596,21 @@ func TestRPMReserve(t *testing.T) {
 // counts only once the slack has passed too.
 func TestRPMReserveKeepsTheSlack(t *testing.T) {
 	shortMinute(t, time.Minute, 2*time.Minute)
-	rpmSlack = time.Second
+	t.Cleanup(setRPMSlack(time.Second))
 	var l rpms
 	t0 := time.Now()
 	for _, c := range []struct{ now, want time.Duration }{
 		{0, 0}, {10 * time.Second, 61 * time.Second},
 		{70 * time.Second, 122 * time.Second}, // a minute and the slack after 61
 	} {
-		got, err := l.reserve("x", 1, 0, t0.Add(c.now))
+		got, err := l.Reserve("x", 1, 0, t0.Add(c.now))
 		if err != nil || got.Sub(t0) != c.want {
 			t.Fatalf("at %s: %s %v, want %s", c.now, got.Sub(t0), err, c.want)
 		}
 	}
 	l = rpms{}
-	l.reserve("x", 1, 0, t0)
-	if got, _ := l.reserve("x", 1, 0, t0.Add(60500*time.Millisecond)); got.Sub(t0) != 61*time.Second {
+	l.Reserve("x", 1, 0, t0)
+	if got, _ := l.Reserve("x", 1, 0, t0.Add(60500*time.Millisecond)); got.Sub(t0) != 61*time.Second {
 		t.Fatalf("half a second into the slack: %s, want 61s", got.Sub(t0))
 	}
 }

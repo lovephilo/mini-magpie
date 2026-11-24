@@ -131,37 +131,37 @@ func TestCapHoldsUnderParallelSessions(t *testing.T) {
 // back since it last moved; a renewed window keeps what a turn spent.
 func TestTurnSpendsAhead(t *testing.T) {
 	var ts turnSpends
-	if got := ts.ahead("a", 60, 0, 0, 3); got != 0 {
+	if got := ts.Ahead("a", 60, 0, 0, 3); got != 0 {
 		t.Fatalf("nothing learned yet: ahead %v; want 0", got)
 	}
 	// two turns came back, the reading not moved: still nothing learned
-	if got := ts.ahead("a", 60, 2, 2, 3); got != 0 {
+	if got := ts.Ahead("a", 60, 2, 2, 3); got != 0 {
 		t.Fatalf("ahead %v; want 0", got)
 	}
 	// it moved 3 points over those two: 1.5 a turn, none since
-	if got := ts.ahead("a", 63, 2, 2, 4); got != 6 {
+	if got := ts.Ahead("a", 63, 2, 2, 4); got != 6 {
 		t.Fatalf("ahead %v; want 4 turns out at 1.5", got)
 	}
 	// one more came back unread, three out
-	if got := ts.ahead("a", 63, 3, 3, 3); got != 6 {
+	if got := ts.Ahead("a", 63, 3, 3, 3); got != 6 {
 		t.Fatalf("ahead %v; want 4 turns at 1.5", got)
 	}
 	// renewed: what a turn spends stands, counted from here
-	if got := ts.ahead("a", 2, 3, 3, 1); got != 1.5 {
+	if got := ts.Ahead("a", 2, 3, 3, 1); got != 1.5 {
 		t.Fatalf("ahead %v; want one turn at 1.5", got)
 	}
 	// a jump the vendor's own app made too is not taken as one turn's
-	if got := ts.ahead("a", 40, 4, 4, 1); got != maxTurnSpend {
+	if got := ts.Ahead("a", 40, 4, 4, 1); got != maxTurnSpend {
 		t.Fatalf("ahead %v; want %v", got, maxTurnSpend)
 	}
-	if got := ts.ahead("b", 50, 0, 0, 2); got != 0 {
+	if got := ts.Ahead("b", 50, 0, 0, 2); got != 0 {
 		t.Fatalf("another account: ahead %v; want 0", got)
 	}
 	// #6958: five turns out as the reading was told came back after it.
 	// Its 7.5 points are those five's before them, not ten's, and the
 	// five come back since are in no reading yet
-	ts.ahead("c", 60, 0, 0, 5)
-	if got := ts.ahead("c", 67.5, 10, 5, 0); got != 7.5 {
+	ts.Ahead("c", 60, 0, 0, 5)
+	if got := ts.Ahead("c", 67.5, 10, 5, 0); got != 7.5 {
 		t.Fatalf("ahead %v; want the 5 turns no reading has, at 1.5", got)
 	}
 }
@@ -170,24 +170,22 @@ func TestTurnSpendsAhead(t *testing.T) {
 // slot its own request already holds (handed it from another's queue).
 func TestLaneIdleLeavesItsOwnSlot(t *testing.T) {
 	var l lanes
-	mine, ok := l.tryTake("acct", 0)
+	mine, ok := l.TryTake("acct", 0)
 	if !ok {
 		t.Fatal("no slot")
 	}
 	defer mine()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := l.idle(ctx, "acct", 1); err != nil {
+	if err := l.Idle(ctx, "acct", 1); err != nil {
 		t.Fatalf("waited on its own slot: %v", err)
 	}
-	other, _ := l.tryTake("acct", 0)
+	other, _ := l.TryTake("acct", 0)
 	done := make(chan error, 1)
-	go func() { done <- l.idle(ctx, "acct", 1) }()
+	go func() { done <- l.Idle(ctx, "acct", 1) }()
 	// it waits for a slot to come back: the channel it waits on is made
 	waitFor(t, "idle waiting", func() bool {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return l.freed != nil
+		return l.Idling() > 0
 	})
 	select {
 	case err := <-done:
@@ -198,7 +196,7 @@ func TestLaneIdleLeavesItsOwnSlot(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("still waiting once the other came back: %v", err)
 	}
-	if _, ended, turns := l.out("acct"); ended.IsZero() || turns != 1 {
+	if _, ended, turns := l.Out("acct"); ended.IsZero() || turns != 1 {
 		t.Fatalf("ended %v, turns %d; want the other's return noted", ended, turns)
 	}
 }
@@ -210,7 +208,6 @@ func TestLaneIdleLeavesItsOwnSlot(t *testing.T) {
 // checked by has only the turns come back before the reply that told it
 // began, not those of the round under way then.
 func TestCapHoldsWithAPauseAfterTheCheck(t *testing.T) {
-	nearChecked = func(bool) { time.Sleep(15 * time.Millisecond) }
-	t.Cleanup(func() { nearChecked = nil })
+	t.Cleanup(setNearChecked(func(bool) { time.Sleep(15 * time.Millisecond) }))
 	TestCapHoldsUnderParallelSessions(t)
 }

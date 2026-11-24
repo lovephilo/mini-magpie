@@ -13,9 +13,7 @@ import (
 func forgetSinks(t *testing.T) {
 	t.Helper()
 	clear := func() {
-		sunk.Lock()
-		sunk.m = map[string]sinking{}
-		sunk.Unlock()
+		resetSunk()
 		restingUntil.Lock()
 		restingUntil.m = map[string]time.Time{}
 		restingUntil.note = map[string]Rest{}
