@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/tools"
 	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 )
 
@@ -63,9 +64,7 @@ go1.27 download</pre><div hidden>secret</div><noscript>enable js</noscript></bod
 		}
 	}))
 	t.Cleanup(srv.Close)
-	was := webFetchClient
-	webFetchClient = srv.Client()
-	t.Cleanup(func() { webFetchClient = was })
+	t.Cleanup(tools.SetWebFetchClient(srv.Client()))
 	h := lanGuard(New().Handler())
 
 	got, isErr := fetchText_(t, h, fetchCall(srv.URL+"/old", ""))

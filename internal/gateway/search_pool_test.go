@@ -317,8 +317,8 @@ func TestSearchRestFor(t *testing.T) {
 func TestSearchQuotas(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	forgetSearchKeys()
-	searchQuotas.Clear()
-	t.Cleanup(func() { forgetSearchKeys(); searchQuotas.Clear() })
+	clearSearchQuotas()
+	t.Cleanup(func() { forgetSearchKeys(); clearSearchQuotas() })
 	f := newKeyedTavily(t, map[string]int{})
 	good, spent, bad := "tvly-dev-good0000000001234", "tvly-dev-spent000000005678", "tvly-dev-bad00000000009abc"
 	f.usage[good] = tavilyUsageDoc
@@ -371,8 +371,8 @@ func TestSearchQuotas(t *testing.T) {
 func TestSearchKeyNeverInFull(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	forgetSearchKeys()
-	searchQuotas.Clear()
-	t.Cleanup(func() { forgetSearchKeys(); searchQuotas.Clear() })
+	clearSearchQuotas()
+	t.Cleanup(func() { forgetSearchKeys(); clearSearchQuotas() })
 	var logged bytes.Buffer
 	was := log.Writer()
 	log.SetOutput(&logged)
@@ -390,7 +390,7 @@ func TestSearchKeyNeverInFull(t *testing.T) {
 		said = append(said, fmt.Sprintf("%+v", q))
 	}
 	visitSearchKeyState(func(k, v any) { said = append(said, fmt.Sprintf("%v %+v", k, v)) })
-	searchQuotas.Range(func(k, v any) bool { said = append(said, fmt.Sprintf("%v %+v", k, v)); return true })
+	visitSearchQuotas(func(k, v any) { said = append(said, fmt.Sprintf("%v %+v", k, v)) })
 	all := strings.Join(said, "\n")
 	for _, k := range []string{k1, k2, "SECRET"} {
 		if strings.Contains(all, k) {

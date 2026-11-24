@@ -236,10 +236,6 @@ func toolResult(text string, isError bool) map[string]any {
 	return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isError}
 }
 
-type searchMCPError string
-
-func (e searchMCPError) Error() string { return string(e) }
-
 // searchMCPRun searches for the query as a model's web_search would be:
 // held to the calling gateway key's limit, and named in the Routing view
 // as the agent's MCP call; for count results when it is given (held to 1

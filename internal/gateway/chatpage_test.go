@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/tools"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -200,9 +201,7 @@ func TestChatPageSearchesAndReadsLinks(t *testing.T) {
 		io.WriteString(w, `<html><head><title>Release notes</title></head><body><p>Go 1.27.1 fixes the linker.</p></body></html>`)
 	}))
 	defer site.Close()
-	was := webFetchClient
-	webFetchClient = site.Client()
-	defer func() { webFetchClient = was }()
+	t.Cleanup(tools.SetWebFetchClient(site.Client()))
 
 	var mu sync.Mutex
 	var asked []string

@@ -2154,7 +2154,7 @@ values back in what it returns (`redact.Restore`). What a model's own
 web_search finds goes back to its vendor as found, placeholders and all.
 
 What each Tavily key has used is read from `GET /usage` with that key
-([`search_quota.go`](../../internal/gateway/search_quota.go),
+([`tools/search_quota.go`](../../internal/gateway/tools/search_quota.go),
 `readTavilyUsage`): the key's own `limit` when it has one, else its account
 plan's `plan_limit` and `plan_usage`, shared by the account's keys (a free
 account's keys have `limit` null); both null is no limit. A read that fails
@@ -2251,7 +2251,7 @@ still there. Covered by `TestSearchAPIAskIsRoutedAndArchived`,
 `TestSearchAPIKeyInQueryNotArchived`, `TestPluginSearchAPIRoutedAndArchived`,
 `TestSearchRowKeepsRouteAndArchive` (internal/gui),
 `usage-ledger-search.test.cjs` and `routing-side-calls.test.cjs`. Not
-covered: `web_fetch` (`search_fetch.go`) and a vendor's own search
+covered: `web_fetch` (`tools/search_fetch.go`) and a vendor's own search
 (`search_native.go`), which magpie doesn't send.
 
 A search a provider's model runs with its provider's own tool is a row
@@ -2307,7 +2307,7 @@ search, the tool error says where to add a search API. Settings › Models ›
 Web search shows the address (`#searchMcpRow`, from the Settings page's own
 `gateway` address).
 
-Its second tool, `web_fetch` (`search_fetch.go`, #2286), reads a page by
+Its second tool, `web_fetch` (`tools/search_fetch.go`, #2286), reads a page by
 its URL for an agent with no fetch tool of its own. The URL is the agent's,
 so it is downloaded as a caller's image is (`webFetchClient`, which is
 `publicClient`): public addresses only, every resolved address checked and

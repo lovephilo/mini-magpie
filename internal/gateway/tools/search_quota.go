@@ -1,4 +1,4 @@
-package gateway
+package tools
 
 import (
 	"context"
@@ -46,14 +46,14 @@ type SearchKeyQuota struct {
 	RestUntil time.Time `json:"restUntil,omitzero"`
 }
 
-// readTavilyUsage reads Tavily's GET /usage reply into what the key has
+// ReadTavilyUsage reads Tavily's GET /usage reply into what the key has
 // left: the key's own limit when it has one, else its account plan's (the
 // plan's usage beside it, not the key's, as the account's other keys spend
 // it too). key.limit is null for a key with no limit of its own, which a
 // free account's keys are; with plan_limit null too it has none. A reply
 // missing what it takes, or saying it in a way not known, is an error:
 // unknown, never 0.
-func readTavilyUsage(b []byte) (SearchKeyQuota, error) {
+func ReadTavilyUsage(b []byte) (SearchKeyQuota, error) {
 	var u struct {
 		Key, Account map[string]json.RawMessage
 	}
@@ -115,20 +115,25 @@ func readTavilyUsage(b []byte) (SearchKeyQuota, error) {
 	return q, nil
 }
 
-// searchQuotaKeep is how long a quota read is kept before it is read
+// SearchQuotaKeep is how long a quota read is kept before it is read
 // again: Tavily allows /usage 10 times in 10 minutes.
-const searchQuotaKeep = 2 * time.Minute
+const SearchQuotaKeep = 2 * time.Minute
 
 type keptQuota struct {
 	at time.Time
 	q  SearchKeyQuota
 }
 
-// searchQuotas is, by searchKeyID, the last quota read of each key.
+// searchQuotas is, by SearchKeyID, the last quota read of each key.
 var searchQuotas sync.Map
 
-// quotaClient asks for quotas through the proxy settings searches use.
-var quotaClient = &http.Client{Transport: upstreamTransport()}
+// ClearSearchQuotas resets the cached search-API key quota reads (for tests).
+func ClearSearchQuotas() { searchQuotas.Clear() }
+
+// VisitSearchQuotas visits each cached search-API quota entry (for tests).
+func VisitSearchQuotas(fn func(k, v any)) {
+	searchQuotas.Range(func(k, v any) bool { fn(k, v); return true })
+}
 
 // CanReadSearchQuota is whether magpie can read what a search API's keys
 // have left: Tavily's, with a key.
@@ -138,10 +143,10 @@ func CanReadSearchQuota(a provider.SearchAPI) bool {
 
 // SearchQuotas reads what each of a search API's keys has left, in the
 // order of its keys, nil for an API magpie can't ask (CanReadSearchQuota).
-// A read newer than searchQuotaKeep is used again unless fresh is set. A
+// A read newer than SearchQuotaKeep is used again unless fresh is set. A
 // key it finds used up rests (a search asks it last); one with credit
 // that rests for being out of it wakes.
-func SearchQuotas(ctx context.Context, a provider.SearchAPI, fresh bool) []SearchKeyQuota {
+func SearchQuotas(ctx context.Context, a provider.SearchAPI, fresh bool, client *http.Client, userAgent string) []SearchKeyQuota {
 	if !CanReadSearchQuota(a) {
 		return nil
 	}
@@ -149,12 +154,12 @@ func SearchQuotas(ctx context.Context, a provider.SearchAPI, fresh bool) []Searc
 	out := make([]SearchKeyQuota, len(keys))
 	var wg sync.WaitGroup
 	for i, k := range keys {
-		wg.Go(func() { out[i] = searchQuota(ctx, a, k, fresh) })
+		wg.Go(func() { out[i] = searchQuota(ctx, a, k, fresh, client, userAgent) })
 	}
 	wg.Wait()
 	now := time.Now()
 	for i, k := range keys {
-		if r, ok := searchKeyRest(a.Vendor, k, now); ok {
+		if r, ok := SearchKeyRestAt(a.Vendor, k, now); ok {
 			out[i].Resting, out[i].RestUntil = r.Why, r.Until
 		}
 	}
@@ -162,12 +167,12 @@ func SearchQuotas(ctx context.Context, a provider.SearchAPI, fresh bool) []Searc
 }
 
 // searchQuota is one key's quota, read or kept.
-func searchQuota(ctx context.Context, a provider.SearchAPI, key string, fresh bool) SearchKeyQuota {
-	id := searchKeyID(a.Vendor+" "+a.Base(), key)
-	if v, ok := searchQuotas.Load(id); ok && !fresh && time.Since(v.(keptQuota).at) < searchQuotaKeep {
+func searchQuota(ctx context.Context, a provider.SearchAPI, key string, fresh bool, client *http.Client, userAgent string) SearchKeyQuota {
+	id := SearchKeyID(a.Vendor+" "+a.Base(), key)
+	if v, ok := searchQuotas.Load(id); ok && !fresh && time.Since(v.(keptQuota).at) < SearchQuotaKeep {
 		return v.(keptQuota).q
 	}
-	q, err := askTavilyUsage(ctx, a, key)
+	q, err := askTavilyUsage(ctx, a, key, client, userAgent)
 	if err != nil {
 		msg := strings.ReplaceAll(err.Error(), key, provider.MaskSearchKey(key))
 		q = SearchKeyQuota{Err: msg}
@@ -176,10 +181,10 @@ func searchQuota(ctx context.Context, a provider.SearchAPI, key string, fresh bo
 	searchQuotas.Store(id, keptQuota{time.Now(), q})
 	switch {
 	case q.UsedUp:
-		restSearchKey(a.Vendor, key, outOfCreditRest, "used up", time.Now())
+		RestSearchKey(a.Vendor, key, OutOfCreditRest, "used up", time.Now())
 	case q.Known:
-		if r, ok := searchKeyRest(a.Vendor, key, time.Now()); ok && (r.Why == "used up" || r.Why == "out of credit") {
-			wakeSearchKey(a.Vendor, key)
+		if r, ok := SearchKeyRestAt(a.Vendor, key, time.Now()); ok && (r.Why == "used up" || r.Why == "out of credit") {
+			WakeSearchKey(a.Vendor, key)
 		}
 	}
 	return q
@@ -187,7 +192,7 @@ func searchQuota(ctx context.Context, a provider.SearchAPI, key string, fresh bo
 
 // askTavilyUsage asks Tavily's /usage with one key; the key goes only to
 // the address the API is set at, as a search's does.
-func askTavilyUsage(ctx context.Context, a provider.SearchAPI, key string) (SearchKeyQuota, error) {
+func askTavilyUsage(ctx context.Context, a provider.SearchAPI, key string, client *http.Client, userAgent string) (SearchKeyQuota, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Base()+"/usage", nil)
@@ -196,8 +201,13 @@ func askTavilyUsage(ctx context.Context, a provider.SearchAPI, key string) (Sear
 	}
 	r.Header.Set("Authorization", "Bearer "+key)
 	r.Header.Set("Accept", "application/json")
-	r.Header.Set("User-Agent", SearchAgent)
-	c := *quotaClient
+	if userAgent != "" {
+		r.Header.Set("User-Agent", userAgent)
+	}
+	var c http.Client
+	if client != nil {
+		c = *client
+	}
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := c.Do(r)
 	if err != nil {
@@ -211,7 +221,7 @@ func askTavilyUsage(ctx context.Context, a provider.SearchAPI, key string) (Sear
 	if res.StatusCode != http.StatusOK {
 		return SearchKeyQuota{}, errors.New(provider.APIError(b, res.Status))
 	}
-	q, err := readTavilyUsage(b)
+	q, err := ReadTavilyUsage(b)
 	if err != nil {
 		return SearchKeyQuota{}, fmt.Errorf("unexpected reply: %w", err)
 	}

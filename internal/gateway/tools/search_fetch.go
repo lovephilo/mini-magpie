@@ -1,4 +1,4 @@
-package gateway
+package tools
 
 import (
 	"bytes"
@@ -19,6 +19,8 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/access"
 	"github.com/lovephilo/mini-magpie/internal/budget"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
 
@@ -33,21 +35,42 @@ import (
 // A long page comes in parts of max_chars characters, offset naming where
 // the next starts.
 
-const fetchMCPTool = "web_fetch"
+// FetchMCPTool is the web_fetch MCP tool name.
+const FetchMCPTool = "web_fetch"
+
+// SearchMCPError is a user-visible tool error returned by web_search/web_fetch.
+type SearchMCPError string
+
+func (e SearchMCPError) Error() string { return string(e) }
 
 const (
-	webFetchTimeout  = 30 * time.Second
+	// WebFetchTimeout bounds a single web_fetch HTTP request and body read.
+	WebFetchTimeout  = 30 * time.Second
 	webFetchRead     = 5 << 20
 	webFetchChars    = 20000
 	webFetchMaxChars = 100000
 )
 
-// webFetchClient downloads the page; a test swaps it.
-var webFetchClient = publicClient
+// webFetchClientHook overrides the HTTP client used by FetchPage in tests.
+var webFetchClientHook hook.Slot[*http.Client]
 
-func fetchTool() map[string]any {
+func currentWebFetchClient() *http.Client {
+	if c, ok := webFetchClientHook.Get(); ok && c != nil {
+		return c
+	}
+	return transport.PublicClient()
+}
+
+// SetWebFetchClient overrides the HTTP client used by web_fetch (for tests)
+// and returns a restore function.
+func SetWebFetchClient(c *http.Client) func() {
+	return webFetchClientHook.Set(c)
+}
+
+// FetchTool returns the MCP tool descriptor for web_fetch.
+func FetchTool() map[string]any {
 	return map[string]any{
-		"name":        fetchMCPTool,
+		"name":        FetchMCPTool,
 		"title":       "Web fetch",
 		"description": "Fetch a web page by its http(s) URL and return its text (an HTML page as Markdown, with its links). A long page comes in parts: the answer says the offset to read on from.",
 		"inputSchema": json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"The page's http:// or https:// URL"},"max_chars":{"type":"integer","description":"At most this many characters (default 20000, at most 100000)"},"offset":{"type":"integer","description":"The character to start from, to read on in a long page (default 0)"}},"required":["url"]}`),
@@ -55,49 +78,50 @@ func fetchTool() map[string]any {
 	}
 }
 
-type fetchArgs struct {
+// FetchArgs are the arguments passed to web_fetch.
+type FetchArgs struct {
 	URL      string `json:"url"`
 	MaxChars int    `json:"max_chars"`
 	Offset   int    `json:"offset"`
 }
 
-// fetchMCPRun reads the page a web_fetch names, held to the calling gateway
+// FetchMCPRun reads the page a web_fetch names, held to the calling gateway
 // key's limit as a search is.
-func (s *Server) fetchMCPRun(r *http.Request, a fetchArgs) (string, error) {
+func FetchMCPRun(r *http.Request, a FetchArgs, now time.Time) (string, error) {
 	raw := strings.TrimSpace(a.URL)
 	if raw == "" {
-		return "", searchMCPError("web_fetch needs a url")
+		return "", SearchMCPError("web_fetch needs a url")
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", searchMCPError("web_fetch reads only http:// and https:// URLs, not " + raw)
+		return "", SearchMCPError("web_fetch reads only http:// and https:// URLs, not " + raw)
 	}
 	if a.Offset < 0 {
-		return "", searchMCPError("offset can't be negative")
+		return "", SearchMCPError("offset can't be negative")
 	}
 	limit := a.MaxChars
 	if limit <= 0 {
 		limit = webFetchChars
 	}
 	limit = min(limit, webFetchMaxChars)
-	release, refused := budget.Reserve(access.Caller(r.Context()), int64(len(raw)), "", limitClock())
+	release, refused := budget.Reserve(access.Caller(r.Context()), int64(len(raw)), "", now)
 	if refused != nil {
 		return "", refused
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(netproxy.With(r.Context(), ""), webFetchTimeout)
+	ctx, cancel := context.WithTimeout(netproxy.With(r.Context(), ""), WebFetchTimeout)
 	defer cancel()
-	title, text, final, err := fetchPage(ctx, u)
+	title, text, final, err := FetchPage(ctx, u)
 	if err != nil {
-		return "", searchMCPError("couldn't fetch " + u.Redacted() + ": " + err.Error())
+		return "", SearchMCPError("couldn't fetch " + u.Redacted() + ": " + err.Error())
 	}
-	return fetchPart(final, title, text, a.Offset, limit), nil
+	return FetchPart(final, title, text, a.Offset, limit), nil
 }
 
-// fetchPart is what web_fetch answers: where the page was read from, its
+// FetchPart is what web_fetch answers: where the page was read from, its
 // title, and the part of its text from offset, at most limit characters,
 // saying where the rest starts.
-func fetchPart(final, title, text string, offset, limit int) string {
+func FetchPart(final, title, text string, offset, limit int) string {
 	var b strings.Builder
 	b.WriteString("URL: " + final + "\n")
 	if title != "" {
@@ -121,9 +145,9 @@ func fetchPart(final, title, text string, offset, limit int) string {
 	return b.String()
 }
 
-// fetchPage downloads u and gives its title, its text, and the URL it was
+// FetchPage downloads u and gives its title, its text, and the URL it was
 // read from after redirects.
-func fetchPage(ctx context.Context, u *url.URL) (title, text, final string, err error) {
+func FetchPage(ctx context.Context, u *url.URL) (title, text, final string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return "", "", "", err
@@ -133,10 +157,11 @@ func fetchPage(ctx context.Context, u *url.URL) (title, text, final string, err 
 	// the URL each redirect leads to, by name: the response's own request
 	// is the one sent, to the address the name was pinned to
 	last := req.URL
-	c := *webFetchClient
+	baseClient := currentWebFetchClient()
+	c := *baseClient
 	c.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if webFetchClient.CheckRedirect != nil {
-			if err := webFetchClient.CheckRedirect(next, via); err != nil {
+		if baseClient.CheckRedirect != nil {
+			if err := baseClient.CheckRedirect(next, via); err != nil {
 				return err
 			}
 		} else if len(via) >= 10 {
@@ -148,9 +173,9 @@ func fetchPage(ctx context.Context, u *url.URL) (title, text, final string, err 
 	resp, err := c.Do(req)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", "", "", fmt.Errorf("it took longer than %s", webFetchTimeout)
+			return "", "", "", fmt.Errorf("it took longer than %s", WebFetchTimeout)
 		}
-		if errors.Is(err, errPrivateAddress) {
+		if errors.Is(err, transport.ErrPrivateAddress) {
 			return "", "", "", errors.New("it is at a private address (this computer, its network, or a name that resolves to one), which web_fetch doesn't read")
 		}
 		return "", "", "", err
@@ -160,7 +185,7 @@ func fetchPage(ctx context.Context, u *url.URL) (title, text, final string, err 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, webFetchRead))
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", "", "", fmt.Errorf("it took longer than %s", webFetchTimeout)
+			return "", "", "", fmt.Errorf("it took longer than %s", WebFetchTimeout)
 		}
 		return "", "", "", err
 	}

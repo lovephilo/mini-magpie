@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
@@ -13,13 +14,17 @@ import (
 
 // Package-internal bridge to internal/gateway/tools preserving gateway's
 // browser tool schemas, web search scope & key-pool rotation, native search
-// tallying, and MCP JSON-RPC exchange / gateway-key filtering helpers.
+// tallying, web_fetch HTML-to-Markdown fetcher, Tavily key quota lookup, and
+// MCP JSON-RPC exchange / gateway-key filtering helpers.
 type (
+	SearchKeyQuota = tools.SearchKeyQuota
 	browserAction  = tools.BrowserAction
 	searchScope    = tools.SearchScope
 	searchArgs     = tools.SearchArgs
 	keyRest        = tools.KeyRest
 	searchTally    = tools.SearchTally
+	fetchArgs      = tools.FetchArgs
+	searchMCPError = tools.SearchMCPError
 	mcpMessage     = tools.MCPMessage
 	mcpExchange    = tools.MCPExchange
 	mcpToolsFilter = tools.MCPToolsFilter
@@ -35,6 +40,9 @@ const (
 	rateLimitRestMax    = tools.RateLimitRestMax
 	turnedAwayRest      = tools.TurnedAwayRest
 	outOfCreditRest     = tools.OutOfCreditRest
+	fetchMCPTool        = tools.FetchMCPTool
+	webFetchTimeout     = tools.WebFetchTimeout
+	searchQuotaKeep     = tools.SearchQuotaKeep
 	hubServerName       = tools.HubServerName
 )
 
@@ -42,6 +50,7 @@ var (
 	browserActions     = tools.BrowserActions
 	browserActionOrder = tools.BrowserActionOrder
 	errCantAsk         = tools.ErrCantAsk
+	quotaClient        = &http.Client{Transport: upstreamTransport()}
 )
 
 func browserOneTool() map[string]any { return tools.BrowserOneTool() }
@@ -94,6 +103,25 @@ func keyLabel(i int, key string) string     { return tools.KeyLabel(i, key) }
 func logNativeSearches(ctx context.Context, n int, at time.Time, agent, providerID, host, model string) {
 	tools.LogNativeSearches(ctx, n, at, agent, providerID, host, model)
 }
+
+func fetchTool() map[string]any { return tools.FetchTool() }
+func fetchPart(final, title, text string, offset, limit int) string {
+	return tools.FetchPart(final, title, text, offset, limit)
+}
+func fetchPage(ctx context.Context, u *url.URL) (title, text, final string, err error) {
+	return tools.FetchPage(ctx, u)
+}
+func (s *Server) fetchMCPRun(r *http.Request, a fetchArgs) (string, error) {
+	return tools.FetchMCPRun(r, a, limitClock())
+}
+
+func readTavilyUsage(b []byte) (SearchKeyQuota, error) { return tools.ReadTavilyUsage(b) }
+func CanReadSearchQuota(a provider.SearchAPI) bool     { return tools.CanReadSearchQuota(a) }
+func SearchQuotas(ctx context.Context, a provider.SearchAPI, fresh bool) []SearchKeyQuota {
+	return tools.SearchQuotas(ctx, a, fresh, quotaClient, SearchAgent)
+}
+func clearSearchQuotas()                  { tools.ClearSearchQuotas() }
+func visitSearchQuotas(fn func(k, v any)) { tools.VisitSearchQuotas(fn) }
 
 func readMCPBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
 	return tools.ReadMCPBody(w, r, limit)
