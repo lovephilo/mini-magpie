@@ -251,7 +251,7 @@ func TestCodexListHasAnotherAccountsModels(t *testing.T) {
 	}
 	var spawn []string
 	for _, c := range spawnChoices(req, "relay/m1", true) {
-		spawn = append(spawn, c.slug)
+		spawn = append(spawn, c.Slug)
 	}
 	for _, want := range []string{"gpt-6-luna", "codex/gpt-6.1-sol", "relay/m1"} {
 		if !slices.Contains(spawn, want) {

@@ -84,8 +84,8 @@ func TestCodexBestInFamilyCatalog(t *testing.T) {
 			tags[tc.name] = res.Header.Get("ETag")
 			var spawn []string
 			for _, c := range spawnChoices(httptest.NewRequest("POST", CodexPath+"/responses", nil), "gpt-6.1-sol", true) {
-				if slices.Contains(all, c.slug) {
-					spawn = append(spawn, c.slug)
+				if slices.Contains(all, c.Slug) {
+					spawn = append(spawn, c.Slug)
 				}
 			}
 			if !slices.Equal(spawn, tc.want) {

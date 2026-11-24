@@ -17,14 +17,20 @@ type (
 	compactFails   = codex.CompactFails
 	codexLimitsTap = codex.LimitsTap
 	codexSocket    = codex.Socket
+	spawnChoice    = codex.SpawnChoice
 )
 
 const (
-	compactFailsMost = codex.CompactFailsMost
-	codexLearnAgain  = codex.LearnAgain
-	codexDropBody    = codex.DropBody
-	codexResetSaid   = codex.ResetSaid
-	codexSocketBeta  = codex.SocketBeta
+	compactFailsMost      = codex.CompactFailsMost
+	codexLearnAgain       = codex.LearnAgain
+	codexDropBody         = codex.DropBody
+	codexResetSaid        = codex.ResetSaid
+	codexSocketBeta       = codex.SocketBeta
+	spawnMore             = codex.SpawnMore
+	spawnMost             = codex.SpawnMost
+	spawnCatalog          = codex.SpawnCatalog
+	tierField             = codex.TierField
+	movedCodexSuggestions = codex.MovedSuggestions
 )
 
 func newCodexSocket(next http.RoundTripper) codexSocket {
@@ -121,3 +127,70 @@ func resetCodexAnswered() func()              { return codex.ResetAnswered() }
 func setCodexSocketOff(off bool)              { codex.SetSocketOff(off) }
 func resetCodexSocketState()                  { codex.ResetSocketState() }
 func setCodexKeepIdle(d time.Duration) func() { return codex.SetKeepIdle(d) }
+
+func spawnAgentModels(r *http.Request, body []byte, lead string, codexPath bool) []byte {
+	return codex.SpawnAgentModels(body, lead, codexPath, func(shown []provider.Entry, off func(string) bool) []provider.Entry {
+		return keyListed(r, shown, off)
+	})
+}
+func spawnChoices(r *http.Request, lead string, codexPath bool) []spawnChoice {
+	return codex.SpawnChoices(lead, codexPath, func(shown []provider.Entry, off func(string) bool) []provider.Entry {
+		return keyListed(r, shown, off)
+	})
+}
+
+func codexTiered(r *http.Request, body []byte, model string) []byte {
+	return codex.Tiered(fromCodex(r.Header) || agentOf(r) == "codex", body, model)
+}
+func keyTiered(r *http.Request, body []byte, model string) []byte {
+	return codex.KeyTiered(r, body, model)
+}
+func fastTier(body []byte) []byte                     { return codex.FastTier(body) }
+func withServiceTier(body []byte, tier string) []byte { return codex.WithServiceTier(body, tier) }
+
+func codexSignInToken() (string, string, error) { return codex.SignInToken() }
+func codexOwnOffMagpie(r *http.Request, body []byte, model string) (*http.Request, string) {
+	isCodex := fromCodex(r.Header) || agentOf(r) == "codex"
+	kind := requestCallKind(r.Header, requestSessionMetadata(r.Header, body))
+	_, keyHeld := keyHolds(r)
+	_, accHeld := accountHolds(r)
+	return codex.OwnOffMagpie(r, body, model, CodexPath, isCodex, kind, keyHeld || accHeld)
+}
+func codexOwnModel(model string) bool { return codex.OwnModel(model) }
+func codexSideSet(kind string) bool   { return codex.SideSet(kind) }
+
+func codexSuggestionsTo(r *http.Request, agent, kind, asked string) string {
+	return codex.SuggestionsTo(agent == "codex" || fromCodex(r.Header), kind, asked, func(to string) string {
+		return compactRefused(r, to)
+	})
+}
+func withSuggestionsAsked(r *http.Request, asked string) *http.Request {
+	return codex.WithSuggestionsAsked(r, asked)
+}
+func suggestionsAskedOf(r *http.Request) string { return codex.SuggestionsAskedOf(r) }
+
+func codexCompactTo(r *http.Request, asked string, native bool, nativeOf func(string) bool) string {
+	return codex.CompactTo(asked, native, nativeOf, func(to string) string {
+		return compactRefused(r, to)
+	})
+}
+
+// compactRefused says why a compaction can't be put on to, a model or
+// routing group: disabled, not served by that exact id, or not the
+// gateway key's to use; "" when it can.
+func compactRefused(r *http.Request, to string) string {
+	if _, off := idOff(to); off {
+		return "it is disabled in magpie"
+	}
+	if w := provider.Unserved(to); w != "" {
+		return w
+	}
+	if who, held := keyHolds(r); held || withGatewayKey(r) {
+		g, ms, isGroup := provider.FindGroup(to)
+		p, model, ok := provider.Resolve(to)
+		if isGroup && !groupGiven(r, who, held, g, ms) || held && !isGroup && (!ok || !modelAllowed(who, p, model)) {
+			return "the gateway key may not use it"
+		}
+	}
+	return ""
+}

@@ -135,3 +135,24 @@ func TestNamesAndOutRefusal(t *testing.T) {
 		t.Fatal("unexpected HopHeader classification")
 	}
 }
+
+func TestTierSuggestionsAndSignInHook(t *testing.T) {
+	in := []byte(`{"model":"gpt-5.5","service_tier":"fast","input":"hi"}`)
+	if got := string(FastTier(in)); !strings.Contains(got, `"service_tier":"priority"`) {
+		t.Fatalf("FastTier = %s", got)
+	}
+	if got := string(WithServiceTier(in, "")); strings.Contains(got, "service_tier") {
+		t.Fatalf("WithServiceTier empty = %s", got)
+	}
+
+	req := WithSuggestionsAsked(httptest.NewRequest(http.MethodPost, "/v1/responses", nil), "gpt-6-luna")
+	if got := SuggestionsAskedOf(req); got != "gpt-6-luna" {
+		t.Fatalf("SuggestionsAskedOf = %q, want gpt-6-luna", got)
+	}
+
+	t.Cleanup(SetSignInToken(func() (string, string, error) { return "tok-test", "acct-test", nil }))
+	tok, acct, err := SignInToken()
+	if err != nil || tok != "tok-test" || acct != "acct-test" {
+		t.Fatalf("SignInToken = %q %q %v", tok, acct, err)
+	}
+}

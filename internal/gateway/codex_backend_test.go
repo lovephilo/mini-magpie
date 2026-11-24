@@ -838,7 +838,7 @@ func TestCodexModelListKeepsOwnForGroups(t *testing.T) {
 	os.WriteFile(filepath.Join(os.Getenv("HOME"), ".codex", "models_cache.json"), []byte(`{"etag":"\"v1\"","models":[{"slug":"gpt-6-sol","visibility":"list","priority":1},{"slug":"gpt-5.5","visibility":"list","priority":2}]}`), 0o600)
 	offered := map[string]bool{}
 	for _, c := range spawnChoices(httptest.NewRequest("POST", CodexPath+"/responses", nil), "group/mine", true) {
-		offered[c.slug] = true
+		offered[c.Slug] = true
 	}
 	if !offered["gpt-6-sol"] || !offered["gpt-5.5"] {
 		t.Errorf("spawn_agent offers %v", offered)

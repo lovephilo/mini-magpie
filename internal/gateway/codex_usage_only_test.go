@@ -83,8 +83,8 @@ func TestCodexUsageOnlyCatalog(t *testing.T) {
 			tags[tc.name] = res.Header.Get("ETag")
 			var spawn []string
 			for _, c := range spawnChoices(httptest.NewRequest("POST", CodexPath+"/responses", nil), "gpt-6-sol", true) {
-				if c.slug == "gpt-6-sol" || c.slug == "gpt-5.5" {
-					spawn = append(spawn, c.slug)
+				if c.Slug == "gpt-6-sol" || c.Slug == "gpt-5.5" {
+					spawn = append(spawn, c.Slug)
 				}
 			}
 			if !slices.Equal(spawn, tc.want) {

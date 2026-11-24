@@ -8373,10 +8373,6 @@ func hourMarksRefusal(status int, b []byte) bool {
 	return badRequest(status) && bodyHas(b, "ttl") && bodyHas(b, "cache_control")
 }
 
-// tierField is the client's service tier as a request carries it upstream
-// (Request.Tier); a provider that refused it is remembered under it in unfit.
-const tierField = "service_tier"
-
 // optionalFields are request fields OpenAI's APIs (or an agent's own
 // vendor, Kimi's and Qwen's thinking switches) take that a request does
 // without: an upstream that refuses one by name is asked again without it.
