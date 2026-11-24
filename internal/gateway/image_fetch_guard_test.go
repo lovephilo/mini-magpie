@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -60,14 +62,12 @@ func editFrom(t *testing.T, s *Server, url string, edit func(*http.Request)) (in
 
 func resolveTo(t *testing.T, names map[string]string) {
 	t.Helper()
-	was := lookupIP
-	lookupIP = func(_ context.Context, host string) ([]netip.Addr, error) {
+	t.Cleanup(transport.SetLookupIP(func(ctx context.Context, host string) ([]netip.Addr, error) {
 		if a, ok := names[host]; ok {
 			return []netip.Addr{netip.MustParseAddr(a)}, nil
 		}
-		return was(context.Background(), host)
-	}
-	t.Cleanup(func() { lookupIP = was })
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	}))
 }
 
 // An image URL a caller sends to be edited is downloaded by magpie for an
@@ -210,7 +210,7 @@ func TestFetchPrivateEntries(t *testing.T) {
 		{"nas.lan", "443", true}, {"NAS.lan", "80", true}, {"box.lan", "8080", true}, {"box.lan", "80", false},
 		{"vendor.lan", "9000", true}, {"vendor.lan", "9001", false}, {"other.lan", "80", false},
 	} {
-		if a.host(c.host, c.port) != c.ok {
+		if a.Host(c.host, c.port) != c.ok {
 			t.Errorf("host %s:%s: %v", c.host, c.port, !c.ok)
 		}
 	}
@@ -218,7 +218,7 @@ func TestFetchPrivateEntries(t *testing.T) {
 		"10.1.2.3": true, "10.1.2.4": false, "192.168.7.200": true, "192.168.8.1": false,
 		"fd12::1": true, "127.0.0.1": false, "169.254.169.254": false, "8.8.8.8": true,
 	} {
-		if a.addr(netip.MustParseAddr(ip)) != ok {
+		if a.Addr(netip.MustParseAddr(ip)) != ok {
 			t.Errorf("%s: %v", ip, !ok)
 		}
 	}
@@ -237,7 +237,7 @@ func TestFetchPrivateEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = allowFor(nil)
-	if a.host("nas.lan", "443") || a.addr(netip.MustParseAddr("10.1.2.3")) {
+	if a.Host("nas.lan", "443") || a.Addr(netip.MustParseAddr("10.1.2.3")) {
 		t.Fatal("an unreadable settings.json let a private host in")
 	}
 	if got := hostOf("http://Box.lan/x"); got != "box.lan:80" {

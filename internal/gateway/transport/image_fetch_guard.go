@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
+	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/netguard"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/provider"
@@ -74,21 +74,21 @@ import (
 // through.
 const imageRedirects = 5
 
-// errPrivateAddress is a URL that leads somewhere other than the public
+// ErrPrivateAddress is a URL that leads somewhere other than the public
 // internet.
-var errPrivateAddress = errors.New(`it is at a private address, which magpie doesn't download from: send the image itself (a data: URL or a file) instead, or name the host in settings.json's "fetchPrivate"`)
+var ErrPrivateAddress = errors.New(`it is at a private address, which magpie doesn't download from: send the image itself (a data: URL or a file) instead, or name the host in settings.json's "fetchPrivate"`)
 
-// fetchAllow is where a download may go beyond public addresses: the
+// FetchAllow is where a download may go beyond public addresses: the
 // user's fetchPrivate, and the hosts a transport was made for.
-type fetchAllow struct {
+type FetchAllow struct {
 	hosts map[string]bool // "name" (any port) or "name:port", lower case
 	nets  []netip.Prefix
 }
 
-// allowFor reads fetchPrivate, and adds also. A settings.json that can't
+// AllowFor reads fetchPrivate, and adds also. A settings.json that can't
 // be read is unknown, so it allows nothing of its own.
-func allowFor(also []string) fetchAllow {
-	a := fetchAllow{hosts: map[string]bool{}}
+func AllowFor(also []string) FetchAllow {
+	a := FetchAllow{hosts: map[string]bool{}}
 	var list []string
 	if st, err := settings.LoadChecked(); err == nil {
 		list = st.FetchPrivate
@@ -109,9 +109,9 @@ func allowFor(also []string) fetchAllow {
 	return a
 }
 
-// addr says a may be fetched from: public, or in a range the user named.
-func (a fetchAllow) addr(ip netip.Addr) bool {
-	if publicAddr(ip) {
+// Addr says a may be fetched from: public, or in a range the user named.
+func (a FetchAllow) Addr(ip netip.Addr) bool {
+	if PublicAddr(ip) {
 		return true
 	}
 	for _, n := range a.nets {
@@ -122,15 +122,15 @@ func (a fetchAllow) addr(ip netip.Addr) bool {
 	return false
 }
 
-// host says host:port was named itself, so whatever it resolves to may be
+// Host says host:port was named itself, so whatever it resolves to may be
 // fetched from.
-func (a fetchAllow) host(host, port string) bool {
+func (a FetchAllow) Host(host, port string) bool {
 	host = strings.ToLower(strings.Trim(host, "[]"))
 	return a.hosts[host] || a.hosts[net.JoinHostPort(host, port)]
 }
 
-// hostOf is u's host and port as fetchAllow names it, "" for none.
-func hostOf(u string) string {
+// HostOf is u's host and port as FetchAllow names it, "" for none.
+func HostOf(u string) string {
 	p, err := url.Parse(strings.TrimSpace(u))
 	if err != nil || p.Hostname() == "" {
 		return ""
@@ -145,26 +145,37 @@ func hostOf(u string) string {
 	return net.JoinHostPort(strings.ToLower(p.Hostname()), port)
 }
 
-// vendorClient downloads what a vendor answered with by URL: from public
+// VendorClient downloads what a vendor answered with by URL: from public
 // addresses, and the hosts its own endpoints are at.
-func vendorClient(p provider.Provider) *http.Client {
+func VendorClient(p provider.Provider) *http.Client {
 	var own []string
 	for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini} {
-		if h := hostOf(u); h != "" {
+		if h := HostOf(u); h != "" {
 			own = append(own, h)
 		}
 	}
-	return guardedClient(own...)
+	return GuardedClient(own...)
 }
 
-// lookupIP resolves a host for a caller's image; a test swaps it.
-var lookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
+var lookupIPHook hook.Slot[func(context.Context, string) ([]netip.Addr, error)]
+
+// LookupIP resolves a host for a caller's image; tests swap it with SetLookupIP.
+func LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	if fn, ok := lookupIPHook.Get(); ok {
+		return fn(ctx, host)
+	}
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
-// publicAddr says a may be fetched a caller's image from: netguard's rule,
+// SetLookupIP overrides the DNS resolver used by PublicClient and returns a
+// restore function.
+func SetLookupIP(fn func(context.Context, string) ([]netip.Addr, error)) func() {
+	return lookupIPHook.Set(fn)
+}
+
+// PublicAddr says a may be fetched a caller's image from: netguard's rule,
 // shared with a provider's icon.
-func publicAddr(a netip.Addr) bool { return netguard.Public(a) }
+func PublicAddr(a netip.Addr) bool { return netguard.Public(a) }
 
 // guardDialer dials only addresses ok allows, checked on the address the
 // socket is about to connect to.
@@ -175,21 +186,32 @@ func guardDialer(ok func(netip.Addr) bool) *net.Dialer {
 		Control: func(_, address string, _ syscall.RawConn) error {
 			ap, err := netip.ParseAddrPort(address)
 			if err != nil || !ok(ap.Addr()) {
-				return errPrivateAddress
+				return ErrPrivateAddress
 			}
 			return nil
 		},
 	}
 }
 
-// dialPinned is how a direct request's pinned address is dialled; a test
+// dialPinnedHook is how a direct request's pinned address is dialled; a test
 // stands a local server in for a TUN behind an address it can't reach.
-var dialPinned = func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+var dialPinnedHook hook.Slot[func(context.Context, *net.Dialer, string, string) (net.Conn, error)]
+
+func dialPinned(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+	if fn, ok := dialPinnedHook.Get(); ok {
+		return fn(ctx, d, network, addr)
+	}
 	return d.DialContext(ctx, network, addr)
 }
 
-// privateDialer dials only public addresses.
-var privateDialer = guardDialer(publicAddr)
+// SetDialPinned overrides the pinned-address dialer used by PublicClient and
+// returns a restore function.
+func SetDialPinned(fn func(context.Context, *net.Dialer, string, string) (net.Conn, error)) func() {
+	return dialPinnedHook.Set(fn)
+}
+
+// PrivateDialer dials only public addresses.
+var PrivateDialer = guardDialer(PublicAddr)
 
 // publicTransport sends a request to a public address only (see above), or
 // one fetchPrivate or also names.
@@ -213,7 +235,7 @@ func (pt publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	literal := false
 	if a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")); err == nil {
 		addrs, literal = []netip.Addr{a}, true
-	} else if addrs, err = lookupIP(req.Context(), host); err != nil {
+	} else if addrs, err = LookupIP(req.Context(), host); err != nil {
 		return nil, err
 	}
 	addrs = dropLoon(addrs)
@@ -224,26 +246,26 @@ func (pt publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if port == "" {
 		port = map[string]string{"http": "80", "https": "443"}[req.URL.Scheme]
 	}
-	allow := allowFor(pt.also)
-	named := allow.host(host, port)
+	allow := AllowFor(pt.also)
+	named := allow.Host(host, port)
 	// a name a fake-IP resolver answered (fakeAnswer) is carried by the
 	// TUN when dialled directly, its address pinned, or by a proxy on
 	// this computer given the name, never the address (byName)
 	fake := !literal && fakeAnswer(addrs)
 	if !named && !allAllowed(allow, addrs) {
 		if !fake {
-			return nil, errPrivateAddress
+			return nil, ErrPrivateAddress
 		}
 		if proxy != nil && !onThisComputer(proxy) {
 			// a proxy elsewhere has no fake-IP resolver of ours to ask:
 			// neither the name nor the address is known to reach the
 			// host the name stands for
-			return nil, errPrivateAddress
+			return nil, ErrPrivateAddress
 		}
 	}
 	byName := fake && proxy != nil && onThisComputer(proxy)
 	var tc *tls.Config
-	if ut := transport.UpstreamTLS(); ut != nil {
+	if ut := UpstreamTLS(); ut != nil {
 		tc = ut.Clone()
 	} else {
 		tc = &tls.Config{}
@@ -260,7 +282,7 @@ func (pt publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if proxy == nil {
 		pinned := addrs[0].Unmap()
 		d := guardDialer(func(a netip.Addr) bool {
-			return allow.addr(a) || (named || fake) && a.Unmap() == pinned
+			return allow.Addr(a) || (named || fake) && a.Unmap() == pinned
 		})
 		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dialPinned(ctx, d, network, addr)
@@ -294,9 +316,9 @@ func (pt publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // allAllowed says every address may be fetched from (public, or the
 // user's fetchPrivate).
-func allAllowed(allow fetchAllow, addrs []netip.Addr) bool {
+func allAllowed(allow FetchAllow, addrs []netip.Addr) bool {
 	for _, a := range addrs {
-		if !allow.addr(a) {
+		if !allow.Addr(a) {
 			return false
 		}
 	}
@@ -345,15 +367,15 @@ func onThisComputer(proxy *url.URL) bool {
 // publicClient downloads a URL magpie didn't choose: from public
 // addresses only (and fetchPrivate's), through at most imageRedirects
 // redirects, each checked the same.
-var publicClient = guardedClient()
+var publicClient = GuardedClient()
 
 // PublicClient is publicClient, for a download outside the gateway of a
 // URL magpie didn't choose (generate_image's of a vendor's image).
 func PublicClient() *http.Client { return publicClient }
 
-// guardedClient is publicClient that also reaches also's hosts
+// GuardedClient is PublicClient that also reaches also's hosts
 // ("name:port").
-func guardedClient(also ...string) *http.Client {
+func GuardedClient(also ...string) *http.Client {
 	return &http.Client{
 		Transport: publicTransport{also: also},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {

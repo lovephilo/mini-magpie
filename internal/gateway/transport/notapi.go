@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"bufio"
@@ -25,7 +25,7 @@ import (
 // reply's first bytes are looked at, which a stream waits for anyway; a
 // read that fails is left to the reader, as it was. name prefixes the
 // reason, for a caller that doesn't put the provider's name before it.
-func notAnAPIReply(res *http.Response, name string) *http.Response {
+func NotAnAPIReply(res *http.Response, name string) *http.Response {
 	if res == nil || res.StatusCode < 200 || res.StatusCode >= 300 || res.StatusCode == http.StatusNoContent || res.Body == nil {
 		return res
 	}
@@ -34,7 +34,7 @@ func notAnAPIReply(res *http.Response, name string) *http.Response {
 		return asBadGateway(res, name, webPage(res, ct))
 	}
 	br := bufio.NewReaderSize(res.Body, 4<<10)
-	res.Body = readCloser{br, res.Body}
+	res.Body = ReadCloser{br, res.Body}
 	if _, err := br.Peek(1); err == io.EOF {
 		return asBadGateway(res, name, "answered "+res.Status+" with nothing in it, not an API reply")
 	} else if err != nil {
@@ -46,18 +46,18 @@ func notAnAPIReply(res *http.Response, name string) *http.Response {
 	head, _ := br.Peek(br.Buffered())
 	head = bytes.TrimLeft(head, " \t\r\n\ufeff")
 	switch {
-	case htmlStart.Match(head) && !strings.Contains(ct, "xml"):
+	case HTMLStart.Match(head) && !strings.Contains(ct, "xml"):
 		return asBadGateway(res, name, webPage(res, ct))
-	case strings.Contains(ct, "json") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !eventsStart(head):
+	case strings.Contains(ct, "json") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))
-		return asBadGateway(res, name, "answered "+res.Status+" with a reply that isn't JSON, not an API reply: "+clipRunes(string(bytes.TrimSpace(b)), 200))
+		return asBadGateway(res, name, "answered "+res.Status+" with a reply that isn't JSON, not an API reply: "+ClipRunes(string(bytes.TrimSpace(b)), 200))
 	}
 	return res
 }
 
-// eventsStart tells whether a body begins as server-sent events: a stream
+// EventsStart tells whether a body begins as server-sent events: a stream
 // a vendor labels JSON is still its answer (eventStream reads it so).
-func eventsStart(head []byte) bool {
+func EventsStart(head []byte) bool {
 	for _, pfx := range []string{"event:", "data:", ":"} {
 		if bytes.HasPrefix(head, []byte(pfx)) {
 			return true
@@ -66,8 +66,8 @@ func eventsStart(head []byte) bool {
 	return false
 }
 
-// htmlStart is how a web page begins.
-var htmlStart = lazyre.New(`(?i)^<(!doctype\s+html|html[\s>]|head[\s>]|body[\s>])`)
+// HTMLStart is how a web page begins.
+var HTMLStart = lazyre.New(`(?i)^<(!doctype\s+html|html[\s>]|head[\s>]|body[\s>])`)
 
 // webPage says what a page served in place of a reply was, by its title,
 // and for a firewall's block page what to do about it.
@@ -104,15 +104,15 @@ func asBadGateway(res *http.Response, name, why string) *http.Response {
 	return &out
 }
 
-// readCloser reads through a buffer in front of a body, and closes the
+// ReadCloser reads through a buffer in front of a body, and closes the
 // body.
-type readCloser struct {
+type ReadCloser struct {
 	io.Reader
 	io.Closer
 }
 
-// clipRunes is s cut to at most n runes.
-func clipRunes(s string, n int) string {
+// ClipRunes is s cut to at most n runes.
+func ClipRunes(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "…"
 	}

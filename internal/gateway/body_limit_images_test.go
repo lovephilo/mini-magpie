@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -97,9 +98,7 @@ func codexMemory(t *testing.T, memTotal int64) {
 	if err := os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte(fmt.Sprintf("MemTotal: %d kB\n", memTotal>>10)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wasGOOS, wasRoot := memGOOS, memRoot
-	memGOOS, memRoot = "linux", root
-	t.Cleanup(func() { memGOOS, memRoot = wasGOOS, wasRoot })
+	t.Cleanup(transport.SetMemEnv("linux", root))
 }
 
 // A turn's limit on Codex's own path is a sixteenth of the machine's
@@ -118,7 +117,7 @@ func TestCodexBodyLimitFromMemory(t *testing.T) {
 		}
 	}
 	// memory not known is not a small machine, nor a large one
-	memGOOS, memRoot = "linux", t.TempDir()
+	t.Cleanup(transport.SetMemEnv("linux", t.TempDir()))
 	if got := codexBodyLimit(); got != defaultBodyLimit {
 		t.Errorf("unknown: %d MiB", got>>20)
 	}

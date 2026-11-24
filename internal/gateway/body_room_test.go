@@ -12,15 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-func roomOf(room int64) *bodyRoomT { return &bodyRoomT{room: room, why: "test", sized: true} }
+func roomOf(room int64) *bodyRoomT { return transport.NewBodyRoom(room, "test", noteWait) }
 
-// taking runs b.take in the background; its result comes on the channel.
+// taking runs b.Take in the background; its result comes on the channel.
 func taking(b *bodyRoomT, ctx context.Context, n int64) chan error {
 	out := make(chan error, 1)
-	go func() { out <- b.take(ctx, n) }()
+	go func() { out <- b.Take(ctx, n) }()
 	return out
 }
 
@@ -28,24 +29,16 @@ func waitQueued(t *testing.T, b *bodyRoomT, n int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		b.mu.Lock()
-		q := len(b.queue)
-		b.mu.Unlock()
-		if q == n {
+		if q := b.QueueLen(); q == n {
 			return
-		}
-		if time.Now().After(deadline) {
+		} else if time.Now().After(deadline) {
 			t.Fatalf("queue = %d, want %d", q, n)
 		}
 		time.Sleep(time.Millisecond)
 	}
 }
 
-func roomHeld(b *bodyRoomT) int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.held
-}
+func roomHeld(b *bodyRoomT) int64 { return b.Held() }
 
 // Bodies that fit are let in at once; the next waits until one of the
 // requests holding room ends, then holds its own, and every byte is given
@@ -57,10 +50,10 @@ func TestBodyRoomWaitsForARequestToEnd(t *testing.T) {
 	ctx3, end3 := context.WithCancel(context.Background())
 	defer end2()
 	defer end3()
-	if err := b.take(ctx1, 45<<20); err != nil {
+	if err := b.Take(ctx1, 45<<20); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.take(ctx2, 45<<20); err != nil {
+	if err := b.Take(ctx2, 45<<20); err != nil {
 		t.Fatal(err)
 	}
 	third := taking(b, ctx3, 45<<20)
@@ -95,7 +88,7 @@ func TestBodyRoomBiggerThanTheRoomRunsAlone(t *testing.T) {
 	small, endSmall := context.WithCancel(context.Background())
 	big, endBig := context.WithCancel(context.Background())
 	defer endBig()
-	if err := b.take(small, 2<<20); err != nil {
+	if err := b.Take(small, 2<<20); err != nil {
 		t.Fatal(err)
 	}
 	got := taking(b, big, 200<<20)
@@ -118,7 +111,7 @@ func TestBodyRoomKeepsOrder(t *testing.T) {
 	later, endLater := context.WithCancel(context.Background())
 	defer endBig()
 	defer endLater()
-	if err := b.take(first, 40<<20); err != nil {
+	if err := b.Take(first, 40<<20); err != nil {
 		t.Fatal(err)
 	}
 	bigGot := taking(b, big, 40<<20)
@@ -142,26 +135,21 @@ func TestBodyRoomKeepsOrder(t *testing.T) {
 // A body that waits bodyRoomWait is refused with what is held and why, and
 // leaves the queue, so the one behind it is let in when room comes.
 func TestBodyRoomRefusesAfterTheWait(t *testing.T) {
-	was := bodyRoomWait
-	bodyRoomWait = 50 * time.Millisecond
-	defer func() { bodyRoomWait = was }()
+	t.Cleanup(transport.SetBodyRoomWait(50 * time.Millisecond))
 	b := roomOf(64 << 20)
 	ctx1, end1 := context.WithCancel(context.Background())
 	ctx2, end2 := context.WithCancel(context.Background())
 	defer end1()
 	defer end2()
-	if err := b.take(ctx1, 60<<20); err != nil {
+	if err := b.Take(ctx1, 60<<20); err != nil {
 		t.Fatal(err)
 	}
-	err := b.take(ctx2, 30<<20)
+	err := b.Take(ctx2, 30<<20)
 	var full *bodyFull
 	if !errors.As(err, &full) || !strings.Contains(err.Error(), "60 MiB") || !strings.Contains(err.Error(), "the provider was not asked") {
 		t.Fatalf("err = %v", err)
 	}
-	b.mu.Lock()
-	q := len(b.queue)
-	b.mu.Unlock()
-	if q != 0 || roomHeld(b) != 60<<20 {
+	if q := b.QueueLen(); q != 0 || roomHeld(b) != 60<<20 {
 		t.Fatalf("queue = %d, held = %d MiB after a refusal", q, roomHeld(b)>>20)
 	}
 }
@@ -172,7 +160,7 @@ func TestBodyRoomGoneWaiterLeaves(t *testing.T) {
 	ctx1, end1 := context.WithCancel(context.Background())
 	ctx2, end2 := context.WithCancel(context.Background())
 	defer end1()
-	if err := b.take(ctx1, 60<<20); err != nil {
+	if err := b.Take(ctx1, 60<<20); err != nil {
 		t.Fatal(err)
 	}
 	got := taking(b, ctx2, 30<<20)
@@ -192,23 +180,23 @@ func TestBodyRoomTakesNothingItCantGiveBack(t *testing.T) {
 	b := roomOf(64 << 20)
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
-	if err := b.take(ctx, bodyRoomFree-1); err != nil || roomHeld(b) != 0 {
+	if err := b.Take(ctx, bodyRoomFree-1); err != nil || roomHeld(b) != 0 {
 		t.Fatalf("a small body: %v, held %d", err, roomHeld(b))
 	}
-	if err := b.take(context.Background(), 100<<20); err != nil || roomHeld(b) != 0 {
+	if err := b.Take(context.Background(), 100<<20); err != nil || roomHeld(b) != 0 {
 		t.Fatalf("a context never done: %v, held %d", err, roomHeld(b))
 	}
-	if err := b.take(ctx, 40<<20); err != nil {
+	if err := b.Take(ctx, 40<<20); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.take(ctx, 40<<20); err != nil || roomHeld(b) != 40<<20 {
+	if err := b.Take(ctx, 40<<20); err != nil || roomHeld(b) != 40<<20 {
 		t.Fatalf("one request's second read: %v, held %d MiB", err, roomHeld(b)>>20)
 	}
-	if err := b.take(ctx, 50<<20); err != nil || roomHeld(b) != 50<<20 {
+	if err := b.Take(ctx, 50<<20); err != nil || roomHeld(b) != 50<<20 {
 		t.Fatalf("a body read bigger than its request said: %v, held %d MiB", err, roomHeld(b)>>20)
 	}
 	unknown := roomOf(0)
-	if err := unknown.take(ctx, 400<<20); err != nil || roomHeld(unknown) != 0 {
+	if err := unknown.Take(ctx, 400<<20); err != nil || roomHeld(unknown) != 0 {
 		t.Fatalf("memory not known: %v, held %d", err, roomHeld(unknown))
 	}
 }
@@ -226,9 +214,7 @@ func TestBodyRoomSize(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wasGOOS, wasRoot := memGOOS, memRoot
-	memGOOS, memRoot = "linux", root
-	defer func() { memGOOS, memRoot = wasGOOS, wasRoot }()
+	t.Cleanup(transport.SetMemEnv("linux", root))
 	writeMeminfo("1710080") // 1,670 MiB
 	if n, why := bodyRoomSize(); n != bodyRoomFloor || !strings.Contains(why, "1670 MiB") {
 		t.Fatalf("1,670 MiB: %d MiB (%s), want the floor", n>>20, why)
@@ -242,12 +228,13 @@ func TestBodyRoomSize(t *testing.T) {
 // Through the gateway: a request whose body finds no room is answered 503
 // in its protocol's envelope, and the provider is not asked.
 func TestBodyRoomFullAnswers503(t *testing.T) {
-	was, wasWait := bodyRoom, bodyRoomWait
-	bodyRoom, bodyRoomWait = roomOf(64<<20), 50*time.Millisecond
-	defer func() { bodyRoom, bodyRoomWait = was, wasWait }()
+	was := bodyRoom
+	bodyRoom = roomOf(64 << 20)
+	defer func() { bodyRoom = was }()
+	t.Cleanup(transport.SetBodyRoomWait(50 * time.Millisecond))
 	hold, end := context.WithCancel(context.Background())
 	defer end()
-	if err := bodyRoom.take(hold, 60<<20); err != nil {
+	if err := bodyRoom.Take(hold, 60<<20); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{}

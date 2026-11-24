@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
@@ -16,15 +18,20 @@ import (
 
 // Package-internal bridge to internal/gateway/transport preserving gateway's
 // peer locality, IP allowlist, CORS guard, client IP extraction, HTTPS/TLS/mTLS
-// listeners & certificate management, port-holder diagnostics, and upstream
-// HTTP transport stack.
+// listeners & certificate management, port-holder diagnostics, upstream HTTP
+// transport stack, SSRF-guarded fetch client, body-room memory limiter,
+// non-API/revoked reply guards, /agent path routing, and listening metadata.
 type (
 	CertInfo        = transport.CertInfo
 	PortHeld        = transport.PortHeld
+	Listening       = transport.Listening
 	tlsServer       = transport.TLSServer
 	tlsListener     = transport.TLSListener
 	replayable      = transport.Replayable
 	errClosedUnsent = transport.ErrClosedUnsent
+	bodyRoomT       = transport.BodyRoom
+	bodyFull        = transport.BodyFull
+	readCloser      = transport.ReadCloser
 )
 
 const (
@@ -33,11 +40,22 @@ const (
 	TLSCertEnv        = transport.TLSCertEnv
 	TLSKeyEnv         = transport.TLSKeyEnv
 	PagePortHeader    = transport.PagePortHeader
+	AgentPath         = transport.AgentPath
+	ListeningFile     = transport.ListeningFile
 	sniffWait         = transport.SniffWait
 	closedUnsentWords = transport.ClosedUnsentWords
+	bodyRoomFree      = transport.BodyRoomFree
+	bodyRoomFloor     = transport.BodyRoomFloor
 )
 
-var forwardHeaders = transport.ForwardHeaders
+var (
+	forwardHeaders    = transport.ForwardHeaders
+	errPrivateAddress = transport.ErrPrivateAddress
+	privateDialer     = transport.PrivateDialer
+	publicClient      = transport.PublicClient()
+	htmlStart         = transport.HTMLStart
+	bodyRoom          = &transport.BodyRoom{OnWait: noteWait}
+)
 
 func FromPagePort(r *http.Request) *http.Request { return transport.FromPagePort(r) }
 func viaPagePort(r *http.Request) bool           { return transport.ViaPagePort(r) }
@@ -154,4 +172,59 @@ func vendorTransport(wait time.Duration) *http.Transport {
 
 func plainVendorTransport(wait time.Duration) *http.Transport {
 	return transport.PlainVendorTransport(wait)
+}
+
+func PublicClient() *http.Client                    { return transport.PublicClient() }
+func vendorClient(p provider.Provider) *http.Client { return transport.VendorClient(p) }
+func hostOf(u string) string                        { return transport.HostOf(u) }
+func publicAddr(a netip.Addr) bool                  { return transport.PublicAddr(a) }
+func allowFor(also []string) transport.FetchAllow   { return transport.AllowFor(also) }
+
+func bodyRoomSize() (int64, string)              { return transport.BodyRoomSize() }
+func memLimit(goos, root string) (int64, string) { return transport.MemLimit(goos, root) }
+func memOwn() bool                               { return transport.MemOwn() }
+
+func notAnAPIReply(res *http.Response, name string) *http.Response {
+	return transport.NotAnAPIReply(res, name)
+}
+func eventsStart(head []byte) bool     { return transport.EventsStart(head) }
+func clipRunes(s string, n int) string { return transport.ClipRunes(s, n) }
+
+func revokedReply(req *http.Request, why string) *http.Response {
+	return transport.RevokedReply(req, why)
+}
+func noteSignIn(ctx context.Context, a *provider.Account, req *http.Request, res *http.Response) {
+	transport.NoteSignIn(ctx, a, req, res)
+}
+
+func AgentURL(gw, id string) string               { return transport.AgentURL(gw, id) }
+func takeAgentPath(r *http.Request) *http.Request { return transport.TakeAgentPath(r) }
+func pathAgent(r *http.Request) string            { return transport.PathAgent(r) }
+
+func ListeningPath() string              { return transport.ListeningPath() }
+func ReadListening() (Listening, bool)   { return transport.ReadListening() }
+func recordListening(addr net.Addr)      { transport.RecordListening(addr, Serves, Version) }
+func ownListening(addr string) Listening { return transport.OwnListening(addr, Serves, Version) }
+func forgetListening()                   { transport.ForgetListening() }
+func reusePort(network, address string, c syscall.RawConn) error {
+	return transport.ReusePort(network, address, c)
+}
+
+// ClientURL is where a command run on this computer reaches the running
+// gateway. MAGPIE_ADDR, when the command has it, is the user's word.
+// Without it, the address the running gateway wrote down (ListeningFile)
+// is used when that process answers there as itself; else URL, the port in
+// Settings. Only the gateway itself listens by URL; every client asks here.
+func ClientURL() string {
+	if os.Getenv("MAGPIE_ADDR") != "" {
+		return URL()
+	}
+	if l, ok := ReadListening(); ok {
+		u := transport.LoopbackURL(l.Addr)
+		// the same place: nothing to ask (the statusline runs on every message)
+		if u == URL() || ServedAt(u).Pid == l.Pid {
+			return u
+		}
+	}
+	return URL()
 }

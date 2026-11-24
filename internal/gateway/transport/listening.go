@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"encoding/json"
@@ -38,19 +38,22 @@ type Listening struct {
 // podName is this machine's (or pod's) name, "" when it can't be read.
 var podName = func() string { h, _ := os.Hostname(); return h }()
 
+// PodName returns this machine's or pod's hostname ("" when unknown).
+func PodName() string { return podName }
+
 // ListeningPath is where the file is.
 func ListeningPath() string { return filepath.Join(appdir.Config(), ListeningFile) }
 
 var processStart = time.Now()
 
-// recordListening writes where this process listens, through a temp file
+// RecordListening writes where this process listens, through a temp file
 // renamed over the old one: a command reading it never sees half of it.
 // Best effort; without the file a command looks at the address it knows.
-func recordListening(addr net.Addr) {
+func RecordListening(addr net.Addr, serves, version string) {
 	if addr == nil {
 		return
 	}
-	b, err := json.Marshal(ownListening(addr.String()))
+	b, err := json.Marshal(OwnListening(addr.String(), serves, version))
 	if err != nil {
 		return
 	}
@@ -71,9 +74,9 @@ func recordListening(addr net.Addr) {
 	}
 }
 
-// ownListening is the file's content for this process listening on addr.
-func ownListening(addr string) Listening {
-	return Listening{Addr: addr, Pid: os.Getpid(), Serves: Serves, Version: Version, Started: processStart.UTC().Format(time.RFC3339), Host: podName}
+// OwnListening is the file's content for this process listening on addr.
+func OwnListening(addr, serves, version string) Listening {
+	return Listening{Addr: addr, Pid: os.Getpid(), Serves: serves, Version: version, Started: processStart.UTC().Format(time.RFC3339), Host: podName}
 }
 
 // mine says l was written by this process: its pid, start and machine.
@@ -82,10 +85,10 @@ func (l Listening) mine() bool {
 	return l.Pid == os.Getpid() && l.Started == processStart.UTC().Format(time.RFC3339) && (l.Host == "" || l.Host == podName)
 }
 
-// forgetListening removes the file when it is this process's: one that took
+// ForgetListening removes the file when it is this process's: one that took
 // the gateway over (handover.go), or a pod on the same volume, has written
 // its own by then.
-func forgetListening() {
+func ForgetListening() {
 	if l, ok := ReadListening(); ok && l.mine() {
 		os.Remove(ListeningPath())
 	}
@@ -105,30 +108,11 @@ func ReadListening() (Listening, bool) {
 	return l, true
 }
 
-// loopbackURL is the URL a program on this computer reaches addr at: a
+// LoopbackURL is the URL a program on this computer reaches addr at: a
 // gateway on every interface is reached on loopback.
-func loopbackURL(addr string) string {
+func LoopbackURL(addr string) string {
 	if h, p, err := net.SplitHostPort(addr); err == nil && (h == "" || net.ParseIP(h) != nil && net.ParseIP(h).IsUnspecified()) {
 		addr = net.JoinHostPort("127.0.0.1", p)
 	}
 	return "http://" + addr
-}
-
-// ClientURL is where a command run on this computer reaches the running
-// gateway. MAGPIE_ADDR, when the command has it, is the user's word.
-// Without it, the address the running gateway wrote down (ListeningFile)
-// is used when that process answers there as itself; else URL, the port in
-// Settings. Only the gateway itself listens by URL; every client asks here.
-func ClientURL() string {
-	if os.Getenv("MAGPIE_ADDR") != "" {
-		return URL()
-	}
-	if l, ok := ReadListening(); ok {
-		u := loopbackURL(l.Addr)
-		// the same place: nothing to ask (the statusline runs on every message)
-		if u == URL() || ServedAt(u).Pid == l.Pid {
-			return u
-		}
-	}
-	return URL()
 }

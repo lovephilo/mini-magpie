@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 )
 
 // The cgroup path walked is a "/" path whatever the host reads it on.
@@ -40,9 +42,7 @@ func TestClaudeMemWalkEndsAtRoot(t *testing.T) {
 // such a root, so each read the test machine's (#5118: a Codex turn's
 // limit on an "unknown" machine was 998 MiB on ubuntu CI, 1994 MiB on WSL).
 func TestAFixtureRootIsNotThisComputer(t *testing.T) {
-	oldGOOS, oldRoot := memGOOS, memRoot
-	memGOOS, memRoot = runtime.GOOS, t.TempDir()
-	t.Cleanup(func() { memGOOS, memRoot = oldGOOS, oldRoot })
+	t.Cleanup(transport.SetMemEnv(runtime.GOOS, t.TempDir()))
 	if n, why := bodyRoomSize(); n != 0 {
 		t.Errorf("body room %d MiB (%s), want none", n>>20, why)
 	}

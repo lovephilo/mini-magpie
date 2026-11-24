@@ -1,9 +1,9 @@
 //go:build !darwin && !linux
 
-package gateway
+package transport
 
 import "syscall"
 
 // Elsewhere a second process can't share the port: the handover is a
 // plain restart.
-func reusePort(_, _ string, _ syscall.RawConn) error { return nil }
+func ReusePort(_, _ string, _ syscall.RawConn) error { return nil }

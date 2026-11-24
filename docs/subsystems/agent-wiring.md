@@ -13,7 +13,7 @@ mini-magpie runs on macOS and Linux. The Agent list contains Pi and the agents a
 
 Gateway paths such as `/agent/<id>/v1` resolve through the registered client
 identities. An installed, enabled Agent plugin can declare the ID or alias
-used in its endpoint URL. [Gateway path handling](../../internal/gateway/agentpath.go)
+used in its endpoint URL. [Gateway path handling](../../internal/gateway/transport/agentpath.go)
 
 The OpenCode model formats at `/v1/models?format=opencode` and
 `?format=opencode2` are gateway interfaces. Existing clients and plugins can

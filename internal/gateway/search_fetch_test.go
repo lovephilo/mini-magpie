@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 )
 
 func fetchCall(url string, more string) string {
@@ -111,14 +113,12 @@ func TestWebFetchOnlyPublic(t *testing.T) {
 	hit := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true; w.Write([]byte("private")) }))
 	t.Cleanup(srv.Close)
-	was := lookupIP
-	lookupIP = func(_ context.Context, host string) ([]netip.Addr, error) {
+	t.Cleanup(transport.SetLookupIP(func(_ context.Context, host string) ([]netip.Addr, error) {
 		if host == "intranet.test" {
 			return []netip.Addr{netip.MustParseAddr("10.1.2.3")}, nil
 		}
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
-	}
-	t.Cleanup(func() { lookupIP = was })
+	}))
 	h := lanGuard(New().Handler())
 	for _, u := range []string{srv.URL + "/", "http://localhost:" + strings.Split(srv.URL, ":")[2] + "/", "http://intranet.test/", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "http://192.168.1.1/"} {
 		got, isErr := fetchText_(t, h, fetchCall(u, ""))

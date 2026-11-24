@@ -251,7 +251,7 @@ func (s *Server) capSent(p provider.Provider, to provider.Protocol, path string,
 // it all again.
 func peekError(res *http.Response) []byte {
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	res.Body = readCloser{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
+	res.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(b), res.Body), Closer: res.Body}
 	return b
 }
 

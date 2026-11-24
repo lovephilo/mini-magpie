@@ -157,7 +157,7 @@ func TestUnroutedBodyRoomWaitNot408(t *testing.T) {
 	t.Cleanup(func() { bodyRoom = wasRoom })
 	hold, end := context.WithCancel(context.Background())
 	defer end()
-	if err := bodyRoom.take(hold, 3<<20); err != nil {
+	if err := bodyRoom.Take(hold, 3<<20); err != nil {
 		t.Fatal(err)
 	}
 

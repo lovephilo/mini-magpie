@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 // A subscription account whose sign-in its vendor revoked (#1793, ysicing:
 // a ChatGPT account answering 401 token_revoked, asked again on every
@@ -18,9 +18,9 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
-// revokedReply is the 401 a request signed with a revoked credential is
+// RevokedReply is the 401 a request signed with a revoked credential is
 // answered with, in the words ChatGPT used, without asking the vendor.
-func revokedReply(req *http.Request, why string) *http.Response {
+func RevokedReply(req *http.Request, why string) *http.Response {
 	b, _ := json.Marshal(map[string]any{"error": map[string]any{
 		"message": why, "type": "authentication_error", "code": "token_revoked",
 	}})
@@ -34,11 +34,11 @@ func revokedReply(req *http.Request, why string) *http.Response {
 	}
 }
 
-// noteSignIn tells provider what the vendor said of the sign-in req went
+// NoteSignIn tells provider what the vendor said of the sign-in req went
 // with: a 401 that says it is revoked marks it, a request served clears a
 // mark the account had, and one that says the token expired renews it.
 // The body read is put back for the caller.
-func noteSignIn(ctx context.Context, a *provider.Account, req *http.Request, res *http.Response) {
+func NoteSignIn(ctx context.Context, a *provider.Account, req *http.Request, res *http.Response) {
 	if a == nil || res == nil {
 		return
 	}
@@ -47,7 +47,7 @@ func noteSignIn(ctx context.Context, a *provider.Account, req *http.Request, res
 		provider.ServedSignIn(a)
 	case res.StatusCode == http.StatusUnauthorized && res.Body != nil:
 		b, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-		res.Body = readCloser{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
+		res.Body = ReadCloser{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
 		switch {
 		case err != nil:
 		case provider.SignInRevoked(res.StatusCode, b):

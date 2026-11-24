@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"context"
@@ -18,9 +18,9 @@ func AgentURL(gw, id string) string { return strings.TrimRight(gw, "/") + AgentP
 // agentPathCtx holds the agent a request's path named (takeAgentPath).
 type agentPathCtx struct{}
 
-// takeAgentPath strips a known client id or alias from the path and
+// TakeAgentPath strips a known client id or alias from the path and
 // records its canonical identity for agentOf.
-func takeAgentPath(r *http.Request) *http.Request {
+func TakeAgentPath(r *http.Request) *http.Request {
 	rest, ok := strings.CutPrefix(r.URL.Path, AgentPath)
 	if !ok {
 		return r
@@ -42,8 +42,8 @@ func takeAgentPath(r *http.Request) *http.Request {
 	return r2
 }
 
-// pathAgent is the agent r's path named (takeAgentPath), or "".
-func pathAgent(r *http.Request) string {
+// PathAgent is the agent r's path named (TakeAgentPath), or "".
+func PathAgent(r *http.Request) string {
 	id, _ := r.Context().Value(agentPathCtx{}).(string)
 	return id
 }

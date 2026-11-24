@@ -1,4 +1,4 @@
-package gateway
+package transport
 
 import (
 	"os"
@@ -8,23 +8,50 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 var (
-	memGOOS = runtime.GOOS
-	memRoot = "/"
+	memEnvMu sync.RWMutex
+	memGOOS  = runtime.GOOS
+	memRoot  = "/"
 )
 
-// memOwn says memLimit reads this computer, so where it reads nothing
+// MemEnv returns the current OS name and filesystem root used for memory limit
+// detection.
+func MemEnv() (goos, root string) {
+	memEnvMu.RLock()
+	defer memEnvMu.RUnlock()
+	return memGOOS, memRoot
+}
+
+// SetMemEnv overrides the OS name and root directory used by MemLimit/MemOwn
+// in tests and returns a restore function.
+func SetMemEnv(goos, root string) func() {
+	memEnvMu.Lock()
+	prevGOOS, prevRoot := memGOOS, memRoot
+	memGOOS, memRoot = goos, root
+	memEnvMu.Unlock()
+	return func() {
+		memEnvMu.Lock()
+		memGOOS, memRoot = prevGOOS, prevRoot
+		memEnvMu.Unlock()
+	}
+}
+
+// MemOwn says MemLimit reads this computer, so where it reads nothing
 // the computer's memory may stand in. A test's root is not this computer
 // even when it names this computer's system: such a root, holding
 // nothing, read the test machine's own memory as its own (#5118, on Linux
 // CI and WSL).
-func memOwn() bool { return memGOOS == runtime.GOOS && memRoot == "/" }
+func MemOwn() bool {
+	goos, root := MemEnv()
+	return goos == runtime.GOOS && root == "/"
+}
 
-// memLimit is the memory magpie's processes may use, in bytes, and where
+// MemLimit is the memory magpie's processes may use, in bytes, and where
 // that is said; 0 when not known.
-func memLimit(goos, root string) (int64, string) {
+func MemLimit(goos, root string) (int64, string) {
 	if goos != "linux" {
 		return 0, ""
 	}

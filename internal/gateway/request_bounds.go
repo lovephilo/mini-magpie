@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/proc"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -48,14 +49,15 @@ const codexBodyMost = 2 << 30
 // defaultBodyLimit (codexBackend). The bound still holds a zstd bomb: no
 // body decodes past it.
 func codexBodyLimit() int64 {
+	goos, root := transport.MemEnv()
 	codexLimit.Lock()
 	defer codexLimit.Unlock()
-	if codexLimit.goos != memGOOS || codexLimit.root != memRoot || codexLimit.n == 0 {
-		limit, _ := memLimit(memGOOS, memRoot)
+	if codexLimit.goos != goos || codexLimit.root != root || codexLimit.n == 0 {
+		limit, _ := memLimit(goos, root)
 		if limit <= 0 && memOwn() {
 			limit = proc.MemTotal()
 		}
-		codexLimit.goos, codexLimit.root = memGOOS, memRoot
+		codexLimit.goos, codexLimit.root = goos, root
 		codexLimit.n = min(max(limit/16, defaultBodyLimit), codexBodyMost)
 	}
 	return codexLimit.n
@@ -106,7 +108,7 @@ func (s *Server) readRequestBody(w http.ResponseWriter, r *http.Request, from pr
 		most = defaultBodyLimit
 	}
 	if n := r.ContentLength; n > 0 && n <= most {
-		if err := bodyRoom.take(r.Context(), n); err != nil {
+		if err := bodyRoom.Take(r.Context(), n); err != nil {
 			w.Header().Set("Connection", "close") // its body is left unread
 			writeError(w, from, http.StatusServiceUnavailable, err.Error())
 			return nil, false
@@ -117,7 +119,7 @@ func (s *Server) readRequestBody(w http.ResponseWriter, r *http.Request, from pr
 		writeError(w, from, status, err.Error())
 		return nil, false
 	}
-	if err := bodyRoom.take(r.Context(), int64(len(body))); err != nil {
+	if err := bodyRoom.Take(r.Context(), int64(len(body))); err != nil {
 		writeError(w, from, http.StatusServiceUnavailable, err.Error())
 		return nil, false
 	}

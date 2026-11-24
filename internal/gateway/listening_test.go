@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 )
 
 func freeAddr(t *testing.T) string {
@@ -128,7 +130,7 @@ func TestForgetListeningKeepsAnotherPods(t *testing.T) {
 	if _, ok := ReadListening(); !ok {
 		t.Fatal("another pod's gateway.json, with this pid, was removed")
 	}
-	other.Host, other.Started = podName, "2001-01-01T00:00:00Z"
+	other.Host, other.Started = transport.PodName(), "2001-01-01T00:00:00Z"
 	b, _ = json.Marshal(other)
 	os.WriteFile(ListeningPath(), b, 0o600)
 	forgetListening()

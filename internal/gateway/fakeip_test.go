@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -24,8 +25,7 @@ import (
 // answers points lookupIP at several addresses per name.
 func answers(t *testing.T, names map[string][]string) {
 	t.Helper()
-	was := lookupIP
-	lookupIP = func(_ context.Context, host string) ([]netip.Addr, error) {
+	t.Cleanup(transport.SetLookupIP(func(_ context.Context, host string) ([]netip.Addr, error) {
 		as, ok := names[host]
 		if !ok {
 			return nil, errors.New("no such host in the test: " + host)
@@ -35,8 +35,7 @@ func answers(t *testing.T, names map[string][]string) {
 			out = append(out, netip.MustParseAddr(a))
 		}
 		return out, nil
-	}
-	t.Cleanup(func() { lookupIP = was })
+	}))
 }
 
 // useProxy sets magpie's proxy ("direct" for none) for the test.
@@ -60,8 +59,7 @@ func tun(t *testing.T, srv *httptest.Server) func() []string {
 	t.Helper()
 	var mu sync.Mutex
 	var dialled []string
-	was := dialPinned
-	dialPinned = func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+	t.Cleanup(transport.SetDialPinned(func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
 		mu.Lock()
 		dialled = append(dialled, addr)
 		mu.Unlock()
@@ -74,8 +72,7 @@ func tun(t *testing.T, srv *httptest.Server) func() []string {
 			}
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
-	}
-	t.Cleanup(func() { dialPinned = was })
+	}))
 	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), dialled...) }
 }
 
