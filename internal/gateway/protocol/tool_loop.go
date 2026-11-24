@@ -1,18 +1,16 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"net/http"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
-	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/tidwall/gjson"
 )
 
@@ -33,15 +31,15 @@ import (
 // the conversation. It is on with Settings' Stop looping replies
 // (settings.NoLoopGuard off), as loopGuard is.
 
-// toolLoopRepeats is how many turns in a row of the same calls answered
+// ToolLoopRepeats is how many turns in a row of the same calls answered
 // with the same results stop the next: the ninth is answered here.
-const toolLoopRepeats = 8
+const ToolLoopRepeats = 8
 
-// toolLoopWho is who answered such a turn, as the Routing view names it.
-const toolLoopWho = "Tool loop stopped"
+// ToolLoopWho is who answered such a turn, as the Routing view names it.
+const ToolLoopWho = "Tool loop stopped"
 
 // toolResultMarks are what each API's tool result is written with, for a
-// body with fewer than toolLoopRepeats of them to be let by unparsed.
+// body with fewer than ToolLoopRepeats of them to be let by unparsed.
 var toolResultMarks = map[provider.Protocol][][]byte{
 	provider.Responses: {[]byte(`_output"`)}, // function_call_output, custom_tool_call_output, …
 	provider.Chat:      {[]byte(`"tool_call_id"`)},
@@ -49,56 +47,35 @@ var toolResultMarks = map[provider.Protocol][][]byte{
 	provider.Gemini:    {[]byte(`"functionResponse"`), []byte(`"function_response"`)},
 }
 
-// stoppedToolLoop answers r here when its conversation is stuck in a tool
-// loop, and says whether it did.
-func (s *Server) stoppedToolLoop(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) bool {
-	if settings.Shared().NoLoopGuard || !mayLoop(from, body) {
-		return false
-	}
-	req, err := parse(from, tailOf(from, body))
-	if err != nil {
-		return false // serve says what is wrong with it
-	}
-	loop, ok := toolLoopOf(req.Messages)
-	if !ok {
-		return false
-	}
-	why := loop.why()
-	s.answeredHere(r, from, body, toolLoopWho, why, func() {
-		writeLocalText(w, from, req, loop.notice(conversationLang(from, body)))
-	})
-	return true
-}
-
-// mayLoop: body has results enough to hold a loop.
-func mayLoop(from provider.Protocol, body []byte) bool {
+// MayLoop: body has results enough to hold a loop.
+func MayLoop(from provider.Protocol, body []byte) bool {
 	n := 0
 	for _, m := range toolResultMarks[from] {
 		n += bytes.Count(body, m)
 	}
-	return n >= toolLoopRepeats
+	return n >= ToolLoopRepeats
 }
 
-// conversationKey is where each API keeps a request's conversation.
-var conversationKey = map[provider.Protocol]string{
+// ConversationKey is where each API keeps a request's conversation.
+var ConversationKey = map[provider.Protocol]string{
 	provider.Responses: "input",
 	provider.Chat:      "messages",
 	provider.Anthropic: "messages",
 	provider.Gemini:    "contents",
 }
 
-// tailItems is how many of a conversation's newest messages (a Responses
-// input's items) are read for a loop: toolLoopRepeats turns are 16
+// TailItems is how many of a conversation's newest messages (a Responses
+// input's items) are read for a loop: ToolLoopRepeats turns are 16
 // messages, or 56 Responses items with reasoning and three calls a turn.
 // A loop of more calls a turn than fit isn't seen.
-const tailItems = 8 * toolLoopRepeats
+const TailItems = 8 * ToolLoopRepeats
 
-// tailOf is body with only the newest tailItems of its conversation, for
+// TailOf is body with only the newest TailItems of its conversation, for
 // the guard to parse a turn's end and not the whole of a long one, which
 // took ~30ms and 20MB a turn of 1.5MB; gjson finds the items without
 // decoding them. A body whose conversation isn't such a list is as it came.
-func tailOf(from provider.Protocol, body []byte) []byte {
-	list := getIn(body, conversationKey[from])
+func TailOf(from provider.Protocol, body []byte) []byte {
+	list := wirejson.GetIn(body, ConversationKey[from])
 	if !list.IsArray() || list.Index <= 0 {
 		return body
 	}
@@ -107,15 +84,15 @@ func tailOf(from provider.Protocol, body []byte) []byte {
 		items = append(items, v)
 		return true
 	})
-	if len(items) <= tailItems {
+	if len(items) <= TailItems {
 		return body
 	}
 	// a slice made to its size, not a bytes.Buffer: under -race the
 	// Buffer's Grow allocates its slice twice
-	b := make([]byte, 0, len(body)-list.Index-len(list.Raw)+items[len(items)-1].Index+len(items[len(items)-1].Raw)-items[len(items)-tailItems].Index+list.Index+2)
+	b := make([]byte, 0, len(body)-list.Index-len(list.Raw)+items[len(items)-1].Index+len(items[len(items)-1].Raw)-items[len(items)-TailItems].Index+list.Index+2)
 	b = append(b, body[:list.Index]...)
 	b = append(b, '[')
-	for i, v := range items[len(items)-tailItems:] {
+	for i, v := range items[len(items)-TailItems:] {
 		if i > 0 {
 			b = append(b, ',')
 		}
@@ -125,32 +102,32 @@ func tailOf(from provider.Protocol, body []byte) []byte {
 	return append(b, body[list.Index+len(list.Raw):]...)
 }
 
-// toolLoop is a conversation's newest exchange and how many turns in a row
+// ToolLoop is a conversation's newest exchange and how many turns in a row
 // it was made.
-type toolLoop struct {
+type ToolLoop struct {
 	calls []Part // the turn's calls, for the notice to name
 	turns int
 }
 
-// toolLoopOf is the loop msgs end in, when their last toolLoopRepeats
+// ToolLoopOf is the loop msgs end in, when their last ToolLoopRepeats
 // turns are one exchange: the same calls answered with the same results.
-func toolLoopOf(msgs []Message) (toolLoop, bool) {
+func ToolLoopOf(msgs []Message) (ToolLoop, bool) {
 	turns := exchanges(msgs)
-	if len(turns) < toolLoopRepeats {
-		return toolLoop{}, false
+	if len(turns) < ToolLoopRepeats {
+		return ToolLoop{}, false
 	}
 	last := turns[len(turns)-1]
 	if allWaits(last.calls) {
-		return toolLoop{}, false
+		return ToolLoop{}, false
 	}
 	n := 0
-	for i := len(turns) - 1; i >= 0 && turns[i].sum == last.sum; i-- {
+	for i := len(turns) - 1; i >= 0 && turns[i].Sum == last.Sum; i-- {
 		n++
 	}
-	if n < toolLoopRepeats {
-		return toolLoop{}, false
+	if n < ToolLoopRepeats {
+		return ToolLoop{}, false
 	}
-	return toolLoop{calls: last.calls, turns: n}, true
+	return ToolLoop{calls: last.calls, turns: n}, true
 }
 
 // A call made to wait (clock__sleep {"duration_ms":60000} while CI runs)
@@ -223,10 +200,10 @@ func isWait(c Part) bool {
 	return true
 }
 
-// exchange is one turn of tool use: the assistant's calls and the results
+// Exchange is one turn of tool use: the assistant's calls and the results
 // the agent sent back, summed without their ids, which differ every turn.
-type exchange struct {
-	sum   uint64
+type Exchange struct {
+	Sum   uint64
 	calls []Part
 }
 
@@ -234,7 +211,7 @@ type exchange struct {
 // the newest turn that wasn't one: an assistant turn with no call, or a
 // user turn with no result. Consecutive messages of one role are one turn
 // (a Responses reasoning item and its call, a call's several outputs).
-func exchanges(msgs []Message) []exchange {
+func exchanges(msgs []Message) []Exchange {
 	type run struct {
 		role  string
 		parts []Part
@@ -247,13 +224,13 @@ func exchanges(msgs []Message) []exchange {
 		}
 		runs = append(runs, run{m.Role, append([]Part(nil), m.Parts...)})
 	}
-	var out []exchange
+	var out []Exchange
 	for i := len(runs) - 1; i >= 1; i -= 2 {
 		said, asked := runs[i], runs[i-1]
 		if said.role != "user" || asked.role != "assistant" {
 			break
 		}
-		e, ok := exchangeOf(asked.parts, said.parts)
+		e, ok := ExchangeOf(asked.parts, said.parts)
 		if !ok {
 			break
 		}
@@ -263,10 +240,10 @@ func exchanges(msgs []Message) []exchange {
 	return out
 }
 
-// exchangeOf sums one turn: each call by its name and arguments, with the
+// ExchangeOf sums one turn: each call by its name and arguments, with the
 // result the agent gave it, and anything else the user's side said beside
 // the results (a reminder an agent adds to each, a word of the user's).
-func exchangeOf(asked, said []Part) (exchange, bool) {
+func ExchangeOf(asked, said []Part) (Exchange, bool) {
 	var calls []Part
 	for _, p := range asked {
 		if p.Kind == ToolCall {
@@ -288,7 +265,7 @@ func exchangeOf(asked, said []Part) (exchange, bool) {
 		}
 	}
 	if len(calls) == 0 || !hasResult {
-		return exchange{}, false
+		return Exchange{}, false
 	}
 	keys := make([]string, 0, len(calls)+1)
 	for _, c := range calls {
@@ -309,7 +286,7 @@ func exchangeOf(asked, said []Part) (exchange, bool) {
 		h.Write([]byte(k))
 		h.Write([]byte{0xfe})
 	}
-	return exchange{sum: h.Sum64(), calls: calls}, true
+	return Exchange{Sum: h.Sum64(), calls: calls}, true
 }
 
 // steadyArgs is a call's arguments with their keys in one order, as two
@@ -365,7 +342,7 @@ func steadyResult(s string) string {
 }
 
 // called is a turn's calls as the notice names them, each cut short.
-func (l toolLoop) called() string {
+func (l ToolLoop) called() string {
 	names := make([]string, 0, len(l.calls))
 	for _, c := range l.calls {
 		args := steadyArgs(c.Args)
@@ -377,42 +354,31 @@ func (l toolLoop) called() string {
 	return strings.Join(names, "; ")
 }
 
-// why is what the Routing, Usage and Sessions views say of the turn.
-func (l toolLoop) why() string {
+// Why is what the Routing, Usage and Sessions views say of the turn.
+func (l ToolLoop) Why() string {
 	return fmt.Sprintf("tool loop: the same tool call got the same result %d turns in a row (%s); answered by magpie, sent nowhere", l.turns, l.called())
 }
 
-// notice is what the agent shows the user, as the turn's answer, in lang
-// (conversationLang). It goes to the vendor with the conversation's next
+// Notice is what the agent shows the user, as the turn's answer, in lang
+// (ConversationLang). It goes to the vendor with the conversation's next
 // turn, so it names neither magpie nor a vendor's limits; the setting is
 // named as the GUI in that language names it (Korean, which the GUI
 // hasn't, as English does).
-func (l toolLoop) notice(lang string) string {
-	f, ok := toolLoopNotices[lang]
+func (l ToolLoop) Notice(lang string) string {
+	f, ok := ToolLoopNotices[lang]
 	if !ok {
-		f = toolLoopNotices[langEN]
+		f = ToolLoopNotices[LangEN]
 	}
 	return fmt.Sprintf(f, l.turns, l.called())
 }
 
-// toolLoopNotices are the notice in each language, given the turns and
+// ToolLoopNotices are the notice in each language, given the turns and
 // the calls.
-var toolLoopNotices = map[string]string{
-	langEN:   "This turn was stopped before it reached the model: the agent ran the same tool call %d times in a row and got the same result every time (%s). The model is stuck repeating it, and each further turn would be one more request with no progress, so this turn was sent nowhere. Tell the agent how to go on and the conversation continues; Settings › Models › Replies › Stop looping replies turns this check off.",
-	langZH:   "这一轮在发给模型之前已被停止：Agent 连续 %d 次调用了同一个工具，每次得到的结果都一样（%s）。模型陷入了重复，再继续每一轮都只是多一次请求而没有进展，所以这一轮没有发出。告诉 Agent 接下来怎么做，对话就会继续；在 设置 › 模型 › 回复 › 停止循环的回复 中可以关闭这项检查。",
-	langZHTW: "這一輪在送給模型之前已被停止：Agent 連續 %d 次呼叫了同一個工具，每次得到的結果都一樣（%s）。模型陷入了重複，再繼續每一輪都只是多一次請求而沒有進展，所以這一輪沒有送出。告訴 Agent 接下來怎麼做，對話就會繼續；在 設定 › 模型 › 回覆 › 停止循環的回覆 中可以關閉這項檢查。",
-	langJA:   "このターンはモデルに送る前に止めました：エージェントが同じツール呼び出しを %d 回続けて実行し、毎回同じ結果を受け取りました（%s）。モデルが同じことを繰り返しており、続けても進展のないリクエストが増えるだけなので、このターンはどこにも送っていません。次にどうするかをエージェントに伝えれば会話は続きます。設定 › モデル › 応答 › ループする応答を止める でこのチェックをオフにできます。",
-	langKO:   "이 턴은 모델에 보내기 전에 중단되었습니다: 에이전트가 같은 도구 호출을 %d번 연속으로 실행했고 매번 같은 결과를 받았습니다(%s). 모델이 같은 일을 반복하고 있어 계속해도 진전 없이 요청만 늘어나므로, 이 턴은 어디에도 보내지 않았습니다. 에이전트에게 어떻게 진행할지 알려 주면 대화가 이어집니다. Settings › Models › Replies › Stop looping replies 에서 이 검사를 끌 수 있습니다.",
-	langDE:   "Dieser Zug wurde angehalten, bevor er das Modell erreichte: Der Agent hat denselben Tool-Aufruf %d-mal hintereinander ausgeführt und jedes Mal dasselbe Ergebnis erhalten (%s). Das Modell wiederholt sich, und jeder weitere Zug wäre eine weitere Anfrage ohne Fortschritt, daher wurde dieser Zug nirgendwohin gesendet. Sag dem Agenten, wie es weitergeht, und das Gespräch läuft weiter; Einstellungen › Modelle › Antworten › Schleifende Antworten beenden schaltet diese Prüfung aus.",
-}
-
-// writeLocalText answers req with text in from's API, as a whole reply or
-// a stream as it asked: a finished assistant turn with no call in it.
-func writeLocalText(w http.ResponseWriter, from provider.Protocol, req *Request, text string) {
-	events := make(chan Event, 4)
-	events <- Event{Kind: KStart, MsgID: fmt.Sprintf("msg_magpie_%d", time.Now().UnixNano()), Model: req.Model}
-	events <- Event{Kind: KText, Text: text}
-	events <- Event{Kind: KStop, Stop: "stop"}
-	close(events)
-	relayStatus(w, from, "magpie", req, events, &Usage{}, func() {})
+var ToolLoopNotices = map[string]string{
+	LangEN:   "This turn was stopped before it reached the model: the agent ran the same tool call %d times in a row and got the same result every time (%s). The model is stuck repeating it, and each further turn would be one more request with no progress, so this turn was sent nowhere. Tell the agent how to go on and the conversation continues; Settings › Models › Replies › Stop looping replies turns this check off.",
+	LangZH:   "这一轮在发给模型之前已被停止：Agent 连续 %d 次调用了同一个工具，每次得到的结果都一样（%s）。模型陷入了重复，再继续每一轮都只是多一次请求而没有进展，所以这一轮没有发出。告诉 Agent 接下来怎么做，对话就会继续；在 设置 › 模型 › 回复 › 停止循环的回复 中可以关闭这项检查。",
+	LangZHTW: "這一輪在送給模型之前已被停止：Agent 連續 %d 次呼叫了同一個工具，每次得到的結果都一樣（%s）。模型陷入了重複，再繼續每一輪都只是多一次請求而沒有進展，所以這一輪沒有送出。告訴 Agent 接下來怎麼做，對話就會繼續；在 設定 › 模型 › 回覆 › 停止循環的回覆 中可以關閉這項檢查。",
+	LangJA:   "このターンはモデルに送る前に止めました：エージェントが同じツール呼び出しを %d 回続けて実行し、毎回同じ結果を受け取りました（%s）。モデルが同じことを繰り返しており、続けても進展のないリクエストが増えるだけなので、このターンはどこにも送っていません。次にどうするかをエージェントに伝えれば会話は続きます。設定 › モデル › 応答 › ループする応答を止める でこのチェックをオフにできます。",
+	LangKO:   "이 턴은 모델에 보내기 전에 중단되었습니다: 에이전트가 같은 도구 호출을 %d번 연속으로 실행했고 매번 같은 결과를 받았습니다(%s). 모델이 같은 일을 반복하고 있어 계속해도 진전 없이 요청만 늘어나므로, 이 턴은 어디에도 보내지 않았습니다. 에이전트에게 어떻게 진행할지 알려 주면 대화가 이어집니다. Settings › Models › Replies › Stop looping replies 에서 이 검사를 끌 수 있습니다.",
+	LangDE:   "Dieser Zug wurde angehalten, bevor er das Modell erreichte: Der Agent hat denselben Tool-Aufruf %d-mal hintereinander ausgeführt und jedes Mal dasselbe Ergebnis erhalten (%s). Das Modell wiederholt sich, und jeder weitere Zug wäre eine weitere Anfrage ohne Fortschritt, daher wurde dieser Zug nirgendwohin gesendet. Sag dem Agenten, wie es weitergeht, und das Gespräch läuft weiter; Einstellungen › Modelle › Antworten › Schleifende Antworten beenden schaltet diese Prüfung aus.",
 }

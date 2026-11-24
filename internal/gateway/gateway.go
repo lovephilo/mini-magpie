@@ -420,10 +420,10 @@ type Server struct {
 	// voidRooms is the reply limit each provider's model is asked for
 	// when a request names none, once its API's own default cut a reply
 	// that said nothing (voidRoom)
-	voidRooms map[string]int
+	voidRooms voidRooms
 	// refusedThinking is the thinking blocks each provider and account
 	// refused as signed for another conversation (thinking_bound.go)
-	refusedThinking map[string]bool
+	refusedThinking refusedThinking
 	// imageStore is the image MCP server's jobs and images (image_mcp.go)
 	imageStore imageMCPStore
 	// browser is the Magpie Browser extensions connected (browser.go)
@@ -533,7 +533,6 @@ func New() *Server {
 		// nowhere else (provider.KeepsCredentials)
 		client:    &http.Client{Transport: rpmTransport{upstreamTransport()}, CheckRedirect: provider.KeepsCredentials},
 		unfit:     make(map[string]bool),
-		voidRooms: make(map[string]int),
 		debug:     os.Getenv("MAGPIE_DEBUG") != "",
 		sightFile: sightsPath(),
 	}
@@ -9349,14 +9348,6 @@ func render(proto provider.Protocol, res Result, r *Request) []byte {
 }
 
 // ---- small helpers ------------------------------------------------------------
-
-func streamOf(body []byte) bool {
-	var v struct {
-		Stream bool `json:"stream"`
-	}
-	decodeJSON(body, &v)
-	return v.Stream
-}
 
 // decodeRequest requires one complete JSON object before fields are rewritten
 // or a request is routed. In particular, null is not an empty object.

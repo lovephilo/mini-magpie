@@ -1,9 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/tidwall/gjson"
@@ -21,17 +23,17 @@ import (
 // over it is asked once more without it on every item, and the provider
 // isn't sent it again.
 
-const passthroughKey = "internal_chat_message_metadata_passthrough"
+const PassthroughKey = "internal_chat_message_metadata_passthrough"
 
 // passthroughRefusal is OpenAI's refusal of one member of the passthrough,
 // or of the passthrough itself, as its path in the request: the member's
 // name, empty for the whole passthrough.
-var passthroughRefusal = lazyre.New(`input\[\d+\]\.` + passthroughKey + `(?:\.([A-Za-z0-9_]+))?\]?\s*\[unknown_parameter\]|(?i:unknown parameter):?\s*'input\[\d+\]\.` + passthroughKey + `(?:\.([A-Za-z0-9_]+))?'`)
+var passthroughRefusal = lazyre.New(`input\[\d+\]\.` + PassthroughKey + `(?:\.([A-Za-z0-9_]+))?\]?\s*\[unknown_parameter\]|(?i:unknown parameter):?\s*'input\[\d+\]\.` + PassthroughKey + `(?:\.([A-Za-z0-9_]+))?'`)
 
-// refusedPassthrough is the member msg says the upstream doesn't know,
+// RefusedPassthrough is the member msg says the upstream doesn't know,
 // "" for the passthrough as a whole.
-func refusedPassthrough(msg []byte) (field string, ok bool) {
-	m := passthroughRefusal.FindSubmatch(wordsOf(msg))
+func RefusedPassthrough(msg []byte) (field string, ok bool) {
+	m := passthroughRefusal.FindSubmatch(catalog.Words(msg))
 	if m == nil {
 		return "", false
 	}
@@ -41,25 +43,25 @@ func refusedPassthrough(msg []byte) (field string, ok bool) {
 	return string(m[2]), true
 }
 
-// passthroughRefused is how unfit remembers an upstream turning field
+// PassthroughRefused is how unfit remembers an upstream turning field
 // away; "" is the passthrough as a whole.
-func passthroughRefused(field string) string {
+func PassthroughRefused(field string) string {
 	if field == "" {
-		return "input[]." + passthroughKey
+		return "input[]." + PassthroughKey
 	}
-	return "input[]." + passthroughKey + "." + field
+	return "input[]." + PassthroughKey + "." + field
 }
 
-// withoutPassthrough is a Responses request with no item's passthrough
+// WithoutPassthrough is a Responses request with no item's passthrough
 // holding field, or with no passthrough at all for "", every other byte as
 // it was; false when no item had it.
-func withoutPassthrough(body []byte, field string) ([]byte, bool) {
-	return withoutPassthroughIf(body, func(f string) bool { return f == field })
+func WithoutPassthrough(body []byte, field string) ([]byte, bool) {
+	return WithoutPassthroughIf(body, func(f string) bool { return f == field })
 }
 
-// withoutPassthroughIf drops each passthrough member drop says, and the
+// WithoutPassthroughIf drops each passthrough member drop says, and the
 // whole passthrough where drop("") does.
-func withoutPassthroughIf(body []byte, drop func(field string) bool) ([]byte, bool) {
+func WithoutPassthroughIf(body []byte, drop func(field string) bool) ([]byte, bool) {
 	if !gjson.ValidBytes(body) {
 		return body, false
 	}
@@ -71,7 +73,7 @@ func withoutPassthroughIf(body []byte, drop func(field string) bool) ([]byte, bo
 	var cuts []cut
 	for i := 0; i < n; i++ {
 		item := gjson.GetBytes(body, "input."+strconv.Itoa(i))
-		pt := gjson.GetBytes(body, "input."+strconv.Itoa(i)+"."+passthroughKey)
+		pt := gjson.GetBytes(body, "input."+strconv.Itoa(i)+"."+PassthroughKey)
 		if !pt.Exists() || pt.Index <= 0 || item.Index <= 0 {
 			continue
 		}
@@ -80,7 +82,7 @@ func withoutPassthroughIf(body []byte, drop func(field string) bool) ([]byte, bo
 			if json.Unmarshal([]byte(item.Raw), &m) != nil {
 				continue
 			}
-			delete(m, passthroughKey)
+			delete(m, PassthroughKey)
 			nb, err := json.Marshal(m)
 			if err != nil {
 				continue
@@ -126,18 +128,18 @@ func withoutPassthroughIf(body []byte, drop func(field string) bool) ([]byte, bo
 	return out, true
 }
 
-// withoutRefusedPassthrough is body without the passthrough members
+// WithoutRefusedPassthrough is body without the passthrough members
 // providerID turned away before.
-func (s *Server) withoutRefusedPassthrough(providerID string, proto provider.Protocol, body []byte) []byte {
-	if proto != provider.Responses || !bodyHas(body, passthroughKey) {
+func WithoutRefusedPassthrough(u UnfitTracker, providerID string, proto provider.Protocol, body []byte) []byte {
+	if proto != provider.Responses || !wirejson.BodyHas(body, PassthroughKey) {
 		return body
 	}
-	if !s.fits(providerID, passthroughRefused(""), proto) {
-		b, _ := withoutPassthrough(body, "")
+	if !u.Fits(providerID, PassthroughRefused(""), proto) {
+		b, _ := WithoutPassthrough(body, "")
 		return b
 	}
-	b, _ := withoutPassthroughIf(body, func(f string) bool {
-		return f != "" && !s.fits(providerID, passthroughRefused(f), proto)
+	b, _ := WithoutPassthroughIf(body, func(f string) bool {
+		return f != "" && !u.Fits(providerID, PassthroughRefused(f), proto)
 	})
 	return b
 }

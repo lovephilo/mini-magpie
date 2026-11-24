@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
@@ -6,9 +6,17 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
+
+// UnfitTracker remembers endpoints or wire features a provider turned away,
+// so subsequent requests omit or adapt them on the first attempt.
+type UnfitTracker interface {
+	Fits(providerID, key string, proto provider.Protocol) bool
+	MarkUnfit(providerID, key string, proto provider.Protocol)
+}
 
 // Claude Code (2.1.288) asks Anthropic's API for what its newest models
 // take and a relay may not know yet (Keenc on Discord: CHCP and a Vertex
@@ -86,7 +94,7 @@ const (
 	shapeSafeguards = "shape:safeguards"
 	shapeDeferred   = "shape:messages[].content[].tool_addition"
 	shapeRefsOnly   = "shape:tool_result.content=tool_reference"
-	shapeRefs       = "shape:tool_result.content[].tool_reference"
+	ShapeRefs       = "shape:tool_result.content[].tool_reference"
 )
 
 var (
@@ -108,18 +116,18 @@ var (
 // knownDisplay is a thinking.display every Anthropic endpoint has taken.
 func knownDisplay(d string) bool { return d == "summarized" || d == "omitted" }
 
-// refuseShapes notes what of body the provider turned away in errBody, a
+// RefuseShapes notes what of body the provider turned away in errBody, a
 // 400's; true when body has something to leave out on the next try.
-func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
+func RefuseShapes(u UnfitTracker, p provider.Provider, errBody, body []byte) bool {
 	fresh := false
 	mark := func(key string) {
-		if s.fits(p.ID, key, provider.Anthropic) {
-			s.markUnfit(p.ID, key, provider.Anthropic)
+		if u.Fits(p.ID, key, provider.Anthropic) {
+			u.MarkUnfit(p.ID, key, provider.Anthropic)
 			fresh = true
 		}
 	}
 	// the display as forwardOnce sends it: a budget turned adaptive asks one
-	if d := gjson.GetBytes(adaptiveThinking(body), "thinking.display"); d.Exists() {
+	if d := gjson.GetBytes(AsAdaptiveThinking(body), "thinking.display"); d.Exists() {
 		if displayRefused.Match(errBody) {
 			mark(shapeDisplay)
 		} else if displayValueRefused.Match(errBody) && !knownDisplay(d.String()) {
@@ -132,26 +140,26 @@ func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
 	if safeguardsRefused.Match(errBody) && gjson.GetBytes(body, "safeguards").Exists() {
 		mark(shapeSafeguards)
 	}
-	if deferredRefused.Match(errBody) && hasDeferredTools(body) {
+	if deferredRefused.Match(errBody) && HasDeferredTools(body) {
 		mark(shapeDeferred)
 	}
 	if refsOnlyRefused.Match(errBody) && hasRefsOnlyResult(body) {
 		mark(shapeRefsOnly)
 	}
-	if refsRefused(errBody) {
+	if RefsRefused(errBody) {
 		// the references in a tool_result themselves; one a deferred
 		// block's refusal names, while such blocks are still sent, is
 		// that refusal's
-		sent := s.withoutRefusedShapes(p, body)
-		if hasResultRefs(sent) && !(deferredRefused.Match(errBody) && hasDeferredTools(sent)) {
-			mark(shapeRefs)
+		sent := WithoutRefusedShapes(u, p, body)
+		if HasResultRefs(sent) && !(deferredRefused.Match(errBody) && HasDeferredTools(sent)) {
+			mark(ShapeRefs)
 		}
 	}
 	// a role refused at a message that is a system one, counted in the
 	// messages as they were sent; a refusal naming a user or assistant
 	// message is over something else
 	if m := turnRoleRefused.FindSubmatch(errBody); m != nil {
-		sent := s.withoutRefusedShapes(p, body)
+		sent := WithoutRefusedShapes(u, p, body)
 		if gjson.GetBytes(sent, "messages."+string(m[1])+".role").String() == "system" {
 			mark(shapeTurnSystem)
 		}
@@ -159,66 +167,66 @@ func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
 	return fresh
 }
 
-// withoutRefusedShapes is body as the provider takes it, leaving out what
+// WithoutRefusedShapes is body as the provider takes it, leaving out what
 // it has refused before.
-func (s *Server) withoutRefusedShapes(p provider.Provider, body []byte) []byte {
-	if !s.fits(p.ID, shapeDeferred, provider.Anthropic) {
-		body = withoutDeferredTools(body)
+func WithoutRefusedShapes(u UnfitTracker, p provider.Provider, body []byte) []byte {
+	if !u.Fits(p.ID, shapeDeferred, provider.Anthropic) {
+		body = WithoutDeferredTools(body)
 	}
-	if !s.fits(p.ID, shapeRefs, provider.Anthropic) {
-		body = withRefsAsText(body)
+	if !u.Fits(p.ID, ShapeRefs, provider.Anthropic) {
+		body = WithRefsAsText(body)
 	}
-	if !s.fits(p.ID, shapeRefsOnly, provider.Anthropic) {
-		body = withRefsSaid(body)
+	if !u.Fits(p.ID, shapeRefsOnly, provider.Anthropic) {
+		body = WithRefsSaid(body)
 	}
-	if !s.fits(p.ID, shapeTurnSystem, provider.Anthropic) {
+	if !u.Fits(p.ID, shapeTurnSystem, provider.Anthropic) {
 		body = withSystemOnTop(body)
 	}
-	if !s.fits(p.ID, shapeSafeguards, provider.Anthropic) && gjson.GetBytes(body, "safeguards").Exists() {
-		body = withoutFields(body, "safeguards")
+	if !u.Fits(p.ID, shapeSafeguards, provider.Anthropic) && gjson.GetBytes(body, "safeguards").Exists() {
+		body = wirejson.WithoutFields(body, "safeguards")
 	}
-	if !bodyHas(body, `"display"`) && !bodyHas(body, `"output_config"`) {
+	if !wirejson.BodyHas(body, `"display"`) && !wirejson.BodyHas(body, `"output_config"`) {
 		return body
 	}
 	if d := gjson.GetBytes(body, "thinking.display"); d.Exists() {
-		all := !s.fits(p.ID, shapeDisplay, provider.Anthropic)
-		if all || !knownDisplay(d.String()) && !s.fits(p.ID, shapeDisplayNew, provider.Anthropic) {
-			body = withDisplay(body, all)
+		all := !u.Fits(p.ID, shapeDisplay, provider.Anthropic)
+		if all || !knownDisplay(d.String()) && !u.Fits(p.ID, shapeDisplayNew, provider.Anthropic) {
+			body = WithDisplay(body, all)
 		}
 	}
-	if !s.fits(p.ID, shapeTurnEffort, provider.Anthropic) {
+	if !u.Fits(p.ID, shapeTurnEffort, provider.Anthropic) {
 		body = withoutTurnEffort(body)
 	}
 	return body
 }
 
-// withoutForeignDisplay is body without thinking.display when its model
+// WithoutForeignDisplay is body without thinking.display when its model
 // isn't a Claude. display says how Claude shows its thinking (summarized,
 // omitted), and only Anthropic's models read it; pi-ai, DeepSeek Harness's
 // client, asks display "summarized" with the budget of every model it
 // takes to reason, and Alibaba Cloud's Anthropic endpoint (Bailian, its
 // Coding Plan) turned the request away with a 400 for a Qwen model
 // (StudyingPython on X). A model named as a Claude however a relay spells
-// it (claudeVersionOf), or with "claude" anywhere in its name, keeps the
+// it (ClaudeVersionOf), or with "claude" anywhere in its name, keeps the
 // display it was asked, and so does a body that names no model. The
 // user's own fields for the provider go on after this, so a display they
 // put there themselves is sent.
-func withoutForeignDisplay(body []byte) []byte {
-	if !bodyHas(body, `"display"`) || !gjson.GetBytes(body, "thinking.display").Exists() {
+func WithoutForeignDisplay(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"display"`) || !gjson.GetBytes(body, "thinking.display").Exists() {
 		return body
 	}
-	m := modelOf(body)
-	if _, _, ok := claudeVersionOf(m); ok || m == "" || strings.Contains(strings.ToLower(m), "claude") {
+	m := wirejson.ModelOf(body)
+	if _, _, ok := ClaudeVersionOf(m); ok || m == "" || strings.Contains(strings.ToLower(m), "claude") {
 		return body
 	}
-	return withDisplay(body, true)
+	return WithDisplay(body, true)
 }
 
-// withDisplay is body with thinking.display left out, or (not all) only a
+// WithDisplay is body with thinking.display left out, or (not all) only a
 // value beyond summarized and omitted: "highlights" as "summarized", the
 // thinking still shown; "updates", or any other, left out, as Claude Code
 // itself sends it again.
-func withDisplay(body []byte, all bool) []byte {
+func WithDisplay(body []byte, all bool) []byte {
 	var v struct {
 		Thinking map[string]any `json:"thinking"`
 	}
@@ -236,16 +244,16 @@ func withDisplay(body []byte, all bool) []byte {
 	default:
 		delete(v.Thinking, "display")
 	}
-	return withFields(body, map[string]any{"thinking": v.Thinking})
+	return wirejson.WithFields(body, map[string]any{"thinking": v.Thinking})
 }
 
 // hasTurnEffort is a request with an output_config on one of its messages.
 func hasTurnEffort(body []byte) bool {
-	if !bodyHas(body, `"output_config"`) {
+	if !wirejson.BodyHas(body, `"output_config"`) {
 		return false
 	}
 	found := false
-	getIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
+	wirejson.GetIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
 		found = m.Get("output_config").Exists()
 		return !found
 	})
@@ -278,16 +286,16 @@ func withoutTurnEffort(body []byte) []byte {
 			continue
 		}
 		delete(m, "output_config")
-		if r := gjson.GetBytes(raw, "role").String(); r == "system" && emptyContent(gjson.GetBytes(raw, "content")) {
+		if r := gjson.GetBytes(raw, "role").String(); r == "system" && EmptyContent(gjson.GetBytes(raw, "content")) {
 			continue
 		}
-		b, err := marshalPlain(m)
+		b, err := wirejson.MarshalPlain(m)
 		if err != nil {
 			return body
 		}
 		out = append(out, b)
 	}
-	return withFields(body, map[string]any{"messages": out})
+	return wirejson.WithFields(body, map[string]any{"messages": out})
 }
 
 // withSystemOnTop is body with no system message inside messages: the text
@@ -295,7 +303,7 @@ func withoutTurnEffort(body []byte) []byte {
 // none (a turn's effort alone) is left out. The other messages stay as they
 // were sent.
 func withSystemOnTop(body []byte) []byte {
-	if !bodyHas(body, `"system"`) {
+	if !wirejson.BodyHas(body, `"system"`) {
 		return body
 	}
 	var v struct {
@@ -344,7 +352,7 @@ func withSystemOnTop(body []byte) []byte {
 		}
 		fields["system"] = append(top, moved...)
 	}
-	return withFields(body, fields)
+	return wirejson.WithFields(body, fields)
 }
 
 // deferredBlock is a message block of Claude Code's deferred tools.
@@ -352,17 +360,17 @@ func deferredBlock(typ string) bool {
 	return typ == "tool_addition" || typ == "tool_removal" || typ == "tool_reference"
 }
 
-// hasDeferredTools is a request with a deferred-tool block in a message's
+// HasDeferredTools is a request with a deferred-tool block in a message's
 // content, or with a tool_definition in a tool_result's — the ToolSearch
 // answer of newer Claude Code builds, which an endpoint that refuses the
 // blocks refuses there too (#5404). A tool_reference inside a tool_result
 // (ToolSearch's older answer) is not one.
-func hasDeferredTools(body []byte) bool {
-	if !bodyHas(body, `"tool_addition"`) && !bodyHas(body, `"tool_removal"`) && !bodyHas(body, `"tool_reference"`) && !bodyHas(body, `"tool_definition"`) {
+func HasDeferredTools(body []byte) bool {
+	if !wirejson.BodyHas(body, `"tool_addition"`) && !wirejson.BodyHas(body, `"tool_removal"`) && !wirejson.BodyHas(body, `"tool_reference"`) && !wirejson.BodyHas(body, `"tool_definition"`) {
 		return false
 	}
 	found := false
-	getIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
+	wirejson.GetIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
 		m.Get("content").ForEach(func(_, b gjson.Result) bool {
 			found = deferredBlock(b.Get("type").String()) ||
 				b.Get("type").String() == "tool_result" && strings.Contains(b.Get("content").Raw, `"tool_definition"`)
@@ -373,7 +381,7 @@ func hasDeferredTools(body []byte) bool {
 	return found
 }
 
-// withoutDeferredTools is body without the deferred-tool blocks in its
+// WithoutDeferredTools is body without the deferred-tool blocks in its
 // messages, and without a message they leave empty. Definitions carried
 // only inline join the request's own tools list; a definition already on
 // that list wins. A tool_result's tool_reference stays: it is
@@ -381,8 +389,8 @@ func hasDeferredTools(body []byte) bool {
 // a tool_result's content (a ToolSearch answer carrying the definition
 // itself, #5404) joins the tools as its block goes as the reference a
 // tool_result takes. A body with none is sent as it was.
-func withoutDeferredTools(body []byte) []byte {
-	if !hasDeferredTools(body) {
+func WithoutDeferredTools(body []byte) []byte {
+	if !HasDeferredTools(body) {
 		return body
 	}
 	var v struct {
@@ -440,12 +448,12 @@ func withoutDeferredTools(body []byte) []byte {
 		if json.Unmarshal(raw, &m) != nil {
 			return body
 		}
-		content, err := marshalPlain(kept)
+		content, err := wirejson.MarshalPlain(kept)
 		if err != nil {
 			return body
 		}
 		m["content"] = content
-		b, err := marshalPlain(m)
+		b, err := wirejson.MarshalPlain(m)
 		if err != nil {
 			return body
 		}
@@ -455,7 +463,7 @@ func withoutDeferredTools(body []byte) []byte {
 	if len(tools) != len(v.Tools) {
 		fields["tools"] = tools
 	}
-	return withFields(body, fields)
+	return wirejson.WithFields(body, fields)
 }
 
 // resultDefinitionRef is a tool_result whose content carries a
@@ -492,18 +500,18 @@ func resultDefinitionRef(b gjson.Result, have map[string]bool) (json.RawMessage,
 			added = append(added, json.RawMessage(def.Raw))
 			have[name] = true
 		}
-		ref, err := marshalPlain(map[string]string{"type": "tool_reference", "tool_name": name})
+		ref, err := wirejson.MarshalPlain(map[string]string{"type": "tool_reference", "tool_name": name})
 		if err != nil {
 			return nil, nil
 		}
 		items = append(items, ref)
 	}
-	cb, err := marshalPlain(items)
+	cb, err := wirejson.MarshalPlain(items)
 	if err != nil {
 		return nil, nil
 	}
 	m["content"] = cb
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return nil, nil
 	}
@@ -527,11 +535,11 @@ func refsOnly(c gjson.Result) bool {
 // hasRefsOnlyResult is a request with a tool_result holding only
 // tool_reference blocks.
 func hasRefsOnlyResult(body []byte) bool {
-	if !bodyHas(body, `"tool_reference"`) {
+	if !wirejson.BodyHas(body, `"tool_reference"`) {
 		return false
 	}
 	found := false
-	getIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
+	wirejson.GetIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
 		m.Get("content").ForEach(func(_, b gjson.Result) bool {
 			found = b.Get("type").String() == "tool_result" && refsOnly(b.Get("content"))
 			return !found
@@ -541,10 +549,10 @@ func hasRefsOnlyResult(body []byte) bool {
 	return found
 }
 
-// withRefsSaid is body with a text block first in each tool_result that
+// WithRefsSaid is body with a text block first in each tool_result that
 // holds only tool_reference blocks, naming the tools they load; the
 // references stay after it. A body with none is sent as it was.
-func withRefsSaid(body []byte) []byte {
+func WithRefsSaid(body []byte) []byte {
 	if !hasRefsOnlyResult(body) {
 		return body
 	}
@@ -571,7 +579,7 @@ func withRefsSaid(body []byte) []byte {
 			}
 			var said []string
 			for _, r := range rc.Array() {
-				said = append(said, toolLoadedText(r.Get("tool_name").String()))
+				said = append(said, ToolLoadedText(r.Get("tool_name").String()))
 			}
 			content := []any{map[string]any{"type": "text", "text": strings.Join(said, "\n")}}
 			for _, r := range rc.Array() {
@@ -581,12 +589,12 @@ func withRefsSaid(body []byte) []byte {
 			if json.Unmarshal([]byte(b.Raw), &m) != nil {
 				return body
 			}
-			cb, err := marshalPlain(content)
+			cb, err := wirejson.MarshalPlain(content)
 			if err != nil {
 				return body
 			}
 			m["content"] = cb
-			nb, err := marshalPlain(m)
+			nb, err := wirejson.MarshalPlain(m)
 			if err != nil {
 				return body
 			}
@@ -601,37 +609,37 @@ func withRefsSaid(body []byte) []byte {
 		if json.Unmarshal(raw, &m) != nil {
 			return body
 		}
-		cb, err := marshalPlain(blocks)
+		cb, err := wirejson.MarshalPlain(blocks)
 		if err != nil {
 			return body
 		}
 		m["content"] = cb
-		nb, err := marshalPlain(m)
+		nb, err := wirejson.MarshalPlain(m)
 		if err != nil {
 			return body
 		}
 		out = append(out, nb)
 	}
-	return withFields(body, map[string]any{"messages": out})
+	return wirejson.WithFields(body, map[string]any{"messages": out})
 }
 
-// refsRefused is a refusal that names tool_reference other than as what
+// RefsRefused is a refusal that names tool_reference other than as what
 // the endpoint expected.
-func refsRefused(errBody []byte) bool {
-	if !bodyHas(errBody, "tool_reference") {
+func RefsRefused(errBody []byte) bool {
+	if !wirejson.BodyHas(errBody, "tool_reference") {
 		return false
 	}
 	return refsNamed.Match(refsExpected.ReplaceAll(errBody, nil))
 }
 
-// hasResultRefs is a request with a tool_reference block in a
+// HasResultRefs is a request with a tool_reference block in a
 // tool_result's content.
-func hasResultRefs(body []byte) bool {
-	if !bodyHas(body, `"tool_reference"`) {
+func HasResultRefs(body []byte) bool {
+	if !wirejson.BodyHas(body, `"tool_reference"`) {
 		return false
 	}
 	found := false
-	getIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
+	wirejson.GetIn(body, "messages").ForEach(func(_, m gjson.Result) bool {
 		m.Get("content").ForEach(func(_, b gjson.Result) bool {
 			found = b.Get("type").String() == "tool_result" && holdsRef(b.Get("content"))
 			return !found
@@ -654,13 +662,13 @@ func holdsRef(c gjson.Result) bool {
 	return found
 }
 
-// withRefsAsText is body with each tool_reference block in a tool_result's
-// content as a text block saying the tool is loaded (toolLoadedText), and
+// WithRefsAsText is body with each tool_reference block in a tool_result's
+// content as a text block saying the tool is loaded (ToolLoadedText), and
 // the tools they name without defer_loading, offered from the start as the
 // endpoint can't load them by reference. The tool_use/tool_result pairing
 // stays. A body with none is sent as it was.
-func withRefsAsText(body []byte) []byte {
-	if !hasResultRefs(body) {
+func WithRefsAsText(body []byte) []byte {
+	if !HasResultRefs(body) {
 		return body
 	}
 	var v struct {
@@ -697,7 +705,7 @@ func withRefsAsText(body []byte) []byte {
 					continue // names nothing to say
 				}
 				named[name] = true
-				t, err := marshalPlain(map[string]string{"type": "text", "text": toolLoadedText(name)})
+				t, err := wirejson.MarshalPlain(map[string]string{"type": "text", "text": ToolLoadedText(name)})
 				if err != nil {
 					return body
 				}
@@ -707,12 +715,12 @@ func withRefsAsText(body []byte) []byte {
 			if json.Unmarshal([]byte(b.Raw), &m) != nil {
 				return body
 			}
-			cb, err := marshalPlain(content)
+			cb, err := wirejson.MarshalPlain(content)
 			if err != nil {
 				return body
 			}
 			m["content"] = cb
-			nb, err := marshalPlain(m)
+			nb, err := wirejson.MarshalPlain(m)
 			if err != nil {
 				return body
 			}
@@ -727,12 +735,12 @@ func withRefsAsText(body []byte) []byte {
 		if json.Unmarshal(raw, &m) != nil {
 			return body
 		}
-		cb, err := marshalPlain(blocks)
+		cb, err := wirejson.MarshalPlain(blocks)
 		if err != nil {
 			return body
 		}
 		m["content"] = cb
-		nb, err := marshalPlain(m)
+		nb, err := wirejson.MarshalPlain(m)
 		if err != nil {
 			return body
 		}
@@ -751,7 +759,7 @@ func withRefsAsText(body []byte) []byte {
 			return body
 		}
 		delete(m, "defer_loading")
-		nt, err := marshalPlain(m)
+		nt, err := wirejson.MarshalPlain(m)
 		if err != nil {
 			return body
 		}
@@ -761,5 +769,5 @@ func withRefsAsText(body []byte) []byte {
 	if toolsChanged {
 		fields["tools"] = tools
 	}
-	return withFields(body, fields)
+	return wirejson.WithFields(body, fields)
 }

@@ -1,9 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -12,24 +13,24 @@ import (
 // root of a tool schema. Messages requests are folded up front. Other
 // APIs are retried after a refusal and the requirement is remembered.
 
-// rootUnionRefusal is an upstream refusing a tool's parameters for a
+// RootUnionRefusal is an upstream refusing a tool's parameters for a
 // union at their root.
-var rootUnionRefusal = lazyre.New(`(?i)tool parameter root must be an object type|does not support oneOf, allOf, or anyOf at the top level|schema must have type .object. and not have .oneOf.|schema must be a JSON Schema of .type: \\?"object\\?".`)
+var RootUnionRefusal = lazyre.New(`(?i)tool parameter root must be an object type|does not support oneOf, allOf, or anyOf at the top level|schema must have type .object. and not have .oneOf.|schema must be a JSON Schema of .type: \\?"object\\?".`)
 
-// rootUnionRefused is how unfit remembers model refusing one.
-func rootUnionRefused(model string) string { return "root union\x00" + model }
+// RootUnionRefused is how unfit remembers model refusing one.
+func RootUnionRefused(model string) string { return "root union\x00" + model }
 
-// foldsRoots reports whether p's requests for model go with their tools'
+// FoldsRoots reports whether p's requests for model go with their tools'
 // parameters folded to an object root.
-func (s *Server) foldsRoots(p provider.Provider, model string, proto provider.Protocol) bool {
-	return proto == provider.Anthropic || !s.fits(p.ID, rootUnionRefused(model), proto)
+func FoldsRoots(u UnfitTracker, p provider.Provider, model string, proto provider.Protocol) bool {
+	return proto == provider.Anthropic || !u.Fits(p.ID, RootUnionRefused(model), proto)
 }
 
-// objectRootsBody is a Chat, Responses or Messages body whose function
+// ObjectRootsBody is a Chat, Responses or Messages body whose function
 // tools' parameters (a Messages tool's input_schema) have an object root,
 // and whether any was changed.
-func objectRootsBody(proto provider.Protocol, body []byte) ([]byte, bool) {
-	if (proto != provider.Chat && proto != provider.Responses && proto != provider.Anthropic) || !bodyHas(body, `Of"`) {
+func ObjectRootsBody(proto provider.Protocol, body []byte) ([]byte, bool) {
+	if (proto != provider.Chat && proto != provider.Responses && proto != provider.Anthropic) || !wirejson.BodyHas(body, `Of"`) {
 		return body, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -42,7 +43,7 @@ func objectRootsBody(proto provider.Protocol, body []byte) ([]byte, bool) {
 	if !foldTools(proto, tools) {
 		return body, false
 	}
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return body, false
 	}
@@ -84,12 +85,12 @@ func foldTools(proto provider.Protocol, tools []any) bool {
 	return changed
 }
 
-// objectRootsReq is a translated request whose tools' schemas have an
+// ObjectRootsReq is a translated request whose tools' schemas have an
 // object root, and whether any was changed.
-func objectRootsReq(req *Request) (*Request, bool) {
+func ObjectRootsReq(req *Request) (*Request, bool) {
 	var tools []Tool
 	for i, t := range req.Tools {
-		s := objectSchema(t.Schema)
+		s := ObjectSchema(t.Schema)
 		if bytes.Equal(s, t.Schema) {
 			continue
 		}

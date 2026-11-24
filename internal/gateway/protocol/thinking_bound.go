@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"crypto/sha256"
@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/tidwall/gjson"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -35,31 +37,38 @@ import (
 // the agent wrote them. Only Claude's refusal text starts it, so no other
 // vendor's request changes.
 
-// boundRefusal is Claude's refusal of a thinking block it didn't sign for
+// BoundRefusal is Claude's refusal of a thinking block it didn't sign for
 // this conversation or account: the signature's wording, the newer
 // binding's, and a redacted_thinking block's.
-var boundRefusal = lazyre.New("(?i)invalid `?signature`? in `?thinking`? block|bound to a different conversation|not created in this conversation|invalid data in `?redacted_thinking`? block")
+var BoundRefusal = lazyre.New("(?i)invalid `?signature`? in `?thinking`? block|bound to a different conversation|not created in this conversation|invalid data in `?redacted_thinking`? block")
 
-// boundAt is where the refusal says the block is: messages.<m>.content.<b>.
-var boundAt = lazyre.New(`messages\.(\d+)\.content\.(\d+)`)
+// BoundAt is where the refusal says the block is: messages.<m>.content.<b>.
+var BoundAt = lazyre.New(`messages\.(\d+)\.content\.(\d+)`)
 
-// thinkingRefusedMost bounds the signatures remembered; past it the
+// ThinkingRefusedMost bounds the signatures remembered; past it the
 // memory starts again, and a conversation still going is mended by one
 // more refusal.
-const thinkingRefusedMost = 1 << 14
+const ThinkingRefusedMost = 1 << 14
 
-// thinkingOwner is who a refusal is remembered for: the provider, and the
+// RefusedThinking remembers thinking block signatures refused per provider and
+// account, enforcing the ThinkingRefusedMost cap under its own mutex.
+type RefusedThinking struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+// ThinkingOwner is who a refusal is remembered for: the provider, and the
 // account signed in to it.
-func thinkingOwner(p provider.Provider) string {
+func ThinkingOwner(p provider.Provider) string {
 	if p.Account != nil {
 		return p.ID + "\x00" + p.Account.User
 	}
 	return p.ID
 }
 
-// thinkingKey names a thinking or redacted_thinking block by its
+// ThinkingKey names a thinking or redacted_thinking block by its
 // signature (a redacted block's data), or its text where it has neither.
-func thinkingKey(b gjson.Result) string {
+func ThinkingKey(b gjson.Result) string {
 	k := b.Get("signature").String()
 	if k == "" {
 		k = b.Get("data").String()
@@ -76,50 +85,52 @@ func isThinkingBlock(b gjson.Result) bool {
 	return t == "thinking" || t == "redacted_thinking"
 }
 
-// thinkingRefused tells whether p refused the block with key.
-func (s *Server) thinkingRefused(owner, key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.refusedThinking[owner+"\x00"+key]
+// Has reports whether owner refused the block with key.
+func (r *RefusedThinking) Has(owner, key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.seen[owner+"\x00"+key]
 }
 
-func (s *Server) refuseThinking(owner string, keys []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.refusedThinking == nil || len(s.refusedThinking)+len(keys) > thinkingRefusedMost {
-		s.refusedThinking = make(map[string]bool)
+// Record marks keys as refused by owner, resetting the cache if adding keys
+// would exceed ThinkingRefusedMost.
+func (r *RefusedThinking) Record(owner string, keys []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen == nil || len(r.seen)+len(keys) > ThinkingRefusedMost {
+		r.seen = make(map[string]bool)
 	}
 	for _, k := range keys {
-		s.refusedThinking[owner+"\x00"+k] = true
+		r.seen[owner+"\x00"+k] = true
 	}
 }
 
-// withoutRefusedThinking is a Messages body without the thinking blocks p
-// refused before; an assistant message left with nothing goes too. A body
-// with none of them goes byte for byte.
-func (s *Server) withoutRefusedThinking(p provider.Provider, body []byte) []byte {
-	if !bodyHas(body, `thinking"`) {
+// WithoutRefused is a Messages body without the thinking blocks p refused
+// before; an assistant message left with nothing goes too. A body with none of
+// them goes byte for byte.
+func (r *RefusedThinking) WithoutRefused(p provider.Provider, body []byte) []byte {
+	if !wirejson.BodyHas(body, `thinking"`) {
 		return body
 	}
-	owner := thinkingOwner(p)
-	s.mu.Lock()
-	none := len(s.refusedThinking) == 0
-	s.mu.Unlock()
+	owner := ThinkingOwner(p)
+	r.mu.Lock()
+	none := len(r.seen) == 0
+	r.mu.Unlock()
 	if none {
 		return body
 	}
-	return withoutThinkingBlocks(body, func(_, _ int, b gjson.Result) bool {
-		return s.thinkingRefused(owner, thinkingKey(b))
+	return WithoutThinkingBlocks(body, func(_, _ int, b gjson.Result) bool {
+		return r.Has(owner, ThinkingKey(b))
 	})
 }
 
-// withoutThinkingBlocks leaves out of a Messages body each thinking or
+// WithoutThinkingBlocks leaves out of a Messages body each thinking or
 // redacted_thinking block drop says to, at message m, block i, and an
 // assistant message that had only those.
-func withoutThinkingBlocks(body []byte, drop func(m, i int, b gjson.Result) bool) []byte {
+func WithoutThinkingBlocks(body []byte, drop func(m, i int, b gjson.Result) bool) []byte {
 	var q map[string]json.RawMessage
 	var msgs []json.RawMessage
-	if decodeJSON(body, &q) != nil || decodeJSON(q["messages"], &msgs) != nil {
+	if wirejson.Decode(body, &q) != nil || wirejson.Decode(q["messages"], &msgs) != nil {
 		return body
 	}
 	out := make([]json.RawMessage, 0, len(msgs))
@@ -148,7 +159,7 @@ func withoutThinkingBlocks(body []byte, drop func(m, i int, b gjson.Result) bool
 			continue
 		}
 		var m map[string]json.RawMessage
-		if decodeJSON(raw, &m) != nil {
+		if wirejson.Decode(raw, &m) != nil {
 			out = append(out, raw)
 			continue
 		}
@@ -170,21 +181,21 @@ func withoutThinkingBlocks(body []byte, drop func(m, i int, b gjson.Result) bool
 	return b
 }
 
-// refuseBoundThinking reads a 400 from an Anthropic upstream: when it is
-// Claude refusing a thinking block's signature, the block it names and
-// every thinking block after it in body (as forwardOnce sends it, without
-// those refused before) are remembered as refused by p. fresh is whether
-// any was new, so asking again can go otherwise.
-func (s *Server) refuseBoundThinking(p provider.Provider, errBody, body []byte) (fresh bool) {
-	if !boundRefusal.Match(errBody) {
+// RefuseBound reads a 400 from an Anthropic upstream: when it is Claude
+// refusing a thinking block's signature, the block it names and every thinking
+// block after it in body (as forwardOnce sends it, without those refused
+// before) are remembered as refused by p. fresh is whether any was new, so
+// asking again can go otherwise.
+func (r *RefusedThinking) RefuseBound(u UnfitTracker, p provider.Provider, errBody, body []byte) (fresh bool) {
+	if !BoundRefusal.Match(errBody) {
 		return false
 	}
-	sent := s.withoutForeignThinking(p, s.withoutRefusedThinking(p, body))
+	sent := WithoutForeignThinkingIf(u, p, r.WithoutRefused(p, body))
 	msgs := gjson.GetBytes(sent, "messages").Array()
 	// from the block named, or from the start when it names none, or one
 	// that isn't a thinking block in what was sent
 	fromM, fromB := 0, 0
-	if at := boundAt.FindSubmatch(errBody); at != nil {
+	if at := BoundAt.FindSubmatch(errBody); at != nil {
 		m, _ := strconv.Atoi(string(at[1]))
 		b, _ := strconv.Atoi(string(at[2]))
 		if m < len(msgs) {
@@ -193,14 +204,14 @@ func (s *Server) refuseBoundThinking(p provider.Provider, errBody, body []byte) 
 			}
 		}
 	}
-	owner := thinkingOwner(p)
+	owner := ThinkingOwner(p)
 	var keys []string
 	for mi := fromM; mi < len(msgs); mi++ {
 		for bi, b := range msgs[mi].Get("content").Array() {
 			if mi == fromM && bi < fromB || !isThinkingBlock(b) {
 				continue
 			}
-			if k := thinkingKey(b); !s.thinkingRefused(owner, k) {
+			if k := ThinkingKey(b); !r.Has(owner, k) {
 				keys = append(keys, k)
 			}
 		}
@@ -208,7 +219,7 @@ func (s *Server) refuseBoundThinking(p provider.Provider, errBody, body []byte) 
 	if len(keys) == 0 {
 		return false
 	}
-	s.refuseThinking(owner, keys)
+	r.Record(owner, keys)
 	return true
 }
 
@@ -242,22 +253,26 @@ func (s *Server) refuseBoundThinking(p provider.Provider, errBody, body []byte) 
 // signature), gets the body byte for byte, and so does a model that asked
 // for its tool turns' thinking back (thinking_back.go: DeepSeek behind a
 // name that doesn't say so), whose filled-in blocks are signed empty.
-func (s *Server) withoutForeignThinking(p provider.Provider, body []byte) []byte {
-	if !s.fits(p.ID, thinkingBackNeeded(modelOf(body)), provider.Anthropic) {
+// WithoutForeignThinkingIf drops foreign thinking blocks unless u remembers
+// that p's model asked for its tool turns' thinking back.
+func WithoutForeignThinkingIf(u UnfitTracker, p provider.Provider, body []byte) []byte {
+	if !u.Fits(p.ID, ThinkingBackNeeded(wirejson.ModelOf(body)), provider.Anthropic) {
 		return body
 	}
-	return withoutForeignThinking(p, body)
+	return WithoutForeignThinking(p, body)
 }
 
-func withoutForeignThinking(p provider.Provider, body []byte) []byte {
-	if !bodyHas(body, `"signature"`) && !thinkingTyped.Match(body) {
+// WithoutForeignThinking leaves DeepSeek UUID-signed and empty-signature
+// thinking blocks out of a request to an upstream serving Claude.
+func WithoutForeignThinking(p provider.Provider, body []byte) []byte {
+	if !wirejson.BodyHas(body, `"signature"`) && !thinkingTyped.Match(body) {
 		return body
 	}
-	model := modelOf(body)
-	if anthropicReplaysThinking(p.VendorHost(), model) || p.VendorHost() != "api.anthropic.com" && !anthropicModel.MatchString(model) {
+	model := wirejson.ModelOf(body)
+	if AnthropicReplaysThinking(p.VendorHost(), model) || p.VendorHost() != "api.anthropic.com" && !AnthropicModel.MatchString(model) {
 		return body
 	}
-	return withoutThinkingBlocks(body, func(_, _ int, b gjson.Result) bool {
+	return WithoutThinkingBlocks(body, func(_, _ int, b gjson.Result) bool {
 		if b.Get("type").String() != "thinking" {
 			return false
 		}

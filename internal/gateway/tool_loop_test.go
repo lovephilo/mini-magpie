@@ -277,7 +277,7 @@ func TestToolLoopSums(t *testing.T) {
 		if !ok {
 			t.Fatal("no exchange")
 		}
-		return e.sum
+		return e.Sum
 	}
 	base := sum(call("a", "read", `{"path":"x","limit":2}`), result("a", "Wall time: 0.0246 seconds\nOutput:\nfn x()"))
 	same := []uint64{

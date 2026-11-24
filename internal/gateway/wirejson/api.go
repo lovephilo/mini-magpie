@@ -36,6 +36,15 @@ func ModelOf(body []byte) string {
 	return v.Model
 }
 
+// StreamOf reports whether a JSON request body asks for a streamed reply.
+func StreamOf(body []byte) bool {
+	var v struct {
+		Stream bool `json:"stream"`
+	}
+	_ = decodeJSON(body, &v)
+	return v.Stream
+}
+
 // Valid reports whether data is valid JSON.
 func Valid(data []byte) bool { return jsonValid(data) }
 

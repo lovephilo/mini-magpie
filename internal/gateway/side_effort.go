@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
@@ -108,15 +109,7 @@ func SearchEfforts() []string {
 // sent with: its usual limit with room for the thinking above it, so a
 // level picked higher doesn't spend the reply on thinking and leave no
 // answer. The model's own limit still caps it (withMaxOutput).
-func replyRoom(usual int, effort string) int {
-	switch effort {
-	case "", "none":
-		return usual
-	case "minimal":
-		return usual + 1024
-	}
-	return usual + budgetOf(effortOf(effort))
-}
+func replyRoom(usual int, effort string) int { return protocol.ReplyRoom(usual, effort) }
 
 // SideEffort is the level a call magpie makes on its own with model is
 // asked at when want is picked for it: want fitted to the model's own

@@ -1,9 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"strings"
 	"unicode"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/tidwall/gjson"
 )
@@ -18,30 +19,30 @@ import (
 
 // Languages a gateway text is written in.
 const (
-	langEN   = "en"
-	langZH   = "zh"
-	langZHTW = "zh-TW"
-	langJA   = "ja"
-	langKO   = "ko"
-	langDE   = "de"
+	LangEN   = "en"
+	LangZH   = "zh"
+	LangZHTW = "zh-TW"
+	LangJA   = "ja"
+	LangKO   = "ko"
+	LangDE   = "de"
 )
 
 // langSample is how much of the user's newest words are read: enough for
 // a few asks, little next to a request that carries a whole conversation.
 const langSample = 4000
 
-// conversationLang is the language the user writes body's conversation
+// ConversationLang is the language the user writes body's conversation
 // in, from the user's own words, newest first: not the agent's prompt, a
 // tool's output (a file read, a log) or what the agent adds to a user turn
 // in a tag of its own (<system-reminder>, <environment_context>).
-func conversationLang(from provider.Protocol, body []byte) string {
-	return langOf(langWords(from, body))
+func ConversationLang(from provider.Protocol, body []byte) string {
+	return LangOf(langWords(from, body))
 }
 
 // langWords is up to langSample runes of the user's words in body, the
 // newest first.
 func langWords(from provider.Protocol, body []byte) string {
-	list := getIn(body, conversationKey[from])
+	list := wirejson.GetIn(body, ConversationKey[from])
 	if list.Type == gjson.String { // Responses' input as one string
 		return keptWords(list.String())
 	}
@@ -119,8 +120,8 @@ func wordSet(s string) map[string]bool {
 	return m
 }
 
-// langOf is the language s is written in, by its script.
-func langOf(s string) string {
+// LangOf is the language s is written in, by its script.
+func LangOf(s string) string {
 	var han, kana, hangul, simp, trad int
 	for _, r := range s {
 		switch {
@@ -141,14 +142,14 @@ func langOf(s string) string {
 	// make the conversation that language
 	switch {
 	case kana >= 2:
-		return langJA
+		return LangJA
 	case hangul >= 2:
-		return langKO
+		return LangKO
 	case han >= 2:
 		if trad > simp {
-			return langZHTW
+			return LangZHTW
 		}
-		return langZH
+		return LangZH
 	}
 	de, en := 0, 0
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) }) {
@@ -163,7 +164,7 @@ func langOf(s string) string {
 		}
 	}
 	if de >= 2 && de > en {
-		return langDE
+		return LangDE
 	}
-	return langEN
+	return LangEN
 }

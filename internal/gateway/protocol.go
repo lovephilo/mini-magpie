@@ -3,11 +3,13 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/provider"
+	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/tidwall/gjson"
 )
 
@@ -83,6 +85,8 @@ type (
 	searchTidy        = protocol.SearchTidy
 	sigTidy           = protocol.SigTidy
 	wireAt            = protocol.WireAt
+	voidRooms         = protocol.VoidRooms
+	refusedThinking   = protocol.RefusedThinking
 )
 
 const (
@@ -648,6 +652,246 @@ func tokenFloor(msg []byte) int { return protocol.TokenFloor(msg) }
 func withTokenFloor(body []byte, floor int) ([]byte, bool) {
 	return protocol.WithTokenFloor(body, floor)
 }
+
+// serverUnfit adapts *Server's unfit tracker to protocol.UnfitTracker.
+type serverUnfit struct{ s *Server }
+
+func (u serverUnfit) Fits(providerID, key string, proto provider.Protocol) bool {
+	return u.s.fits(providerID, key, proto)
+}
+
+func (u serverUnfit) MarkUnfit(providerID, key string, proto provider.Protocol) {
+	u.s.markUnfit(providerID, key, proto)
+}
+
+// Anthropic adaptive shape refusals (protocol/anthropic_shapes.go).
+const shapeRefs = protocol.ShapeRefs
+
+func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
+	return protocol.RefuseShapes(serverUnfit{s}, p, errBody, body)
+}
+func (s *Server) withoutRefusedShapes(p provider.Provider, body []byte) []byte {
+	return protocol.WithoutRefusedShapes(serverUnfit{s}, p, body)
+}
+func withoutForeignDisplay(body []byte) []byte { return protocol.WithoutForeignDisplay(body) }
+func withDisplay(body []byte, all bool) []byte { return protocol.WithDisplay(body, all) }
+func hasDeferredTools(body []byte) bool        { return protocol.HasDeferredTools(body) }
+func withoutDeferredTools(body []byte) []byte  { return protocol.WithoutDeferredTools(body) }
+func withRefsSaid(body []byte) []byte          { return protocol.WithRefsSaid(body) }
+func refsRefused(errBody []byte) bool          { return protocol.RefsRefused(errBody) }
+func hasResultRefs(body []byte) bool           { return protocol.HasResultRefs(body) }
+func withRefsAsText(body []byte) []byte        { return protocol.WithRefsAsText(body) }
+
+// Anthropic beta header filtering (protocol/betas.go).
+func askedBetas(in http.Header) []string { return protocol.AskedBetas(in) }
+func betaKey(beta string) string         { return protocol.BetaKey(beta) }
+func (s *Server) betas(p provider.Provider, asked []string) []string {
+	return protocol.Betas(serverUnfit{s}, p, asked)
+}
+func (s *Server) fitUserBetas(p provider.Provider, h http.Header) {
+	protocol.FitUserBetas(serverUnfit{s}, p, h)
+}
+func (s *Server) refuseBetas(p provider.Provider, errBody []byte) []string {
+	return protocol.RefuseBetas(serverUnfit{s}, p, errBody)
+}
+
+// Output limits and void-room recovery (protocol/maxoutput.go).
+const (
+	leastReplyLeft    = protocol.LeastReplyLeft
+	thinkingRoomBelow = protocol.ThinkingRoomBelow
+	voidRoomUnknown   = protocol.VoidRoomUnknown
+)
+
+func outputLimit(p provider.Provider, model string) int { return protocol.OutputLimit(p, model) }
+func userOutput(p provider.Provider, model string) int  { return protocol.UserOutput(p, model) }
+func askedOutput(p provider.Provider, model string) int { return protocol.AskedOutput(p, model) }
+func withMaxOutput(proto provider.Protocol, body []byte, limit int) []byte {
+	return protocol.WithMaxOutput(proto, body, limit)
+}
+func replyLeft(msg []byte) int { return protocol.ReplyLeft(msg) }
+func roomedOutput(n, window, promptTokens int) int {
+	return protocol.RoomedOutput(n, window, promptTokens)
+}
+func contextOf(p provider.Provider, model string) int { return protocol.ContextOf(p, model) }
+func withReplyCap(proto provider.Protocol, body []byte, limit int) ([]byte, bool) {
+	return protocol.WithReplyCap(proto, body, limit)
+}
+func namesOutput(proto provider.Protocol, body []byte) bool { return protocol.NamesOutput(proto, body) }
+func shortByDefault(p provider.Provider) bool               { return protocol.ShortByDefault(p) }
+func withOwnOutput(p provider.Provider, model string, proto provider.Protocol, body []byte) []byte {
+	return protocol.WithOwnOutput(p, model, proto, body)
+}
+func fillsOutput(p provider.Provider, to provider.Protocol) bool {
+	return protocol.FillsOutput(p, to)
+}
+func outputFieldRefused(status int, body []byte) bool {
+	return protocol.OutputFieldRefused(status, body)
+}
+func outputFillRefused(model string) string { return protocol.OutputFillRefused(model) }
+func thinksByDefault(p provider.Provider, model string) bool {
+	return protocol.ThinksByDefault(p, model)
+}
+func namesReasoning(proto provider.Protocol, body []byte) bool {
+	return protocol.NamesReasoning(proto, body)
+}
+func withThinkingRoom(p provider.Provider, model string, proto provider.Protocol, body []byte) []byte {
+	return protocol.WithThinkingRoom(p, model, proto, body)
+}
+func voidRoom(p provider.Provider, model string, spent int) int {
+	return protocol.VoidRoom(p, model, spent)
+}
+func (s *Server) noteVoid(p provider.Provider, model string, spent int) bool {
+	return s.voidRooms.Note(p, model, spent)
+}
+func (s *Server) voidRoomOf(providerID, model string) int {
+	return s.voidRooms.Of(providerID, model)
+}
+func (s *Server) forgetVoidRoom(providerID, model string) {
+	s.voidRooms.Forget(providerID, model)
+}
+func (s *Server) withVoidRoom(p provider.Provider, model string, proto provider.Protocol, body []byte) ([]byte, bool) {
+	return s.voidRooms.Apply(p, model, proto, body)
+}
+
+// Root-union tool schema folding (protocol/object_root.go).
+var rootUnionRefusal = protocol.RootUnionRefusal
+
+func rootUnionRefused(model string) string { return protocol.RootUnionRefused(model) }
+func (s *Server) foldsRoots(p provider.Provider, model string, proto provider.Protocol) bool {
+	return protocol.FoldsRoots(serverUnfit{s}, p, model, proto)
+}
+func objectRootsBody(proto provider.Protocol, body []byte) ([]byte, bool) {
+	return protocol.ObjectRootsBody(proto, body)
+}
+func objectRootsReq(req *Request) (*Request, bool) { return protocol.ObjectRootsReq(req) }
+
+// Codex metadata passthrough refusal stripping (protocol/passthrough_refused.go).
+const passthroughKey = protocol.PassthroughKey
+
+func refusedPassthrough(msg []byte) (string, bool) { return protocol.RefusedPassthrough(msg) }
+func passthroughRefused(field string) string       { return protocol.PassthroughRefused(field) }
+func withoutPassthrough(body []byte, field string) ([]byte, bool) {
+	return protocol.WithoutPassthrough(body, field)
+}
+func withoutPassthroughIf(body []byte, drop func(field string) bool) ([]byte, bool) {
+	return protocol.WithoutPassthroughIf(body, drop)
+}
+func (s *Server) withoutRefusedPassthrough(providerID string, proto provider.Protocol, body []byte) []byte {
+	return protocol.WithoutRefusedPassthrough(serverUnfit{s}, providerID, proto, body)
+}
+
+// Conversation language & cross-turn tool loop guard (protocol/reply_lang.go, protocol/tool_loop.go).
+const (
+	langEN          = protocol.LangEN
+	langZH          = protocol.LangZH
+	langZHTW        = protocol.LangZHTW
+	langJA          = protocol.LangJA
+	langKO          = protocol.LangKO
+	langDE          = protocol.LangDE
+	toolLoopRepeats = protocol.ToolLoopRepeats
+	toolLoopWho     = protocol.ToolLoopWho
+	tailItems       = protocol.TailItems
+)
+
+var (
+	conversationKey = protocol.ConversationKey
+	toolLoopNotices = protocol.ToolLoopNotices
+)
+
+type (
+	toolLoop = protocol.ToolLoop
+	exchange = protocol.Exchange
+)
+
+func conversationLang(from provider.Protocol, body []byte) string {
+	return protocol.ConversationLang(from, body)
+}
+func langOf(s string) string                            { return protocol.LangOf(s) }
+func mayLoop(from provider.Protocol, body []byte) bool  { return protocol.MayLoop(from, body) }
+func tailOf(from provider.Protocol, body []byte) []byte { return protocol.TailOf(from, body) }
+func toolLoopOf(msgs []Message) (toolLoop, bool)        { return protocol.ToolLoopOf(msgs) }
+func exchangeOf(asked, said []Part) (exchange, bool)    { return protocol.ExchangeOf(asked, said) }
+
+func (s *Server) stoppedToolLoop(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) bool {
+	if settings.Shared().NoLoopGuard || !mayLoop(from, body) {
+		return false
+	}
+	req, err := parse(from, tailOf(from, body))
+	if err != nil {
+		return false // serve says what is wrong with it
+	}
+	loop, ok := toolLoopOf(req.Messages)
+	if !ok {
+		return false
+	}
+	why := loop.Why()
+	s.answeredHere(r, from, body, toolLoopWho, why, func() {
+		writeLocalText(w, from, req, loop.Notice(conversationLang(from, body)))
+	})
+	return true
+}
+
+func writeLocalText(w http.ResponseWriter, from provider.Protocol, req *Request, text string) {
+	events := make(chan Event, 4)
+	events <- Event{Kind: KStart, MsgID: fmt.Sprintf("msg_magpie_%d", time.Now().UnixNano()), Model: req.Model}
+	events <- Event{Kind: KText, Text: text}
+	events <- Event{Kind: KStop, Stop: "stop"}
+	close(events)
+	relayStatus(w, from, "magpie", req, events, &Usage{}, func() {})
+}
+
+// Stream-only refusal, thinking-back, bound-thinking, thinking-needed, unknown-model.
+func streamOnlyRefused(model string) string { return protocol.StreamOnlyRefused(model) }
+func refusesWhole(proto provider.Protocol, body, reply []byte) bool {
+	return protocol.RefusesWhole(proto, body, reply)
+}
+
+var (
+	thinkingBackRefusal   = protocol.ThinkingBackRefusal
+	boundRefusal          = protocol.BoundRefusal
+	boundAt               = protocol.BoundAt
+	thinkingNeededRefusal = protocol.ThinkingNeededRefusal
+)
+
+func reasoningBackRefused(body []byte) bool  { return protocol.ReasoningBackRefused(body) }
+func thinkingBackNeeded(model string) string { return protocol.ThinkingBackNeeded(model) }
+func (s *Server) withThinkingBack(p provider.Provider, to provider.Protocol, body []byte) []byte {
+	return protocol.WithThinkingBack(serverUnfit{s}, p, to, body)
+}
+func fillThinkingBack(to provider.Protocol, body []byte) []byte {
+	return protocol.FillThinkingBack(to, body)
+}
+func (s *Server) refuseThinkingBack(p provider.Provider, to provider.Protocol, body []byte, res *http.Response) bool {
+	return protocol.RefuseThinkingBack(serverUnfit{s}, p, to, body, res)
+}
+
+func thinkingOwner(p provider.Provider) string { return protocol.ThinkingOwner(p) }
+func thinkingKey(b gjson.Result) string        { return protocol.ThinkingKey(b) }
+func withoutThinkingBlocks(body []byte, drop func(m, i int, b gjson.Result) bool) []byte {
+	return protocol.WithoutThinkingBlocks(body, drop)
+}
+func (s *Server) withoutRefusedThinking(p provider.Provider, body []byte) []byte {
+	return s.refusedThinking.WithoutRefused(p, body)
+}
+func (s *Server) refuseBoundThinking(p provider.Provider, errBody, body []byte) bool {
+	return s.refusedThinking.RefuseBound(serverUnfit{s}, p, errBody, body)
+}
+func (s *Server) withoutForeignThinking(p provider.Provider, body []byte) []byte {
+	return protocol.WithoutForeignThinkingIf(serverUnfit{s}, p, body)
+}
+func withoutForeignThinking(p provider.Provider, body []byte) []byte {
+	return protocol.WithoutForeignThinking(p, body)
+}
+
+const neededBudget = protocol.NeededBudget
+
+func thinkingNeeded(model string) string             { return protocol.ThinkingNeeded(model) }
+func withThinkingEnabled(body []byte) ([]byte, bool) { return protocol.WithThinkingEnabled(body) }
+func (s *Server) markThinkingNeeded(p provider.Provider, to provider.Protocol, model, wire string) {
+	protocol.MarkThinkingNeeded(serverUnfit{s}, p, to, model, wire)
+}
+
+func unknownModel(asked, what string) string { return protocol.UnknownModel(asked, what) }
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

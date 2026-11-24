@@ -1,6 +1,8 @@
-package gateway
+package protocol
 
 import (
+	"github.com/lovephilo/mini-magpie/internal/catalog"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -12,12 +14,12 @@ import (
 // whole reply (translate), and so from then on, as a custom tool turned
 // away is (custom_tool.go).
 
-// streamOnlyRefused is how unfit remembers model's backend answering only
+// StreamOnlyRefused is how unfit remembers model's backend answering only
 // streamed requests.
-func streamOnlyRefused(model string) string { return "stream only\x00" + model }
+func StreamOnlyRefused(model string) string { return "stream only\x00" + model }
 
-// refusesWhole is whether a 400's body says the request must ask for a
+// RefusesWhole is whether a 400's body says the request must ask for a
 // stream, while the client's body asked for one whole reply.
-func refusesWhole(proto provider.Protocol, body, reply []byte) bool {
-	return (proto == provider.Chat || proto == provider.Responses) && !streamOf(body) && provider.StreamRequired(wordsOf(reply))
+func RefusesWhole(proto provider.Protocol, body, reply []byte) bool {
+	return (proto == provider.Chat || proto == provider.Responses) && !wirejson.StreamOf(body) && provider.StreamRequired(catalog.Words(reply))
 }
