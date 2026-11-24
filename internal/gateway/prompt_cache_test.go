@@ -158,7 +158,7 @@ func TestChatUsageCache(t *testing.T) {
 		if err := json.Unmarshal([]byte(c.usage), &u); err != nil {
 			t.Fatal(err)
 		}
-		if got := u.usage(); got != c.want {
+		if got := u.Usage(); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 	}

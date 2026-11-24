@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -7,16 +7,18 @@ import (
 	"strings"
 
 	"github.com/lovephilo/mini-magpie/internal/provider"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // namespacedIn records the namespaced functions a Responses client offered
 // or previously called.
-func namespacedIn(body []byte) map[string]nsTool {
-	if !bodyHas(body, `"namespace"`) {
+func NamespacedIn(body []byte) map[string]NSTool {
+	if !wirejson.BodyHas(body, `"namespace"`) {
 		return nil
 	}
 	var q struct {
-		Tools []rTool         `json:"tools"`
+		Tools []ResponsesTool `json:"tools"`
 		Input json.RawMessage `json:"input"`
 	}
 	if json.Unmarshal(body, &q) != nil {
@@ -28,10 +30,10 @@ func namespacedIn(body []byte) map[string]nsTool {
 		Namespace string `json:"namespace"`
 	}
 	json.Unmarshal(q.Input, &items)
-	named := map[string]nsTool{}
+	named := map[string]NSTool{}
 	add := func(space, name string) {
-		if space != "" && space != liteNamespace && name != "" {
-			named[flatName(space, name)] = nsTool{Namespace: space, Name: name}
+		if space != "" && space != LiteNamespace && name != "" {
+			named[flatName(space, name)] = NSTool{Namespace: space, Name: name}
 		}
 	}
 	for _, t := range q.Tools {
@@ -56,18 +58,18 @@ func namespacedIn(body []byte) map[string]nsTool {
 
 // nsTidy marks sealed arguments and restores names changed for ChatGPT
 // in relayed Responses replies.
-type nsTidy struct {
-	named map[string]nsTool
-	// back maps a declared tool's name a ChatGPT account was given in its
+type NSTidy struct {
+	Named map[string]NSTool
+	// Back maps a declared tool's name a ChatGPT account was given in its
 	// place to the agent's own (codexRenamedIn)
-	back map[string]string
-	sse  bool
+	Back map[string]string
+	SSE  bool
 	buf  []byte
 }
 
-func (t *nsTidy) write(b []byte) []byte {
+func (t *NSTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
 	i := bytes.LastIndexByte(t.buf, '\n')
@@ -79,10 +81,10 @@ func (t *nsTidy) write(b []byte) []byte {
 	return out
 }
 
-func (t *nsTidy) flush() []byte {
+func (t *NSTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		if out, ok := t.restore(b); ok {
 			return out
 		}
@@ -91,7 +93,7 @@ func (t *nsTidy) flush() []byte {
 	return t.lines(b)
 }
 
-func (t *nsTidy) lines(b []byte) []byte {
+func (t *NSTidy) lines(b []byte) []byte {
 	if !t.carries(b) {
 		return append([]byte(nil), b...)
 	}
@@ -121,7 +123,7 @@ func (t *nsTidy) lines(b []byte) []byte {
 
 // restore is an event, or a whole reply, with its namespaced calls named
 // as Codex knows them, and whether there was one.
-func (t *nsTidy) restore(data []byte) ([]byte, bool) {
+func (t *NSTidy) restore(data []byte) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var ev map[string]any
@@ -147,7 +149,7 @@ func (t *nsTidy) restore(data []byte) ([]byte, bool) {
 	if !changed {
 		return nil, false
 	}
-	nb, err := marshalPlain(ev)
+	nb, err := wirejson.MarshalPlain(ev)
 	if err != nil {
 		return nil, false
 	}
@@ -156,15 +158,15 @@ func (t *nsTidy) restore(data []byte) ([]byte, bool) {
 
 // carries reports whether b may hold a function or custom tool call whose
 // name can be restored.
-func (t *nsTidy) carries(b []byte) bool {
-	return bodyHas(b, `"function_call"`) || t.back != nil && bodyHas(b, `"custom_tool_call"`)
+func (t *NSTidy) carries(b []byte) bool {
+	return wirejson.BodyHas(b, `"function_call"`) || t.Back != nil && wirejson.BodyHas(b, `"custom_tool_call"`)
 }
 
 // call restores a tool name changed for ChatGPT or identifies which
 // arguments a namespaced function call sealed
 // (sealedArgs): Codex reads a namespaced call without the list as sealed,
 // and the plain-text task would reach its subagent as ciphertext.
-func (t *nsTidy) call(it map[string]any) bool {
+func (t *NSTidy) call(it map[string]any) bool {
 	if it == nil || it["type"] != "function_call" && it["type"] != "custom_tool_call" {
 		return false
 	}
@@ -173,11 +175,11 @@ func (t *nsTidy) call(it map[string]any) bool {
 		if it["type"] != "function_call" {
 			return false
 		}
-		for _, q := range t.named {
+		for _, q := range t.Named {
 			if q.Namespace == ns && q.Name == name {
 				if _, ok := it["encrypted_function_args"]; !ok {
 					args, _ := it["arguments"].(string)
-					if sealed, ok := sealedArgs(args); ok {
+					if sealed, ok := SealedArgs(args); ok {
 						it["encrypted_function_args"] = sealed
 						return true
 					}
@@ -187,7 +189,7 @@ func (t *nsTidy) call(it map[string]any) bool {
 		}
 		return false
 	}
-	if n, ok := t.back[name]; ok {
+	if n, ok := t.Back[name]; ok {
 		it["name"] = n
 		return true
 	}
@@ -205,7 +207,7 @@ func (t *nsTidy) call(it map[string]any) bool {
 // Codex delivers it sealed, which the relay opens again. ok is false when
 // the arguments say nothing yet (a stream's output_item.added, before
 // they come) or aren't a JSON object: the call goes on as it came.
-func sealedArgs(args string) ([]any, bool) {
+func SealedArgs(args string) ([]any, bool) {
 	var a map[string]any
 	if strings.TrimSpace(args) == "" || json.Unmarshal([]byte(args), &a) != nil || a == nil {
 		return nil, false
@@ -217,7 +219,7 @@ func sealedArgs(args string) ([]any, bool) {
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		if v, _ := a[k].(string); nativeSealedAgentPayload.MatchString(v) {
+		if v, _ := a[k].(string); NativeSealedAgentPayload.MatchString(v) {
 			sealed = append(sealed, k)
 		}
 	}
@@ -228,6 +230,6 @@ func sealedArgs(args string) ([]any, bool) {
 // ChatGPT account: it answers a namespaced call's seal itself, and its
 // replies go back as they came, never given the empty
 // encrypted_function_args a relay's are (#3183).
-func sealsItsOwn(p provider.Provider) bool {
-	return accountAgent(p) == "codex" || strings.HasSuffix(p.VendorHost(), "openai.com")
+func SealsItsOwn(p provider.Provider) bool {
+	return AccountAgent(p) == "codex" || strings.HasSuffix(p.VendorHost(), "openai.com")
 }

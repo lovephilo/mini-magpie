@@ -367,7 +367,7 @@ func TestTraceKeepsInflight(t *testing.T) {
 func TestAnthropicKeepaliveBeforeStartIsAComment(t *testing.T) {
 	t.Cleanup(setPingEvery(time.Hour))
 	rec := httptest.NewRecorder()
-	e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
+	e := &anthropicEncoder{W: newSSEWriter(rec), Model: "m"}
 	e.Keepalive()
 	e.Keepalive()
 	if body := rec.Body.String(); strings.Contains(body, "event:") || !strings.Contains(body, ": keepalive") {

@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/tidwall/gjson"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // Gemini's thought signatures on tool calls (#687). Gemini 3 signs the
@@ -51,55 +53,55 @@ const (
 	// own bytes, __tsr<n>__ for one that isn't canonical base64, its text.
 	// Ids magpie gave before #1536 have no n (__ts__, __tsr__); they are
 	// still read, with nothing to check them by.
-	sigMark = "__ts"
+	SigMark = "__ts"
 	sigRaw  = "r"
-	sigKept = "k"
-	sigEnd  = "__"
+	SigKept = "k"
+	SigEnd  = "__"
 )
 
 // signedID is a tool call's id carrying its thought signature.
-func signedID(id, sig string) string {
+func SignedID(id, sig string) string {
 	if sig == "" {
 		return id
 	}
 	if id == "" {
-		id = "call_" + newID()
+		id = "call_" + NewID()
 	}
-	if key := keepSignature(sig); key != "" {
-		return id + sigMark + sigKept + strconv.Itoa(len(key)) + sigEnd + key
+	if key := KeepSignature(sig); key != "" {
+		return id + SigMark + SigKept + strconv.Itoa(len(key)) + SigEnd + key
 	}
 	kind, enc := sigRaw, base64.RawURLEncoding.EncodeToString([]byte(sig))
 	if b, err := base64.StdEncoding.DecodeString(sig); err == nil && base64.StdEncoding.EncodeToString(b) == sig {
 		kind, enc = "", base64.RawURLEncoding.EncodeToString(b)
 	}
-	return id + sigMark + kind + strconv.Itoa(len(enc)) + sigEnd + enc
+	return id + SigMark + kind + strconv.Itoa(len(enc)) + SigEnd + enc
 }
 
 // unsignedID splits an id signedID made into the call's own id and its
 // signature; any other id, or one whose signature was cut short, comes
 // back as it is, with no signature.
-func unsignedID(id string) (string, string) {
+func UnsignedID(id string) (string, string) {
 	for at := 1; at < len(id); {
-		i := strings.Index(id[at:], sigMark)
+		i := strings.Index(id[at:], SigMark)
 		if i < 0 {
 			break
 		}
 		i += at
 		at = i + 1
-		rest := id[i+len(sigMark):]
+		rest := id[i+len(SigMark):]
 		raw := strings.HasPrefix(rest, sigRaw)
 		if raw {
 			rest = rest[len(sigRaw):]
 		}
-		kept := !raw && strings.HasPrefix(rest, sigKept)
+		kept := !raw && strings.HasPrefix(rest, SigKept)
 		if kept {
-			rest = rest[len(sigKept):]
+			rest = rest[len(SigKept):]
 		}
 		d := 0
 		for d < len(rest) && rest[d] >= '0' && rest[d] <= '9' {
 			d++
 		}
-		enc, ok := strings.CutPrefix(rest[d:], sigEnd)
+		enc, ok := strings.CutPrefix(rest[d:], SigEnd)
 		if !ok {
 			continue // not a mark: part of the call's own id
 		}
@@ -111,7 +113,7 @@ func unsignedID(id string) (string, string) {
 			return id, ""
 		}
 		if kept {
-			if sig := keptSignature(enc); sig != "" {
+			if sig := KeptSignature(enc); sig != "" {
 				return id[:i], sig
 			}
 			return id, ""
@@ -131,13 +133,13 @@ func unsignedID(id string) (string, string) {
 // unsignCalls takes the signatures off a parsed request's call ids: a tool
 // call keeps its own id and has the signature as its Signature, a result
 // answers that id. Messages are copied before they change.
-func unsignCalls(r *Request) {
+func UnsignCalls(r *Request) {
 	for i, m := range r.Messages {
 		var parts []Part
 		for j, p := range m.Parts {
 			switch p.Kind {
 			case ToolCall:
-				id, sig := unsignedID(p.ID)
+				id, sig := UnsignedID(p.ID)
 				if sig == "" {
 					continue
 				}
@@ -146,7 +148,7 @@ func unsignCalls(r *Request) {
 					p.Signature = sig
 				}
 			case ToolResult:
-				id, sig := unsignedID(p.CallID)
+				id, sig := UnsignedID(p.CallID)
 				if sig == "" {
 					continue
 				}
@@ -166,7 +168,7 @@ func unsignCalls(r *Request) {
 }
 
 // googleSignature is the thought signature in a tool call's extra_content.
-func googleSignature(extra json.RawMessage) string {
+func GoogleSignature(extra json.RawMessage) string {
 	if len(extra) == 0 {
 		return ""
 	}
@@ -191,9 +193,9 @@ func googleExtra(sig string) map[string]any {
 // a call it signed itself (signerOf) with its signature in extra_content.
 // A signature another provider gave (foreignSignature) goes to none, nor
 // does any when keep is false (signatureRefused: asked again without).
-func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
-	signed := bodyHas(body, sigMark)
-	if !signed && !(gemini && bodyHas(body, `"tool_calls"`)) {
+func ChatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
+	signed := wirejson.BodyHas(body, SigMark)
+	if !signed && !(gemini && wirejson.BodyHas(body, `"tool_calls"`)) {
 		return body
 	}
 	return editMessages(body, []string{"tool_calls", "tool_call_id"}, func(m map[string]json.RawMessage) bool {
@@ -201,8 +203,8 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 		if raw, ok := m["tool_call_id"]; ok {
 			var id string
 			if json.Unmarshal(raw, &id) == nil {
-				if own, sig := unsignedID(id); sig != "" {
-					m["tool_call_id"], _ = marshalPlain(own)
+				if own, sig := UnsignedID(id); sig != "" {
+					m["tool_call_id"], _ = wirejson.MarshalPlain(own)
 					changed = true
 				}
 			}
@@ -216,19 +218,19 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 		for i, c := range calls {
 			var id string
 			json.Unmarshal(c["id"], &id)
-			own, sig := unsignedID(id)
+			own, sig := UnsignedID(id)
 			if sig != "" {
-				c["id"], _ = marshalPlain(own)
+				c["id"], _ = wirejson.MarshalPlain(own)
 				changed = true
 			}
-			if s := googleSignature(c["extra_content"]); s != "" {
+			if s := GoogleSignature(c["extra_content"]); s != "" {
 				sig = s
 			}
-			if sig != "" && (!keep || foreignSignature(sig, by)) {
+			if sig != "" && (!keep || ForeignSignature(sig, by)) {
 				// another provider's, or one turned away: the call goes
 				// as one this provider didn't sign
 				sig = ""
-				if googleSignature(c["extra_content"]) != "" {
+				if GoogleSignature(c["extra_content"]) != "" {
 					delete(c, "extra_content")
 					changed = true
 				}
@@ -242,10 +244,10 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 			// own does (Mamba_asr on X), goes back to it there
 			for i, c := range calls {
 				sig := sigs[i]
-				if sig == "" || googleSignature(c["extra_content"]) == sig || signerOf(sig) != by {
+				if sig == "" || GoogleSignature(c["extra_content"]) == sig || SignerOf(sig) != by {
 					continue
 				}
-				c["extra_content"], _ = marshalPlain(googleExtra(sig))
+				c["extra_content"], _ = wirejson.MarshalPlain(googleExtra(sig))
 				changed = true
 			}
 		} else {
@@ -255,17 +257,17 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 					continue // a later call of a signed step: Gemini signs the first
 				}
 				if sig == "" {
-					sig = skipSignature
+					sig = SkipSignature
 				}
-				if googleSignature(c["extra_content"]) == sig {
+				if GoogleSignature(c["extra_content"]) == sig {
 					continue
 				}
-				c["extra_content"], _ = marshalPlain(googleExtra(sig))
+				c["extra_content"], _ = wirejson.MarshalPlain(googleExtra(sig))
 				changed = true
 			}
 		}
 		if changed {
-			m["tool_calls"], _ = marshalPlain(calls)
+			m["tool_calls"], _ = wirejson.MarshalPlain(calls)
 		}
 		return changed
 	})
@@ -279,40 +281,40 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 // client's reply (native), which carries its signatures where Gemini
 // gives them, the signatures are only noted, and the reply goes as it
 // came.
-type sigTidy struct {
-	sse    bool
-	by     string
-	native bool
+type SigTidy struct {
+	SSE    bool
+	By     string
+	Native bool
 	buf    []byte
 }
 
-var thoughtSignatureField = []byte(`"thought_signature"`)
+var ThoughtSignatureField = []byte(`"thought_signature"`)
 
 // nativeNoteBytes bounds the copy of a whole Gemini reply kept to note
 // its signatures: one past it has none noted, and its signatures go back
 // as before signers were kept.
 const nativeNoteBytes = 8 << 20
 
-func (t *sigTidy) write(b []byte) []byte {
-	if t.native {
+func (t *SigTidy) Write(b []byte) []byte {
+	if t.Native {
 		// the reply goes on as it comes; what it signed is read off a
 		// copy, by its lines on a stream, whole at the end otherwise
-		if !t.sse && len(t.buf)+len(b) > nativeNoteBytes {
-			t.buf, t.by = nil, ""
+		if !t.SSE && len(t.buf)+len(b) > nativeNoteBytes {
+			t.buf, t.By = nil, ""
 		}
-		if t.by != "" {
+		if t.By != "" {
 			t.buf = append(t.buf, b...)
 		}
-		if t.sse {
+		if t.SSE {
 			if i := bytes.LastIndexByte(t.buf, '\n'); i >= 0 {
-				noteGeminiSigners(t.buf[:i+1], t.by)
+				NoteGeminiSigners(t.buf[:i+1], t.By)
 				t.buf = append(t.buf[:0], t.buf[i+1:]...)
 			}
 		}
 		return b
 	}
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
 	i := bytes.LastIndexByte(t.buf, '\n')
@@ -324,15 +326,15 @@ func (t *sigTidy) write(b []byte) []byte {
 	return out
 }
 
-func (t *sigTidy) flush() []byte {
+func (t *SigTidy) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if t.native {
-		noteGeminiSigners(b, t.by)
+	if t.Native {
+		NoteGeminiSigners(b, t.By)
 		return nil
 	}
-	if !t.sse {
-		if out, ok := signReply(b, t.by); ok {
+	if !t.SSE {
+		if out, ok := signReply(b, t.By); ok {
 			return out
 		}
 		return b
@@ -340,8 +342,8 @@ func (t *sigTidy) flush() []byte {
 	return t.lines(b)
 }
 
-func (t *sigTidy) lines(b []byte) []byte {
-	if !bodyHasBytes(b, thoughtSignatureField) {
+func (t *SigTidy) lines(b []byte) []byte {
+	if !wirejson.BodyHasBytes(b, ThoughtSignatureField) {
 		return append([]byte(nil), b...)
 	}
 	var out []byte
@@ -354,11 +356,11 @@ func (t *sigTidy) lines(b []byte) []byte {
 		}
 		body := bytes.TrimRight(line, "\r\n")
 		data, ok := bytes.CutPrefix(body, []byte("data:"))
-		if !ok || !bodyHasBytes(data, thoughtSignatureField) {
+		if !ok || !wirejson.BodyHasBytes(data, ThoughtSignatureField) {
 			out = append(out, line...)
 			continue
 		}
-		nb, ok := signReply(data, t.by)
+		nb, ok := signReply(data, t.By)
 		if !ok {
 			out = append(out, line...)
 			continue
@@ -372,7 +374,7 @@ func (t *sigTidy) lines(b []byte) []byte {
 // carrying their signatures, noted as provider by's, and whether there
 // was one.
 func signReply(data []byte, by string) ([]byte, bool) {
-	if !bodyHasBytes(data, thoughtSignatureField) {
+	if !wirejson.BodyHasBytes(data, ThoughtSignatureField) {
 		return nil, false
 	}
 	var reply map[string]json.RawMessage
@@ -396,22 +398,22 @@ func signReply(data []byte, by string) ([]byte, bool) {
 			}
 			signed := false
 			for _, call := range calls {
-				sig := googleSignature(call["extra_content"])
+				sig := GoogleSignature(call["extra_content"])
 				if sig == "" {
 					continue
 				}
-				noteSigner(sig, by)
+				NoteSigner(sig, by)
 				var id string
 				json.Unmarshal(call["id"], &id)
-				if _, had := unsignedID(id); had != "" {
+				if _, had := UnsignedID(id); had != "" {
 					continue
 				}
-				call["id"], _ = marshalPlain(signedID(id, sig))
+				call["id"], _ = wirejson.MarshalPlain(SignedID(id, sig))
 				signed = true
 			}
 			if signed {
-				msg["tool_calls"], _ = marshalPlain(calls)
-				c[k], _ = marshalPlain(msg)
+				msg["tool_calls"], _ = wirejson.MarshalPlain(calls)
+				c[k], _ = wirejson.MarshalPlain(msg)
 				changed = true
 			}
 		}
@@ -419,8 +421,8 @@ func signReply(data []byte, by string) ([]byte, bool) {
 	if !changed {
 		return nil, false
 	}
-	reply["choices"], _ = marshalPlain(choices)
-	out, err := marshalPlain(reply)
+	reply["choices"], _ = wirejson.MarshalPlain(choices)
+	out, err := wirejson.MarshalPlain(reply)
 	if err != nil {
 		return nil, false
 	}
@@ -438,16 +440,16 @@ func signReply(data []byte, by string) ([]byte, bool) {
 
 // signersNoted is dec with each signature in its events noted as provider
 // by's: a tool call's, which rides in its id (signedID), and a text's.
-func signersNoted(dec func(string, func(Event)) error, by string) func(string, func(Event)) error {
+func SignersNoted(dec func(string, func(Event)) error, by string) func(string, func(Event)) error {
 	return func(data string, emit func(Event)) error {
 		return dec(data, func(ev Event) {
 			switch ev.Kind {
 			case KToolStart:
-				if _, sig := unsignedID(ev.ID); sig != "" {
-					noteSigner(sig, by)
+				if _, sig := UnsignedID(ev.ID); sig != "" {
+					NoteSigner(sig, by)
 				}
 			case KTextSig:
-				noteSigner(ev.Text, by)
+				NoteSigner(ev.Text, by)
 			}
 			emit(ev)
 		})
@@ -457,13 +459,13 @@ func signersNoted(dec func(string, func(Event)) error, by string) func(string, f
 // ownSignatures is req for provider by with no signature another provider
 // gave on its calls and texts (foreignSignature). Messages are copied
 // before they change.
-func ownSignatures(req *Request, by string) *Request {
-	return dropSignatures(req, func(sig string) bool { return foreignSignature(sig, by) })
+func OwnSignatures(req *Request, by string) *Request {
+	return dropSignatures(req, func(sig string) bool { return ForeignSignature(sig, by) })
 }
 
 // withoutSignatures removes the Gemini signatures and reports whether it
 // changed the request. Calls with no signature use skipSignature.
-func withoutSignatures(req *Request) (*Request, bool) {
+func WithoutSignatures(req *Request) (*Request, bool) {
 	r := dropSignatures(req, func(string) bool { return true })
 	return r, r != req
 }
@@ -505,23 +507,23 @@ func dropSignatures(req *Request, drop func(sig string) bool) *Request {
 // "Corrupted thought signature.". It is about the request's history, not
 // the account: the request is asked again without signatures, and no
 // account rests for it.
-var signatureRefused = lazyre.New(`(?i)\b(invalid|corrupted) thought signature`)
+var SignatureRefused = lazyre.New(`(?i)\b(invalid|corrupted) thought signature`)
 
 // signaturesReach says a request built for provider p on API to carries
 // Gemini's signatures there: the Gemini API, Code Assist or Gemini's
 // OpenAI-compatible API.
-func signaturesReach(p provider.Provider, to provider.Protocol, model string) bool {
-	return to == provider.Gemini || to == provider.CodeAssist || to == provider.Chat && geminiCompat(p.VendorHost(), model)
+func SignaturesReach(p provider.Provider, to provider.Protocol, model string) bool {
+	return to == provider.Gemini || to == provider.CodeAssist || to == provider.Chat && GeminiCompat(p.VendorHost(), model)
 }
 
 // signsOwn says req, built for chat completions to provider by, carries
 // a signature by gave: a relay serving Gemini under a host of its own,
 // which takes back the signatures it gave (buildChat) and may turn one
 // away as Google does.
-func signsOwn(req *Request, by string) bool {
+func SignsOwn(req *Request, by string) bool {
 	for _, m := range req.Messages {
 		for _, p := range m.Parts {
-			if p.Kind == ToolCall && p.Signature != "" && signerOf(p.Signature) == by {
+			if p.Kind == ToolCall && p.Signature != "" && SignerOf(p.Signature) == by {
 				return true
 			}
 		}
@@ -534,19 +536,19 @@ var geminiSignatureField = []byte(`"thoughtSignature"`)
 // noteGeminiSigners notes each thoughtSignature in a Gemini reply, a chunk
 // or a whole one (an object, or streamGenerateContent's array of them),
 // as provider by's.
-func noteGeminiSigners(b []byte, by string) {
-	if !bodyHasBytes(b, geminiSignatureField) {
+func NoteGeminiSigners(b []byte, by string) {
+	if !wirejson.BodyHasBytes(b, geminiSignatureField) {
 		return
 	}
 	note := func(r gjson.Result) {
 		for _, c := range r.Get("candidates").Array() {
 			for _, p := range c.Get("content.parts").Array() {
-				noteSigner(p.Get("thoughtSignature").String(), by)
+				NoteSigner(p.Get("thoughtSignature").String(), by)
 			}
 		}
 		for _, c := range r.Get("response.candidates").Array() {
 			for _, p := range c.Get("content.parts").Array() {
-				noteSigner(p.Get("thoughtSignature").String(), by)
+				NoteSigner(p.Get("thoughtSignature").String(), by)
 			}
 		}
 	}
@@ -573,7 +575,7 @@ func noteGeminiSigners(b []byte, by string) {
 		if d, ok := bytes.CutPrefix(line, []byte("data:")); ok {
 			line = bytes.TrimSpace(d)
 		}
-		if !bodyHasBytes(line, geminiSignatureField) {
+		if !wirejson.BodyHasBytes(line, geminiSignatureField) {
 			continue
 		}
 		all(gjson.ParseBytes(line))
@@ -584,8 +586,8 @@ func noteGeminiSigners(b []byte, by string) {
 // provider by with no signature another provider gave (foreignSignature),
 // nor any when keep is false: a function call that had one goes waved
 // through (skipSignature), a text without.
-func geminiBodySignatures(body []byte, by string, keep bool) []byte {
-	if !bodyHasBytes(body, geminiSignatureField) {
+func GeminiBodySignatures(body []byte, by string, keep bool) []byte {
+	if !wirejson.BodyHasBytes(body, geminiSignatureField) {
 		return body
 	}
 	var q map[string]json.RawMessage
@@ -602,29 +604,29 @@ func geminiBodySignatures(body []byte, by string, keep bool) []byte {
 		edited := false
 		for _, p := range parts {
 			var sig string
-			if json.Unmarshal(p["thoughtSignature"], &sig) != nil || sig == "" || sig == skipSignature {
+			if json.Unmarshal(p["thoughtSignature"], &sig) != nil || sig == "" || sig == SkipSignature {
 				continue
 			}
-			if keep && !foreignSignature(sig, by) {
+			if keep && !ForeignSignature(sig, by) {
 				continue
 			}
 			if _, call := p["functionCall"]; call {
-				p["thoughtSignature"], _ = marshalPlain(skipSignature)
+				p["thoughtSignature"], _ = wirejson.MarshalPlain(SkipSignature)
 			} else {
 				delete(p, "thoughtSignature")
 			}
 			edited = true
 		}
 		if edited {
-			c["parts"], _ = marshalPlain(parts)
+			c["parts"], _ = wirejson.MarshalPlain(parts)
 			changed = true
 		}
 	}
 	if !changed {
 		return body
 	}
-	q["contents"], _ = marshalPlain(contents)
-	out, err := marshalPlain(q)
+	q["contents"], _ = wirejson.MarshalPlain(contents)
+	out, err := wirejson.MarshalPlain(q)
 	if err != nil {
 		return body
 	}

@@ -1,10 +1,12 @@
-package gateway
+package protocol
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // chatCallIDs gives every tool call of a Chat request that came with no
@@ -19,25 +21,25 @@ import (
 // the upstream's prompt cache still holds. It runs in attempt for every
 // Chat request, relayed or translated, a plugin's included. A body whose
 // calls all have ids comes back byte for byte.
-func chatCallIDs(body []byte) []byte {
-	if callIDsSet(body) {
+func ChatCallIDs(body []byte) []byte {
+	if CallIDsSet(body) {
 		return body
 	}
-	return giveCallIDs(body)
+	return GiveCallIDs(body)
 }
 
 // giveCallIDs is chatCallIDs past its check, decoding every message.
-func giveCallIDs(body []byte) []byte {
+func GiveCallIDs(body []byte) []byte {
 	at := -1
 	var open []string // the latest call turn's made ids no result has taken yet
 	return editMessages(body, []string{"tool_calls"}, func(m map[string]json.RawMessage) bool {
 		at++
 		var role string
-		decodeJSON(m["role"], &role)
+		wirejson.Decode(m["role"], &role)
 		switch role {
 		case "assistant":
 			var calls []map[string]json.RawMessage
-			if decodeJSON(m["tool_calls"], &calls) != nil || len(calls) == 0 {
+			if wirejson.Decode(m["tool_calls"], &calls) != nil || len(calls) == 0 {
 				return false
 			}
 			open = nil
@@ -49,21 +51,21 @@ func giveCallIDs(body []byte) []byte {
 					Name      string          `json:"name"`
 					Arguments json.RawMessage `json:"arguments"`
 				}
-				decodeJSON(c["function"], &fn)
+				wirejson.Decode(c["function"], &fn)
 				id := placedCallID(at, i, fn.Name, string(fn.Arguments))
-				c["id"], _ = marshalPlain(id)
+				c["id"], _ = wirejson.MarshalPlain(id)
 				open = append(open, id)
 			}
 			if open == nil {
 				return false
 			}
-			m["tool_calls"], _ = marshalPlain(calls)
+			m["tool_calls"], _ = wirejson.MarshalPlain(calls)
 			return true
 		case "tool":
 			if len(open) == 0 || callID(m["tool_call_id"]) != "" {
 				return false
 			}
-			m["tool_call_id"], _ = marshalPlain(open[0])
+			m["tool_call_id"], _ = wirejson.MarshalPlain(open[0])
 			open = open[1:]
 			return true
 		}
@@ -75,7 +77,7 @@ func giveCallIDs(body []byte) []byte {
 // or anything but a string.
 func callID(raw json.RawMessage) string {
 	var id string
-	decodeJSON(raw, &id)
+	wirejson.Decode(raw, &id)
 	return id
 }
 
@@ -96,19 +98,19 @@ type streamCallIDs map[[2]int]bool
 // over it. It reports whether it changed any.
 func (s streamCallIDs) mend(choice int, raw json.RawMessage) (json.RawMessage, bool) {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(raw, &calls) != nil {
+	if wirejson.Decode(raw, &calls) != nil {
 		return raw, false
 	}
 	changed := false
 	for k, c := range calls {
 		idx := k
-		decodeJSON(c["index"], &idx)
+		wirejson.Decode(c["index"], &idx)
 		key := [2]int{choice, idx}
 		idRaw, has := c["id"]
 		if !s[key] {
 			s[key] = true
 			if callID(idRaw) == "" {
-				c["id"], _ = marshalPlain("call_" + newID())
+				c["id"], _ = wirejson.MarshalPlain("call_" + NewID())
 				changed = true
 			}
 		} else if has && callID(idRaw) == "" {
@@ -130,18 +132,18 @@ func (s streamCallIDs) mend(choice int, raw json.RawMessage) (json.RawMessage, b
 // with no id one, and reports whether it did.
 func wholeCallIDs(msg map[string]json.RawMessage) bool {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(msg["tool_calls"], &calls) != nil {
+	if wirejson.Decode(msg["tool_calls"], &calls) != nil {
 		return false
 	}
 	changed := false
 	for _, c := range calls {
 		if callID(c["id"]) == "" {
-			c["id"], _ = marshalPlain("call_" + newID())
+			c["id"], _ = wirejson.MarshalPlain("call_" + NewID())
 			changed = true
 		}
 	}
 	if changed {
-		msg["tool_calls"], _ = marshalPlain(calls)
+		msg["tool_calls"], _ = wirejson.MarshalPlain(calls)
 	}
 	return changed
 }
@@ -151,13 +153,13 @@ func wholeCallIDs(msg map[string]json.RawMessage) bool {
 // (#1475) — and reports whether any was dropped.
 func wholeNameless(msg map[string]json.RawMessage) bool {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(msg["tool_calls"], &calls) != nil {
+	if wirejson.Decode(msg["tool_calls"], &calls) != nil {
 		return false
 	}
 	var kept []map[string]json.RawMessage
 	for _, c := range calls {
 		var fn map[string]json.RawMessage
-		if decodeJSON(c["function"], &fn) == nil && aName(fn["name"]) {
+		if wirejson.Decode(c["function"], &fn) == nil && IsToolName(fn["name"]) {
 			kept = append(kept, c)
 		}
 	}
@@ -168,7 +170,7 @@ func wholeNameless(msg map[string]json.RawMessage) bool {
 		delete(msg, "tool_calls")
 		return true
 	}
-	msg["tool_calls"], _ = marshalPlain(kept)
+	msg["tool_calls"], _ = wirejson.MarshalPlain(kept)
 	return true
 }
 
@@ -176,12 +178,12 @@ func wholeNameless(msg map[string]json.RawMessage) bool {
 // tool call whose function names itself in a string.
 func wholeNamedCall(msg map[string]json.RawMessage) bool {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(msg["tool_calls"], &calls) != nil {
+	if wirejson.Decode(msg["tool_calls"], &calls) != nil {
 		return false
 	}
 	for _, c := range calls {
 		var fn map[string]json.RawMessage
-		if decodeJSON(c["function"], &fn) == nil && aName(fn["name"]) {
+		if wirejson.Decode(c["function"], &fn) == nil && IsToolName(fn["name"]) {
 			return true
 		}
 	}
@@ -193,24 +195,24 @@ func wholeNamedCall(msg map[string]json.RawMessage) bool {
 // one is given an id either. False is "maybe": the decode decides.
 // Nearly every request with tools is so, and decoding each message to
 // see was ~17% of a 2 MB Chat request's CPU.
-func callIDsSet(body []byte) bool {
-	msgs, found, valid := topMember(body, "messages")
+func CallIDsSet(body []byte) bool {
+	msgs, found, valid := wirejson.TopMember(body, "messages")
 	if !valid || !found || len(msgs) == 0 || msgs[0] != '[' {
 		return !found && valid
 	}
 	set := func(v []byte) bool {
-		s, ok := stringBytes(v)
+		s, ok := wirejson.StringBytes(v)
 		return ok && len(s) > 0
 	}
 	all := true
-	eachElement(msgs, func(el []byte) bool {
+	wirejson.EachElement(msgs, func(el []byte) bool {
 		if el[0] != '{' {
 			all = false
 			return false
 		}
 		var calls []byte
-		eachMember(el, func(k, v []byte) bool {
-			if keyIs(k, "tool_calls") {
+		wirejson.EachMember(el, func(k, v []byte) bool {
+			if wirejson.KeyIs(k, "tool_calls") {
 				calls = v
 			}
 			return true
@@ -222,14 +224,14 @@ func callIDsSet(body []byte) bool {
 			all = false
 			return false
 		}
-		eachElement(calls, func(c []byte) bool {
+		wirejson.EachElement(calls, func(c []byte) bool {
 			if c[0] != '{' {
 				all = false
 				return false
 			}
 			var id []byte
-			eachMember(c, func(k, v []byte) bool {
-				if keyIs(k, "id") {
+			wirejson.EachMember(c, func(k, v []byte) bool {
+				if wirejson.KeyIs(k, "id") {
 					id = v
 				}
 				return true

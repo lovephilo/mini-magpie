@@ -198,19 +198,19 @@ func TestResponsesCallArgsStream(t *testing.T) {
 			got = append(got, ev.Text)
 		}
 	}
-	d.decode(`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"c1","name":"f"}}`, emit)
+	d.Decode(`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"c1","name":"f"}}`, emit)
 	for _, x := range []string{`{"cmd":"a}`, `\"]{",`, `"n":[1,{}]`} {
 		q, _ := json.Marshal(x)
-		d.decode(`{"type":"response.function_call_arguments.delta","delta":`+string(q)+`}`, emit)
+		d.Decode(`{"type":"response.function_call_arguments.delta","delta":`+string(q)+`}`, emit)
 	}
 	if want := []string{`{"cmd":"a}`, `\"]{",`, `"n":[1,{}]`}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("before the end %q, want %q", got, want)
 	}
-	d.decode(`{"type":"response.function_call_arguments.delta","delta":"}"}`, emit)
+	d.Decode(`{"type":"response.function_call_arguments.delta","delta":"}"}`, emit)
 	if len(got) != 3 {
 		t.Fatalf("the delta that makes it whole was given before the call's done: %q", got)
 	}
-	d.decode(`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"f","arguments":"{\"cmd\":\"a}\\\"]{\",\"n\":[1,{}],\"more\":true}"}}`, emit)
+	d.Decode(`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"f","arguments":"{\"cmd\":\"a}\\\"]{\",\"n\":[1,{}],\"more\":true}"}}`, emit)
 	if all := strings.Join(got, ""); all != `{"cmd":"a}\"]{","n":[1,{}],"more":true}` {
 		t.Fatalf("arguments %s", all)
 	}

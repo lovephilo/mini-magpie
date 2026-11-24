@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"cmp"
@@ -40,7 +40,7 @@ func videoPart(src, mediaType, name string) (Part, bool) {
 		return Part{}, false
 	}
 	if strings.HasPrefix(src, "data:") {
-		p := imagePart(src)
+		p := ImagePart(src)
 		if p.Data == "" {
 			return Part{}, false
 		}
@@ -65,7 +65,7 @@ func videoByName(name string) string {
 // videoInput is whether the model p serves as model takes video, from the
 // kinds its source listed (Entry.Inputs: a plugin's capabilities, a model
 // list's input_modalities, models.dev); nil when it listed none.
-func videoInput(id, model string) *bool {
+func VideoInput(id, model string) *bool {
 	for _, e := range provider.Served() {
 		if e.Group == "" && e.Provider.ID == id && e.Model == model {
 			if e.Inputs == nil {
@@ -79,14 +79,14 @@ func videoInput(id, model string) *bool {
 }
 
 // noVideo is whether the model is known to take no video.
-func noVideo(id, model string) bool {
-	v := videoInput(id, model)
+func NoVideo(id, model string) bool {
+	v := VideoInput(id, model)
 	return v != nil && !*v
 }
 
 // currentVideo is whether the request's latest user message gives the
 // model a video, the one it is asked about now.
-func currentVideo(r *Request) bool {
+func CurrentVideo(r *Request) bool {
 	for i := len(r.Messages) - 1; i >= 0; i-- {
 		if m := r.Messages[i]; m.Role == "user" {
 			return slices.ContainsFunc(m.Parts, isVideo)
@@ -95,19 +95,9 @@ func currentVideo(r *Request) bool {
 	return false
 }
 
-// hasCurrentVideo is currentVideo of a body as the client sent it. Most
-// bodies name no video at all and are not parsed.
-func hasCurrentVideo(from provider.Protocol, body []byte) bool {
-	if !bodyHas(body, "video") {
-		return false
-	}
-	req, err := parse(from, body)
-	return err == nil && currentVideo(req)
-}
-
 // videoRefused is what the agent is told of a video for a model, or a
 // group, that takes none.
-func videoRefused(model, group string) string {
+func VideoRefused(model, group string) string {
 	if group != "" {
 		return fmt.Sprintf("model %q does not support video input: no model of the routing group %s takes video. Add a member that takes video, or send frames as images", model, group)
 	}
@@ -116,8 +106,8 @@ func videoRefused(model, group string) string {
 
 // unportableVideo is the 400 for a video in the latest turn translated to
 // an API that has no way to carry one; "" when it can be carried.
-func unportableVideo(to provider.Protocol, r *Request) string {
-	if to != provider.Responses || !currentVideo(r) {
+func UnportableVideo(to provider.Protocol, r *Request) string {
+	if to != provider.Responses || !CurrentVideo(r) {
 		return ""
 	}
 	return "this request gives the model a video, which the Responses API has no way to carry; send it on Chat, Messages or Gemini's API, or send frames as images"
@@ -131,8 +121,8 @@ func chatVideo(p Part) map[string]any {
 
 // videoBlock is a video as a Messages video block, the image block's shape
 // under another type: MiniMax's Anthropic endpoint reads it.
-func videoBlock(p Part) aBlock {
-	b := imageBlock(p)
+func videoBlock(p Part) AnthropicBlock {
+	b := ImageBlock(p)
 	b.Type = "video"
 	return b
 }
@@ -158,7 +148,7 @@ func videoFileType(src, name string) string {
 }
 
 // anyVideo is whether any message of the request gives a video.
-func anyVideo(r *Request) bool {
+func AnyVideo(r *Request) bool {
 	for _, m := range r.Messages {
 		if slices.ContainsFunc(m.Parts, isVideo) {
 			return true

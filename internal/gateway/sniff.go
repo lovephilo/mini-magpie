@@ -198,7 +198,7 @@ func (s *usageSniffer) parse(b []byte) {
 				s.u.Add(Usage{ResponseID: v.ID})
 			}
 			if v.Usage != nil {
-				s.u.Add(v.Usage.usage())
+				s.u.Add(v.Usage.Usage())
 			}
 		}
 	case provider.Responses:
@@ -235,9 +235,9 @@ func (s *usageSniffer) parse(b []byte) {
 			s.saw(v.Response.Model)
 			s.saw(v.Model)
 			if v.Response.Usage != nil {
-				s.u.Add(v.Response.Usage.usage())
+				s.u.Add(v.Response.Usage.Usage())
 			} else if v.Usage != nil {
-				s.u.Add(v.Usage.usage())
+				s.u.Add(v.Usage.Usage())
 			}
 		}
 	default:

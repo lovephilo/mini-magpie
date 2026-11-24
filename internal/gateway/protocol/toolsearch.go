@@ -1,8 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // Codex's tool search relayed to a Responses API other than the ChatGPT
@@ -21,8 +23,8 @@ import (
 // function's too, the tools they found left out, or a vendor that knows
 // no tool_search_call turns the whole request away (#1171 tcxp001, the
 // compaction on Anyrouter; #1755 FivePink, Xiaomi MiMo).
-func searchAsFunction(body []byte) ([]byte, bool) {
-	if !bodyHas(body, `"tool_search`) {
+func SearchAsFunction(body []byte) ([]byte, bool) {
+	if !wirejson.BodyHas(body, `"tool_search`) {
 		return body, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -43,10 +45,10 @@ func searchAsFunction(body []byte) ([]byte, bool) {
 	// in the same MCP server) adds the tools it didn't have. With no search
 	// offered, nothing is added: the request's tools are what Codex offers
 	// now, and a compaction's are none.
-	have := toolsByName(tools)
+	have := ToolsByName(tools)
 	add := func(tm map[string]any) {
 		if search {
-			tools = addTool(tools, have, tm)
+			tools = AddTool(tools, have, tm)
 		}
 	}
 	history := false
@@ -61,14 +63,14 @@ func searchAsFunction(body []byte) ([]byte, bool) {
 			case "tool_search_output":
 				history = true
 				found, _ := im["tools"].([]any)
-				var named []rTool
+				var named []ResponsesTool
 				for _, t := range found {
 					tm, _ := t.(map[string]any)
 					if tm == nil {
 						continue
 					}
 					undefer(tm)
-					var rt rTool
+					var rt ResponsesTool
 					if b, err := json.Marshal(tm); err == nil && json.Unmarshal(b, &rt) == nil {
 						named = append(named, rt)
 					}
@@ -84,7 +86,7 @@ func searchAsFunction(body []byte) ([]byte, bool) {
 	if search {
 		m["tools"] = tools
 	}
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return body, false
 	}
@@ -107,11 +109,11 @@ func undefer(tm map[string]any) {
 // searchTidy turns, in a relayed Responses stream, the model's calls to the
 // tool_search function back into the tool_search_calls Codex runs. Lines
 // pass as they came unless one carries such a call.
-type searchTidy struct {
+type SearchTidy struct {
 	buf []byte
 }
 
-func (t *searchTidy) write(b []byte) []byte {
+func (t *SearchTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
 	i := bytes.LastIndexByte(t.buf, '\n')
 	if i < 0 {
@@ -122,14 +124,14 @@ func (t *searchTidy) write(b []byte) []byte {
 	return out
 }
 
-func (t *searchTidy) flush() []byte {
+func (t *SearchTidy) Flush() []byte {
 	out := searchLines(t.buf)
 	t.buf = nil
 	return out
 }
 
 func searchLines(b []byte) []byte {
-	if !bodyHas(b, `"tool_search"`) {
+	if !wirejson.BodyHas(b, `"tool_search"`) {
 		return append([]byte(nil), b...)
 	}
 	var out []byte
@@ -146,7 +148,7 @@ func searchLines(b []byte) []byte {
 }
 
 func searchLine(line []byte) []byte {
-	if !bodyHas(line, `"tool_search"`) {
+	if !wirejson.BodyHas(line, `"tool_search"`) {
 		return line
 	}
 	body := bytes.TrimRight(line, "\r\n")
@@ -176,7 +178,7 @@ func searchLine(line []byte) []byte {
 	if !changed {
 		return line
 	}
-	nb, err := marshalPlain(ev)
+	nb, err := wirejson.MarshalPlain(ev)
 	if err != nil {
 		return line
 	}
@@ -191,6 +193,6 @@ func searchCall(it map[string]any) bool {
 	}
 	args, _ := it["arguments"].(string)
 	delete(it, "name")
-	it["type"], it["execution"], it["arguments"] = "tool_search_call", "client", parseArgs(args)
+	it["type"], it["execution"], it["arguments"] = "tool_search_call", "client", ParseArgs(args)
 	return true
 }

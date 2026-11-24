@@ -67,7 +67,7 @@ func TestChatDecoderKeepsDeferredUsage(t *testing.T) {
 	d := &chatDecoder{}
 	var u Usage
 	for _, line := range []string{`{"id":"c","choices":[{"index":0,"delta":{"content":""}}]}`, deferredJSON} {
-		if err := d.decode(line, func(ev Event) {
+		if err := d.Decode(line, func(ev Event) {
 			if ev.Kind == KUsage {
 				u.Add(ev.Usage)
 			}
@@ -102,7 +102,7 @@ const realDeferredChunk = `{"id":"chatcmpl-71dd4976e7f654f774cd7619","object":"c
 func TestTranslatedReplyTellsOwnUsageBillsDeferred(t *testing.T) {
 	d := &chatDecoder{}
 	var c collector
-	if err := d.decode(realDeferredChunk, c.Add); err != nil {
+	if err := d.Decode(realDeferredChunk, c.Add); err != nil {
 		t.Fatal(err)
 	}
 	res := c.Finish()
@@ -188,7 +188,7 @@ func TestChatDecoderKeepsDeferredUsageWithNoOwn(t *testing.T) {
 	d := &chatDecoder{}
 	var got []Usage
 	line := `{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":0,"magpie_deferred":{"prompt_tokens":1148,"completion_tokens":50,"cached_tokens":1100,"cache_write_tokens":0}}}`
-	if err := d.decode(line, func(ev Event) {
+	if err := d.Decode(line, func(ev Event) {
 		if ev.Kind == KUsage {
 			got = append(got, ev.Usage)
 		}

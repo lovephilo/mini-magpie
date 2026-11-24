@@ -25,7 +25,7 @@ func TestCodeAssistParallelCallsGetDistinctIDs(t *testing.T) {
 		`{"functionCall":{"name":"read","args":{"path":"c"}}}]},"finishReason":"STOP"}]}}`
 	var col collector
 	d := &codeAssistDecoder{}
-	if err := d.decode(chunk, col.Add); err != nil {
+	if err := d.Decode(chunk, col.Add); err != nil {
 		t.Fatal(err)
 	}
 	res := col.Finish()

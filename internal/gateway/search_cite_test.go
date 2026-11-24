@@ -190,7 +190,7 @@ func TestNoSearchNoCitations(t *testing.T) {
 		t.Fatalf("%v", out.Content)
 	}
 	rec := httptest.NewRecorder()
-	e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
+	e := &anthropicEncoder{W: newSSEWriter(rec), Model: "m"}
 	e.Event(Event{Kind: KText, Text: "See https://go.dev/dl/."})
 	e.Event(Event{Kind: KText, Text: "\nAnd more.\n"})
 	e.Finish()

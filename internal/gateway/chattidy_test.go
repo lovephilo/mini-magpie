@@ -76,9 +76,9 @@ func TestChatTidySplitLines(t *testing.T) {
 	var tidy chatTidy
 	var out []byte
 	for i := 0; i < len(in); i += 7 {
-		out = append(out, tidy.write([]byte(in[i:min(i+7, len(in))]))...)
+		out = append(out, tidy.Write([]byte(in[i:min(i+7, len(in))]))...)
 	}
-	out = append(out, tidy.flush()...)
+	out = append(out, tidy.Flush()...)
 	want := "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n" +
 		"data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}],  \"x\":1}\r\n\r\ndata: [DONE]"
 	if string(out) != want {
@@ -91,13 +91,13 @@ func TestChatTidySplitLines(t *testing.T) {
 func TestChatTidyFinishReason(t *testing.T) {
 	var tidy chatTidy
 	in := `data: {"choices":[{"index":0,"delta":{"content":"a"},"finish_reason":""},{"index":1,"delta":{"content":"b"},"finish_reason":""}]}` + "\n"
-	out := string(tidy.write([]byte(in)))
+	out := string(tidy.Write([]byte(in)))
 	if strings.Contains(out, `"finish_reason":""`) || strings.Count(out, `"finish_reason":null`) != 2 {
 		t.Fatalf("got %q", out)
 	}
 	same := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n" +
 		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n"
-	if got := string(tidy.write([]byte(same))) + string(tidy.flush()); got != same {
+	if got := string(tidy.Write([]byte(same))) + string(tidy.Flush()); got != same {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -115,7 +115,7 @@ func TestChatTidyToolCallNames(t *testing.T) {
 	name, args := "", ""
 	for _, frag := range fragments {
 		line := `data: {"choices":[{"index":0,"delta":{"tool_calls":[` + frag + `]}}]}` + "\n"
-		out := string(tidy.write([]byte(line)))
+		out := string(tidy.Write([]byte(line)))
 		if strings.Contains(out, `"name":""`) {
 			t.Fatalf("empty name left in %q", out)
 		}
@@ -146,7 +146,7 @@ func TestChatTidyToolCallNames(t *testing.T) {
 
 	// every empty name of a multi-call, multi-choice chunk goes
 	multi := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":"a"}},{"index":1,"function":{"name":"","arguments":"b"}}]}},{"index":1,"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":"c"}}]}}]}` + "\n"
-	out := string(tidy.write([]byte(multi)))
+	out := string(tidy.Write([]byte(multi)))
 	if strings.Contains(out, `"name":""`) || !strings.Contains(out, `"arguments":"a"`) ||
 		!strings.Contains(out, `"arguments":"b"`) || !strings.Contains(out, `"arguments":"c"`) {
 		t.Fatalf("got %q", out)
@@ -171,7 +171,7 @@ func TestChatTidyGivesCallsAnIndex(t *testing.T) {
 		{`[{"index":0,"delta":{"tool_calls":[{"index":null,"function":{"arguments":"}"}}]}}]`, [][]float64{{2}}},
 		{`[{"index":0,"delta":{"tool_calls":[{"id":"d","type":"function","function":{"name":"pwd","arguments":"{}"}}]}},{"index":1,"delta":{"tool_calls":[{"id":"y","type":"function","function":{"name":"pwd","arguments":"{}"}}]}}]`, [][]float64{{3}, {1}}},
 	} {
-		out := tidy.write([]byte(`data: {"choices":` + c.choices + "}\n"))
+		out := tidy.Write([]byte(`data: {"choices":` + c.choices + "}\n"))
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
@@ -201,7 +201,7 @@ func TestChatTidyGivesCallsAnIndex(t *testing.T) {
 
 	indexed := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ls","arguments":"{}"}},{"index":1,"id":"call_2","type":"function","function":{"name":"pwd","arguments":"{}"}}]}}]}` + "\n"
 	var other chatTidy
-	if out := string(other.write([]byte(indexed))); out != indexed {
+	if out := string(other.Write([]byte(indexed))); out != indexed {
 		t.Fatalf("a stream with its indexes changed: %q", out)
 	}
 }
@@ -226,7 +226,7 @@ func TestChatTidyRenumbersAReusedIndex(t *testing.T) {
 	}
 	want := []float64{0, 0, 1, 1, 1, 2, 2}
 	for i, f := range frames {
-		out := tidy.write([]byte(`data: {"id":"resp_02","choices":[{"index":0,"delta":{"tool_calls":[` + f + `]}}]}` + "\n"))
+		out := tidy.Write([]byte(`data: {"id":"resp_02","choices":[{"index":0,"delta":{"tool_calls":[` + f + `]}}]}` + "\n"))
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
@@ -260,7 +260,7 @@ func TestChatTidyNumbersCallsFromZero(t *testing.T) {
 	}
 	want := []float64{0, 0, 1, 1, 2, 2}
 	for i, f := range frames {
-		out := tidy.write([]byte(`data: {"id":"resp_03","choices":[{"index":0,"delta":{"tool_calls":[` + f + `]}}]}` + "\n"))
+		out := tidy.Write([]byte(`data: {"id":"resp_03","choices":[{"index":0,"delta":{"tool_calls":[` + f + `]}}]}` + "\n"))
 		var chunk struct {
 			Choices []struct {
 				Delta struct {

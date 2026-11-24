@@ -121,7 +121,7 @@ func TestResponsesCallArgsFromDone(t *testing.T) {
 				`{"type":"response.completed","response":{"status":"completed"}}`)
 			var col collector
 			for _, l := range lines {
-				d.decode(l, col.Add)
+				d.Decode(l, col.Add)
 			}
 			res := col.Finish()
 			if len(res.Parts) != 1 || string(res.Parts[0].Args) != c.want || res.Stop != "tool" {

@@ -83,7 +83,7 @@ func TestCodeAssistDecoder(t *testing.T) {
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}},"thoughtSignature":"abc"}]},"finishReason":"STOP"}],
 			"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"thoughtsTokenCount":20,"cachedContentTokenCount":40}}}`,
 	} {
-		d.decode(line, func(ev Event) { got = append(got, ev) })
+		d.Decode(line, func(ev Event) { got = append(got, ev) })
 	}
 	kinds := []EventKind{KStart, KThink, KText, KToolStart, KToolArgs, KStop, KUsage}
 	if len(got) != len(kinds) {
@@ -105,7 +105,7 @@ func TestCodeAssistDecoder(t *testing.T) {
 	}
 
 	var errs []Event
-	(&codeAssistDecoder{}).decode(`{"error":{"code":429,"message":"quota"}}`, func(ev Event) { errs = append(errs, ev) })
+	(&codeAssistDecoder{}).Decode(`{"error":{"code":429,"message":"quota"}}`, func(ev Event) { errs = append(errs, ev) })
 	if len(errs) != 1 || errs[0].Kind != KError || errs[0].Text != "quota" {
 		t.Errorf("error events = %+v", errs)
 	}
@@ -203,7 +203,7 @@ func TestCodeAssistTextCalls(t *testing.T) {
 			"say call:default_api: or recall ca", nil, "stop"},
 	} {
 		var col collector
-		dec := (&codeAssistDecoder{}).decode
+		dec := (&codeAssistDecoder{}).Decode
 		for _, ch := range c.chunks {
 			dec(ch, col.Add)
 		}

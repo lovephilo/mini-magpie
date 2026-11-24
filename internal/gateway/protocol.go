@@ -59,6 +59,28 @@ type (
 	responsesTextCalls = protocol.ResponsesTextCalls
 	geminiTextCalls    = protocol.GeminiTextCalls
 	citer              = protocol.Citer
+
+	anthropicDecoder  = protocol.AnthropicDecoder
+	anthropicEncoder  = protocol.AnthropicEncoder
+	aBlock            = protocol.AnthropicBlock
+	aMessage          = protocol.AnthropicMessage
+	chatDecoder       = protocol.ChatDecoder
+	chatEncoder       = protocol.ChatEncoder
+	chatTidy          = protocol.ChatTidy
+	chatWhole         = protocol.ChatWhole
+	cUsage            = protocol.ChatUsage
+	codeAssistDecoder = protocol.CodeAssistDecoder
+	geminiEncoder     = protocol.GeminiEncoder
+	gThinking         = protocol.GeminiThinking
+	nsTidy            = protocol.NSTidy
+	responsesDecoder  = protocol.ResponsesDecoder
+	responsesEncoder  = protocol.ResponsesEncoder
+	rArgs             = protocol.ResponsesArgs
+	rText             = protocol.ResponsesText
+	rTool             = protocol.ResponsesTool
+	rUsage            = protocol.ResponsesUsage
+	searchTidy        = protocol.SearchTidy
+	sigTidy           = protocol.SigTidy
 )
 
 const (
@@ -114,6 +136,14 @@ const (
 	KSealed     = protocol.KSealed
 	KTextSig    = protocol.KTextSig
 	KAlive      = protocol.KAlive
+
+	aiStudioHost        = protocol.AIStudioHost
+	deepseekHost        = protocol.DeepseekHost
+	noReasoning         = protocol.NoReasoning
+	sigEnd              = protocol.SigEnd
+	sigKept             = protocol.SigKept
+	sigMark             = protocol.SigMark
+	thinkingConfigField = protocol.ThinkingConfigField
 )
 
 var (
@@ -136,6 +166,16 @@ var (
 	effortLevelsNamed        = protocol.EffortLevelsNamed
 	noneQuoted               = protocol.NoneQuoted
 	otherOffNamed            = protocol.OtherOffNamed
+	alwaysThinks             = protocol.AlwaysThinks
+	asksBetweenTools         = protocol.AsksBetweenTools
+	deepseekEfforts          = protocol.DeepseekEfforts
+	effortInOutputConfig     = protocol.EffortInOutputConfig
+	gemini3Levels            = protocol.Gemini3Levels
+	messageReasoning         = protocol.MessageReasoning
+	samplingDeprecated       = protocol.SamplingDeprecated
+	signatureRefused         = protocol.SignatureRefused
+	thoughtSignatureField    = protocol.ThoughtSignatureField
+	unsafeToolID             = protocol.UnsafeToolID
 )
 
 func newID() string                   { return protocol.NewID() }
@@ -393,6 +433,185 @@ func searchModel(model string) bool             { return protocol.SearchModel(mo
 func searchTool(tools []Tool) Tool              { return protocol.SearchTool(tools) }
 func toolRefs(content json.RawMessage) []string { return protocol.ToolRefs(content) }
 func outputConfigEffort(body []byte) string     { return protocol.OutputConfigEffort(body) }
+func bodyEffort(proto provider.Protocol, body []byte) string {
+	return protocol.BodyEffort(proto, body)
+}
+func requestEffort(proto provider.Protocol, body []byte) string {
+	return protocol.RequestEffort(proto, body)
+}
+
+// Core codecs and codec-adjacent helpers moved to internal/gateway/protocol.
+func accountAgent(p provider.Provider) string { return protocol.AccountAgent(p) }
+func adaptiveOnly(model string) bool          { return protocol.AdaptiveOnly(model) }
+func adaptiveThinking(body []byte) []byte     { return protocol.AsAdaptiveThinking(body) }
+func AdaptiveThinking(model string) bool      { return protocol.AdaptiveThinking(model) }
+func AdaptiveWithEffort(model string) bool    { return protocol.AdaptiveWithEffort(model) }
+func AsksAdaptively(model string) bool        { return protocol.AsksAdaptively(model) }
+func ThinksOnlyWhenAsked(model string) bool   { return protocol.ThinksOnlyWhenAsked(model) }
+func afterThought(t string) string            { return protocol.AfterThought(t) }
+func anthropicBody(r *Request, model, host string, replay bool) []byte {
+	return protocol.AnthropicBody(r, model, host, replay)
+}
+func anthropicReplaysThinking(host, model string) bool {
+	return protocol.AnthropicReplaysThinking(host, model)
+}
+func anyVideo(r *Request) bool                       { return protocol.AnyVideo(r) }
+func buildAnthropic(r *Request, model string) []byte { return protocol.BuildAnthropic(r, model) }
+func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
+	return protocol.BuildChat(r, model, host, rejectTemp)
+}
+func buildCodeAssistSent(r *Request, sent string) []byte {
+	return protocol.BuildCodeAssistSent(r, sent)
+}
+func buildGemini(r *Request, model string) ([]byte, error) { return protocol.BuildGemini(r, model) }
+func buildHost(p provider.Provider) string                 { return protocol.BuildHost(p) }
+func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
+	return protocol.BuildResponses(r, model, host, rejectTemp)
+}
+func cacheKeyCamel(body []byte) []byte { return protocol.CacheKeyCamel(body) }
+func callIDsSet(body []byte) bool      { return protocol.CallIDsSet(body) }
+func callTo(item map[string]any, name string, named map[string]nsTool) map[string]any {
+	return protocol.CallTo(item, name, named)
+}
+func chatCallIDs(body []byte) []byte { return protocol.ChatCallIDs(body) }
+func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
+	return protocol.ChatCallSignatures(body, gemini, by, keep)
+}
+func chatReplaysReasoning(host, model string) bool {
+	return protocol.ChatReplaysReasoning(host, model)
+}
+func claudeVersionOf(model string) (major, minor int, ok bool) {
+	return protocol.ClaudeVersionOf(model)
+}
+func codeAssistBody(p provider.Provider, r *Request, model string, wires map[string]string) []byte {
+	return protocol.CodeAssistBody(p, r, model, wires)
+}
+func customInput(args string) string { return protocol.CustomInput(args) }
+func decodeAnthropic(data string, emit func(Event)) error {
+	return protocol.DecodeAnthropic(data, emit)
+}
+func geminiBodyEffort(body []byte) string { return protocol.GeminiBodyEffort(body) }
+func geminiBodySignatures(body []byte, by string, keep bool) []byte {
+	return protocol.GeminiBodySignatures(body, by, keep)
+}
+func geminiBudgets(model string) (off, least, most int, ok bool) {
+	return protocol.GeminiBudgets(model)
+}
+func geminiCamel(body []byte) []byte       { return protocol.GeminiCamel(body) }
+func geminiCompat(host, model string) bool { return protocol.GeminiCompat(host, model) }
+func geminiGeneration(model string) int    { return protocol.GeminiGeneration(model) }
+func geminiLevelBody(p provider.Provider, proto provider.Protocol, model string, body []byte) []byte {
+	return protocol.GeminiLevelBody(p, proto, model, body)
+}
+func geminiLevelFor(model, effort string) string   { return protocol.GeminiLevelFor(model, effort) }
+func geminiModel(id, name string) map[string]any   { return protocol.GeminiModel(id, name) }
+func geminiParts(parts []Part) []map[string]any    { return protocol.GeminiParts(parts) }
+func geminiRefusedLevel(body []byte) string        { return protocol.GeminiRefusedLevel(body) }
+func giveCallIDs(body []byte) []byte               { return protocol.GiveCallIDs(body) }
+func googleSignature(extra json.RawMessage) string { return protocol.GoogleSignature(extra) }
+func grounding(parts []Part) map[string]any        { return protocol.Grounding(parts) }
+func hasCurrentVideo(from provider.Protocol, body []byte) bool {
+	if !bodyHas(body, "video") {
+		return false
+	}
+	req, err := parse(from, body)
+	return err == nil && protocol.CurrentVideo(req)
+}
+func hasSampling(body []byte) bool               { return protocol.HasSampling(body) }
+func imageBlock(p Part) aBlock                   { return protocol.ImageBlock(p) }
+func joinToolRuns(body []byte) []byte            { return protocol.JoinToolRuns(body) }
+func mayMendUsage(b []byte) bool                 { return protocol.MayMendUsage(b) }
+func namespacedIn(body []byte) map[string]nsTool { return protocol.NamespacedIn(body) }
+func noVideo(id, model string) bool              { return protocol.NoVideo(id, model) }
+func noteGeminiSigners(b []byte, by string)      { protocol.NoteGeminiSigners(b, by) }
+func objectSchema(schema json.RawMessage) json.RawMessage {
+	return protocol.ObjectSchema(schema)
+}
+func openAIUsage(raw json.RawMessage) (json.RawMessage, bool) {
+	return protocol.OpenAIUsage(raw)
+}
+func orphanedToolOutputs(body []byte) []byte         { return protocol.OrphanedToolOutputs(body) }
+func outputEffortAt(host, model string) bool         { return protocol.OutputEffortAt(host, model) }
+func ownSignatures(req *Request, by string) *Request { return protocol.OwnSignatures(req, by) }
+func pairFunctionTurns(contents []map[string]any) []map[string]any {
+	return protocol.PairFunctionTurns(contents)
+}
+func pairToolBlocks(msgs []aMessage) []aMessage { return protocol.PairToolBlocks(msgs) }
+func pairToolItems(body []byte) []byte          { return protocol.PairToolItems(body) }
+func pairToolMessages(msgs []map[string]any) []map[string]any {
+	return protocol.PairToolMessages(msgs)
+}
+func parseAnthropic(body []byte) (*Request, error) { return protocol.ParseAnthropic(body) }
+func parseAnthropicRequest(body []byte, clientMarks bool) (*Request, error) {
+	return protocol.ParseAnthropicRequest(body, clientMarks)
+}
+func parseChat(body []byte) (*Request, error)      { return protocol.ParseChat(body) }
+func parseGemini(body []byte) (*Request, error)    { return protocol.ParseGemini(body) }
+func parseResponses(body []byte) (*Request, error) { return protocol.ParseResponses(body) }
+func rawToolsPaired(body []byte) (paired, ok bool) { return protocol.RawToolsPaired(body) }
+func readAnthropic(body []byte, clientMarks, facts bool) (*Request, error) {
+	return protocol.ReadAnthropic(body, clientMarks, facts)
+}
+func readChat(body []byte, facts bool) (*Request, error) { return protocol.ReadChat(body, facts) }
+func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, error) {
+	return protocol.ReadResponsesFor(body, facts, keepInstructions)
+}
+func reasoningDetailsAsContent(body []byte) []byte { return protocol.ReasoningDetailsAsContent(body) }
+func refusesThinkingConfig(status int, body []byte) bool {
+	return protocol.RefusesThinkingConfig(status, body)
+}
+func refusesThinkingOff(b []byte) bool                { return protocol.RefusesThinkingOff(b) }
+func renderAnthropic(res Result, model string) []byte { return protocol.RenderAnthropic(res, model) }
+func renderChat(res Result, model string) []byte      { return protocol.RenderChat(res, model) }
+func renderGemini(res Result, model string) []byte    { return protocol.RenderGemini(res, model) }
+func renderResponses(res Result, model string, named map[string]nsTool) []byte {
+	return protocol.RenderResponses(res, model, named)
+}
+func replaysReasoning(model, host string) bool    { return protocol.ReplaysReasoning(model, host) }
+func responsesParts(raw json.RawMessage) []Part   { return protocol.ResponsesParts(raw) }
+func samplingAsTaken(body []byte) []byte          { return protocol.SamplingAsTaken(body) }
+func sealedArgs(args string) ([]any, bool)        { return protocol.SealedArgs(args) }
+func sealsItsOwn(p provider.Provider) bool        { return protocol.SealsItsOwn(p) }
+func searchAsFunction(body []byte) ([]byte, bool) { return protocol.SearchAsFunction(body) }
+func signaturesReach(p provider.Provider, to provider.Protocol, model string) bool {
+	return protocol.SignaturesReach(p, to, model)
+}
+func signedID(id, sig string) string { return protocol.SignedID(id, sig) }
+func signersNoted(dec func(string, func(Event)) error, by string) func(string, func(Event)) error {
+	return protocol.SignersNoted(dec, by)
+}
+func signsOwn(req *Request, by string) bool     { return protocol.SignsOwn(req, by) }
+func silentAssistantsOut(body []byte) []byte    { return protocol.SilentAssistantsOut(body) }
+func stopFromChat(s string) string              { return protocol.StopFromChat(s) }
+func thinkingEffort(body []byte) []byte         { return protocol.ThinkingEffort(body) }
+func thinkingOffAsTaken(body []byte) []byte     { return protocol.ThinkingOffAsTaken(body) }
+func thinkingOffUnlessAsked(body []byte) []byte { return protocol.ThinkingOffUnlessAsked(body) }
+func tidyLine(line []byte) []byte               { return protocol.TidyLine(line) }
+func toolOfCall(name string) string             { return protocol.ToolOfCall(name) }
+func toolPairsOut(body []byte) []byte           { return protocol.ToolPairsOut(body) }
+func toolsPaired(msgs []map[string]any) bool    { return protocol.ToolsPaired(msgs) }
+func turnEffort(body []byte) string             { return protocol.TurnEffort(body) }
+func unportableVideo(to provider.Protocol, r *Request) string {
+	return protocol.UnportableVideo(to, r)
+}
+func unsignCalls(r *Request)                      { protocol.UnsignCalls(r) }
+func unsignedID(id string) (string, string)       { return protocol.UnsignedID(id) }
+func videoInput(id, model string) *bool           { return protocol.VideoInput(id, model) }
+func videoRefused(model, group string) string     { return protocol.VideoRefused(model, group) }
+func withBetweenTools(body []byte) ([]byte, bool) { return protocol.WithBetweenTools(body) }
+func withOutputEffort(body []byte, levels []string) []byte {
+	return protocol.WithOutputEffort(body, levels)
+}
+func withReasoningOnToolTurns(body []byte) []byte { return protocol.WithReasoningOnToolTurns(body) }
+func withReasoningText(body []byte) []byte        { return protocol.WithReasoningText(body) }
+func withThinkingOnToolTurns(body []byte) []byte  { return protocol.WithThinkingOnToolTurns(body) }
+func withoutMessageReasoning(body []byte, fields []string) []byte {
+	return protocol.WithoutMessageReasoning(body, fields)
+}
+func withoutSampling(body []byte) ([]byte, bool)      { return protocol.WithoutSampling(body) }
+func withoutSearchCalls(body []byte) []byte           { return protocol.WithoutSearchCalls(body) }
+func withoutSignatures(req *Request) (*Request, bool) { return protocol.WithoutSignatures(req) }
+func withoutThinkingOff(body []byte) ([]byte, bool)   { return protocol.WithoutThinkingOff(body) }
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

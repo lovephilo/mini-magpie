@@ -122,7 +122,7 @@ func TestOtherUsageDoesNotInventAnthropicSplit(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"input_tokens":100,"output_tokens":7,"input_tokens_details":{"cache_write_tokens":40}}`), &responses); err != nil {
 		t.Fatal(err)
 	}
-	for _, u := range []Usage{chat.usage(), responses.usage()} {
+	for _, u := range []Usage{chat.Usage(), responses.Usage()} {
 		if u.CacheWrite != 40 {
 			t.Fatalf("fixture has no cache writes: %+v", u)
 		}

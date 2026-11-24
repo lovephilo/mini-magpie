@@ -116,7 +116,7 @@ func TestChatThinkTags(t *testing.T) {
 				ch["finish_reason"] = "stop"
 			}
 			b, _ := json.Marshal(map[string]any{"id": "x", "choices": []any{ch}})
-			d.decode(string(b), func(ev Event) {
+			d.Decode(string(b), func(ev Event) {
 				switch ev.Kind {
 				case KThink:
 					think += ev.Text

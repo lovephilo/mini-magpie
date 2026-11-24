@@ -256,7 +256,7 @@ func TestClaudeBlocksNeverGoToAResponsesAPI(t *testing.T) {
 // streamed or not.
 func TestGeminiSignatureIsNotSealedAsClaudes(t *testing.T) {
 	rec := httptest.NewRecorder()
-	enc := &responsesEncoder{w: newSSEWriter(rec), model: "m"}
+	enc := &responsesEncoder{W: newSSEWriter(rec), Model: "m"}
 	enc.Event(Event{Kind: KThinkStart})
 	enc.Event(Event{Kind: KThink, Text: "thought"})
 	enc.Event(Event{Kind: KSig, Text: "gemini-sig"})

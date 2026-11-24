@@ -175,3 +175,65 @@ func OutputConfigEffort(body []byte) string {
 	}
 	return ""
 }
+
+// BodyEffort is the reasoning effort a Chat or Responses request asks for,
+// or an Anthropic one in its output_config, or a Gemini one in its
+// generationConfig's thinkingConfig. A Responses request that changed it
+// mid-thread asks for its last configuration_update's (EffortUpdated).
+func BodyEffort(proto provider.Protocol, body []byte) string {
+	var v struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+		Reasoning       *struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+		OutputConfig *struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
+	}
+	if wirejson.Decode(body, &v) != nil {
+		return ""
+	}
+	switch {
+	case proto == provider.Chat:
+		return v.ReasoningEffort
+	case proto == provider.Responses && v.Reasoning != nil:
+		if e := EffortUpdated(body); e != "" {
+			return e
+		}
+		return v.Reasoning.Effort
+	case proto == provider.Anthropic && v.OutputConfig != nil:
+		return v.OutputConfig.Effort
+	case proto == provider.Gemini:
+		return GeminiBodyEffort(body)
+	}
+	return ""
+}
+
+// RequestEffort is the reasoning a request asks its model for, in its own
+// API's words: reasoning_effort, reasoning.effort, or — for Anthropic, when
+// it asks to think — output_config's effort or thinking's budget as the
+// level it is nearest. "" when it asks for none.
+func RequestEffort(proto provider.Protocol, body []byte) string {
+	if proto != provider.Anthropic {
+		return BodyEffort(proto, body)
+	}
+	var v struct {
+		Thinking *struct {
+			Type   string `json:"type"`
+			Budget int    `json:"budget_tokens"`
+		} `json:"thinking"`
+		OutputConfig struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
+	}
+	if wirejson.Decode(body, &v) != nil || v.Thinking == nil || v.Thinking.Type != "enabled" && v.Thinking.Type != "adaptive" {
+		return ""
+	}
+	if e := EffortOf(v.OutputConfig.Effort); e != "" {
+		return e
+	}
+	if e := TurnEffort(body); e != "" {
+		return e
+	}
+	return EffortOfBudget(v.Thinking.Budget)
+}

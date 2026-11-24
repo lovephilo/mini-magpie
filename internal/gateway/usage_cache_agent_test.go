@@ -168,7 +168,7 @@ func TestOpenAIUsageLeavesOpenAIsAlone(t *testing.T) {
 	}
 	// a stream's chunk with the usage alone keeps every field it had
 	line := []byte(`data: {"id":"c1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19,"cache_read_input_tokens":300,"cache_creation_input_tokens":40}}` + "\n")
-	got := string((&chatTidy{}).write(line))
+	got := string((&chatTidy{}).Write(line))
 	for _, want := range []string{`"prompt_tokens":352`, `"total_tokens":359`, `"cached_tokens":300`, `"cache_write_tokens":40`,
 		`"cache_read_input_tokens":300`, `"cache_creation_input_tokens":40`, `"choices":[]`, `"id":"c1"`} {
 		if !strings.Contains(got, want) {

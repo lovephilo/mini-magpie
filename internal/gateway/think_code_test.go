@@ -51,7 +51,7 @@ func TestChatThinkCloseInCode(t *testing.T) {
 				ch["finish_reason"] = "stop"
 			}
 			b, _ := json.Marshal(map[string]any{"id": "x", "choices": []any{ch}})
-			d.decode(string(b), func(ev Event) {
+			d.Decode(string(b), func(ev Event) {
 				switch ev.Kind {
 				case KThink:
 					think += ev.Text
@@ -99,7 +99,7 @@ func TestChatThinkTagAfterReasoningField(t *testing.T) {
 	var d chatDecoder
 	var think, text string
 	readSSE(strings.NewReader(chatChunks(qoderBoundary, "先想一想。")), func(_, data string) error {
-		return d.decode(data, func(ev Event) {
+		return d.Decode(data, func(ev Event) {
 			switch ev.Kind {
 			case KThink:
 				think += ev.Text

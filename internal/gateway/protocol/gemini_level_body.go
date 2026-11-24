@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/catalog"
 	"github.com/lovephilo/mini-magpie/internal/provider"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // geminiLevelBody asks a Gemini 3 or later model, on an Anthropic or Chat
@@ -31,18 +33,18 @@ import (
 // one for Gemini's own OpenAI-compatible API (geminiCompat), which takes
 // a budget and whose levels the Chat path fits, and asks again when one
 // is turned away (geminiRefusedLevel).
-func geminiLevelBody(p provider.Provider, proto provider.Protocol, model string, body []byte) []byte {
+func GeminiLevelBody(p provider.Provider, proto provider.Protocol, model string, body []byte) []byte {
 	if proto != provider.Anthropic && proto != provider.Chat {
 		return body
 	}
-	if proto == provider.Chat && geminiCompat(p.VendorHost(), model) {
+	if proto == provider.Chat && GeminiCompat(p.VendorHost(), model) {
 		return body
 	}
 	m := strings.ToLower(model)
-	if geminiGeneration(m) < 3 {
+	if GeminiGeneration(m) < 3 {
 		return body
 	}
-	if !bodyHas(body, `"thinking`) && !bodyHas(body, `"reasoning_effort"`) && !bodyHas(body, `"output_config"`) {
+	if !wirejson.BodyHas(body, `"thinking`) && !wirejson.BodyHas(body, `"reasoning_effort"`) && !wirejson.BodyHas(body, `"output_config"`) {
 		return body
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -60,11 +62,11 @@ func geminiLevelBody(p provider.Provider, proto provider.Protocol, model string,
 		said, _ := oc["effort"].(string)
 		switch t, _ := th["type"].(string); t {
 		case "enabled":
-			level := effortOf(said)
+			level := EffortOf(said)
 			if level == "" {
 				n, _ := th["budget_tokens"].(json.Number)
 				b, _ := n.Int64()
-				level = effortOfBudget(int(b))
+				level = EffortOfBudget(int(b))
 			}
 			adaptive := map[string]any{"type": "adaptive"}
 			if d, ok := th["display"]; ok {
@@ -118,7 +120,7 @@ func geminiLevelBody(p provider.Provider, proto provider.Protocol, model string,
 				// at low, which every Gemini 3 text model takes
 				tc["thinking_level"] = "low"
 			default:
-				tc["thinking_level"] = geminiLevelForEfforts(m, effortOfBudget(int(b)), efforts)
+				tc["thinking_level"] = geminiLevelForEfforts(m, EffortOfBudget(int(b)), efforts)
 			}
 		}
 		if changed {
@@ -130,7 +132,7 @@ func geminiLevelBody(p provider.Provider, proto provider.Protocol, model string,
 	if len(fields) == 0 {
 		return body
 	}
-	return withFields(body, fields)
+	return wirejson.WithFields(body, fields)
 }
 
 // geminiLevelFor is effort as a Gemini 3 or later model takes it: the
@@ -140,7 +142,7 @@ func geminiLevelBody(p provider.Provider, proto provider.Protocol, model string,
 // above high. Minimal is kept for a Gemini that may have it; one that
 // hasn't turns it away by name and is asked again at its lowest
 // (geminiRefusedLevel).
-func geminiLevelFor(model, effort string) string {
+func GeminiLevelFor(model, effort string) string {
 	return geminiLevelForEfforts(model, effort, nil)
 }
 
@@ -152,7 +154,7 @@ func geminiLevelForEfforts(model, effort string, efforts []string) string {
 		return "low"
 	}
 	if level != "minimal" {
-		if l := effortOf(level); l != "" {
+		if l := EffortOf(level); l != "" {
 			level = l
 		}
 	}
@@ -167,9 +169,9 @@ func geminiLevelForEfforts(model, effort string, efforts []string) string {
 		}
 	}
 	switch {
-	case slices.Index(effortRank, level) > slices.Index(effortRank, "high"):
+	case slices.Index(EffortRank, level) > slices.Index(EffortRank, "high"):
 		return "high"
-	case level == "medium" && geminiGeneration(model) == 3 && !strings.Contains(model, "flash"):
+	case level == "medium" && GeminiGeneration(model) == 3 && !strings.Contains(model, "flash"):
 		return "high"
 	}
 	return level

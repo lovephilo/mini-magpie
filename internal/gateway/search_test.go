@@ -415,7 +415,7 @@ func TestSearchToldAsAnthropics(t *testing.T) {
 	// a Responses provider's own search, with the pages it found
 	var events []Event
 	d := &responsesDecoder{}
-	d.decode(`{"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"bun","sources":[{"type":"url","url":"https://bun.com/"}]}}}`,
+	d.Decode(`{"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"bun","sources":[{"type":"url","url":"https://bun.com/"}]}}}`,
 		func(ev Event) { events = append(events, ev) })
 	if len(events) != 1 || events[0].Kind != KSearch || events[0].Text != "bun" || len(events[0].Hits) != 1 || events[0].Hits[0].URL != "https://bun.com/" {
 		t.Fatalf("%+v", events)

@@ -129,7 +129,7 @@ func withoutReasoningFields(proto provider.Protocol, body []byte, all bool) []by
 		if gc, ok := m["generationConfig"].(map[string]any); ok {
 			if raw, err := json.Marshal(gc["thinkingConfig"]); err == nil {
 				var tc gThinking
-				if _, has := gc["thinkingConfig"]; has && all || json.Unmarshal(raw, &tc) == nil && tc.effort() != "" {
+				if _, has := gc["thinkingConfig"]; has && all || json.Unmarshal(raw, &tc) == nil && tc.Effort() != "" {
 					delete(gc, "thinkingConfig")
 					changed = true
 					if len(gc) == 0 {

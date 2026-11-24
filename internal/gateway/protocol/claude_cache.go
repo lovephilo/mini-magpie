@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
@@ -15,7 +15,7 @@ func cacheTTL(cc map[string]string) string {
 	return cc["ttl"]
 }
 
-func renderedCacheBlock(b aBlock) bool {
+func renderedCacheBlock(b AnthropicBlock) bool {
 	switch b.Type {
 	case "text":
 		return b.Text != ""
@@ -56,8 +56,8 @@ func shorterTTL(a, b string) string {
 }
 
 // readClientCache validates marks in Anthropic's tools, system, messages order.
-func readClientCache(a aRequest) (*clientCache, error) {
-	c := &clientCache{}
+func readClientCache(a aRequest) (*ClientCache, error) {
+	c := &ClientCache{}
 	floor := ""
 	mark := func(raw json.RawMessage, path string) (string, error) {
 		if len(raw) == 0 || string(raw) == "null" {
@@ -84,7 +84,7 @@ func readClientCache(a aRequest) (*clientCache, error) {
 	}
 	var system []json.RawMessage
 	_ = json.Unmarshal(a.System, &system)
-	cut := len(stringOrText(a.System)) - len(withoutBillingHeader(stringOrText(a.System)))
+	cut := len(StringOrText(a.System)) - len(WithoutBillingHeader(StringOrText(a.System)))
 	lastEnd := cut
 	for i, raw := range system {
 		var b struct {
@@ -98,11 +98,11 @@ func readClientCache(a aRequest) (*clientCache, error) {
 		if ttl != "" {
 			c.SystemMarks++
 			prefix, _ := json.Marshal(system[:i+1])
-			end := len(stringOrText(prefix))
+			end := len(StringOrText(prefix))
 			if end <= lastEnd {
 				c.DroppedSystem++
 			} else {
-				c.System = append(c.System, cachePoint{End: end, TTL: ttl})
+				c.System = append(c.System, CachePoint{End: end, TTL: ttl})
 				lastEnd = end
 			}
 		}

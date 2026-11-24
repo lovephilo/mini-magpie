@@ -4172,7 +4172,7 @@ func streamEvent(ev []byte) (kind, status int, msg string) {
 			}
 		}
 	case typ == "response.completed" && v.Response.Status != "incomplete" &&
-		outputEmpty(v.Response.Output) && v.Response.Usage != nil && uncounted(v.Response.Usage.usage()):
+		outputEmpty(v.Response.Output) && v.Response.Usage != nil && uncounted(v.Response.Usage.Usage()):
 		// completed, and the reply named its output empty and its usage
 		// zero (#2471, MurmuredVelpro): no reply at all, as a translated
 		// one that said nothing and counted nothing is (repliesCounted,

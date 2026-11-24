@@ -23,7 +23,7 @@ func TestAnthropicReplyID(t *testing.T) {
 			t.Fatalf("%q replied as %q, want %q", c.in, out.ID, c.want)
 		}
 		rec := httptest.NewRecorder()
-		e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
+		e := &anthropicEncoder{W: newSSEWriter(rec), Model: "m"}
 		e.Event(Event{Kind: KStart, MsgID: c.in, Model: "m"})
 		e.Finish()
 		if !strings.Contains(rec.Body.String(), `"id":"`+c.want+`"`) {

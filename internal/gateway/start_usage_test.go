@@ -13,7 +13,7 @@ import (
 func toAnthropic(t *testing.T, decode func(string, func(Event)) error, chunks ...string) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	enc := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
+	enc := &anthropicEncoder{W: newSSEWriter(rec), Model: "m"}
 	for _, c := range chunks {
 		if err := decode(c, enc.Event); err != nil {
 			t.Fatal(err)
@@ -63,7 +63,7 @@ func TestPromptUsageOnMessageStart(t *testing.T) {
 	}{
 		{
 			name:   "gemini",
-			decode: (&codeAssistDecoder{}).decode,
+			decode: (&codeAssistDecoder{}).Decode,
 			chunks: []string{
 				`{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"Read"}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":1,"cachedContentTokenCount":40}}}`,
 				`{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ing."}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"cachedContentTokenCount":40}}}`,
@@ -73,7 +73,7 @@ func TestPromptUsageOnMessageStart(t *testing.T) {
 		},
 		{
 			name:   "chat counting on every chunk",
-			decode: (&chatDecoder{}).decode,
+			decode: (&chatDecoder{}).Decode,
 			chunks: []string{
 				`{"id":"x","choices":[{"index":0,"delta":{"content":"Read"}}],"usage":{"prompt_tokens":100,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":40}}}`,
 				`{"id":"x","choices":[{"index":0,"delta":{"content":"ing."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":40}}}`,
@@ -85,7 +85,7 @@ func TestPromptUsageOnMessageStart(t *testing.T) {
 			// most chat streams count only at their end: nothing to tell
 			// at the start
 			name:   "chat counting at the end",
-			decode: (&chatDecoder{}).decode,
+			decode: (&chatDecoder{}).Decode,
 			chunks: []string{
 				`{"id":"x","choices":[{"index":0,"delta":{"content":"Reading."}}]}`,
 				`{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,

@@ -13,10 +13,10 @@ import (
 func chatToResponses(t *testing.T, chunks ...string) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	enc := &responsesEncoder{w: newSSEWriter(rec), model: "m"}
+	enc := &responsesEncoder{W: newSSEWriter(rec), Model: "m"}
 	var d chatDecoder
 	for _, c := range chunks {
-		if err := d.decode(c, enc.Event); err != nil {
+		if err := d.Decode(c, enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,7 +45,7 @@ func TestChatTranslationKeepsFirstChoice(t *testing.T) {
 		// An omitted index continues the choice already selected.
 		`{"id":"x","choices":[{"delta":{"content":"!"}}]}`,
 	} {
-		if err := d.decode(chunk, func(ev Event) { got = append(got, ev) }); err != nil {
+		if err := d.Decode(chunk, func(ev Event) { got = append(got, ev) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +241,7 @@ func TestStreamedCallStopsForTool(t *testing.T) {
 		`{"type":"response.function_call_arguments.delta","delta":"{\"city\":\"Paris\"}"}`,
 		`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
 	} {
-		d.decode(c, func(e Event) {
+		d.Decode(c, func(e Event) {
 			if e.Kind == KStop {
 				stop = e.Stop
 			}
@@ -266,7 +266,7 @@ func TestChatTranslationToolCallIDRepeated(t *testing.T) {
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"ty\":\"SF\"}"}}]}}]}`,
 		`{"id":"x","choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
 	} {
-		if err := d.decode(chunk, func(ev Event) { got = append(got, ev) }); err != nil {
+		if err := d.Decode(chunk, func(ev Event) { got = append(got, ev) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -302,10 +302,10 @@ func TestChatTranslationToolCallIDRepeated(t *testing.T) {
 func chatToAnthropic(t *testing.T, chunks ...string) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	enc := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
+	enc := &anthropicEncoder{W: newSSEWriter(rec), Model: "m"}
 	var d chatDecoder
 	for _, c := range chunks {
-		if err := d.decode(c, enc.Event); err != nil {
+		if err := d.Decode(c, enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -504,7 +504,7 @@ func TestInterleavedToolCallsWhole(t *testing.T) {
 	var d chatDecoder
 	var col collector
 	for _, c := range interleavedCalls {
-		if err := d.decode(c, col.Add); err != nil {
+		if err := d.Decode(c, col.Add); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -531,7 +531,7 @@ func TestToolCallsNamedFirstThenArgued(t *testing.T) {
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"n\":2}"}}]}}]}`,
 		`[DONE]`,
 	} {
-		if err := d.decode(c, col.Add); err != nil {
+		if err := d.Decode(c, col.Add); err != nil {
 			t.Fatal(err)
 		}
 	}

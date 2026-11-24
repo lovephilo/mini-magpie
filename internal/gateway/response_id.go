@@ -14,13 +14,13 @@ func (e *usageEncoder) capture() {
 	var id string
 	switch enc := e.streamEncoder.(type) {
 	case *responsesEncoder:
-		id = enc.id
+		id = enc.ResponseID()
 	case *anthropicEncoder:
-		id = enc.id
+		id = enc.ResponseID()
 	case *chatEncoder:
-		id = enc.id
+		id = enc.ResponseID()
 	case *geminiEncoder:
-		id = enc.id
+		id = enc.ResponseID()
 	}
 	if id != "" {
 		e.usage.ResponseID = id

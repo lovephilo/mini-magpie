@@ -249,7 +249,7 @@ func TestSearchTidySplit(t *testing.T) {
 		`data: {"type":"response.output_text.delta","delta":"tool_search <b>"}`)
 	for cut := 1; cut < len(in); cut += 7 {
 		var tidy searchTidy
-		got := string(tidy.write([]byte(in[:cut]))) + string(tidy.write([]byte(in[cut:]))) + string(tidy.flush())
+		got := string(tidy.Write([]byte(in[:cut]))) + string(tidy.Write([]byte(in[cut:]))) + string(tidy.Flush())
 		if !strings.Contains(got, `"type":"tool_search_call"`) || strings.Contains(got, `"function_call"`) ||
 			!strings.Contains(got, `"delta":"tool_search <b>"`) || !strings.HasPrefix(got, "event: response.output_item.done\n\n") {
 			t.Fatalf("cut at %d: %s", cut, got)

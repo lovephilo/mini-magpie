@@ -474,7 +474,7 @@ func TestAutoModeReviewTranslated(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	enc := &anthropicEncoder{w: newSSEWriter(rec), model: "claude-sonnet-5"}
+	enc := &anthropicEncoder{W: newSSEWriter(rec), Model: "claude-sonnet-5"}
 	dec := decoder(provider.Anthropic)
 	for _, e := range events(reviewReply("claude-sonnet-5")) {
 		b, _ := json.Marshal(e)

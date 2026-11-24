@@ -114,7 +114,7 @@ func TestCodeAssistDecodesRanCode(t *testing.T) {
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"codeExecutionResult":{"outcome":"OUTCOME_OK","output":"42\n"}}]}}]}}`,
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"It is 42."}]},"finishReason":"STOP"}]}}`,
 	} {
-		d.decode(line, func(ev Event) {
+		d.Decode(line, func(ev Event) {
 			if ev.Kind == KText {
 				text.WriteString(ev.Text)
 			}

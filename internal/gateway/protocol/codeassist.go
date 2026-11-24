@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"cmp"
@@ -9,19 +9,21 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/catalog"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // Code Assist plugins receive a Gemini request inside a {model, request}
 // envelope and stream responses under the response key. Gemini endpoints
 // reuse the request builder without the envelope.
 
-var unsafeToolID = lazyre.New(`[^a-zA-Z0-9_-]`)
+var UnsafeToolID = lazyre.New(`[^a-zA-Z0-9_-]`)
 
 // accountAgent is the agent behind p's account, and "" where p is one of the
 // user's own and has none: the question a rule keyed by the account has to be
 // able to answer for, and one a provider's id cannot answer — a relay added
 // under a built-in's id is that relay and not that account.
-func accountAgent(p provider.Provider) string {
+func AccountAgent(p provider.Provider) string {
 	if p.Account == nil {
 		return ""
 	}
@@ -30,18 +32,18 @@ func accountAgent(p provider.Provider) string {
 
 // codeAssistBody builds the envelope passed to a Code Assist plugin. The
 // plugin selects any variant from the effort supplied in its request context.
-func codeAssistBody(p provider.Provider, r *Request, model string, wires map[string]string) []byte {
+func CodeAssistBody(p provider.Provider, r *Request, model string, wires map[string]string) []byte {
 	own := p.OwnModelID(model)
-	body := buildCodeAssistSent(r, own)
+	body := BuildCodeAssistSent(r, own)
 	if wire := provider.UpstreamNameAsIn(wires, p.ID, own, own); wire != own {
-		body = rewriteModel(body, wire)
+		body = wirejson.RewriteModel(body, wire)
 	}
 	return body
 }
 
 // buildCodeAssistSent builds the Gemini request shared by Code Assist plugins
 // and Gemini endpoints.
-func buildCodeAssistSent(r *Request, sent string) []byte {
+func BuildCodeAssistSent(r *Request, sent string) []byte {
 	r = responseInstructions(r)
 	claude := strings.Contains(strings.ToLower(sent), "claude")
 	names := map[string]string{}
@@ -75,25 +77,25 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 				}
 			case Image, File:
 				if p.Data != "" {
-					parts = append(parts, geminiInline(p.MediaType, p.Data))
+					parts = append(parts, GeminiInline(p.MediaType, p.Data))
 				} else if p.URL != "" {
 					parts = append(parts, map[string]any{"fileData": map[string]any{"mimeType": p.MediaType, "fileUri": p.URL}})
 				}
 			case ToolCall:
 				names[p.ID] = p.Name
-				call := map[string]any{"name": geminiFuncName(p.Name), "args": json.RawMessage(argsOf(p))}
+				call := map[string]any{"name": geminiFuncName(p.Name), "args": json.RawMessage(ArgsOf(p))}
 				if p.ID != "" {
 					call["id"] = p.ID
 				}
 				part := map[string]any{"functionCall": call}
 				switch {
 				case claude:
-					part["thoughtSignature"] = skipSignature
+					part["thoughtSignature"] = SkipSignature
 				case p.Signature != "":
 					// Gemini's own signature, back as it gave it (#1445)
 					part["thoughtSignature"] = p.Signature
 				case !signed:
-					part["thoughtSignature"] = skipSignature
+					part["thoughtSignature"] = SkipSignature
 				}
 				parts = append(parts, part)
 			case ToolResult:
@@ -114,7 +116,7 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 				for _, im := range p.Images {
 					if im.Data != "" {
 						toolImage[len(parts)] = true
-						parts = append(parts, geminiInline(im.MediaType, im.Data))
+						parts = append(parts, GeminiInline(im.MediaType, im.Data))
 					} else if im.URL != "" {
 						toolImage[len(parts)] = true
 						parts = append(parts, map[string]any{"fileData": map[string]any{"mimeType": im.MediaType, "fileUri": im.URL}})
@@ -123,7 +125,7 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 				for _, a := range p.Audio {
 					if a.Data != "" {
 						toolImage[len(parts)] = true
-						parts = append(parts, geminiInline(a.MediaType, a.Data))
+						parts = append(parts, GeminiInline(a.MediaType, a.Data))
 					}
 				}
 			}
@@ -158,7 +160,7 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 			contents = append(contents, map[string]any{"role": role, "parts": ps})
 		}
 	}
-	contents = pairFunctionTurns(contents)
+	contents = PairFunctionTurns(contents)
 	if len(contents) > 0 && contents[0]["role"] == "model" {
 		// Gemini turns away a history that opens with the model's turn
 		// (what an agent's compaction can leave): "function call turn comes
@@ -169,7 +171,7 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 	if n := len(contents); n > 0 && contents[n-1]["role"] == "model" {
 		// Gemini also turns away a history ending with the model's turn
 		// (#1533). Append a user turn, as Gemini CLI does.
-		contents = append(contents, map[string]any{"role": "user", "parts": []map[string]any{{"text": modelLastAsk(r)}}})
+		contents = append(contents, map[string]any{"role": "user", "parts": []map[string]any{{"text": ModelLastAsk(r)}}})
 	}
 	req := map[string]any{"contents": contents}
 	if r.System != "" {
@@ -265,7 +267,7 @@ func buildCodeAssistSent(r *Request, sent string) []byte {
 // sent is given: Gemini's, not Claude's or GPT-OSS's on Antigravity nor an
 // image model's, which turn Google's tools away (searchModel).
 func googleToolsFor(r *Request, sent string) []json.RawMessage {
-	if len(r.GoogleTools) == 0 || !searchModel(sent) {
+	if len(r.GoogleTools) == 0 || !SearchModel(sent) {
 		return nil
 	}
 	return r.GoogleTools
@@ -337,7 +339,7 @@ const interruptedToolNote = "[The result of this tool call is unavailable: the t
 // in a turn of its own before it: a user turn mixing a functionResponse
 // with text is turned away too (#1533). A call with no id counts as
 // answered by a response of its name with no id.
-func pairFunctionTurns(contents []map[string]any) []map[string]any {
+func PairFunctionTurns(contents []map[string]any) []map[string]any {
 	if len(contents) == 0 {
 		return contents
 	}
@@ -408,14 +410,14 @@ func thinkingConfig(r *Request, model string, claude bool) map[string]any {
 		}
 	}
 	tc := map[string]any{"includeThoughts": true}
-	if gen := geminiGeneration(m); gen >= 3 || strings.HasPrefix(m, "gemini-pro-agent") {
+	if gen := GeminiGeneration(m); gen >= 3 || strings.HasPrefix(m, "gemini-pro-agent") {
 		effort := r.Effort
 		if effort != "" {
 			level := "high"
 			switch {
 			case effort == "low":
 				level = "low"
-			case offEffort(effort) && !catalog.DrawsID(m):
+			case OffEffort(effort) && !catalog.DrawsID(m):
 				level = "low"
 			case effort == "medium" && (strings.Contains(m, "flash") || gen > 3):
 				level = "medium"
@@ -424,12 +426,12 @@ func thinkingConfig(r *Request, model string, claude bool) map[string]any {
 		}
 		return tc
 	}
-	if off, _, _, ok := geminiBudgets(strings.TrimPrefix(m, "models/")); ok && r.ThinkOff && !claude {
+	if off, _, _, ok := GeminiBudgets(strings.TrimPrefix(m, "models/")); ok && r.ThinkOff && !claude {
 		// Flash can stop thinking. Pro takes its minimum budget when a
 		// classifier or other client asks to turn reasoning off.
 		return map[string]any{"thinkingBudget": off}
 	}
-	budget := budgetOf(effortOf(r.Effort))
+	budget := BudgetOf(EffortOf(r.Effort))
 	if claude && r.MaxTokens > 0 && budget >= r.MaxTokens {
 		budget = r.MaxTokens - 1
 		if budget < 1024 {
@@ -442,7 +444,7 @@ func thinkingConfig(r *Request, model string, claude bool) map[string]any {
 
 // geminiBudgets gives the Gemini 2.5 token budget range and the budget
 // used when the client turns thinking off.
-func geminiBudgets(model string) (off, least, most int, ok bool) {
+func GeminiBudgets(model string) (off, least, most int, ok bool) {
 	switch {
 	case strings.HasPrefix(model, "gemini-2.5-pro"):
 		return 128, 128, 32768, true
@@ -464,7 +466,7 @@ var geminiVersion = lazyre.New(`(?:^|/)gemini-(\d+)`)
 // told a thinking level; Gemini 4 turns a budget away with "Thinking
 // budget is not supported for this model. Use thinking level instead."
 // (#2083), so a new generation isn't sent one either.
-func geminiGeneration(model string) int {
+func GeminiGeneration(model string) int {
 	m := geminiVersion.FindStringSubmatch(model)
 	if m == nil {
 		return 0
@@ -473,7 +475,7 @@ func geminiGeneration(model string) int {
 	return n
 }
 
-type codeAssistDecoder struct {
+type CodeAssistDecoder struct {
 	started bool
 	tools   bool
 	stopped bool
@@ -486,7 +488,7 @@ type codeAssistDecoder struct {
 	held string
 }
 
-func (d *codeAssistDecoder) decode(data string, emit func(Event)) error {
+func (d *CodeAssistDecoder) Decode(data string, emit func(Event)) error {
 	var ch struct {
 		Response *geminiChunk `json:"response"`
 		Error    *struct {
@@ -496,7 +498,7 @@ func (d *codeAssistDecoder) decode(data string, emit func(Event)) error {
 	}
 	if err := json.Unmarshal([]byte(data), &ch); err != nil {
 		// an error in a shape of its own is still the reply's end (#1933)
-		if e, ok := carriedError(data); ok {
+		if e, ok := CarriedError(data); ok {
 			emit(e)
 		}
 		return nil
@@ -505,7 +507,7 @@ func (d *codeAssistDecoder) decode(data string, emit func(Event)) error {
 		// at the status it names, Google's code: a 400 INVALID_ARGUMENT
 		// is the request's fault, never asked again nor the account's
 		// (sse_bare.go)
-		emit(Event{Kind: KError, Text: cmp.Or(ch.Error.Message, streamErrorText(data)), Status: namedStatus([]byte(data))})
+		emit(Event{Kind: KError, Text: cmp.Or(ch.Error.Message, StreamErrorText(data)), Status: NamedStatus([]byte(data))})
 		return nil
 	}
 	c := ch.geminiChunk
@@ -535,7 +537,7 @@ func (d *codeAssistDecoder) decode(data string, emit func(Event)) error {
 				d.flush(emit)
 				id := p.FunctionCall.ID
 				if id == "" {
-					id = "call_" + newID()
+					id = "call_" + NewID()
 				}
 				args := p.FunctionCall.Args
 				if len(args) == 0 || string(args) == "null" {
@@ -544,7 +546,7 @@ func (d *codeAssistDecoder) decode(data string, emit func(Event)) error {
 				d.tools = true
 				// its signature rides in the id, and comes back off it
 				// (signedID, unsignCalls), as on chat (#687, #1445)
-				emit(Event{Kind: KToolStart, ID: signedID(id, p.Signature), Name: toolOfCall(p.FunctionCall.Name)})
+				emit(Event{Kind: KToolStart, ID: SignedID(id, p.Signature), Name: ToolOfCall(p.FunctionCall.Name)})
 				emit(Event{Kind: KToolArgs, Text: string(args)})
 			case p.Thought:
 				d.flush(emit)
@@ -600,7 +602,7 @@ func (d *codeAssistDecoder) decode(data string, emit func(Event)) error {
 				if i := strings.Index(cand.FinishMessage, callMarker); i >= 0 {
 					if name, args, n := textCall(cand.FinishMessage[i:]); n > 0 {
 						d.tools = true
-						emit(Event{Kind: KToolStart, ID: "call_" + newID(), Name: toolOfCall(name)})
+						emit(Event{Kind: KToolStart, ID: "call_" + NewID(), Name: ToolOfCall(name)})
 						emit(Event{Kind: KToolArgs, Text: string(args)})
 					}
 				}
@@ -666,7 +668,7 @@ func geminiFuncName(n string) string {
 }
 
 // toolOfCall is a call's tool name without Gemini's namespace.
-func toolOfCall(name string) string {
+func ToolOfCall(name string) string {
 	for _, sep := range []string{":", "."} {
 		if t, ok := strings.CutPrefix(name, geminiNamespace+sep); ok && t != "" {
 			name = t
@@ -681,7 +683,7 @@ func toolOfCall(name string) string {
 const maxHeld = 256 << 10
 
 // text passes a text part on, making any call written out in it a call.
-func (d *codeAssistDecoder) text(s string, emit func(Event)) {
+func (d *CodeAssistDecoder) text(s string, emit func(Event)) {
 	s = d.held + s
 	d.held = ""
 	say := func(t string) {
@@ -713,7 +715,7 @@ func (d *codeAssistDecoder) text(s string, emit func(Event)) {
 			s = s[len(callMarker):]
 		default:
 			d.tools = true
-			emit(Event{Kind: KToolStart, ID: "call_" + newID(), Name: name})
+			emit(Event{Kind: KToolStart, ID: "call_" + NewID(), Name: name})
 			emit(Event{Kind: KToolArgs, Text: string(args)})
 			s = s[n:]
 		}
@@ -721,7 +723,7 @@ func (d *codeAssistDecoder) text(s string, emit func(Event)) {
 }
 
 // flush passes held text on as text: what comes next isn't more of it.
-func (d *codeAssistDecoder) flush(emit func(Event)) {
+func (d *CodeAssistDecoder) flush(emit func(Event)) {
 	if d.held != "" {
 		emit(Event{Kind: KText, Text: d.held})
 		d.held = ""

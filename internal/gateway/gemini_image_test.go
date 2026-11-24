@@ -56,13 +56,13 @@ func TestGeminiImageModelReturnsItsImage(t *testing.T) {
 // Gemini client, the picture goes out as an inlineData chunk.
 func TestCodeAssistStreamsImages(t *testing.T) {
 	rec := httptest.NewRecorder()
-	enc := &geminiEncoder{w: newSSEWriter(rec), model: "antigravity/gemini-3.1-flash-image"}
+	enc := &geminiEncoder{W: newSSEWriter(rec), Model: "antigravity/gemini-3.1-flash-image"}
 	d := &codeAssistDecoder{}
 	for _, line := range []string{
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"inlineData":{"mimeType":"image/png","data":"ZHJhZnQ="}}]}}]}}`,
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/jpeg","data":"aGk="}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":1567}}}`,
 	} {
-		d.decode(line, enc.Event)
+		d.Decode(line, enc.Event)
 	}
 	enc.Finish()
 	body := rec.Body.String()

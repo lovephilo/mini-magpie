@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // chatTidy mends a Chat Completions stream relayed as it is. WorkBuddy's
@@ -94,7 +96,7 @@ import (
 // hold something is one a client may still be reading.
 //
 // Lines pass whole, as they came, unless one has any of them.
-type chatTidy struct {
+type ChatTidy struct {
 	buf     []byte
 	ids     streamCallIDs
 	indexes streamCallIndexes
@@ -115,7 +117,7 @@ var (
 
 // write takes what was read and gives back what to send on: every line
 // that is complete, mended.
-func (t *chatTidy) write(b []byte) []byte {
+func (t *ChatTidy) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
 	i := bytes.LastIndexByte(t.buf, '\n')
 	if i < 0 {
@@ -127,13 +129,13 @@ func (t *chatTidy) write(b []byte) []byte {
 }
 
 // flush is what's left once the stream ends.
-func (t *chatTidy) flush() []byte {
+func (t *ChatTidy) Flush() []byte {
 	out := t.lines(t.buf)
 	t.buf = nil
 	return out
 }
 
-func (t *chatTidy) lines(b []byte) []byte {
+func (t *ChatTidy) lines(b []byte) []byte {
 	if !t.needs(b) {
 		return append([]byte(nil), b...)
 	}
@@ -153,20 +155,20 @@ func (t *chatTidy) lines(b []byte) []byte {
 // needsTidy reports whether a line carries any of the shapes chatTidy
 // mends.
 func needsTidy(line []byte) bool {
-	return bodyHasBytes(line, emptyReasoning) ||
-		bodyHasBytes(line, emptyFinishReason) ||
-		bodyHasBytes(line, emptyToolName) ||
-		bodyHasBytes(line, emptyToolCalls) ||
-		bodyHasBytes(line, contentParts) ||
-		bodyHasBytes(line, contentPartsSpace) ||
-		bodyHasBytes(line, toolCallsField) ||
-		bodyHasBytes(line, functionCallField)
+	return wirejson.BodyHasBytes(line, emptyReasoning) ||
+		wirejson.BodyHasBytes(line, emptyFinishReason) ||
+		wirejson.BodyHasBytes(line, emptyToolName) ||
+		wirejson.BodyHasBytes(line, emptyToolCalls) ||
+		wirejson.BodyHasBytes(line, ContentParts) ||
+		wirejson.BodyHasBytes(line, ContentPartsSpace) ||
+		wirejson.BodyHasBytes(line, toolCallsField) ||
+		wirejson.BodyHasBytes(line, functionCallField)
 }
 
 // needs is needsTidy, a finish_reason once a choice made a call, and a
 // usage that may tell its cache in names OpenAI's clients don't read.
-func (t *chatTidy) needs(b []byte) bool {
-	return needsTidy(b) || len(t.called) > 0 && bodyHasBytes(b, finishReasonField) || mayMendUsage(b)
+func (t *ChatTidy) needs(b []byte) bool {
+	return needsTidy(b) || len(t.called) > 0 && wirejson.BodyHasBytes(b, finishReasonField) || MayMendUsage(b)
 }
 
 var (
@@ -182,12 +184,12 @@ var (
 // DeepSeek's, Mistral's or Anthropic's, or Moonshot's top-level cached_tokens beside
 // prompt_tokens_details' own. A usage in OpenAI's names alone, every
 // OpenAI reply, is left unread.
-func mayMendUsage(b []byte) bool {
-	if !bodyHasBytes(b, usageField) {
+func MayMendUsage(b []byte) bool {
+	if !wirejson.BodyHasBytes(b, usageField) {
 		return false
 	}
 	for _, f := range otherCacheFields {
-		if bodyHasBytes(b, f) {
+		if wirejson.BodyHasBytes(b, f) {
 			return true
 		}
 	}
@@ -204,12 +206,12 @@ func mayMendUsage(b []byte) bool {
 // Every field the upstream sent stays; a usage that already says it in
 // OpenAI's names, or tells no cache, comes back as it was, and so does one
 // that isn't an object.
-func openAIUsage(raw json.RawMessage) (json.RawMessage, bool) {
-	var cu cUsage
-	if decodeJSON(raw, &cu) != nil {
+func OpenAIUsage(raw json.RawMessage) (json.RawMessage, bool) {
+	var cu ChatUsage
+	if wirejson.Decode(raw, &cu) != nil {
 		return raw, false
 	}
-	u := cu.usage()
+	u := cu.Usage()
 	if u.CacheRead == 0 && u.CacheWrite == 0 {
 		return raw, false
 	}
@@ -218,25 +220,25 @@ func openAIUsage(raw json.RawMessage) (json.RawMessage, bool) {
 		return raw, false
 	}
 	var m map[string]json.RawMessage
-	if decodeJSON(raw, &m) != nil || m == nil {
+	if wirejson.Decode(raw, &m) != nil || m == nil {
 		return raw, false
 	}
 	var details map[string]json.RawMessage
-	if decodeJSON(m["prompt_tokens_details"], &details) != nil || details == nil {
+	if wirejson.Decode(m["prompt_tokens_details"], &details) != nil || details == nil {
 		details = map[string]json.RawMessage{}
 	}
-	details["cached_tokens"], _ = marshalPlain(u.CacheRead)
+	details["cached_tokens"], _ = wirejson.MarshalPlain(u.CacheRead)
 	if _, had := details["cache_write_tokens"]; had || u.CacheWrite > 0 {
-		details["cache_write_tokens"], _ = marshalPlain(u.CacheWrite)
+		details["cache_write_tokens"], _ = wirejson.MarshalPlain(u.CacheWrite)
 	}
-	m["prompt_tokens_details"], _ = marshalPlain(details)
+	m["prompt_tokens_details"], _ = wirejson.MarshalPlain(details)
 	if cu.PromptTokens != in {
-		m["prompt_tokens"], _ = marshalPlain(in)
+		m["prompt_tokens"], _ = wirejson.MarshalPlain(in)
 		if _, had := m["total_tokens"]; had {
-			m["total_tokens"], _ = marshalPlain(cu.TotalTokens + in - cu.PromptTokens)
+			m["total_tokens"], _ = wirejson.MarshalPlain(cu.TotalTokens + in - cu.PromptTokens)
 		}
 	}
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return raw, false
 	}
@@ -246,9 +248,9 @@ func openAIUsage(raw json.RawMessage) (json.RawMessage, bool) {
 var finishReasonField = []byte(`"finish_reason"`)
 
 // tidyLine mends one line as the first of a stream.
-func tidyLine(line []byte) []byte { return (&chatTidy{}).line(line) }
+func TidyLine(line []byte) []byte { return (&ChatTidy{}).line(line) }
 
-func (t *chatTidy) line(line []byte) []byte {
+func (t *ChatTidy) line(line []byte) []byte {
 	if !t.needs(line) {
 		return line
 	}
@@ -259,15 +261,15 @@ func (t *chatTidy) line(line []byte) []byte {
 		return line
 	}
 	var chunk map[string]json.RawMessage
-	if decodeJSON(data, &chunk) != nil || chunk == nil {
+	if wirejson.Decode(data, &chunk) != nil || chunk == nil {
 		return line
 	}
 	usageMended := false
 	if raw, ok := chunk["usage"]; ok {
-		chunk["usage"], usageMended = openAIUsage(raw)
+		chunk["usage"], usageMended = OpenAIUsage(raw)
 	}
 	var choices []map[string]json.RawMessage
-	if decodeJSON(chunk["choices"], &choices) != nil {
+	if wirejson.Decode(chunk["choices"], &choices) != nil {
 		choices = nil
 		if !usageMended {
 			return line
@@ -280,9 +282,9 @@ func (t *chatTidy) line(line []byte) []byte {
 			changed = true
 		}
 		choice := k
-		decodeJSON(c["index"], &choice)
+		wirejson.Decode(c["index"], &choice)
 		var delta map[string]json.RawMessage
-		if decodeJSON(c["delta"], &delta) != nil {
+		if wirejson.Decode(c["delta"], &delta) != nil {
 			continue
 		}
 		inDelta := flattenContent(delta, false)
@@ -391,7 +393,7 @@ func emptyFunctionCall(raw json.RawMessage) bool {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	}
-	return decodeJSON(raw, &fc) == nil && fc.Name == "" && fc.Arguments == ""
+	return wirejson.Decode(raw, &fc) == nil && fc.Name == "" && fc.Arguments == ""
 }
 
 // fullFunctionCall reports whether raw is a legacy function_call a client
@@ -406,7 +408,7 @@ func fullFunctionCall(raw json.RawMessage) bool {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	}
-	return decodeJSON(raw, &fc) == nil && (fc.Name != "" || fc.Arguments != "")
+	return wirejson.Decode(raw, &fc) == nil && (fc.Name != "" || fc.Arguments != "")
 }
 
 // withoutEmptyNames drops the empty "name" on a delta's tool-call
@@ -415,13 +417,13 @@ func fullFunctionCall(raw json.RawMessage) bool {
 // keeps it.
 func withoutEmptyNames(raw json.RawMessage) (json.RawMessage, bool) {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(raw, &calls) != nil {
+	if wirejson.Decode(raw, &calls) != nil {
 		return raw, false
 	}
 	changed := false
 	for _, call := range calls {
 		var fn map[string]json.RawMessage
-		if decodeJSON(call["function"], &fn) != nil {
+		if wirejson.Decode(call["function"], &fn) != nil {
 			continue
 		}
 		if string(fn["name"]) != `""` {
@@ -505,7 +507,7 @@ func (o *openCall) renumber(n int, id string, starts bool) int {
 // comes after it.
 func (s streamCallIndexes) give(choice int, raw json.RawMessage) (json.RawMessage, bool) {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(raw, &calls) != nil {
+	if wirejson.Decode(raw, &calls) != nil {
 		return raw, false
 	}
 	o := s[choice]
@@ -518,12 +520,12 @@ func (s streamCallIndexes) give(choice int, raw json.RawMessage) (json.RawMessag
 		id := callID(c["id"])
 		if v, ok := c["index"]; ok && string(v) != "null" {
 			var n int
-			if decodeJSON(v, &n) == nil {
+			if wirejson.Decode(v, &n) == nil {
 				out := o.renumber(n, id, namesFunction(c["function"]))
 				o.open, o.id, o.index = true, cmp.Or(id, o.id), out
 				o.next = max(o.next, out+1)
 				if out != n {
-					c["index"], _ = marshalPlain(out)
+					c["index"], _ = wirejson.MarshalPlain(out)
 					changed = true
 				}
 			}
@@ -537,7 +539,7 @@ func (s streamCallIndexes) give(choice int, raw json.RawMessage) (json.RawMessag
 			}
 			o.used[o.index] = true
 		}
-		c["index"], _ = marshalPlain(o.index)
+		c["index"], _ = wirejson.MarshalPlain(o.index)
 		changed = true
 	}
 	if !changed {
@@ -555,7 +557,7 @@ func namesFunction(raw json.RawMessage) bool {
 	var fn struct {
 		Name string `json:"name"`
 	}
-	return decodeJSON(raw, &fn) == nil && fn.Name != ""
+	return wirejson.Decode(raw, &fn) == nil && fn.Name != ""
 }
 
 // nameless drops the fragments of a streamed call whose first one names
@@ -567,16 +569,16 @@ func namesFunction(raw json.RawMessage) bool {
 // written block naming no offered tool is. A name of another kind on a
 // later fragment only loses the field, the first one's kept. It reports
 // the fragments kept, nil when none, and whether any was dropped.
-func (t *chatTidy) nameless(choice int, raw json.RawMessage) (json.RawMessage, bool) {
+func (t *ChatTidy) nameless(choice int, raw json.RawMessage) (json.RawMessage, bool) {
 	var calls []map[string]json.RawMessage
-	if decodeJSON(raw, &calls) != nil {
+	if wirejson.Decode(raw, &calls) != nil {
 		return raw, false
 	}
 	var kept []map[string]json.RawMessage
 	changed := false
 	for _, call := range calls {
 		idx := 0
-		decodeJSON(call["index"], &idx)
+		wirejson.Decode(call["index"], &idx)
 		key := [2]int{choice, idx}
 		if t.bad[key] {
 			changed = true
@@ -590,11 +592,11 @@ func (t *chatTidy) nameless(choice int, raw json.RawMessage) (json.RawMessage, b
 		var fn map[string]json.RawMessage
 		var name json.RawMessage
 		var has bool
-		if decodeJSON(call["function"], &fn) == nil {
+		if wirejson.Decode(call["function"], &fn) == nil {
 			name, has = fn["name"]
 		}
 		switch {
-		case has && aName(name):
+		case has && IsToolName(name):
 			if t.named == nil {
 				t.named = map[int]bool{}
 			}
@@ -648,7 +650,7 @@ func partsText(raw json.RawMessage) (text, think string, ok bool) {
 		Text     string          `json:"text"`
 		Thinking json.RawMessage `json:"thinking"`
 	}
-	if decodeJSON(raw, &parts) != nil {
+	if wirejson.Decode(raw, &parts) != nil {
 		return "", "", false
 	}
 	var tb, kb strings.Builder
@@ -659,14 +661,14 @@ func partsText(raw json.RawMessage) (text, think string, ok bool) {
 		case "thinking":
 			// Mistral's is a list of text parts; a plain string is taken too
 			var s string
-			if decodeJSON(p.Thinking, &s) == nil {
+			if wirejson.Decode(p.Thinking, &s) == nil {
 				kb.WriteString(s)
 				continue
 			}
 			var inner []struct {
 				Text string `json:"text"`
 			}
-			decodeJSON(p.Thinking, &inner)
+			wirejson.Decode(p.Thinking, &inner)
 			for _, in := range inner {
 				kb.WriteString(in.Text)
 			}
@@ -691,7 +693,7 @@ func flattenContent(m map[string]json.RawMessage, whole bool) bool {
 	}
 	if think != "" {
 		var had string
-		decodeJSON(m["reasoning_content"], &had)
+		wirejson.Decode(m["reasoning_content"], &had)
 		m["reasoning_content"], _ = json.Marshal(had + think)
 	}
 	return true
@@ -706,33 +708,33 @@ func flattenContent(m map[string]json.RawMessage, whole bool) bool {
 // chatTidy gives it in a stream (#2611), and a usage that tells its cache
 // in other names is told in OpenAI's too (openAIUsage). It is held until it
 // ends; any other reply passes byte for byte.
-type chatWhole struct {
-	names map[string]bool
+type ChatWhole struct {
+	Names map[string]bool
 	buf   []byte
 }
 
-func (t *chatWhole) write(b []byte) []byte {
+func (t *ChatWhole) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
 	return nil
 }
 
-func (t *chatWhole) flush() []byte {
+func (t *ChatWhole) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	parts := bodyHasBytes(b, contentParts) || bodyHasBytes(b, contentPartsSpace)
-	if !parts && !mayWriteCalls(b, t.names) && !bodyHasBytes(b, toolCallsField) && !mayMendUsage(b) {
+	parts := wirejson.BodyHasBytes(b, ContentParts) || wirejson.BodyHasBytes(b, ContentPartsSpace)
+	if !parts && !MayWriteCalls(b, t.Names) && !wirejson.BodyHasBytes(b, toolCallsField) && !MayMendUsage(b) {
 		return b
 	}
 	var reply map[string]json.RawMessage
-	if decodeJSON(b, &reply) != nil || reply == nil {
+	if wirejson.Decode(b, &reply) != nil || reply == nil {
 		return b
 	}
 	usageMended := false
 	if raw, ok := reply["usage"]; ok {
-		reply["usage"], usageMended = openAIUsage(raw)
+		reply["usage"], usageMended = OpenAIUsage(raw)
 	}
 	var choices []map[string]json.RawMessage
-	if decodeJSON(reply["choices"], &choices) != nil {
+	if wirejson.Decode(reply["choices"], &choices) != nil {
 		choices = nil
 		if !usageMended {
 			return b
@@ -741,7 +743,7 @@ func (t *chatWhole) flush() []byte {
 	changed := false
 	for _, c := range choices {
 		var msg map[string]json.RawMessage
-		if decodeJSON(c["message"], &msg) != nil {
+		if wirejson.Decode(c["message"], &msg) != nil {
 			continue
 		}
 		mended := parts && flattenContent(msg, true)
@@ -751,7 +753,7 @@ func (t *chatWhole) flush() []byte {
 		// it (#1475)
 		dropped := wholeNameless(msg)
 		mended = dropped || mended
-		if wrote, called := wholeTextCalls(msg, t.names); wrote {
+		if wrote, called := WholeTextCalls(msg, t.Names); wrote {
 			if called {
 				c["finish_reason"] = json.RawMessage(`"tool_calls"`)
 			}
@@ -759,7 +761,7 @@ func (t *chatWhole) flush() []byte {
 		}
 		// calls the upstream made, ended "stop" (chatTidy)
 		var native []json.RawMessage
-		if string(bytes.TrimSpace(c["finish_reason"])) == `"stop"` && decodeJSON(msg["tool_calls"], &native) == nil && len(native) > 0 {
+		if string(bytes.TrimSpace(c["finish_reason"])) == `"stop"` && wirejson.Decode(msg["tool_calls"], &native) == nil && len(native) > 0 {
 			c["finish_reason"] = json.RawMessage(`"tool_calls"`)
 			changed = true
 		}
@@ -772,16 +774,16 @@ func (t *chatWhole) flush() []byte {
 		if !mended {
 			continue
 		}
-		c["message"], _ = marshalPlain(msg)
+		c["message"], _ = wirejson.MarshalPlain(msg)
 		changed = true
 	}
 	if !changed && !usageMended {
 		return b
 	}
 	if changed {
-		reply["choices"], _ = marshalPlain(choices)
+		reply["choices"], _ = wirejson.MarshalPlain(choices)
 	}
-	nb, err := marshalPlain(reply)
+	nb, err := wirejson.MarshalPlain(reply)
 	if err != nil {
 		return b
 	}
@@ -793,14 +795,14 @@ func (t *chatWhole) flush() []byte {
 // OpenCode and most clients send), reasoning (OpenRouter's) and
 // reasoning_details (OpenRouter's structured one). DeepSeek, Kimi and the
 // like want it back; Mistral turns each away as extra_forbidden (#494).
-var messageReasoning = []string{"reasoning_content", "reasoning", "reasoning_details"}
+var MessageReasoning = []string{"reasoning_content", "reasoning", "reasoning_details"}
 
 // reasoningText is the thinking a message carries in messageReasoning:
 // reasoning_content, else reasoning, else reasoning_details' text.
 func reasoningText(m map[string]json.RawMessage) string {
-	for _, f := range messageReasoning[:2] {
+	for _, f := range MessageReasoning[:2] {
 		var s string
-		if decodeJSON(m[f], &s) == nil && s != "" {
+		if wirejson.Decode(m[f], &s) == nil && s != "" {
 			return s
 		}
 	}
@@ -808,7 +810,7 @@ func reasoningText(m map[string]json.RawMessage) string {
 		Text    string `json:"text"`
 		Summary string `json:"summary"`
 	}
-	decodeJSON(m["reasoning_details"], &details)
+	wirejson.Decode(m["reasoning_details"], &details)
 	var b strings.Builder
 	for _, d := range details {
 		if d.Text != "" {
@@ -829,7 +831,7 @@ func reasoningText(m map[string]json.RawMessage) string {
 // takes an empty one, but a relay that leaves empty fields out would send
 // none, and its Responses API turns an empty reasoning_text away, so it is
 // a space.
-const noReasoning = " "
+const NoReasoning = " "
 
 // withReasoningOnToolTurns gives each assistant message of a Chat request
 // that has tool calls, or that follows a tool message of its turn, and no
@@ -841,31 +843,31 @@ const noReasoning = " "
 // reasoning_content of its own keeps it, any other reply is left as it is
 // (DeepSeek doesn't ask for its thinking), and a body with no tool calls
 // comes back byte for byte.
-func withReasoningOnToolTurns(body []byte) []byte {
+func WithReasoningOnToolTurns(body []byte) []byte {
 	afterTool := false
 	return editMessages(body, []string{"tool_calls"}, func(m map[string]json.RawMessage) bool {
 		var role string
 		var calls []json.RawMessage
-		decodeJSON(m["role"], &role)
+		wirejson.Decode(m["role"], &role)
 		switch role {
 		case "tool":
 			afterTool = true
 		case "user":
 			afterTool = false
 		}
-		if raw, ok := m["tool_calls"]; ok && decodeJSON(raw, &calls) != nil {
+		if raw, ok := m["tool_calls"]; ok && wirejson.Decode(raw, &calls) != nil {
 			return false
 		}
 		if role != "assistant" || len(calls) == 0 && !afterTool {
 			return false
 		}
 		var own *string
-		if decodeJSON(m["reasoning_content"], &own) == nil && own != nil {
+		if wirejson.Decode(m["reasoning_content"], &own) == nil && own != nil {
 			return false
 		}
 		think := reasoningText(m)
 		if think == "" {
-			think = noReasoning
+			think = NoReasoning
 		}
 		asReasoningContent(m, think)
 		return true
@@ -881,7 +883,7 @@ func withReasoningOnToolTurns(body []byte) []byte {
 // encrypted entry, a signature); an upstream that refuses it has it taken
 // out (reasoningDetailsAsContent, withoutMessageReasoning).
 func asReasoningContent(m map[string]json.RawMessage, think string) {
-	m["reasoning_content"], _ = marshalPlain(think)
+	m["reasoning_content"], _ = wirejson.MarshalPlain(think)
 	delete(m, "reasoning")
 }
 
@@ -890,12 +892,12 @@ func asReasoningContent(m map[string]json.RawMessage, think string) {
 // the turn it cut off as {"role":"assistant","content":""} (or null, with
 // reasoning_content alone) and sends it again on every later turn. A body
 // without such a turn comes back byte for byte.
-func silentAssistantsOut(body []byte) []byte {
-	if !bodyHas(body, `"assistant"`) {
+func SilentAssistantsOut(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"assistant"`) {
 		return body
 	}
 	var q map[string]json.RawMessage
-	if decodeJSONView(body, &q) != nil || !anySilentAssistant(q["messages"]) {
+	if wirejson.DecodeView(body, &q) != nil || !anySilentAssistant(q["messages"]) {
 		return body
 	}
 	dec := json.NewDecoder(bytes.NewReader(q["messages"]))
@@ -908,8 +910,8 @@ func silentAssistantsOut(body []byte) []byte {
 	if !changed {
 		return body
 	}
-	q["messages"], _ = marshalPlain(msgs)
-	nb, err := marshalPlain(q)
+	q["messages"], _ = wirejson.MarshalPlain(msgs)
+	nb, err := wirejson.MarshalPlain(q)
 	if err != nil {
 		return body
 	}
@@ -927,16 +929,16 @@ func anySilentAssistant(msgs json.RawMessage) bool {
 		return false
 	}
 	found := false
-	eachElement(msgs, func(el []byte) bool {
+	wirejson.EachElement(msgs, func(el []byte) bool {
 		if el[0] != '{' {
 			return true
 		}
 		assistant, said := false, false
-		eachMember(el, func(key, val []byte) bool {
+		wirejson.EachMember(el, func(key, val []byte) bool {
 			switch {
-			case jsonStringIs(key, "role"):
-				assistant = jsonStringIs(val, "assistant")
-			case jsonStringIs(key, "content"):
+			case wirejson.StringIs(key, "role"):
+				assistant = wirejson.StringIs(val, "assistant")
+			case wirejson.StringIs(key, "content"):
 				said = textSaysSomething(val)
 			}
 			return true
@@ -984,13 +986,13 @@ func textSaysSomething(q []byte) bool {
 // (as another vendor's turn has it) or without ("the reasoning_details at
 // position 2 entry 0 must not contain streaming index", "… has an invalid
 // type", #1765), and takes reasoning_content.
-func reasoningDetailsAsContent(body []byte) []byte {
+func ReasoningDetailsAsContent(body []byte) []byte {
 	return editMessages(body, []string{"reasoning_details"}, func(m map[string]json.RawMessage) bool {
 		if _, ok := m["reasoning_details"]; !ok {
 			return false
 		}
 		var own string
-		if decodeJSON(m["reasoning_content"], &own) != nil || own == "" {
+		if wirejson.Decode(m["reasoning_content"], &own) != nil || own == "" {
 			if think := reasoningText(m); think != "" {
 				asReasoningContent(m, think)
 			}
@@ -1003,9 +1005,9 @@ func reasoningDetailsAsContent(body []byte) []byte {
 // withoutMessageReasoning leaves the thinking fields an upstream refused
 // out of every message of a Chat request; reasoning_details' thinking
 // stays in reasoning_content unless that was refused too.
-func withoutMessageReasoning(body []byte, fields []string) []byte {
+func WithoutMessageReasoning(body []byte, fields []string) []byte {
 	if slices.Contains(fields, "reasoning_details") && !slices.Contains(fields, "reasoning_content") {
-		body = reasoningDetailsAsContent(body)
+		body = ReasoningDetailsAsContent(body)
 	}
 	return withoutMessageFields(body, fields...)
 }
@@ -1020,34 +1022,34 @@ func withoutMessageReasoning(body []byte, fields []string) []byte {
 func editMessages(body []byte, fields []string, edit func(m map[string]json.RawMessage) bool) []byte {
 	has := false
 	for _, f := range fields {
-		has = has || bodyHas(body, `"`+f+`"`)
+		has = has || wirejson.BodyHas(body, `"`+f+`"`)
 	}
 	if !has {
 		return body
 	}
 	var q map[string]json.RawMessage
-	if decodeJSONView(body, &q) != nil {
+	if wirejson.DecodeView(body, &q) != nil {
 		return body
 	}
 	var msgs []json.RawMessage
-	if decodeJSONView(q["messages"], &msgs) != nil {
+	if wirejson.DecodeView(q["messages"], &msgs) != nil {
 		return body
 	}
 	changed := false
 	for i, raw := range msgs {
 		var m map[string]json.RawMessage
-		if decodeJSONView(raw, &m) != nil || !edit(m) {
+		if wirejson.DecodeView(raw, &m) != nil || !edit(m) {
 			continue
 		}
-		if nb, err := marshalPlain(m); err == nil {
+		if nb, err := wirejson.MarshalPlain(m); err == nil {
 			msgs[i], changed = nb, true
 		}
 	}
 	if !changed {
 		return body
 	}
-	q["messages"], _ = marshalPlain(msgs)
-	nb, err := marshalPlain(q)
+	q["messages"], _ = wirejson.MarshalPlain(msgs)
+	nb, err := wirejson.MarshalPlain(q)
 	if err != nil {
 		return body
 	}
@@ -1084,15 +1086,15 @@ func withoutMessageFields(body []byte, fields ...string) []byte {
 // as it came. A turn's calls split over consecutive assistant messages
 // join into one first, as joinSplitCalls does for the translations. A
 // body whose exchange pairs comes back byte for byte.
-func toolPairsOut(body []byte) []byte {
-	if !bodyHas(body, `"tool`) {
+func ToolPairsOut(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"tool`) {
 		return body
 	}
-	if paired, ok := rawToolsPaired(body); ok && paired {
+	if paired, ok := RawToolsPaired(body); ok && paired {
 		return body
 	}
 	var q map[string]json.RawMessage
-	if decodeJSON(body, &q) != nil {
+	if wirejson.Decode(body, &q) != nil {
 		return body
 	}
 	dec := json.NewDecoder(bytes.NewReader(q["messages"]))
@@ -1123,11 +1125,11 @@ func toolPairsOut(body []byte) []byte {
 		}
 		m["tool_calls"] = calls
 	}
-	if toolsPaired(msgs) {
+	if ToolsPaired(msgs) {
 		return body
 	}
-	q["messages"], _ = marshalPlain(pairToolMessages(joinSplitChatCalls(msgs)))
-	nb, err := marshalPlain(q)
+	q["messages"], _ = wirejson.MarshalPlain(PairToolMessages(joinSplitChatCalls(msgs)))
+	nb, err := wirejson.MarshalPlain(q)
 	if err != nil {
 		return body
 	}
@@ -1144,7 +1146,7 @@ func chatCalls(m map[string]any) []map[string]any {
 // answered, each once, by the tool messages right after it, and every
 // tool message answers such a call: what Kimi and OpenAI hold a Chat
 // request to.
-func toolsPaired(msgs []map[string]any) bool {
+func ToolsPaired(msgs []map[string]any) bool {
 	var pending map[string]bool
 	closed := func() bool {
 		for _, open := range pending {
@@ -1190,8 +1192,8 @@ func toolsPaired(msgs []map[string]any) bool {
 // that isn't an object, tool_calls that aren't a list of objects), which
 // leaves the answer to that path. A key named twice counts as its last,
 // as decoding into a map does.
-func rawToolsPaired(body []byte) (paired, ok bool) {
-	msgs, found, valid := topMember(body, "messages")
+func RawToolsPaired(body []byte) (paired, ok bool) {
+	msgs, found, valid := wirejson.TopMember(body, "messages")
 	if !valid || !found || len(msgs) == 0 || msgs[0] != '[' {
 		return false, false
 	}
@@ -1203,25 +1205,25 @@ func rawToolsPaired(body []byte) (paired, ok bool) {
 		if len(v) == 0 || v[0] != '"' {
 			return ""
 		}
-		s, _ := unquoteJSON(v)
+		s, _ := wirejson.UnquoteJSON(v)
 		return s
 	}
 	var list []msg
 	ok = true
-	eachElement(msgs, func(el []byte) bool {
+	wirejson.EachElement(msgs, func(el []byte) bool {
 		if el[0] != '{' {
 			ok = false
 			return false
 		}
 		var m msg
 		var calls []byte
-		eachMember(el, func(k, v []byte) bool {
+		wirejson.EachMember(el, func(k, v []byte) bool {
 			switch {
-			case keyIs(k, "role"):
+			case wirejson.KeyIs(k, "role"):
 				m.role = str(v)
-			case keyIs(k, "tool_call_id"):
+			case wirejson.KeyIs(k, "tool_call_id"):
 				m.toolID = str(v)
-			case keyIs(k, "tool_calls"):
+			case wirejson.KeyIs(k, "tool_calls"):
 				calls = v
 			}
 			return true
@@ -1232,14 +1234,14 @@ func rawToolsPaired(body []byte) (paired, ok bool) {
 				return false
 			}
 			m.ids = []string{}
-			eachElement(calls, func(c []byte) bool {
+			wirejson.EachElement(calls, func(c []byte) bool {
 				if c[0] != '{' {
 					ok = false
 					return false
 				}
 				id := ""
-				eachMember(c, func(k, v []byte) bool {
-					if keyIs(k, "id") {
+				wirejson.EachMember(c, func(k, v []byte) bool {
+					if wirejson.KeyIs(k, "id") {
 						id = str(v)
 					}
 					return true

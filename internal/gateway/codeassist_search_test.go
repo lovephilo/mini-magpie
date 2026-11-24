@@ -57,7 +57,7 @@ func TestCodeAssistDecodesGrounding(t *testing.T) {
 			"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}}`,
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[]},"groundingMetadata":{"webSearchQueries":["latest go release"]}}]}}`,
 	} {
-		d.decode(line, func(ev Event) { got = append(got, ev) })
+		d.Decode(line, func(ev Event) { got = append(got, ev) })
 	}
 	var kinds []EventKind
 	var search Event

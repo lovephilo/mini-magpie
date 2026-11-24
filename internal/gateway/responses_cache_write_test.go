@@ -22,15 +22,15 @@ func TestResponsesUsageCacheWrite(t *testing.T) {
 		if err := json.Unmarshal([]byte(c.usage), &u); err != nil {
 			t.Fatal(err)
 		}
-		got := u.usage()
+		got := u.Usage()
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 		// told to Codex again, it reads back the same
 		b, _ := json.Marshal(got.Responses())
 		var back rUsage
-		if err := json.Unmarshal(b, &back); err != nil || back.usage() != c.want {
-			t.Errorf("%s: told as %s, read back %+v", c.name, b, back.usage())
+		if err := json.Unmarshal(b, &back); err != nil || back.Usage() != c.want {
+			t.Errorf("%s: told as %s, read back %+v", c.name, b, back.Usage())
 		}
 	}
 }

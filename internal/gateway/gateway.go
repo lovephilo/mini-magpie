@@ -6965,7 +6965,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// that eventStream found isn't a stream
 	var whole *chatWhole
 	if ct := res.Header.Get("Content-Type"); proto == provider.Chat && !sse && (strings.Contains(ct, "json") || ct == "" || strings.HasPrefix(ct, "text/plain")) {
-		whole = &chatWhole{names: chatToolNames(body)}
+		whole = &chatWhole{Names: chatToolNames(body)}
 	}
 	var sigs *sigTidy
 	if proto == provider.Chat && (sse || whole != nil || geminiCompat(p.VendorHost(), model)) {
@@ -6974,10 +6974,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// signature, which goes back to that upstream (chatCallSignatures).
 		// A reply that is neither a stream nor held whole already
 		// (chatWhole) isn't held for it, past Gemini's own
-		sigs = &sigTidy{sse: sse, by: p.ID}
+		sigs = &sigTidy{SSE: sse, By: p.ID}
 	} else if proto == provider.Gemini {
 		// a Gemini client keeps the signatures itself: noted as p's
-		sigs = &sigTidy{sse: sse, by: p.ID, native: true}
+		sigs = &sigTidy{SSE: sse, By: p.ID, Native: true}
 	}
 	var search *searchTidy
 	if searchFn && sse {
@@ -6985,7 +6985,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	var spaces *nsTidy
 	if named != nil || renamed != nil {
-		spaces = &nsTidy{named: named, back: renamed, sse: sse}
+		spaces = &nsTidy{Named: named, Back: renamed, SSE: sse}
 	}
 	// a reasoning item another vendor wrote with its text in it, in a reply
 	// relayed as it came, made into one magpie could have (#2855): the
@@ -7173,23 +7173,23 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			}
 			out := buf[:n]
 			if tidy != nil {
-				out = tidy.write(out)
+				out = tidy.Write(out)
 			}
 			// spaces before written: a whole reply (no sse) is held by the
 			// first filter that takes it, and the call's namespace must be
 			// worded for Codex before the text calls are read out of the
 			// message items (#3183)
 			if spaces != nil {
-				out = spaces.write(out)
+				out = spaces.Write(out)
 			}
 			if written != nil {
 				out = written.Write(out)
 			}
 			if whole != nil {
-				out = whole.write(out)
+				out = whole.Write(out)
 			}
 			if search != nil {
-				out = search.write(out)
+				out = search.Write(out)
 			}
 			if crArgs != nil {
 				out = crArgs.Write(out)
@@ -7201,7 +7201,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				out = made.Write(out)
 			}
 			if sigs != nil {
-				out = sigs.write(out)
+				out = sigs.Write(out)
 			}
 			if ids != nil {
 				out = ids.Write(out)
@@ -7243,12 +7243,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			b = made.Write(b)
 		}
 		if sigs != nil {
-			b = sigs.write(b)
+			b = sigs.Write(b)
 		}
 		return out(b)
 	}
 	if tidy != nil {
-		out := tidy.flush()
+		out := tidy.Flush()
 		if written != nil {
 			out = append(written.Write(out), written.Flush()...)
 		}
@@ -7257,21 +7257,21 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		write(sign(written.Flush()))
 	}
 	if whole != nil {
-		out := whole.flush()
+		out := whole.Flush()
 		if spaces != nil {
-			out = spaces.write(out)
+			out = spaces.Write(out)
 		}
 		write(sign(out))
 	}
 	if search != nil {
-		out := search.flush()
+		out := search.Flush()
 		if spaces != nil {
-			out = spaces.write(out)
+			out = spaces.Write(out)
 		}
 		write(sign(out))
 	}
 	if spaces != nil {
-		write(sign(spaces.flush()))
+		write(sign(spaces.Flush()))
 	}
 	if crArgs != nil {
 		b := crArgs.Flush()
@@ -7284,7 +7284,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			b = made.Write(b)
 		}
 		if sigs != nil {
-			b = sigs.write(b)
+			b = sigs.Write(b)
 		}
 		write(out(b))
 	}
@@ -7296,7 +7296,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			b = made.Write(b)
 		}
 		if sigs != nil {
-			b = sigs.write(b)
+			b = sigs.Write(b)
 		}
 		write(out(b))
 	}
@@ -7305,12 +7305,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// filters after it only
 		b := made.Flush()
 		if sigs != nil {
-			b = sigs.write(b)
+			b = sigs.Write(b)
 		}
 		write(out(b))
 	}
 	if sigs != nil {
-		write(out(sigs.flush()))
+		write(out(sigs.Flush()))
 	}
 	if ids != nil {
 		b := ids.Flush()
@@ -9169,8 +9169,8 @@ func decoderFor(p provider.Provider, proto provider.Protocol, tools []Tool) func
 
 func decoderOf(p provider.Provider, proto provider.Protocol, tools []Tool) func(data string, emit func(Event)) error {
 	if proto == provider.Chat && p.IsPlugin() {
-		d := &chatDecoder{past: true}
-		return d.decode
+		d := &chatDecoder{Past: true}
+		return d.Decode
 	}
 	dec := decoder(proto)
 	if proto == provider.Responses && accountAgent(p) == "codex" {
@@ -9192,18 +9192,18 @@ func decoder(proto provider.Protocol) func(data string, emit func(Event)) error 
 	switch proto {
 	case provider.Chat:
 		d := &chatDecoder{}
-		return d.decode
+		return d.Decode
 	case provider.Responses:
 		d := &responsesDecoder{}
-		return d.decode
+		return d.Decode
 	case provider.CodeAssist, provider.Gemini:
 		// Factory's generateContent is the same Gemini chunks, without
 		// Code Assist's {response} wrapper, which the decoder also reads.
 		d := &codeAssistDecoder{}
-		return d.decode
+		return d.Decode
 	}
-	d := &anthropicDecoder{server: map[int]bool{}, whole: map[int]bool{}}
-	return d.decode
+	d := &anthropicDecoder{}
+	return d.Decode
 }
 
 // keepaliveGap is how long a translated reply's client may hear nothing
@@ -9325,13 +9325,13 @@ func makeEncoder(proto provider.Protocol, w *sseWriter, r *Request) streamEncode
 	model := r.Model
 	switch proto {
 	case provider.Chat:
-		return &chatEncoder{w: w, model: model}
+		return &chatEncoder{W: w, Model: model}
 	case provider.Responses:
-		return &responsesEncoder{w: w, model: model, named: r.Namespaced}
+		return &responsesEncoder{W: w, Model: model, Named: r.Namespaced}
 	case provider.Gemini:
-		return &geminiEncoder{w: w, model: model}
+		return &geminiEncoder{W: w, Model: model}
 	}
-	return &anthropicEncoder{w: w, model: model}
+	return &anthropicEncoder{W: w, Model: model}
 }
 
 func render(proto provider.Protocol, res Result, r *Request) []byte {
@@ -9927,40 +9927,6 @@ func unforced(req *Request) *Request {
 	}
 	r.ToolChoice = "auto"
 	return &r
-}
-
-// bodyEffort is the reasoning effort a Chat or Responses request asks for,
-// or an Anthropic one in its output_config, or a Gemini one in its
-// generationConfig's thinkingConfig. A Responses request that
-// changed it mid-thread asks for its last configuration_update's
-// (effortUpdated).
-func bodyEffort(proto provider.Protocol, body []byte) string {
-	var v struct {
-		ReasoningEffort string `json:"reasoning_effort"`
-		Reasoning       *struct {
-			Effort string `json:"effort"`
-		} `json:"reasoning"`
-		OutputConfig *struct {
-			Effort string `json:"effort"`
-		} `json:"output_config"`
-	}
-	if decodeJSON(body, &v) != nil {
-		return ""
-	}
-	switch {
-	case proto == provider.Chat:
-		return v.ReasoningEffort
-	case proto == provider.Responses && v.Reasoning != nil:
-		if e := effortUpdated(body); e != "" {
-			return e
-		}
-		return v.Reasoning.Effort
-	case proto == provider.Anthropic && v.OutputConfig != nil:
-		return v.OutputConfig.Effort
-	case proto == provider.Gemini:
-		return geminiBodyEffort(body)
-	}
-	return ""
 }
 
 // withBodyEffort asks a Chat, Responses or Anthropic request for effort

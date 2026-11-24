@@ -81,7 +81,7 @@ func TestChatThoughtTags(t *testing.T) {
 				ch["finish_reason"] = "stop"
 			}
 			b, _ := json.Marshal(map[string]any{"id": "x", "choices": []any{ch}})
-			d.decode(string(b), func(ev Event) {
+			d.Decode(string(b), func(ev Event) {
 				switch ev.Kind {
 				case KThink:
 					think += ev.Text
@@ -138,7 +138,7 @@ func TestChatThoughtTagsToAnthropic(t *testing.T) {
 		`{"id":"x","choices":[{"index":0,"delta":{"content":" the user.</thought>你好！"}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 	} {
-		d.decode(c, enc.Event)
+		d.Decode(c, enc.Event)
 		if strings.Contains(c, "<thought>Greeting") && !strings.Contains(rec.Body.String(), `"thinking_delta"`) {
 			t.Fatalf("the first thought not sent at once:\n%s", rec.Body.String())
 		}
