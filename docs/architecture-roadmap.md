@@ -46,7 +46,7 @@ hard compatibility invariants:
      `Balance`, plugin options, daily check-in, and async request hooks).
    - Preserve gateway-side plugin compatibility routes and envelopes:
      `GET /v1/magpie/accounts`, `X-Magpie-Account`, Gemini Code Assist
-     envelopes in [`internal/gateway/codeassist.go`](../internal/gateway/codeassist.go),
+     envelopes in [`internal/gateway/protocol/codeassist.go`](../internal/gateway/protocol/codeassist.go),
      and `/v1/models?format=opencode` / `opencode2`.
 
 3. **Agent Plugin Runtime (`moejs`)**
@@ -300,19 +300,50 @@ hard compatibility invariants:
     all three persisted time-series stores (`quota-history.json`,
     `balance-history.json`, `credits-daily.json`), low-allocation custom JSON
     serializer, balance burn-rate projection, and `BalanceNumber`.
+- **Completed Wave 2 & Wave 3 domain extractions (11 subpackages total, ~39.8k prod LOC extracted across `internal/gateway` & `internal/provider`)**:
+  - **Gateway stream & wirejson expansion** (`42603a2d`, `f75078d3`):
+    `internal/gateway/stream` (7 files, 2.2k LOC, including `loop_guard.go`
+    and `ttft.go`) and `internal/gateway/wirejson` (6 files, 2.8k LOC,
+    including JSON body mutators).
+  - **Gateway media** (`887e4fea`): `internal/gateway/media` (7 files, 1.9k
+    LOC) — base64/image input shaping, HEIC/WebP conversion, image detail &
+    retention, and Codex image helpers.
+  - **Gateway protocol IR, codecs, and wire shapers** (`482cd0e9`,
+    `8aa492e6`, `b1a2c639`, `f75078d3`, `d016fd71`, `633322bd`, `f18b31f4`):
+    `internal/gateway/protocol` (61 files, 22.7k LOC) — canonical IR, usage
+    wire codecs, all five protocol codecs (`anthropic`, `chat`, `codeassist`,
+    `gemini`, `responses`), codec-adjacent helpers (`chattidy`,
+    `gemini_signature`, `responses_namespace`, `toolsearch`, `video_input`,
+    etc.), text-call parsers, effort/quiet/image-tool/token-floor wire
+    shapers, and error/refusal classifiers.
+  - **Gateway codex** (`81ffa16a`): `internal/gateway/codex` (9 files, 2.1k
+    LOC) — Responses WebSocket transport & delta keep-alive pool with
+    injectable `SocketAccounting`, compaction failure guard, ChatGPT
+    image/chat rate-limit & credit tracking (`hook.Slot` test overrides),
+    Envoy 503/507 drop framing, tool-name reverse mapping, usage-limit reply
+    passthrough, and per-account turn-state cache.
+  - **Gateway tools** (`fecd1efc`): `internal/gateway/tools` (7 files, 1.4k
+    LOC) — unified and legacy Magpie Browser MCP schemas & action unfolding,
+    web_search scope & multi-key rotation/backoff pool, native search
+    tallying, Streamable HTTP `MCPExchange`/`AskClient`, and gateway-key MCP
+    access guard & JSON/SSE `tools/list` filter.
+  - **Provider codexwire** (`a034ff13`): `internal/provider/codexwire` (5
+    files, 1.4k LOC) — ChatGPT Codex request shaping, tool-name/strict
+    sanitization, zstd framing, and sent-body inspection.
+  - **Provider icon** (`6d3b6b9b`): `internal/provider/icon` (4 files, 1.1k
+    LOC) — content-addressed icon storage, SSRF-guarded HTTP fetching via
+    `iconproxy`, site/panel favicon discovery, 256px PNG thumbnail cache, and
+    plugin/market/repo icon resolution with `hook.Slot` test overrides.
 - **Remaining Phase 3 extractions**:
   - `internal/gateway`:
-    1. Grow `internal/gateway/protocol` with IR (`ir.go`) and the Chat /
-       Responses / Anthropic / Gemini codecs (`textcalls.go`,
-       `gemini_free_objects.go`, `chattidy.go`).
-    2. `internal/gateway/media` (draw/video/speech/audio/embedding/rerank)
-    3. `internal/gateway/tools` (search/browser/MCP/image MCP)
-    4. `internal/gateway/codex` (isolate the 28 `codex_*.go` files behind a clean backend port)
-    5. `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
-    6. `internal/gateway/observability` (trace/conversations/masking beside `archive`)
+    1. Grow `internal/gateway/media` (draw/video/speech/audio/embedding/rerank)
+       and `internal/gateway/codex` (remaining `*Server`-coupled `codex_*.go`
+       behind a clean backend port).
+    2. `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
+    3. `internal/gateway/observability` (trace/conversations/history/live/masking beside `archive`)
   - `internal/provider`:
-    - Continue splitting `store`, `codex` wire/account helpers, `group`, and
-      `quota` alerts/refresh orchestration.
+    - Continue splitting `store`, remaining `codex` account/quota helpers,
+      `group`, and `quota` alerts/refresh orchestration.
 
 ### Phase 4: Real Vertical Slices for Standalone Built-in Plugins
 - Move genuinely self-contained peripheral capabilities (`otel`, `redact`,

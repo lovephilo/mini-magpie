@@ -114,7 +114,7 @@ A reply's speed counts all its output tokens as the vendor's usage counts
 them, reasoning and tool-call arguments included (Archivemylife on X), from
 its first output of any kind to its end: the earlier of its first content
 (`TTFT`) and its first sign of reasoning (`FirstReasoning`). That sign is
-`firstToken.reasoningMs` in [`ttft.go`](../../internal/gateway/ttft.go), in
+`firstToken.reasoningMs` in [`ttft.go`](../../internal/gateway/stream/ttft.go), in
 every protocol: a Responses reasoning item's start, an Anthropic thinking
 or redacted-thinking block's start, sealed thinking, or reasoning deltas
 spread over 100 ms or more (deltas that came at once are a buffered burst
