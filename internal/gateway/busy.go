@@ -43,7 +43,7 @@ func (s *Server) counted(h http.Handler) http.Handler {
 			f.mu.Unlock()
 			// the session's curve counts it in flight, its tool gaps
 			// being the time between
-			shut = s.curves.open(f.agent, f.session)
+			shut = s.curves.Open(f.agent, f.session)
 		}
 		w, r, unwatch := s.watchUnrouted(w, r, inflightOf(r.Context()))
 		defer func() {

@@ -158,7 +158,7 @@ func TestContentCounterLeavesAWholeReply(t *testing.T) {
 		}
 		live.finish(false, 2)
 	}
-	if got := liveRates.estimate("vendor", "m", 100); got != 0 {
+	if got := liveRates.Estimate("vendor", "m", 100); got != 0 {
 		t.Fatalf("whole replies were learned from: estimate %d", got)
 	}
 }
@@ -167,23 +167,23 @@ func TestContentCounterLeavesAWholeReply(t *testing.T) {
 // provider and model, rounded down.
 func TestRatesLearnThenEstimate(t *testing.T) {
 	freshRates(t)
-	liveRates.learn("vendor", "m", 100, 10)
-	if got := liveRates.estimate("vendor", "m", 500); got != 0 {
+	liveRates.Learn("vendor", "m", 100, 10)
+	if got := liveRates.Estimate("vendor", "m", 500); got != 0 {
 		t.Fatalf("one sample estimated %d", got)
 	}
-	liveRates.learn("vendor", "m", 100, 10)
-	liveRates.learn("vendor", "m", 200, 20)
-	if got := liveRates.estimate("vendor", "m", 959); got != 95 {
+	liveRates.Learn("vendor", "m", 100, 10)
+	liveRates.Learn("vendor", "m", 200, 20)
+	if got := liveRates.Estimate("vendor", "m", 959); got != 95 {
 		t.Fatalf("959 content bytes at 10:1 is 95 tokens, got %d", got)
 	}
-	if got := liveRates.estimate("other", "m", 950); got != 0 {
+	if got := liveRates.Estimate("other", "m", 950); got != 0 {
 		t.Fatalf("another provider was estimated from this one's samples: %d", got)
 	}
 	// sums past what an int64 product holds still estimate
 	for i := 0; i < 3; i++ {
-		liveRates.learn("big", "m", 1<<40, 1<<38)
+		liveRates.Learn("big", "m", 1<<40, 1<<38)
 	}
-	if got := liveRates.estimate("big", "m", 1<<30); got != 1<<28 {
+	if got := liveRates.Estimate("big", "m", 1<<30); got != 1<<28 {
 		t.Fatalf("large sums estimated %d, want %d", got, 1<<28)
 	}
 }
@@ -206,10 +206,8 @@ func TestRatesLearnFromRepliesTheVendorFinished(t *testing.T) {
 		live.routed(c.vendor, "m")
 		live.observe(liveChatEvent("hello"))
 		live.finish(c.failed, c.output)
-		liveRates.mu.Lock()
-		got := liveRates.m[c.vendor+"/m"]
-		liveRates.mu.Unlock()
-		if c.learn != (got.seen == 1) || c.learn && (got.bytes != 5 || got.output != 10) {
+		got, _ := liveRates.Sample(c.vendor, "m")
+		if c.learn != (got.Seen == 1) || c.learn && (got.Bytes != 5 || got.Output != 10) {
 			t.Errorf("%s: learned %+v, want learned=%v", c.vendor, got, c.learn)
 		}
 	}

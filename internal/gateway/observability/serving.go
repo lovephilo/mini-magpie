@@ -1,4 +1,4 @@
-package gateway
+package observability
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/appdir"
@@ -33,14 +34,29 @@ import (
 // SIGTERM's drain, a quit, a handover) or the process does. A file system
 // that has no locks is read as no other magpie, as before there was one.
 
-// servingLockFile is the lock's file in the config folder.
-const servingLockFile = "gateway.serving.lock"
+// ServingLockFile is the lock's file in the config folder.
+const ServingLockFile = "gateway.serving.lock"
 
-// servingRetry is how often a gateway waiting for the lock asks again; a
-// var so tests can shorten it.
-var servingRetry = time.Second
+// servingRetry is how often a gateway waiting for the lock asks again (in ns);
+// 0 uses the default 1s.
+var servingRetry atomic.Int64
 
-func servingLockPath() string { return filepath.Join(appdir.Config(), servingLockFile) }
+// ServingRetry returns the current retry interval for HoldServing.
+func ServingRetry() time.Duration {
+	if d := time.Duration(servingRetry.Load()); d > 0 {
+		return d
+	}
+	return time.Second
+}
+
+// SetServingRetry overrides the serving-lock retry interval (for tests) and
+// returns a restore function.
+func SetServingRetry(d time.Duration) (restore func()) {
+	prev := servingRetry.Swap(int64(d))
+	return func() { servingRetry.Store(prev) }
+}
+
+func ServingLockPath() string { return filepath.Join(appdir.Config(), ServingLockFile) }
 
 // serving is a gateway's hold on the lock: release lets it go, once.
 type serving struct {
@@ -96,11 +112,11 @@ func (h *serving) take(path string) (held, done bool) {
 	return true, false
 }
 
-// holdServing runs work once this gateway holds the serving lock: at once
+// HoldServing runs work once this gateway holds the serving lock: at once
 // when no other magpie holds it, else when that one lets go, never once
 // ctx has ended. The lock is let go by the returned release, which the
 // gateway calls as its context ends.
-func holdServing(ctx context.Context, path string, work func()) (release func()) {
+func HoldServing(ctx context.Context, path string, work func()) (release func()) {
 	h := &serving{}
 	if held, done := h.take(path); held || done {
 		if held {
@@ -110,7 +126,7 @@ func holdServing(ctx context.Context, path string, work func()) (release func())
 	}
 	log.Printf("gateway: another magpie serves from %s (a rolling update's old pod, or another instance): this one answers requests now, and renews sign-ins, checks in and updates plugins once that one ends", filepath.Dir(path))
 	go func() {
-		t := time.NewTicker(servingRetry)
+		t := time.NewTicker(ServingRetry())
 		defer t.Stop()
 		for {
 			select {

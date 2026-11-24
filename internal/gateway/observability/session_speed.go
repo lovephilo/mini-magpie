@@ -1,4 +1,4 @@
-package gateway
+package observability
 
 import (
 	"math"
@@ -24,24 +24,24 @@ import (
 // add runs on every write of a stream, a few array writes under a lock
 // nothing blocks under.
 const (
-	curveSpan   = 120 // seconds of curve kept
-	curveForget = 10 * time.Minute
-	curveRound  = 2 * time.Minute
-	curveMost   = 256 // sessions kept, the least recently heard dropped
-	// curveSmooth: seconds a peak and the current speed are averaged over,
+	CurveSpan   = 120 // seconds of curve kept
+	CurveForget = 10 * time.Minute
+	CurveRound  = 2 * time.Minute
+	CurveMost   = 256 // sessions kept, the least recently heard dropped
+	// CurveSmooth: seconds a peak and the current speed are averaged over,
 	// as bytes come in network-sized bursts
-	curveSmooth = 3
+	CurveSmooth = 3
 )
 
 type curveKey struct{ agent, session string }
 
 type curveTrack struct {
 	// bytes and live: the content bytes of each second, and whether
-	// anything of the session's was in flight in it, at sec % curveSpan
-	bytes [curveSpan]int64
-	live  [curveSpan]bool
+	// anything of the session's was in flight in it, at sec % CurveSpan
+	bytes [CurveSpan]int64
+	live  [CurveSpan]bool
 	// at: the latest second the ring holds; heard: when the session last
-	// had something in flight (unix s), for curveForget and curveRound
+	// had something in flight (unix s), for CurveForget and CurveRound
 	at, heard int64
 	open      int
 	// provider and model: the last pair that wrote, whose rate reads the
@@ -52,14 +52,21 @@ type curveTrack struct {
 	roundBytes, roundSecs, roundPeak, roundAt int64
 }
 
-type curveMeter struct {
+type CurveMeter struct {
 	mu sync.Mutex
 	m  map[curveKey]*curveTrack
 	// now is the clock, time.Now outside tests
 	now func() time.Time
 }
 
-func (m *curveMeter) clock() int64 {
+// SetClock replaces the meter's clock, for tests.
+func (m *CurveMeter) SetClock(now func() time.Time) {
+	m.mu.Lock()
+	m.now = now
+	m.mu.Unlock()
+}
+
+func (m *CurveMeter) clock() int64 {
 	if m.now != nil {
 		return m.now().Unix()
 	}
@@ -67,13 +74,13 @@ func (m *curveMeter) clock() int64 {
 }
 
 // track is k's, made when it isn't there yet; under mu.
-func (m *curveMeter) track(k curveKey, now int64) *curveTrack {
+func (m *CurveMeter) track(k curveKey, now int64) *curveTrack {
 	if m.m == nil {
 		m.m = map[curveKey]*curveTrack{}
 	}
 	t := m.m[k]
 	if t == nil {
-		if len(m.m) >= curveMost {
+		if len(m.m) >= CurveMost {
 			m.dropOldest()
 		}
 		t = &curveTrack{at: now, heard: now, roundAt: now}
@@ -83,7 +90,7 @@ func (m *curveMeter) track(k curveKey, now int64) *curveTrack {
 	return t
 }
 
-func (m *curveMeter) dropOldest() {
+func (m *CurveMeter) dropOldest() {
 	var oldest curveKey
 	at := int64(math.MaxInt64)
 	for k, t := range m.m {
@@ -98,24 +105,24 @@ func (m *curveMeter) dropOldest() {
 
 // advance moves the ring on to now: each second after the last it holds
 // is empty, live if something was in flight all along. A pause longer
-// than curveRound with nothing in flight begins a new round.
+// than CurveRound with nothing in flight begins a new round.
 func (t *curveTrack) advance(now int64) {
 	if now <= t.at {
 		return
 	}
-	if t.open == 0 && now-t.heard > int64(curveRound/time.Second) {
+	if t.open == 0 && now-t.heard > int64(CurveRound/time.Second) {
 		t.roundBytes, t.roundSecs, t.roundPeak, t.roundAt = 0, 0, 0, now
 	}
 	// the last second held is whole now, and so are the few after it
 	// whose smoothed speed still reaches back to it: each may be a peak
 	t.peak(t.at)
 	last := t.at
-	for s := max(t.at+1, now-curveSpan+1); s <= now; s++ {
-		i := s % curveSpan
+	for s := max(t.at+1, now-CurveSpan+1); s <= now; s++ {
+		i := s % CurveSpan
 		t.bytes[i], t.live[i] = 0, t.open > 0
 	}
 	t.at = now
-	for s := last + 1; s < now && s < last+curveSmooth; s++ {
+	for s := last + 1; s < now && s < last+CurveSmooth; s++ {
 		t.peak(s)
 	}
 }
@@ -130,16 +137,16 @@ func (t *curveTrack) peak(s int64) {
 	}
 }
 
-// smoothed is the bytes a second over the curveSmooth seconds up to s,
+// smoothed is the bytes a second over the CurveSmooth seconds up to s,
 // the seconds nothing was in flight left out: 0 when none was.
 func (t *curveTrack) smoothed(s int64) int64 {
 	var sum, n int64
-	for d := int64(0); d < curveSmooth; d++ {
+	for d := int64(0); d < CurveSmooth; d++ {
 		at := s - d
-		if at <= t.at-curveSpan || at < t.roundAt {
+		if at <= t.at-CurveSpan || at < t.roundAt {
 			break
 		}
-		if i := at % curveSpan; t.live[i] {
+		if i := at % CurveSpan; t.live[i] {
 			sum += t.bytes[i]
 			n++
 		}
@@ -150,9 +157,9 @@ func (t *curveTrack) smoothed(s int64) int64 {
 	return sum / n
 }
 
-// open counts a request of the session's in flight until the func it
+// Open counts a request of the session's in flight until the func it
 // answers is called. A request with no session is not a session's.
-func (m *curveMeter) open(agent, session string) func() {
+func (m *CurveMeter) Open(agent, session string) func() {
 	if m == nil || session == "" {
 		return func() {}
 	}
@@ -162,7 +169,7 @@ func (m *curveMeter) open(agent, session string) func() {
 	t := m.track(k, now)
 	t.open++
 	t.heard = now
-	t.live[now%curveSpan] = true
+	t.live[now%CurveSpan] = true
 	m.mu.Unlock()
 	return func() {
 		m.mu.Lock()
@@ -178,8 +185,8 @@ func (m *curveMeter) open(agent, session string) func() {
 	}
 }
 
-// add counts n content bytes written now by provider's model.
-func (m *curveMeter) add(agent, session, provider, model string, n int64) {
+// Add counts n content bytes written now by provider's model.
+func (m *CurveMeter) Add(agent, session, provider, model string, n int64) {
 	if m == nil || session == "" || n <= 0 {
 		return
 	}
@@ -187,7 +194,7 @@ func (m *curveMeter) add(agent, session, provider, model string, n int64) {
 	defer m.mu.Unlock()
 	now := m.clock()
 	t := m.track(curveKey{agent, session}, now)
-	i := now % curveSpan
+	i := now % CurveSpan
 	if t.bytes[i] == 0 {
 		t.roundSecs++
 	}
@@ -197,6 +204,18 @@ func (m *curveMeter) add(agent, session, provider, model string, n int64) {
 	if provider != "" && model != "" {
 		t.provider, t.model = provider, model
 	}
+}
+
+// RoundBytes is the content bytes a session's round has so far.
+func (m *CurveMeter) RoundBytes(session string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, t := range m.m {
+		if k.session == session {
+			return t.roundBytes
+		}
+	}
+	return 0
 }
 
 // Speed is a session's output speed for the Sessions page. Tokens a
@@ -225,11 +244,9 @@ type Speed struct {
 	Idle int64 `json:"idle,omitempty"`
 }
 
-// Speeds are the sessions heard in the last curveForget, the most
+// Speeds are the sessions heard in the last CurveForget, the most
 // recently heard first.
-func (s *Server) Speeds() []Speed { return s.curves.speeds() }
-
-func (m *curveMeter) speeds() []Speed {
+func (m *CurveMeter) Speeds() []Speed {
 	if m == nil {
 		return nil
 	}
@@ -243,7 +260,7 @@ func (m *curveMeter) speeds() []Speed {
 	var gs []got
 	for k, t := range m.m {
 		t.advance(now)
-		if t.open == 0 && now-t.heard > int64(curveForget/time.Second) {
+		if t.open == 0 && now-t.heard > int64(CurveForget/time.Second) {
 			delete(m.m, k)
 			continue
 		}
@@ -266,19 +283,19 @@ func (m *curveMeter) speeds() []Speed {
 // speed reads t at now, the second now itself not whole yet.
 func (t *curveTrack) speed(k curveKey, now int64) Speed {
 	sp := Speed{Agent: k.agent, Session: k.session, Live: t.open > 0}
-	rate, rated := liveRates.rate(t.provider, t.model)
+	rate, rated := LiveRates.Rate(t.provider, t.model)
 	sp.Rated = rated
 	if !rated {
 		rate = 1
 	}
 	tok := func(b float64) float64 { return math.Round(b*rate*10) / 10 }
-	sp.Curve = make([]*float64, curveSpan)
-	for d := int64(0); d < curveSpan; d++ {
-		s := now - curveSpan + d
-		if s <= t.at-curveSpan || s < 0 {
+	sp.Curve = make([]*float64, CurveSpan)
+	for d := int64(0); d < CurveSpan; d++ {
+		s := now - CurveSpan + d
+		if s <= t.at-CurveSpan || s < 0 {
 			continue
 		}
-		if i := s % curveSpan; t.live[i] {
+		if i := s % CurveSpan; t.live[i] {
 			v := tok(float64(t.bytes[i]))
 			sp.Curve[d] = &v
 		}

@@ -22,19 +22,21 @@ func (c *curveClock) tick(d int64)   { c.at.Add(d) }
 func meterAt(start int64) (*curveMeter, *curveClock) {
 	c := &curveClock{}
 	c.at.Store(start)
-	return &curveMeter{now: c.now}, c
+	m := &curveMeter{}
+	m.SetClock(c.now)
+	return m, c
 }
 
 // learnRate teaches liveRates tokens-per-byte for a pair, past liveRateMin.
 func learnRate(provider, model string, bytes int64, output int) {
 	for range liveRateMin {
-		liveRates.learn(provider, model, bytes, output)
+		liveRates.Learn(provider, model, bytes, output)
 	}
 }
 
 func onlySpeed(t *testing.T, m *curveMeter) Speed {
 	t.Helper()
-	sp := m.speeds()
+	sp := m.Speeds()
 	if len(sp) != 1 {
 		t.Fatalf("speeds %+v, want one session", sp)
 	}
@@ -49,16 +51,16 @@ func TestSessionCurveCountsSecondsAndGaps(t *testing.T) {
 	learnRate("p", "m", 400, 100) // a byte is a quarter token
 	m, c := meterAt(1_000_000)
 
-	shut := m.open("claude", "s1")
+	shut := m.Open("claude", "s1")
 	for range 5 {
-		m.add("claude", "s1", "p", "m", 400)
+		m.Add("claude", "s1", "p", "m", 400)
 		c.tick(1)
 	}
 	shut()
 	c.tick(10) // the agent runs a tool
-	shut = m.open("claude", "s1")
+	shut = m.Open("claude", "s1")
 	for range 3 {
-		m.add("claude", "s1", "p", "m", 800)
+		m.Add("claude", "s1", "p", "m", 800)
 		c.tick(1)
 	}
 
@@ -105,26 +107,14 @@ func TestSessionCurveCountsSecondsAndGaps(t *testing.T) {
 	}
 }
 
-// roundBytes is the content bytes a session's round has so far.
-func (m *curveMeter) roundBytes(session string) int64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for k, t := range m.m {
-		if k.session == session {
-			return t.roundBytes
-		}
-	}
-	return 0
-}
-
 // A model with no rate yet has the curve's shape in bytes and no numbers:
 // a guess would be a wrong number on the page.
 func TestSessionCurveUnratedHasNoNumbers(t *testing.T) {
 	freshRates(t)
 	m, c := meterAt(2_000_000)
-	shut := m.open("codex", "s2")
+	shut := m.Open("codex", "s2")
 	defer shut()
-	m.add("codex", "s2", "openai", "gpt", 300)
+	m.Add("codex", "s2", "openai", "gpt", 300)
 	c.tick(1)
 	sp := onlySpeed(t, m)
 	if sp.Rated || sp.Now != 0 || sp.Avg != 0 || sp.Peak != 0 || sp.Output != 0 {
@@ -142,26 +132,26 @@ func TestSessionCurveRoundsAndForgets(t *testing.T) {
 	freshRates(t)
 	learnRate("p", "m", 100, 100)
 	m, c := meterAt(3_000_000)
-	shut := m.open("a", "s")
-	m.add("a", "s", "p", "m", 1000)
+	shut := m.Open("a", "s")
+	m.Add("a", "s", "p", "m", 1000)
 	c.tick(1)
 	shut()
 	c.tick(int64(curveRound/time.Second) + 1)
-	shut = m.open("a", "s")
-	m.add("a", "s", "p", "m", 10)
+	shut = m.Open("a", "s")
+	m.Add("a", "s", "p", "m", 10)
 	c.tick(1)
 	shut()
 	sp := onlySpeed(t, m)
 	if sp.Output != 10 || sp.Peak != 10 || sp.Avg != 10 {
 		t.Fatalf("new round kept the old one's numbers: %+v", sp)
 	}
-	m.open("a", "")()
-	m.add("a", "", "p", "m", 10)
-	if len(m.speeds()) != 1 {
+	m.Open("a", "")()
+	m.Add("a", "", "p", "m", 10)
+	if len(m.Speeds()) != 1 {
 		t.Fatal("a request with no session got a curve")
 	}
 	c.tick(int64(curveForget/time.Second) + 1)
-	if sp := m.speeds(); len(sp) != 0 {
+	if sp := m.Speeds(); len(sp) != 0 {
 		t.Fatalf("a session quiet past curveForget is kept: %+v", sp)
 	}
 }
@@ -172,11 +162,11 @@ func TestSessionCurveLongGap(t *testing.T) {
 	freshRates(t)
 	learnRate("p", "m", 100, 100)
 	m, c := meterAt(4_000_000)
-	shut := m.open("a", "s")
-	m.add("a", "s", "p", "m", 50)
+	shut := m.Open("a", "s")
+	m.Add("a", "s", "p", "m", 50)
 	shut()
 	c.tick(int64(curveRound/time.Second) - 1)
-	m.open("a", "s")
+	m.Open("a", "s")
 	c.tick(1)
 	sp := onlySpeed(t, m)
 	for i, v := range sp.Curve[:curveSpan-1] {
@@ -217,7 +207,7 @@ func TestSessionCurveFromARealStream(t *testing.T) {
 	s := New()
 	clock := &curveClock{}
 	clock.at.Store(5_000_000)
-	s.curves.now = clock.now
+	s.curves.SetClock(clock.now)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"live/m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set(SessionHeader, "sess-e2e")
@@ -230,7 +220,7 @@ func TestSessionCurveFromARealStream(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if sp := s.Speeds(); len(sp) == 1 && sp[0].Live {
-			if s.curves.roundBytes("sess-e2e") == 4 {
+			if s.curves.RoundBytes("sess-e2e") == 4 {
 				break
 			}
 		}
@@ -269,7 +259,7 @@ func TestSessionCurveFromCodexOwnSignIn(t *testing.T) {
 	s := New()
 	clock := &curveClock{}
 	clock.at.Store(6_000_000)
-	s.curves.now = clock.now
+	s.curves.SetClock(clock.now)
 	for range liveRateMin + 1 {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", CodexPath+"/responses", strings.NewReader(`{"model":"gpt-5.5","stream":true,"input":"hi"}`))

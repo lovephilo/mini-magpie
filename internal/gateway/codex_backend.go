@@ -1527,7 +1527,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 				if sniff != nil {
 					sniff.write(buf[:n])
 					first.See(buf[:n])
-					tools.add(buf[:n])
+					tools.Add(buf[:n])
 				}
 				if res.StatusCode >= 400 && len(refusal) < 8<<10 {
 					refusal = append(refusal, buf[:n]...)

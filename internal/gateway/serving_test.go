@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/filelock"
+	"github.com/lovephilo/mini-magpie/internal/gateway/observability"
 )
 
 // A Kubernetes rolling update runs the new pod beside the old one on one
@@ -18,9 +19,7 @@ import (
 // never do it at once. Without the serving lock both did.
 func TestServingWorkWaitsForTheOtherMagpie(t *testing.T) {
 	fresh(t)
-	oldRetry := servingRetry
-	servingRetry = 10 * time.Millisecond
-	t.Cleanup(func() { servingRetry = oldRetry })
+	t.Cleanup(observability.SetServingRetry(10 * time.Millisecond))
 	var working atomic.Int32
 	var most atomic.Int32
 	var began atomic.Int32
@@ -59,7 +58,7 @@ func TestServingWorkWaitsForTheOtherMagpie(t *testing.T) {
 		t.Fatalf("the second gateway answered %d while the first served", resp.StatusCode)
 	}
 	// many retries' worth: its work hasn't begun
-	time.Sleep(30 * servingRetry)
+	time.Sleep(30 * observability.ServingRetry())
 	if n := began.Load(); n != 1 {
 		t.Fatalf("the serving work began %d times with the first gateway still serving", n)
 	}
@@ -82,9 +81,7 @@ func TestServingWorkWaitsForTheOtherMagpie(t *testing.T) {
 // and lets go of nothing it doesn't hold.
 func TestServingWaitEndsWithItsGateway(t *testing.T) {
 	fresh(t)
-	oldRetry := servingRetry
-	servingRetry = 10 * time.Millisecond
-	t.Cleanup(func() { servingRetry = oldRetry })
+	t.Cleanup(observability.SetServingRetry(10 * time.Millisecond))
 	unlock, held := filelock.Lock(servingLockPath(), 0)
 	if !held {
 		t.Skip("no file locks here")
@@ -92,11 +89,11 @@ func TestServingWaitEndsWithItsGateway(t *testing.T) {
 	var began atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	release := holdServing(ctx, servingLockPath(), func() { began.Add(1) })
-	time.Sleep(10 * servingRetry)
+	time.Sleep(10 * observability.ServingRetry())
 	cancel()
 	release()
 	unlock()
-	time.Sleep(10 * servingRetry)
+	time.Sleep(10 * observability.ServingRetry())
 	if n := began.Load(); n != 0 {
 		t.Fatalf("the work began %d times in a gateway that ended waiting", n)
 	}

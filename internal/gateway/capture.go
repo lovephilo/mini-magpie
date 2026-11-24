@@ -61,7 +61,7 @@ type captureResponseWriter struct {
 func (w *captureResponseWriter) Write(p []byte) (int, error) {
 	w.live.observe(p)
 	w.body.add(p)
-	w.tools.add(p)
+	w.tools.Add(p)
 	if w.full != nil {
 		w.full.Add(p)
 	}

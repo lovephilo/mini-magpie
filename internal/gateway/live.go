@@ -76,7 +76,7 @@ func (l *liveRow) observe(p []byte) {
 	bytes, contentAt, content := l.bytes, l.contentAt, l.counter.Total()
 	provider, model := l.provider, l.model
 	l.mu.Unlock()
-	l.curves.add(l.f.agent, l.f.session, provider, model, content-was)
+	l.curves.Add(l.f.agent, l.f.session, provider, model, content-was)
 	l.tell(bytes, contentAt, provider, model, content)
 }
 
@@ -91,7 +91,7 @@ func (l *liveRow) tell(bytes, contentAt int64, provider, model string, content i
 	if rt == nil {
 		return
 	}
-	l.tr.liveBytes(rt, bytes, contentAt, liveRates.estimate(provider, model, content))
+	l.tr.liveBytes(rt, bytes, contentAt, liveRates.Estimate(provider, model, content))
 }
 
 // totals are the row's bytes, content bytes and last content time.
@@ -138,7 +138,7 @@ func (l *liveRow) finish(failed bool, output int) {
 	bytes, contentAt, provider, model := l.bytes, l.contentAt, l.provider, l.model
 	l.mu.Unlock()
 	if sse && !failed && output > 0 {
-		liveRates.learn(provider, model, content, output)
+		liveRates.Learn(provider, model, content, output)
 	}
 	l.tell(bytes, contentAt, provider, model, content)
 }

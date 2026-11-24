@@ -124,10 +124,8 @@ func TestLiveCountsARealStream(t *testing.T) {
 		t.Fatalf("the route says %d output tokens, the vendor said 5", output)
 	}
 
-	liveRates.mu.Lock()
-	learned := liveRates.m["live/m"]
-	liveRates.mu.Unlock()
-	if learned.seen != 1 || learned.bytes != 6 || learned.output != 5 {
+	learned, _ := liveRates.Sample("live", "m")
+	if learned.Seen != 1 || learned.Bytes != 6 || learned.Output != 5 {
 		t.Fatalf("learned %+v from the reply, want 6 content bytes for 5 tokens", learned)
 	}
 }

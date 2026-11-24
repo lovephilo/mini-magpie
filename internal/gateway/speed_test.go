@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/observability"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -86,22 +87,18 @@ func TestSpeedFirstGroupSendsTheFastestLately(t *testing.T) {
 		t.Fatalf("with nothing measured Speed first left the list: %+v", first.Order)
 	}
 	var slowID string
-	speeds.Lock()
-	for id, r := range speeds.m {
-		if strings.HasPrefix(id, "slowv") && r.ttft > 0 {
+	for id, r := range observability.SpeedSnapshot() {
+		if strings.HasPrefix(id, "slowv") && r.TTFT > 0 {
 			slowID = id
 		}
 	}
-	speeds.Unlock()
 	if slowID == "" {
 		t.Fatal("the streamed answer wasn't measured")
 	}
 	// what each has answered at lately, as many answers would leave it
 	now := time.Now()
-	speeds.Lock()
-	speeds.m[slowID] = speedRec{ttft: 3000, ttftW: 5, at: now, tps: 40, tpsW: 5, tpsAt: now}
-	speeds.m[strings.Replace(slowID, "slowv", "fastv", 1)] = speedRec{ttft: 800, ttftW: 5, at: now, tps: 60, tpsW: 5, tpsAt: now}
-	speeds.Unlock()
+	observability.SeedSpeed(slowID, speedRec{TTFT: 3000, TTFTW: 5, At: now, TPS: 40, TPSW: 5, TPSAt: now})
+	observability.SeedSpeed(strings.Replace(slowID, "slowv", "fastv", 1), speedRec{TTFT: 800, TTFTW: 5, At: now, TPS: 60, TPSW: 5, TPSAt: now})
 
 	last := ask()
 	if last.Order[0].Provider != "fastv" {

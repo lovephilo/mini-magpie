@@ -1,4 +1,4 @@
-package gateway
+package observability
 
 // A turn's end, for the notification that an agent is done (itieniu on X):
 // the user sets a long task going and works in another window, and wants
@@ -18,14 +18,14 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/hook"
-	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -46,23 +46,49 @@ func SetTurnDone(fn func(TurnEnd)) (restore func()) {
 }
 
 // turnQuiet is how long after a reply that called no tool nothing more of
-// its session comes before its turn is done: an agent sends its next
-// request at once, the reply's own follow-ups (a title, a suggestion)
-// within a second or two.
-var turnQuiet = 4 * time.Second
+// its session comes before its turn is done (in ns; 0 uses default 4s): an
+// agent sends its next request at once, the reply's own follow-ups (a title,
+// a suggestion) within a second or two.
+var turnQuiet atomic.Int64
 
-// turnAfter is how long a turn runs before its end is said; 0 says none.
-var turnAfter = func() time.Duration {
+// TurnQuiet returns the current quiet window before a turn ends.
+func TurnQuiet() time.Duration {
+	if d := time.Duration(turnQuiet.Load()); d > 0 {
+		return d
+	}
+	return 4 * time.Second
+}
+
+// SetTurnQuiet overrides the quiet window (for tests) and returns a restore
+// function.
+func SetTurnQuiet(d time.Duration) (restore func()) {
+	prev := turnQuiet.Swap(int64(d))
+	return func() { turnQuiet.Store(prev) }
+}
+
+var turnAfterSlot hook.Slot[func() time.Duration]
+
+// SetTurnAfter overrides the minimum turn duration threshold (for tests) and
+// returns a restore function.
+func SetTurnAfter(fn func() time.Duration) (restore func()) {
+	return turnAfterSlot.Set(fn)
+}
+
+// TurnAfter is how long a turn runs before its end is said; 0 says none.
+func TurnAfter() time.Duration {
+	if fn, ok := turnAfterSlot.Get(); ok {
+		return fn()
+	}
 	if !turnDone.IsSet() {
 		return 0
 	}
 	return time.Duration(settings.Shared().TurnDoneAlert) * time.Second
 }
 
-// turnStale: a session with nothing for this long starts its next turn
+// TurnStale: a session with nothing for this long starts its next turn
 // over, whatever its last request was (a reply read wrong as calling a
 // tool, an agent closed mid-turn)
-const turnStale = 30 * time.Minute
+const TurnStale = 30 * time.Minute
 
 type turnState struct {
 	start, last time.Time
@@ -71,17 +97,33 @@ type turnState struct {
 	timer       *time.Timer
 }
 
-// turns follows each conversation's turns. An agent that sends no session
+// TurnRoute carries the routing metadata needed to track an agent turn.
+type TurnRoute struct {
+	Turn    bool
+	Agent   string
+	Session string
+	Conv    string
+	DirOf   func() string
+}
+
+// Turns follows each conversation's turns. An agent that sends no session
 // id has its concurrent turns told apart by the conversation a request
 // belongs to (Conv, the first user turn's digest): without it every task
 // an agent runs at once would share one clock, and a finished task's
 // notification would read the longest task still going (#2001).
-type turns struct {
+type Turns struct {
 	mu sync.Mutex
 	m  map[string]*turnState
 }
 
-func sessionTurnKey(r *Route) string {
+// Len returns the number of active/pending turns tracked.
+func (ts *Turns) Len() int {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return len(ts.m)
+}
+
+func sessionTurnKey(r TurnRoute) string {
 	session := r.Session
 	if session == "" {
 		session = r.Conv
@@ -89,14 +131,13 @@ func sessionTurnKey(r *Route) string {
 	return r.Agent + "\x00" + session
 }
 
-// begin is a request of a turn starting.
-func (ts *turns) begin(r *Route, now time.Time) {
-	dir := r.dirOf
-	r.dirOf = nil // the body it holds isn't kept with the route
-	if !r.turn {
+// Begin is a request of a turn starting.
+func (ts *Turns) Begin(r TurnRoute, now time.Time) {
+	dir := r.DirOf
+	if !r.Turn {
 		return
 	}
-	if turnAfter() <= 0 {
+	if TurnAfter() <= 0 {
 		return
 	}
 	ts.mu.Lock()
@@ -105,7 +146,7 @@ func (ts *turns) begin(r *Route, now time.Time) {
 		ts.m = map[string]*turnState{}
 	}
 	for k, st := range ts.m {
-		if st.going == 0 && now.Sub(st.last) > turnStale {
+		if st.going == 0 && now.Sub(st.last) > TurnStale {
 			if st.timer != nil {
 				st.timer.Stop()
 			}
@@ -128,10 +169,10 @@ func (ts *turns) begin(r *Route, now time.Time) {
 	st.going++
 }
 
-// end is a request of a turn ending; final when its reply went whole to
-// the agent, finished, and called no tool (turnFinal).
-func (ts *turns) end(r *Route, final bool, now time.Time) {
-	if !r.turn {
+// End is a request of a turn ending; final when its reply went whole to
+// the agent, finished, and called no tool (TurnFinal).
+func (ts *Turns) End(r TurnRoute, final bool, now time.Time) {
+	if !r.Turn {
 		return
 	}
 	ts.mu.Lock()
@@ -147,9 +188,9 @@ func (ts *turns) end(r *Route, final bool, now time.Time) {
 	}
 	// read here, not in the timer: what is in force as the reply ends
 	done, _ := turnDone.Get()
-	k, agent, session, after := sessionTurnKey(r), r.Agent, r.Session, turnAfter()
+	k, agent, session, after := sessionTurnKey(r), r.Agent, r.Session, TurnAfter()
 	var t *time.Timer
-	t = time.AfterFunc(turnQuiet, func() {
+	t = time.AfterFunc(TurnQuiet(), func() {
 		ts.mu.Lock()
 		cur := ts.m[k]
 		if cur == nil || cur.timer != t {
@@ -179,13 +220,16 @@ func (ts *turns) end(r *Route, final bool, now time.Time) {
 // cut at its length (max_tokens, length, MAX_TOKENS); and whether the
 // agent went away before the reply's last event, Esc or a closed window.
 // None of these is the task done, whatever status the request ends with.
-type toolScan struct {
+type ToolScan struct {
 	tail  []byte
 	saw   bool
 	cut   bool            // the reply said it ended unfinished
 	ended bool            // the reply's last event, or a stop reason, went by
 	ctx   context.Context // the agent's request: done when it went away
 }
+
+// NewToolScan creates a ToolScan tied to the agent's request context.
+func NewToolScan(ctx context.Context) *ToolScan { return &ToolScan{ctx: ctx} }
 
 var toolValues = [][]byte{
 	[]byte(`"tool_use"`), []byte(`"tool_calls"`), []byte(`"function_call"`),
@@ -222,7 +266,7 @@ var endMarks = []replyMark{
 // search the backend ran itself doesn't say.
 var clientTool = mark(`"execution"`, `"client"`)
 
-func (s *toolScan) add(p []byte) {
+func (s *ToolScan) Add(p []byte) {
 	if s == nil || len(p) == 0 || s.saw && s.cut {
 		return
 	}
@@ -243,8 +287,8 @@ func (s *toolScan) add(p []byte) {
 				break
 			}
 		}
-		s.ended = s.ended || bodyHas(b, "data: [DONE]") || bodyHas(b, "data:[DONE]") ||
-			bodyHas(b, "event: message_stop") || bodyHas(b, "event:message_stop")
+		s.ended = s.ended || wirejson.BodyHas(b, "data: [DONE]") || wirejson.BodyHas(b, "data:[DONE]") ||
+			wirejson.BodyHas(b, "event: message_stop") || wirejson.BodyHas(b, "event:message_stop")
 	}
 	keep := min(len(b), 64) // longer than any value with its colon and spaces
 	s.tail = append(s.tail[:0:0], b[len(b)-keep:]...)
@@ -254,7 +298,7 @@ func (s *toolScan) add(p []byte) {
 // m's does, with any spaces between.
 func marked(b []byte, m replyMark) bool {
 	for i := 0; ; {
-		j := bodyIndexBytes(b[i:], m.key)
+		j := wirejson.BodyIndexBytes(b[i:], m.key)
 		if j < 0 {
 			return false
 		}
@@ -272,7 +316,7 @@ func marked(b []byte, m replyMark) bool {
 func toolIn(b []byte) bool {
 	for _, v := range toolValues {
 		for i := 0; ; {
-			j := bodyIndexBytes(b[i:], v)
+			j := wirejson.BodyIndexBytes(b[i:], v)
 			if j < 0 {
 				break
 			}
@@ -284,7 +328,7 @@ func toolIn(b []byte) bool {
 		}
 	}
 	for i := 0; ; {
-		j := bodyIndexBytes(b[i:], geminiCall)
+		j := wirejson.BodyIndexBytes(b[i:], geminiCall)
 		if j < 0 {
 			return false
 		}
@@ -296,22 +340,28 @@ func toolIn(b []byte) bool {
 	}
 }
 
-// called reports whether the reply called a tool; false for a nil scan.
-func (s *toolScan) called() bool { return s != nil && s.saw }
+// Called reports whether the reply called a tool; false for a nil scan.
+func (s *ToolScan) Called() bool { return s != nil && s.saw }
 
-// unfinished reports whether the reply ended without the task done: it said
+// Cut reports whether the reply signaled an error or cut-off stop reason.
+func (s *ToolScan) Cut() bool { return s != nil && s.cut }
+
+// Ended reports whether the reply's terminal event or stop reason went by.
+func (s *ToolScan) Ended() bool { return s != nil && s.ended }
+
+// Unfinished reports whether the reply ended without the task done: it said
 // it failed or was cut, or the agent went away before its end; false for a
 // nil scan.
-func (s *toolScan) unfinished() bool {
+func (s *ToolScan) Unfinished() bool {
 	return s != nil && (s.cut || s.ctx != nil && s.ctx.Err() != nil && !s.ended)
 }
 
-// turnFinal says whether r's reply ends its turn: it went whole to the
+// TurnFinal says whether a reply ends its turn: it went whole to the
 // agent and called no tool. A failure, a reply cut short or failed under a
 // 200, and the agent gone before the reply's end (Esc, a closed window)
 // are none (#4866).
-func turnFinal(r *Route) bool {
-	return r.Status < 400 && r.Error == "" && !r.tools.called() && !r.tools.unfinished()
+func TurnFinal(status int, errMsg string, tools *ToolScan) bool {
+	return status < 400 && errMsg == "" && !tools.Called() && !tools.Unfinished()
 }
 
 // TurnFolder is the last part of a folder, for a notification.
@@ -321,21 +371,4 @@ func TurnFolder(dir string) string {
 		return ""
 	}
 	return filepath.Base(filepath.FromSlash(dir))
-}
-
-// agentTurnOf says whether a request is of its agent's turn, with the scan its
-// reply goes through when it is: not one the agent makes on the side
-// (kind) or a Claude Code subagent's.
-func agentTurnOf(r *http.Request, kind string) (bool, *toolScan) {
-	if sub, _ := subagentOf(r.Header); kind != "" || sub != "" {
-		return false, nil
-	}
-	return true, &toolScan{ctx: r.Context()}
-}
-
-// dirOf reads the folder body says its agent works in, when asked.
-func dirOf(proto provider.Protocol, body []byte) func() string {
-	return func() string {
-		return factsOf(proto, body).dir
-	}
 }

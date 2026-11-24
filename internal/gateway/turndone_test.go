@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/observability"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -21,14 +22,14 @@ func turnsFollowed(t *testing.T, after time.Duration) (chan TurnEnd, *atomic.Int
 	ends := make(chan TurnEnd, 8)
 	length := new(atomic.Int64)
 	length.Store(int64(after))
-	oldAfter, oldQuiet := turnAfter, turnQuiet
 	restoreDone := SetTurnDone(func(e TurnEnd) { ends <- e })
-	turnAfter = func() time.Duration { return time.Duration(length.Load()) }
-	turnQuiet = 50 * time.Millisecond
+	restoreAfter := observability.SetTurnAfter(func() time.Duration { return time.Duration(length.Load()) })
+	restoreQuiet := observability.SetTurnQuiet(50 * time.Millisecond)
 	t.Cleanup(func() {
-		time.Sleep(4 * turnQuiet)
+		time.Sleep(4 * observability.TurnQuiet())
 		restoreDone()
-		turnAfter, turnQuiet = oldAfter, oldQuiet
+		restoreAfter()
+		restoreQuiet()
 	})
 	return ends, length
 }
@@ -40,7 +41,7 @@ func noEnd(t *testing.T, ends chan TurnEnd, why string) {
 	select {
 	case e := <-ends:
 		t.Fatalf("%s: a turn's end was said: %+v", why, e)
-	case <-time.After(4 * turnQuiet):
+	case <-time.After(4 * observability.TurnQuiet()):
 	}
 }
 
@@ -119,7 +120,7 @@ func TestTurnDoneSaidAtTheTurnsEnd(t *testing.T) {
 			if e.Session != session || e.Agent == "" || e.Folder != c.folder {
 				t.Fatalf("end %+v", e)
 			}
-			if e.Took < 8*turnQuiet || e.Took > time.Since(start) {
+			if e.Took < 8*observability.TurnQuiet() || e.Took > time.Since(start) {
 				t.Fatalf("took %v: the turn ran from its first request to its last reply", e.Took)
 			}
 			noEnd(t, ends, "said once")
@@ -137,10 +138,10 @@ func TestTurnDoneOff(t *testing.T) {
 	ends, _ := turnsFollowed(t, 0)
 	var ts turns
 	r := &Route{turn: true, Agent: "claude", Session: "s"}
-	ts.begin(r, time.Now())
-	ts.end(r, true, time.Now())
-	if len(ts.m) != 0 {
-		t.Fatalf("followed while off: %+v", ts.m)
+	ts.Begin(turnRouteOf(r), time.Now())
+	ts.End(turnRouteOf(r), true, time.Now())
+	if ts.Len() != 0 {
+		t.Fatalf("followed while off: len=%d", ts.Len())
 	}
 	noEnd(t, ends, "off")
 }
@@ -152,22 +153,22 @@ func TestTurnDoneWaitsForEveryRequest(t *testing.T) {
 	var ts turns
 	t0 := time.Now().Add(-10 * time.Minute)
 	a, b := &Route{turn: true, Agent: "codex", Session: "s"}, &Route{turn: true, Agent: "codex", Session: "s"}
-	ts.begin(a, t0)
-	ts.begin(b, t0.Add(time.Second))
-	ts.end(a, true, t0.Add(2*time.Minute))
+	ts.Begin(turnRouteOf(a), t0)
+	ts.Begin(turnRouteOf(b), t0.Add(time.Second))
+	ts.End(turnRouteOf(a), true, t0.Add(2*time.Minute))
 	noEnd(t, ends, "one still going")
-	ts.end(b, true, t0.Add(3*time.Minute))
+	ts.End(turnRouteOf(b), true, t0.Add(3*time.Minute))
 	if e := gotEnd(t, ends); e.Took != 3*time.Minute || e.Agent != "codex" {
 		t.Fatalf("end %+v", e)
 	}
 
 	// a turn whose last reply was read as a tool call, then the user away
 	c := &Route{turn: true, Agent: "codex", Session: "s"}
-	ts.begin(c, t0)
-	ts.end(c, false, t0.Add(time.Second))
+	ts.Begin(turnRouteOf(c), t0)
+	ts.End(turnRouteOf(c), false, t0.Add(time.Second))
 	d := &Route{turn: true, Agent: "codex", Session: "s"}
-	ts.begin(d, t0.Add(time.Second+turnStale+time.Minute))
-	ts.end(d, true, t0.Add(time.Second+turnStale+time.Minute+30*time.Second))
+	ts.Begin(turnRouteOf(d), t0.Add(time.Second+turnStale+time.Minute))
+	ts.End(turnRouteOf(d), true, t0.Add(time.Second+turnStale+time.Minute+30*time.Second))
 	noEnd(t, ends, "the stale turn's start isn't the new one's")
 }
 
@@ -181,16 +182,16 @@ func TestTurnDoneConcurrentTasksByTheirConversation(t *testing.T) {
 	long := &Route{turn: true, Agent: "codex", Conv: "magpie-long"}
 	short := &Route{turn: true, Agent: "codex", Conv: "magpie-short"}
 	t0 := time.Now().Add(-time.Hour)
-	ts.begin(long, t0)
+	ts.Begin(turnRouteOf(long), t0)
 	// the short task runs while the long one is going, and ends first
-	ts.begin(short, t0.Add(30*time.Minute))
-	ts.end(short, true, t0.Add(30*time.Minute+time.Minute))
+	ts.Begin(turnRouteOf(short), t0.Add(30*time.Minute))
+	ts.End(turnRouteOf(short), true, t0.Add(30*time.Minute+time.Minute))
 	if e := gotEnd(t, ends); e.Took != time.Minute {
 		t.Fatalf("the short task's end took %v, want its own minute", e.Took)
 	}
 	// the long one still going: no second end yet, its own when it ends
 	noEnd(t, ends, "the long task still going")
-	ts.end(long, true, t0.Add(time.Hour))
+	ts.End(turnRouteOf(long), true, t0.Add(time.Hour))
 	if e := gotEnd(t, ends); e.Took != time.Hour {
 		t.Fatalf("the long task's end took %v, want its own hour", e.Took)
 	}
@@ -204,11 +205,11 @@ func TestTurnDoneSameSessionStillOneTurn(t *testing.T) {
 	t0 := time.Now().Add(-time.Hour)
 	a := &Route{turn: true, Agent: "codex", Session: "s"}
 	b := &Route{turn: true, Agent: "codex", Session: "s"}
-	ts.begin(a, t0)
-	ts.begin(b, t0.Add(time.Minute))
-	ts.end(a, true, t0.Add(2*time.Minute))
+	ts.Begin(turnRouteOf(a), t0)
+	ts.Begin(turnRouteOf(b), t0.Add(time.Minute))
+	ts.End(turnRouteOf(a), true, t0.Add(2*time.Minute))
 	noEnd(t, ends, "b still going in the same session")
-	ts.end(b, true, t0.Add(3*time.Minute))
+	ts.End(turnRouteOf(b), true, t0.Add(3*time.Minute))
 	if e := gotEnd(t, ends); e.Took != 3*time.Minute {
 		t.Fatalf("took %v, want the session's whole turn", e.Took)
 	}
@@ -239,16 +240,16 @@ func TestToolScan(t *testing.T) {
 		for _, at := range []int{0, 1, 17, len(c.body) / 2, len(c.body) - 3} {
 			var s toolScan
 			at = min(max(at, 0), len(c.body))
-			s.add([]byte(c.body[:at]))
-			s.add([]byte(c.body[at:]))
-			if s.called() != c.want {
-				t.Errorf("%s split at %d: called %v", c.name, at, s.called())
+			s.Add([]byte(c.body[:at]))
+			s.Add([]byte(c.body[at:]))
+			if s.Called() != c.want {
+				t.Errorf("%s split at %d: called %v", c.name, at, s.Called())
 			}
 		}
 	}
 	var none *toolScan
-	none.add([]byte(`"type":"tool_use"`))
-	if none.called() {
+	none.Add([]byte(`"type":"tool_use"`))
+	if none.Called() {
 		t.Fatal("a nil scan saw a call")
 	}
 }

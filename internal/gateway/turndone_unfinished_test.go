@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/observability"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -47,10 +48,10 @@ func TestReplyScanUnfinished(t *testing.T) {
 		for _, at := range []int{0, 1, 9, 17, len(c.body) / 2, len(c.body) - 3} {
 			var s toolScan
 			at = min(max(at, 0), len(c.body))
-			s.add([]byte(c.body[:at]))
-			s.add([]byte(c.body[at:]))
-			if s.cut != c.cut || s.called() != c.called || s.ended == c.called {
-				t.Errorf("%s split at %d: cut %v called %v ended %v", c.name, at, s.cut, s.called(), s.ended)
+			s.Add([]byte(c.body[:at]))
+			s.Add([]byte(c.body[at:]))
+			if s.Cut() != c.cut || s.Called() != c.called || s.Ended() == c.called {
+				t.Errorf("%s split at %d: cut %v called %v ended %v", c.name, at, s.Cut(), s.Called(), s.Ended())
 			}
 		}
 	}
@@ -58,19 +59,19 @@ func TestReplyScanUnfinished(t *testing.T) {
 	// as Codex hangs up once it has response.completed, is not
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	mid := &toolScan{ctx: ctx}
-	mid.add([]byte(`data: {"type":"response.output_text.delta","delta":"wor"}`))
-	if !mid.unfinished() {
+	mid := observability.NewToolScan(ctx)
+	mid.Add([]byte(`data: {"type":"response.output_text.delta","delta":"wor"}`))
+	if !mid.Unfinished() {
 		t.Error("gone mid-reply: finished")
 	}
-	whole := &toolScan{ctx: ctx}
-	whole.add([]byte(`data: {"type":"response.completed","response":{"id":"r1","status":"completed"}}`))
-	if whole.unfinished() {
+	whole := observability.NewToolScan(ctx)
+	whole.Add([]byte(`data: {"type":"response.completed","response":{"id":"r1","status":"completed"}}`))
+	if whole.Unfinished() {
 		t.Error("gone after the reply's end: unfinished")
 	}
 	var none *toolScan
-	none.add([]byte(`"type":"error"`))
-	if none.unfinished() {
+	none.Add([]byte(`"type":"error"`))
+	if none.Unfinished() {
 		t.Fatal("a nil scan unfinished")
 	}
 }

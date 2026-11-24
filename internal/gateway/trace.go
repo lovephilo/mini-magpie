@@ -813,7 +813,7 @@ func (t *trace) begin(r Route) *Route {
 		r.Tries = []Try{}
 	}
 	rp := &r
-	t.turns.begin(rp, time.Now())
+	t.turns.Begin(turnRouteOf(rp), time.Now())
 	t.routes = append(t.routes, rp)
 	t.trim()
 	t.changed()
@@ -947,7 +947,7 @@ func (t *trace) update(r *Route, f func(r *Route)) {
 		if (r.Status >= 400 || r.Error != "") && !r.Canceled {
 			t.totals.Errors++
 		}
-		t.turns.end(r, turnFinal(r), time.Now())
+		t.turns.End(turnRouteOf(r), turnFinal(r), time.Now())
 		// read: the scan's context is its request's, which keeps the
 		// request on it (inflight's unrouted watch) and so its body; a
 		// socket turn's is the whole conversation, in memory, and 60
