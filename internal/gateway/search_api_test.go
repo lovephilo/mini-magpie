@@ -360,11 +360,11 @@ func TestWSASearchAPI(t *testing.T) {
 			t.Fatalf("%s: %v", c.code, err)
 		}
 		var r searchRefused
-		if refused := errors.As(err, &r); refused != (c.want != 0) || refused && r.status != c.want {
+		if refused := errors.As(err, &r); refused != (c.want != 0) || refused && r.Status != c.want {
 			t.Fatalf("%s: %#v", c.code, err)
 		}
 		if c.want != 0 {
-			if _, why := searchRestFor("wsa", r.status, "", time.Now()); why != c.why {
+			if _, why := searchRestFor("wsa", r.Status, "", time.Now()); why != c.why {
 				t.Errorf("%s rests as %q", c.code, why)
 			}
 		}

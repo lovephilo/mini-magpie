@@ -100,7 +100,7 @@ func TestOwnMCPListsSearchWhileOn(t *testing.T) {
 	stop := gwtool.Gate() // plugins/search off: nothing serves web_search
 	defer stop()
 	searchOn() // TestMain's
-	defer func() { searchOn = gwtool.Serve(gwtool.WebSearch) }()
+	defer func() { searchOn = serveSearch() }()
 	if got := ownMCPNames(t, s); got["magpie-web-search"] != "" {
 		t.Fatalf("plugins/search off: %v", got)
 	}
@@ -165,7 +165,7 @@ func TestOwnUnreadyWhileNotListed(t *testing.T) {
 	stop := gwtool.Gate() // plugins/search off
 	defer stop()
 	searchOn()
-	defer func() { searchOn = gwtool.Serve(gwtool.WebSearch) }()
+	defer func() { searchOn = serveSearch() }()
 	if why := OwnUnready("magpie-web-search"); !strings.Contains(why, "Plugins") {
 		t.Fatalf("plugins/search off: %q", why)
 	}

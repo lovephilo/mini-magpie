@@ -364,11 +364,28 @@ hard compatibility invariants:
     - Continue splitting `store`, remaining `codex` account/quota helpers,
       `group`, and `quota` alerts/refresh orchestration.
 
-### Phase 4: Real Vertical Slices for Standalone Built-in Plugins
-- Move genuinely self-contained peripheral capabilities (`otel`, `redact`,
-  `budget`, `search`, `warmups`) from thin `plugins/*` registration wrappers
-  into cohesive feature slices, while keeping tightly coordinated core domains
-  as clean internal subpackages (avoiding unnecessary abstraction).
+### Phase 4: Real Vertical Slices for Standalone Built-in Plugins (Completed)
+- Moved genuinely self-contained peripheral capabilities from thin `plugins/*`
+  registration wrappers into cohesive feature slices while keeping core
+  packages decoupled from plugins (`TestPluginsImportOnlyCore`):
+  - **`plugins/otel`**: Absorbed the entire `internal/otlp` OTLP/HTTP exporter,
+    resource attributes, wire serialization, and session transcript shipping
+    (removing `internal/otlp`).
+  - **`plugins/redact`**: Absorbed `Masker` (`gwmw.Masker` + `gwmw.Teller`),
+    preview execution, and PII integration out of `internal/masking`, leaving
+    `internal/masking` as a minimal config/preview extension-point package.
+  - **`plugins/budget`**: Owns the `gwbudget.Limiter` + `gwbudget.Spender`
+    adapter (`plugins/budget/limiter.go`), decoupling `internal/budget` from
+    `internal/gwbudget`; added `gwbudget.Refusal.Scoped()` to remove concrete
+    type assertions in `internal/gateway` and routed `chatpage` `read_url` and
+    `web_fetch` reservations through `gwbudget`.
+  - **`plugins/search`**: Owns the 8 built-in external search API drivers and
+    response normalizers (`plugins/search/engines.go`) registered via the new
+    `gwtool.ServeSearchAPI` / `gwtool.SearchAPI` port.
+  - **`plugins/warmups`**: Owns serving-time scheduling of Codex window
+    warm-ups and plugin daily check-ins via the dynamic `provider.ServeWarmups`
+    / `provider.RunWarmups` lifecycle gate instead of unconditional background
+    goroutines in `internal/gateway`.
 
 ### Phase 5: Progressive Frontend Modularization (Zero Framework Rewrite)
 - Continue migrating remaining pages (`providers`, `agents`, `settings`,

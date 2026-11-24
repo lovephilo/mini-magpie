@@ -9,6 +9,7 @@ import (
 	"github.com/lovephilo/mini-magpie/internal/access"
 	"github.com/lovephilo/mini-magpie/internal/budget"
 	"github.com/lovephilo/mini-magpie/internal/gwbudget"
+	plugbudget "github.com/lovephilo/mini-magpie/plugins/budget"
 )
 
 // The budget point with plugins/budget on and off, for a key held to a
@@ -87,7 +88,7 @@ func TestKeyLimitsOnAndOff(t *testing.T) {
 
 	// the gateway's refresh turns it on for the request that needs it
 	var on func()
-	stop := gwbudget.Refresh(func() { on = gwbudget.Limit(budget.Limiter{}) })
+	stop := gwbudget.Refresh(func() { on = gwbudget.Limit(plugbudget.Limiter{}) })
 	defer stop()
 	gwbudget.ForgetRefreshForTest()
 	before := calls.Load()

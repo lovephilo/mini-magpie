@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
 // serveOn starts s's ListenAndServe and waits for it to listen.
 func listening(t *testing.T, s *Server) (stop context.CancelFunc, done <-chan error) {
 	t.Helper()
+	t.Cleanup(pluginrt.Stop)
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan error, 1)
 	go func() { ch <- s.ListenAndServe(ctx) }()

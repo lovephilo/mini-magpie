@@ -87,7 +87,7 @@ func TestTinyFishSearchAPI(t *testing.T) {
 		mu.Unlock()
 		_, err := s.askSearchAPI(context.Background(), a, "q")
 		var r searchRefused
-		if !errors.As(err, &r) || r.status != c.status || !strings.Contains(err.Error(), c.said) || strings.Contains(err.Error(), key) {
+		if !errors.As(err, &r) || r.Status != c.status || !strings.Contains(err.Error(), c.said) || strings.Contains(err.Error(), key) {
 			t.Fatalf("%d: %#v", c.status, err)
 		}
 		if _, why := searchRestFor("tinyfish", c.status, "", time.Now()); why != c.why {

@@ -26,6 +26,7 @@ func init() {
 		SetAt: "models #searchList",
 		Apply: func(c *pluginrt.Ctx) error {
 			c.OnDispose(gwtool.Serve(gwtool.WebSearch))
+			c.OnDispose(gwtool.ServeSearchAPI(AskSearchAPI))
 			return nil
 		},
 	})

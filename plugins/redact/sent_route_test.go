@@ -1,4 +1,4 @@
-package masking
+package redact
 
 import (
 	"context"
@@ -8,8 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/pii"
-	"github.com/lovephilo/mini-magpie/internal/redact"
+	coreRedact "github.com/lovephilo/mini-magpie/internal/redact"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -24,10 +25,10 @@ type slowReader struct {
 	read map[string]bool
 }
 
-func (m *slowReader) Find(_ context.Context, texts []string) ([][]redact.Found, error) {
+func (m *slowReader) Find(_ context.Context, texts []string) ([][]coreRedact.Found, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([][]redact.Found, len(texts))
+	out := make([][]coreRedact.Found, len(texts))
 	missing := 0
 	for i, t := range texts {
 		if !m.read[t] {
@@ -36,7 +37,7 @@ func (m *slowReader) Find(_ context.Context, texts []string) ([][]redact.Found, 
 			continue
 		}
 		if at := strings.Index(t, m.name); at >= 0 {
-			out[i] = []redact.Found{{Start: at, End: at + len(m.name), Label: "private_person", Score: 0.95}}
+			out[i] = []coreRedact.Found{{Start: at, End: at + len(m.name), Label: "private_person", Score: 0.95}}
 		}
 	}
 	if missing > 0 {
@@ -61,11 +62,11 @@ func TestModelReadingLateKeepsTheSentPrefix(t *testing.T) {
 	}
 	const name = "Fatima Rossi"
 	m := &slowReader{fake: fake{installed: true}, name: name, read: map[string]bool{}}
-	wasPicked, wasFetch, wasDisk := picked, fetch, onDisk
+	wasPicked, wasFetch := picked, fetch
 	picked = func(settings.Settings) pii.Model { return m }
 	fetch = func(pii.Model, bool) {}
-	onDisk = func() bool { return true }
-	t.Cleanup(func() { picked, fetch, onDisk = wasPicked, wasFetch, wasDisk })
+	t.Cleanup(masking.SetOnDisk(func() bool { return true }))
+	t.Cleanup(func() { picked, fetch = wasPicked, wasFetch })
 
 	msg := func(role, text string) string {
 		b, _ := json.Marshal(map[string]string{"role": role, "content": text})
@@ -86,7 +87,7 @@ func TestModelReadingLateKeepsTheSentPrefix(t *testing.T) {
 		}
 		return out
 	}
-	route := WithRoute(context.Background(), "deepseek")
+	route := masking.WithRoute(context.Background(), "deepseek")
 	first, _ := Masker{}.JSONHitsContext(route, body(turn1))
 	if !strings.Contains(string(first), name) {
 		t.Fatalf("turn 1: the model hadn't read the tool's output, the rules alone mask it: %s", first)
@@ -103,7 +104,7 @@ func TestModelReadingLateKeepsTheSentPrefix(t *testing.T) {
 	}
 
 	// another route was never sent the text: masked with what is found now
-	other, _ := Masker{}.JSONHitsContext(WithRoute(context.Background(), "another"), body(turn1))
+	other, _ := Masker{}.JSONHitsContext(masking.WithRoute(context.Background(), "another"), body(turn1))
 	if strings.Contains(string(other), name) {
 		t.Errorf("another route got the name as written: %s", other)
 	}

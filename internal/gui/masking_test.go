@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
-	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/maskrec"
 	"github.com/lovephilo/mini-magpie/internal/redact"
 	"github.com/lovephilo/mini-magpie/internal/settings"
+	plugredact "github.com/lovephilo/mini-magpie/plugins/redact"
 )
 
 // Settings → Privacy reads what masking swapped: the summary, the records
@@ -30,7 +30,7 @@ func TestMaskingRecordsAPI(t *testing.T) {
 	if err := settings.Save(settings.Settings{Redact: true}); err != nil {
 		t.Fatal(err)
 	}
-	defer gwmw.Mask(masking.Masker{})()
+	defer gwmw.Mask(plugredact.Masker{})()
 	m, _ := gwmw.Served()
 	sent, hits := m.(gwmw.Teller).TextHits("my key is " + key)
 	if len(hits) != 1 || strings.Contains(sent, key) {
@@ -164,7 +164,7 @@ func TestMaskingRecordsSearch(t *testing.T) {
 	if err := settings.Save(settings.Settings{Redact: true}); err != nil {
 		t.Fatal(err)
 	}
-	defer gwmw.Mask(masking.Masker{})()
+	defer gwmw.Mask(plugredact.Masker{})()
 	m, _ := gwmw.Served()
 	tl := m.(gwmw.Teller)
 	add := func(key, agent string) (maskrec.Record, string) {
@@ -298,7 +298,7 @@ func TestMaskingAllowFromRecord(t *testing.T) {
 	if err := settings.Save(settings.Settings{Redact: true, RedactAllow: []string{"build-01"}}); err != nil {
 		t.Fatal(err)
 	}
-	defer gwmw.Mask(masking.Masker{})()
+	defer gwmw.Mask(plugredact.Masker{})()
 	m, _ := gwmw.Served()
 	tl := m.(gwmw.Teller)
 	sent, hits := tl.TextHits("my key is " + key)

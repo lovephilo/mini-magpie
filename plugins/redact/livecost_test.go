@@ -1,6 +1,6 @@
 //go:build !windows
 
-package masking
+package redact
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/pii"
-	"github.com/lovephilo/mini-magpie/internal/redact"
+	coreRedact "github.com/lovephilo/mini-magpie/internal/redact"
 )
 
 // TestLiveHistoryCost measures what the default's local model (AstrLink
@@ -52,17 +52,17 @@ func TestLiveHistoryCost(t *testing.T) {
 	turns := liveTurns(t, 230)
 	mask := func(n int) (wall, cpu time.Duration) {
 		body := codexBody(turns[:n])
-		o := redact.Options{Secrets: true, Personal: true, MinScore: m.MinScore()}
+		o := coreRedact.Options{Secrets: true, Personal: true, MinScore: m.MinScore()}
 		o.Model = model(context.Background(), m, o.MinScore, false)
 		c0, w0 := cpuNow(), time.Now()
-		redact.MaskJSON(body, o)
+		coreRedact.MaskJSON(body, o)
 		return time.Since(w0), cpuNow() - c0
 	}
 	// the rules alone, for the same bodies
 	rules := func(n int) time.Duration {
 		body := codexBody(turns[:n])
 		c0 := cpuNow()
-		redact.MaskJSON(body, redact.Options{Secrets: true, Personal: true})
+		coreRedact.MaskJSON(body, coreRedact.Options{Secrets: true, Personal: true})
 		return cpuNow() - c0
 	}
 	fmt.Printf("history of 200 turns: %d bytes; rules alone %v CPU\n", len(codexBody(turns[:200])), rules(200).Round(time.Millisecond))
@@ -89,9 +89,9 @@ func TestLiveHistoryCost(t *testing.T) {
 		100*session.Seconds()/(time.Since(w0)-20*time.Second).Seconds(), after.Round(time.Millisecond),
 		wallAll[len(wallAll)/2].Round(time.Millisecond), wallAll[len(wallAll)-1].Round(time.Millisecond))
 	// warm: the whole history read (as far as it will be), a turn more
-	full := redact.Options{Secrets: true, Personal: true, MinScore: m.MinScore()}
+	full := coreRedact.Options{Secrets: true, Personal: true, MinScore: m.MinScore()}
 	full.Model = model(context.Background(), m, full.MinScore, true)
-	redact.MaskJSON(codexBody(turns[:229]), full)
+	coreRedact.MaskJSON(codexBody(turns[:229]), full)
 	wall, cpu := mask(230)
 	fmt.Printf("warm, one turn more: wall %v cpu %v\n", wall.Round(time.Millisecond), cpu.Round(time.Millisecond))
 }

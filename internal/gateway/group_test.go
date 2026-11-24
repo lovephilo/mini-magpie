@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/routes"
 )
@@ -42,6 +43,8 @@ func fresh(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	// a rest recorded here is let go when the test ends too: the next test
 	// in the process may not come through fresh (#6717)
+	pluginrt.Stop()
+	t.Cleanup(pluginrt.Stop)
 	noRests()
 	t.Cleanup(noRests)
 	sticks.Lock()

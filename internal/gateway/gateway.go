@@ -762,13 +762,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	// what another process writes to them is seen at once, not on the
 	// loops' next look (#3185)
 	go filememo.Watch(freshCtx, pluginrt.Path(), settings.Path(), provider.Path(), plugin.ListPath(), plugin.ToolsPath(), access.Path())
-	go pluginrt.KeepFresh(freshCtx, filememo.OthersEvery, settings.Path(), provider.Path(), plugin.ListPath(), plugin.ToolsPath(), access.Path())
+	freshDone := make(chan struct{})
+	go func() {
+		defer close(freshDone)
+		pluginrt.KeepFresh(freshCtx, filememo.OthersEvery, settings.Path(), provider.Path(), plugin.ListPath(), plugin.ToolsPath(), access.Path())
+	}()
 	// and the MCP hub's servers that the Library no longer gives are ended
 	// It reads MCPHub, which a test swaps, so the gateway's end waits for
 	// it: once ListenAndServe has returned, nothing it started still looks.
 	pruned := make(chan struct{})
 	go func() { defer close(pruned); keepHubPruned(freshCtx) }()
-	defer func() { stopFresh(); <-pruned }()
+	defer func() { stopFresh(); <-pruned; <-freshDone }()
 	srv := &http.Server{Handler: s.closesWhenHandedOff(s.Front()), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 5 * time.Minute, ConnState: s.unread.note}
 	// what the magpie serving the gateway does, and only it: at once, or
 	// once another magpie on this config folder lets go of it (serving.go:
@@ -781,13 +785,11 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		go keepHooksToldOfSignIns(ctx)
 		// and checks the active ChatGPT account for a switch when it runs out
 		go provider.KeepOnAnAccountWithRoom(ctx)
-		// and, when settings say to, starts its accounts' next windows as the last reset
-		go provider.KeepCodexWindowsWarm(ctx)
+		// warm-ups and plugin daily check-ins run while plugins/warmups is on
+		go provider.RunWarmups(ctx)
 		// and spends a Codex reset about to run out unused, for the accounts
 		// that let it
 		go provider.KeepResetsFromRunningOut(ctx)
-		// and the accounts of the plugins that check in themselves
-		go provider.KeepPluginsCheckedIn(ctx)
 		// and counts the calls those plugins' accounts made outside magpie
 		// (Cursor's editor and cursor-agent) on the Usage page
 		go usage.KeepOutsideCallsRead(ctx)

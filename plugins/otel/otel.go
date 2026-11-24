@@ -3,13 +3,12 @@
 // sends, it stays on.
 //
 // It is the first consumer of the gateway's observer point (P3 of
-// docs/subsystems/plugin-runtime.md): Apply registers internal/otlp's
+// docs/subsystems/plugin-runtime.md): Apply registers this slice's OTLP
 // exporter as a usage.Observer, and off, the gateway exports nothing and
 // keeps no reply whole for it.
 package otel
 
 import (
-	"github.com/lovephilo/mini-magpie/internal/otlp"
 	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/usage"
@@ -39,7 +38,7 @@ func init() {
 		Parts:  []pluginrt.Part{{Slot: "settings.section", Key: "otel"}},
 		Client: []string{"i18n.js", "page.js"},
 		Apply: func(c *pluginrt.Ctx) error {
-			c.OnDispose(usage.Observe(otlp.New()))
+			c.OnDispose(usage.Observe(New()))
 			return nil
 		},
 	})

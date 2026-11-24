@@ -13,9 +13,9 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/gateway"
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
-	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
+	plugredact "github.com/lovephilo/mini-magpie/plugins/redact"
 )
 
 // wangbinyq on Discord: clicking a block of the context window card said
@@ -26,7 +26,7 @@ import (
 func TestContextTextFromTheArchive(t *testing.T) {
 	h := archiveHome(t, fakeArchive{objs: map[string][]byte{}})
 	archiveBucket = func() (archiveStore, bool) { return nil, false }
-	unmask := gwmw.Mask(masking.Masker{})
+	unmask := gwmw.Mask(plugredact.Masker{})
 	t.Cleanup(unmask)
 	prev := served.Swap(nil)
 	t.Cleanup(func() { served.Store(prev) })

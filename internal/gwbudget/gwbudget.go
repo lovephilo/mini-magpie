@@ -25,6 +25,9 @@ type Refusal interface {
 	RetryAfter(now time.Time) int
 	// ResetAt is when it resets.
 	ResetAt() time.Time
+	// Scoped reports whether the refusal came from a model-scoped limit
+	// rather than a whole-key limit.
+	Scoped() bool
 }
 
 // Limiter lets a key's request in, holding what it is expected to use

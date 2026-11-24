@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lovephilo/mini-magpie/internal/otlp"
 	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 	"github.com/lovephilo/mini-magpie/internal/testenv"
 	"github.com/lovephilo/mini-magpie/internal/usage"
@@ -44,9 +43,9 @@ func TestOnExportsOffSendsNothing(t *testing.T) {
 	t.Setenv("MAGPIE_OTEL_ENDPOINT", collector.URL)
 	t.Setenv("MAGPIE_OTEL_HEADERS", "")
 	t.Setenv("MAGPIE_OTEL_METRICS", "false")
-	every := otlp.OTelEvery
-	otlp.OTelEvery = 50 * time.Millisecond
-	t.Cleanup(func() { otlp.OTelEvery = every })
+	every := OTelEvery
+	OTelEvery = 50 * time.Millisecond
+	t.Cleanup(func() { OTelEvery = every })
 	stop := usage.ServeObservers()
 	defer stop()
 
@@ -83,7 +82,7 @@ func TestOnExportsOffSendsNothing(t *testing.T) {
 		}
 		if obs := usage.Observers(); len(obs) != 1 {
 			t.Fatalf("observers on: %d, want 1", len(obs))
-		} else if _, ok := obs[0].(*otlp.Exporter); !ok {
+		} else if _, ok := obs[0].(*Exporter); !ok {
 			t.Fatalf("observer is %T", obs[0])
 		}
 	}

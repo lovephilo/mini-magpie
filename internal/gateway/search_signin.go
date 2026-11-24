@@ -66,7 +66,7 @@ func (s *Server) askSearchSignedIn(ctx context.Context, a provider.SearchAPI, v 
 		var r searchRefused
 		refused := errors.As(err, &r)
 		if refused {
-			d, why := searchRestFor(a.Vendor, r.status, r.retryAfter, time.Now())
+			d, why := searchRestFor(a.Vendor, r.Status, r.RetryAfter, time.Now())
 			restSearchKey(a.Vendor, ids[i], d, why, time.Now())
 		}
 		if len(cs) > 1 {
@@ -95,7 +95,7 @@ func (s *Server) askPluginSearchAs(ctx context.Context, v provider.SearchVendor,
 		var r plugin.SearchRefused
 		if errors.As(err, &r) {
 			if keyRefusal(r.Status) {
-				return nil, searchRefused{r.Status, r.Msg, r.RetryAfter}
+				return nil, searchRefused{Status: r.Status, Msg: r.Msg, RetryAfter: r.RetryAfter}
 			}
 			return nil, errors.New(r.Msg)
 		}

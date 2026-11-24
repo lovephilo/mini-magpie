@@ -8,16 +8,17 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/agentenv"
-	"github.com/lovephilo/mini-magpie/internal/budget"
 	"github.com/lovephilo/mini-magpie/internal/coderun"
 	"github.com/lovephilo/mini-magpie/internal/gwbudget"
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
 	"github.com/lovephilo/mini-magpie/internal/gwtool"
-	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/middleware"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/routes"
 	"github.com/lovephilo/mini-magpie/internal/testenv"
+	plugbudget "github.com/lovephilo/mini-magpie/plugins/budget"
+	plugredact "github.com/lovephilo/mini-magpie/plugins/redact"
+	plugsearch "github.com/lovephilo/mini-magpie/plugins/search"
 )
 
 // standInsEnv names the folder of a test binary's stand-in CLIs, for a
@@ -32,8 +33,8 @@ func TestMain(m *testing.M) {
 	serveRotation()
 	groupsServed = provider.ServeGroups()
 	serveMiddleware()
-	searchOn = gwtool.Serve(gwtool.WebSearch)
-	limitsOn = gwbudget.Limit(budget.Limiter{})
+	searchOn = serveSearch()
+	limitsOn = gwbudget.Limit(plugbudget.Limiter{})
 	// the tests serve their Remote magpie from this process, which is
 	// then this magpie itself (remote_self_test.go turns it on again)
 	provider.LeaveOutSelf = false
@@ -144,14 +145,14 @@ var rotation []func()
 var masked, chained func()
 
 func serveMiddleware() {
-	masked = gwmw.Mask(masking.Masker{})
+	masked = gwmw.Mask(plugredact.Masker{})
 	chained = gwmw.Use(middleware.Chain{})
 }
 
 // withoutMasker takes the masker away for t, as plugins/redact off does.
 func withoutMasker(t *testing.T) {
 	masked()
-	t.Cleanup(func() { masked = gwmw.Mask(masking.Masker{}) })
+	t.Cleanup(func() { masked = gwmw.Mask(plugredact.Masker{}) })
 }
 
 // withoutMiddleware takes the JS middleware chain away for t, as
@@ -195,6 +196,15 @@ func withoutGroups(t *testing.T) {
 // magpie's web search, as a user with it on has.
 var searchOn func()
 
+func serveSearch() func() {
+	stopTool := gwtool.Serve(gwtool.WebSearch)
+	stopAPI := gwtool.ServeSearchAPI(plugsearch.AskSearchAPI)
+	return func() {
+		stopAPI()
+		stopTool()
+	}
+}
+
 // limitsOn is plugins/budget on: the gateway's tests hold gateway keys to
 // their limits, as a user with it on has.
 var limitsOn func()
@@ -203,7 +213,7 @@ var limitsOn func()
 // on: a key held to a limit is refused with nothing sent.
 func withoutLimits(t *testing.T) {
 	limitsOn()
-	t.Cleanup(func() { limitsOn = gwbudget.Limit(budget.Limiter{}) })
+	t.Cleanup(func() { limitsOn = gwbudget.Limit(plugbudget.Limiter{}) })
 }
 
 // withoutSearch is plugins/search off for t, in a process serving the
@@ -214,6 +224,6 @@ func withoutSearch(t *testing.T) {
 	stop := gwtool.Gate()
 	t.Cleanup(func() {
 		stop()
-		searchOn = gwtool.Serve(gwtool.WebSearch)
+		searchOn = serveSearch()
 	})
 }

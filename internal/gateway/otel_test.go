@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
-	"github.com/lovephilo/mini-magpie/internal/otlp"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/sessions"
 	"github.com/lovephilo/mini-magpie/internal/usage"
+	otlp "github.com/lovephilo/mini-magpie/plugins/otel"
 )
 
 // fastOTel has the exporter read the agents' transcripts and send what it

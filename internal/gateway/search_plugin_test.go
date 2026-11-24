@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/gwtool"
+	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -118,8 +119,11 @@ func TestSearchOnAndOff(t *testing.T) {
 func TestServingGatesTools(t *testing.T) {
 	fresh(t)
 	t.Setenv("MAGPIE_ADDR", "127.0.0.1:0") // never where a magpie runs
+	if err := pluginrt.Set("search", false); err != nil {
+		t.Fatal(err)
+	}
 	searchOn()
-	defer func() { searchOn = gwtool.Serve(gwtool.WebSearch) }()
+	defer func() { searchOn = serveSearch() }()
 	if !gwtool.Served(gwtool.WebSearch) {
 		t.Fatal("gated before serving")
 	}

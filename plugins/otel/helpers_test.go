@@ -1,13 +1,8 @@
-package otlp
+package otel
 
 import (
-	"testing"
-
-	"github.com/lovephilo/mini-magpie/internal/testenv"
 	"github.com/lovephilo/mini-magpie/internal/usage"
 )
-
-func TestMain(m *testing.M) { testenv.Main(m) }
 
 // testX is the exporter these tests drive, otel its running half.
 var (

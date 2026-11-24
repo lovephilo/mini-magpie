@@ -12,11 +12,11 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
-	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/middleware"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
+	plugredact "github.com/lovephilo/mini-magpie/plugins/redact"
 )
 
 // echoing is a vendor that keeps what it was sent and says the last
@@ -57,8 +57,8 @@ func (e *echoing) last() string {
 
 // panicky is a masker that fails, on each way the gateway asks it to
 // mask (a Teller is asked through JSONHits and TextHits, a ContextTeller
-// through JSONHitsContext and TextHitsContext, which masking.Masker has).
-type panicky struct{ masking.Masker }
+// through JSONHitsContext and TextHitsContext, which plugredact.Masker has).
+type panicky struct{ plugredact.Masker }
 
 func (panicky) JSONHitsContext(context.Context, []byte) ([]byte, []gwmw.Hit) { panic("masker broke") }
 func (panicky) TextHitsContext(context.Context, string) (string, []gwmw.Hit) { panic("masker broke") }
@@ -107,7 +107,7 @@ func TestMaskingOnAndOff(t *testing.T) {
 		// the settings ask for masking: the refresh turns it on
 		gwmw.ForgetRefreshForTest()
 		var remove func()
-		stop := gwmw.Refresh(func() { remove = gwmw.Mask(masking.Masker{}) })
+		stop := gwmw.Refresh(func() { remove = gwmw.Mask(plugredact.Masker{}) })
 		masked("off, turned on by the refresh")
 		remove()
 		stop()

@@ -391,3 +391,15 @@ func Running() *Runtime {
 	defer defMu.Unlock()
 	return def
 }
+
+// Stop disposes of the process's runtime and clears it, so the next
+// Refresh starts fresh (used on shutdown and between tests).
+func Stop() {
+	defMu.Lock()
+	rt := def
+	def = nil
+	defMu.Unlock()
+	if rt != nil {
+		rt.Stop()
+	}
+}

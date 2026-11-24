@@ -18,8 +18,8 @@ import (
 	"golang.org/x/net/html/charset"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
-	"github.com/lovephilo/mini-magpie/internal/budget"
 	"github.com/lovephilo/mini-magpie/internal/gateway/transport"
+	"github.com/lovephilo/mini-magpie/internal/gwbudget"
 	"github.com/lovephilo/mini-magpie/internal/hook"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 )
@@ -104,11 +104,18 @@ func FetchMCPRun(r *http.Request, a FetchArgs, now time.Time) (string, error) {
 		limit = webFetchChars
 	}
 	limit = min(limit, webFetchMaxChars)
-	release, refused := budget.Reserve(access.Caller(r.Context()), int64(len(raw)), "", now)
-	if refused != nil {
-		return "", refused
+	who := access.Caller(r.Context())
+	l, err := gwbudget.Limiting(who)
+	if err != nil {
+		return "", err
 	}
-	defer release()
+	if l != nil {
+		release, refused := l.Reserve(who, int64(len(raw)), "", now)
+		if refused != nil {
+			return "", refused
+		}
+		defer release()
+	}
 	ctx, cancel := context.WithTimeout(netproxy.With(r.Context(), ""), WebFetchTimeout)
 	defer cancel()
 	title, text, final, err := FetchPage(ctx, u)

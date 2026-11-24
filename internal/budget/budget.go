@@ -58,7 +58,6 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
-	"github.com/lovephilo/mini-magpie/internal/gwbudget"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/usage"
@@ -599,19 +598,8 @@ func (r *Refusal) ResetAt() time.Time {
 	return r.Reset
 }
 
-// Limiter is Reserve as the gateway's budget point asks it
-// (gwbudget.Limiter); plugins/budget serves it.
-type Limiter struct{}
-
-func (Limiter) Reserve(who access.Identity, body int64, model string, now time.Time) (func(), gwbudget.Refusal) {
-	release, refused := Reserve(who, body, model, now)
-	if refused != nil {
-		return nil, refused
-	}
-	return release, nil
-}
-
-func (Limiter) Spent(who access.Identity, now time.Time) []access.SpentScope { return Spent(who, now) }
+// Scoped reports whether the refusal came from a model-scoped limit.
+func (r *Refusal) Scoped() bool { return len(r.Models) > 0 }
 
 // Reserve lets a request of who's in, holding a reservation for it until
 // the release it returns is called, or refuses it. body is the request's

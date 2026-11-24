@@ -12,10 +12,10 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
-	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
+	plugredact "github.com/lovephilo/mini-magpie/plugins/redact"
 )
 
 // lc on Discord: a model on this machine or the local network the user set
@@ -117,7 +117,7 @@ func TestLocalUnredactedEmbeddings(t *testing.T) {
 // countingMasker is the masker plugins/redact serves, counting the bodies
 // it is asked to scan.
 type countingMasker struct {
-	masking.Masker
+	plugredact.Masker
 	scans *atomic.Int32
 }
 

@@ -12,7 +12,6 @@ package budget
 
 import (
 	"github.com/lovephilo/mini-magpie/internal/access"
-	"github.com/lovephilo/mini-magpie/internal/budget"
 	"github.com/lovephilo/mini-magpie/internal/gwbudget"
 	"github.com/lovephilo/mini-magpie/internal/pluginrt"
 )
@@ -25,7 +24,7 @@ func init() {
 		One:   "1 key with a limit", Many: "{n} keys with a limit",
 		InUse: InUse,
 		Apply: func(c *pluginrt.Ctx) error {
-			c.OnDispose(gwbudget.Limit(budget.Limiter{}))
+			c.OnDispose(gwbudget.Limit(Limiter{}))
 			return nil
 		},
 	})

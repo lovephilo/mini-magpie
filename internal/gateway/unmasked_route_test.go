@@ -9,16 +9,16 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/gwmw"
-	"github.com/lovephilo/mini-magpie/internal/masking"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 	"github.com/lovephilo/mini-magpie/internal/usage"
+	plugredact "github.com/lovephilo/mini-magpie/plugins/redact"
 )
 
 // countedMasker is the built-in masker, counting the bodies it is asked
 // to mask.
 type countedMasker struct {
-	m masking.Masker
+	m plugredact.Masker
 	n *atomic.Int64
 }
 

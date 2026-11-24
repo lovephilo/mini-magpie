@@ -50,6 +50,9 @@ func TestOnServesOffDoesNot(t *testing.T) {
 		if ok := gwtool.Served(gwtool.WebSearch); ok != want {
 			t.Fatalf("search served: %v, want %v (%+v)", ok, want, rt.Statuses())
 		}
+		if _, ok := gwtool.SearchAPI(); ok != want {
+			t.Fatalf("search API served: %v, want %v (%+v)", ok, want, rt.Statuses())
+		}
 	}
 	served(false)
 	rt.Reconcile(map[string]bool{"search": true}, nil)

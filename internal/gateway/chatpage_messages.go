@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/access"
-	"github.com/lovephilo/mini-magpie/internal/budget"
 	"github.com/lovephilo/mini-magpie/internal/netproxy"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -645,9 +644,9 @@ func (t *chatTurn) read(c chatPageCall) map[string]any {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return failed("read_url reads only http:// and https:// URLs, not " + raw)
 	}
-	release, refused := budget.Reserve(access.Caller(t.r.Context()), int64(len(raw)), "", limitClock())
-	if refused != nil {
-		return failed(refused.Error())
+	release, err := reserveFor(access.Caller(t.r.Context()), int64(len(raw)), "", limitClock())
+	if err != nil {
+		return failed(err.Error())
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(netproxy.With(t.r.Context(), ""), webFetchTimeout)

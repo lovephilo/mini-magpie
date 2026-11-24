@@ -3,7 +3,7 @@
 // as they were. While the settings ask for any of it, it stays on.
 //
 // It is the masker of the gateway's middleware point (P3 of
-// docs/subsystems/plugin-runtime.md): Apply serves masking.Masker, and the point
+// docs/subsystems/plugin-runtime.md): Apply serves Masker, and the point
 // fails closed: a request the settings say to mask is not sent while no
 // masker serves it. The logs' and archives' scrubbing (redact.Scrub) is
 // the core's, whatever the settings say.
@@ -30,7 +30,9 @@ func init() {
 		Parts:  []pluginrt.Part{{Slot: "nav.page", Key: "masking"}},
 		Client: []string{"i18n.js", "redact.css", "client.js", "page.js"},
 		Apply: func(c *pluginrt.Ctx) error {
-			c.OnDispose(gwmw.Mask(masking.Masker{}))
+			c.OnDispose(gwmw.Mask(Masker{}))
+			c.OnDispose(masking.SetPreview(Preview))
+			c.OnDispose(masking.SetModelBusy(ModelBusy))
 			return nil
 		},
 	})
