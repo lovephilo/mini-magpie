@@ -16,11 +16,11 @@ func chatToResponses(t *testing.T, chunks ...string) []map[string]any {
 	enc := &responsesEncoder{w: newSSEWriter(rec), model: "m"}
 	var d chatDecoder
 	for _, c := range chunks {
-		if err := d.decode(c, enc.event); err != nil {
+		if err := d.decode(c, enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	enc.finish()
+	enc.Finish()
 	var out []map[string]any
 	sc := bufio.NewScanner(strings.NewReader(rec.Body.String()))
 	for sc.Scan() {
@@ -305,11 +305,11 @@ func chatToAnthropic(t *testing.T, chunks ...string) []map[string]any {
 	enc := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
 	var d chatDecoder
 	for _, c := range chunks {
-		if err := d.decode(c, enc.event); err != nil {
+		if err := d.decode(c, enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	enc.finish()
+	enc.Finish()
 	var out []map[string]any
 	sc := bufio.NewScanner(strings.NewReader(rec.Body.String()))
 	for sc.Scan() {

@@ -478,11 +478,11 @@ func TestAutoModeReviewTranslated(t *testing.T) {
 	dec := decoder(provider.Anthropic)
 	for _, e := range events(reviewReply("claude-sonnet-5")) {
 		b, _ := json.Marshal(e)
-		if err := dec(string(b), enc.event); err != nil {
+		if err := dec(string(b), enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	enc.finish()
+	enc.Finish()
 	if got := reviewIn(t, rec.Body.String()); !sameReview([]byte(got), []byte(reviewed)) || !strings.Contains(rec.Body.String(), `"id":"toolu_01Abc"`) {
 		t.Errorf("verdict not given back: %s", rec.Body)
 	}

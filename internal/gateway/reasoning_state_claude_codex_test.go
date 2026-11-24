@@ -257,14 +257,14 @@ func TestClaudeBlocksNeverGoToAResponsesAPI(t *testing.T) {
 func TestGeminiSignatureIsNotSealedAsClaudes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	enc := &responsesEncoder{w: newSSEWriter(rec), model: "m"}
-	enc.event(Event{Kind: KThinkStart})
-	enc.event(Event{Kind: KThink, Text: "thought"})
-	enc.event(Event{Kind: KSig, Text: "gemini-sig"})
-	enc.event(Event{Kind: KThinkStart})
-	enc.event(Event{Kind: KSig, Text: "gemini-bare"})
-	enc.event(Event{Kind: KText, Text: "hi"})
-	enc.event(Event{Kind: KStop, Stop: "stop"})
-	enc.finish()
+	enc.Event(Event{Kind: KThinkStart})
+	enc.Event(Event{Kind: KThink, Text: "thought"})
+	enc.Event(Event{Kind: KSig, Text: "gemini-sig"})
+	enc.Event(Event{Kind: KThinkStart})
+	enc.Event(Event{Kind: KSig, Text: "gemini-bare"})
+	enc.Event(Event{Kind: KText, Text: "hi"})
+	enc.Event(Event{Kind: KStop, Stop: "stop"})
+	enc.Finish()
 	if strings.Contains(rec.Body.String(), "encrypted_content") || strings.Contains(rec.Body.String(), "gemini-") {
 		t.Fatalf("stream: %s", rec.Body)
 	}

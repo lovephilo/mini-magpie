@@ -117,7 +117,7 @@ func TestCRDropper(t *testing.T) {
 		{`a\\rb`, `a\\rb`},           // a backslash then an r: no CR, kept
 	} {
 		var d crDropper
-		got := d.write(c.pieces) + d.flush()
+		got := d.Write(c.pieces) + d.Flush()
 		if got != c.want {
 			t.Errorf("whole %s: got %s, want %s", c.pieces, got, c.want)
 		}
@@ -136,9 +136,9 @@ func TestCRDropper(t *testing.T) {
 		d := crDropper{}
 		got := ""
 		for _, p := range c.pieces {
-			got += d.write(p)
+			got += d.Write(p)
 		}
-		if got = got + d.flush(); got != c.want {
+		if got = got + d.Flush(); got != c.want {
 			t.Errorf("pieces %q: got %q, want %q", c.pieces, got, c.want)
 		}
 	}
@@ -156,19 +156,19 @@ func TestCRLeavesHealthyStreamsAlone(t *testing.T) {
 		`event: message_delta`+"\n"+`data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":1,"output_tokens":3}}`,
 		`event: message_stop`+"\n"+`data: {"type":"message_stop"}`,
 	)
-	wholeTidy := &crTidy{proto: provider.Anthropic, sse: true}
-	whole := string(wholeTidy.write([]byte(stream))) + string(wholeTidy.flush())
+	wholeTidy := &crTidy{Proto: provider.Anthropic, SSE: true}
+	whole := string(wholeTidy.Write([]byte(stream))) + string(wholeTidy.Flush())
 	if whole != stream {
 		t.Fatalf("a whole healthy stream changed:\n%s\nwant\n%s", whole, stream)
 	}
 	for _, n := range []int{1, 2, 3, 7, 13} {
-		tidy := &crTidy{proto: provider.Anthropic, sse: true}
+		tidy := &crTidy{Proto: provider.Anthropic, SSE: true}
 		got := ""
 		for i := 0; i < len(stream); i += n {
 			j := min(i+n, len(stream))
-			got += string(tidy.write([]byte(stream[i:j])))
+			got += string(tidy.Write([]byte(stream[i:j])))
 		}
-		if got += string(tidy.flush()); got != stream {
+		if got += string(tidy.Flush()); got != stream {
 			t.Fatalf("reads of %d changed the stream:\n%s\nwant\n%s", n, got, stream)
 		}
 	}
@@ -845,9 +845,9 @@ type crSpy struct {
 	said []Event
 }
 
-func (s *crSpy) event(ev Event) { s.said = append(s.said, ev) }
-func (s *crSpy) finish()        {}
-func (s *crSpy) keepalive()     {}
+func (s *crSpy) Event(ev Event) { s.said = append(s.said, ev) }
+func (s *crSpy) Finish()        {}
+func (s *crSpy) Keepalive()     {}
 
 // TestCREscapeSaidAtCallEnd is the seam a whole argument's last escape is
 // cut at: a bare \ the reply ended on is said before the stop, a \r that
@@ -855,10 +855,10 @@ func (s *crSpy) keepalive()     {}
 // one before it first.
 func TestCREscapeSaidAtCallEnd(t *testing.T) {
 	spy := &crSpy{}
-	e := &crEncoder{streamEncoder: spy}
-	e.event(Event{Kind: KToolStart, ID: "c1", Name: "n"})
-	e.event(Event{Kind: KToolArgs, Text: `{"a":"x\`})
-	e.event(Event{Kind: KStop, Stop: "end_turn"})
+	e := &crEncoder{StreamEncoder: spy}
+	e.Event(Event{Kind: KToolStart, ID: "c1", Name: "n"})
+	e.Event(Event{Kind: KToolArgs, Text: `{"a":"x\`})
+	e.Event(Event{Kind: KStop, Stop: "end_turn"})
 	var got string
 	for _, ev := range spy.said {
 		if ev.Kind == KToolArgs {
@@ -873,10 +873,10 @@ func TestCREscapeSaidAtCallEnd(t *testing.T) {
 
 	// a \r at the very end is alone: it goes, and nothing empty is said
 	spy = &crSpy{}
-	e = &crEncoder{streamEncoder: spy}
-	e.event(Event{Kind: KToolStart, ID: "c1", Name: "n"})
-	e.event(Event{Kind: KToolArgs, Text: `{"a":"x\r`})
-	e.event(Event{Kind: KStop, Stop: "end_turn"})
+	e = &crEncoder{StreamEncoder: spy}
+	e.Event(Event{Kind: KToolStart, ID: "c1", Name: "n"})
+	e.Event(Event{Kind: KToolArgs, Text: `{"a":"x\r`})
+	e.Event(Event{Kind: KStop, Stop: "end_turn"})
 	got = ""
 	for _, ev := range spy.said {
 		if ev.Kind == KToolArgs {
@@ -892,10 +892,10 @@ func TestCREscapeSaidAtCallEnd(t *testing.T) {
 
 	// two calls: the first one's tail belongs to the first one's block
 	spy = &crSpy{}
-	e = &crEncoder{streamEncoder: spy}
-	e.event(Event{Kind: KToolStart, ID: "c1", Name: "n"})
-	e.event(Event{Kind: KToolArgs, Text: `{"a":"x\`})
-	e.event(Event{Kind: KToolStart, ID: "c2", Name: "n"})
+	e = &crEncoder{StreamEncoder: spy}
+	e.Event(Event{Kind: KToolStart, ID: "c1", Name: "n"})
+	e.Event(Event{Kind: KToolArgs, Text: `{"a":"x\`})
+	e.Event(Event{Kind: KToolStart, ID: "c2", Name: "n"})
 	var at int
 	for i, ev := range spy.said {
 		if ev.Kind == KToolStart && ev.ID == "c2" {
@@ -996,21 +996,21 @@ func TestCRTidyTwentyFourMBLine(t *testing.T) {
 		{"one call mended", big(true), "", 40},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			tidy := &crTidy{proto: provider.Responses, sse: true}
+			tidy := &crTidy{Proto: provider.Responses, SSE: true}
 			line := []byte(c.line)
 			outs := make([][]byte, 0, len(line)/(32<<10)+2)
 			start := time.Now()
 			made := allocated(func() {
 				for i := 0; i < len(line); i += 32 << 10 {
-					if out := tidy.write(line[i:min(i+32<<10, len(line))]); out != nil {
+					if out := tidy.Write(line[i:min(i+32<<10, len(line))]); out != nil {
 						outs = append(outs, out)
 					}
 				}
-				if out := tidy.flush(); out != nil {
+				if out := tidy.Flush(); out != nil {
 					outs = append(outs, out)
 				}
 			})
-			t.Logf("24MB line in 32KB reads: %s, %d bytes searched, %d allocated", time.Since(start), tidy.looked, made)
+			t.Logf("24MB line in 32KB reads: %s, %d bytes searched, %d allocated", time.Since(start), tidy.Looked(), made)
 			if got := bytes.Join(outs, nil); c.want == "" {
 				mended(t, string(got))
 			} else if string(got) != c.want {
@@ -1018,8 +1018,8 @@ func TestCRTidyTwentyFourMBLine(t *testing.T) {
 			}
 			// a read searched only for its own bytes, the line once
 			// for the escape, and the changed line once more
-			if n := len(line); tidy.looked > 3*n {
-				t.Errorf("a %d-byte line was searched through %d bytes, over 3 times its size", n, tidy.looked)
+			if n := len(line); tidy.Looked() > 3*n {
+				t.Errorf("a %d-byte line was searched through %d bytes, over 3 times its size", n, tidy.Looked())
 			}
 			if n := uint64(len(line)); made > c.room*n {
 				t.Errorf("a %d-byte line allocated %d bytes, over %d times its size", n, made, c.room)

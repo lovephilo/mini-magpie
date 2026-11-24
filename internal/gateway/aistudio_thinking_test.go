@@ -138,12 +138,12 @@ func TestChatThoughtTagsToAnthropic(t *testing.T) {
 		`{"id":"x","choices":[{"index":0,"delta":{"content":" the user.</thought>你好！"}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 	} {
-		d.decode(c, enc.event)
+		d.decode(c, enc.Event)
 		if strings.Contains(c, "<thought>Greeting") && !strings.Contains(rec.Body.String(), `"thinking_delta"`) {
 			t.Fatalf("the first thought not sent at once:\n%s", rec.Body.String())
 		}
 	}
-	enc.finish()
+	enc.Finish()
 	body := rec.Body.String()
 	th, tx := strings.Index(body, `"type":"thinking"`), strings.Index(body, `"type":"text"`)
 	if th < 0 || tx < 0 || th > tx {

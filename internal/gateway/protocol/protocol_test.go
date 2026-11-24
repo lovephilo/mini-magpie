@@ -68,7 +68,7 @@ func TestGeminiToolTypesAndSchemaShapes(t *testing.T) {
 		t.Fatal("GeminiNamed mismatch")
 	}
 	body := []byte(`{"model":"google/gemini-3.8-flash","tools":[{"type":"function","function":{"name":"t","parameters":{"properties":{"x":{"x-custom":true},"arr":{"items":true}}}}}]}`)
-	out := GeminiToolTypes(body, nil)
+	out := GeminiToolTypes(body)
 	if strings.Contains(string(out), `"x-custom"`) {
 		t.Fatalf("x- extension keyword remained: %s", out)
 	}

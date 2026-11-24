@@ -41,6 +41,22 @@ type (
 	aUsage         = protocol.AnthropicUsage
 	aCacheCreation = protocol.AnthropicCacheCreation
 	aOutputDetails = protocol.AnthropicOutputDetails
+
+	streamEncoder      = protocol.StreamEncoder
+	fenceEncoder       = protocol.FenceEncoder
+	freeObjectSpot     = protocol.FreeObjectSpot
+	freeEncoder        = protocol.FreeEncoder
+	freeTidy           = protocol.FreeTidy
+	crDropper          = protocol.CRDropper
+	crBytes            = protocol.CRBytes
+	crEncoder          = protocol.CREncoder
+	crTidy             = protocol.CRTidy
+	writtenCall        = protocol.WrittenCall
+	textCallSee        = protocol.TextCallSee
+	textCallTidy       = protocol.TextCallTidy
+	anthropicTextCalls = protocol.AnthropicTextCalls
+	responsesTextCalls = protocol.ResponsesTextCalls
+	geminiTextCalls    = protocol.GeminiTextCalls
 )
 
 const (
@@ -54,6 +70,8 @@ const (
 	sigKeep             = protocol.SigKeep
 	historyToolsRefused = protocol.HistoryToolsRefused
 	stubToolDescription = protocol.StubToolDescription
+	placeholderNote     = protocol.PlaceholderNote
+	noteBlock           = protocol.NoteBlock
 
 	Text          = protocol.Text
 	Image         = protocol.Image
@@ -90,7 +108,15 @@ var (
 	billingHeader          = protocol.BillingHeader
 )
 
-func newID() string { return protocol.NewID() }
+func newID() string                   { return protocol.NewID() }
+func anthropicOutID(id string) string { return protocol.AnthropicOutID(id) }
+func anthropicInID(id string) string  { return protocol.AnthropicInID(id) }
+func safeCallID(mark, id string) string {
+	return protocol.SafeCallID(mark, id)
+}
+func rawCallID(mark, id string) string {
+	return protocol.RawCallID(mark, id)
+}
 
 func openAIFormat(raw json.RawMessage) *Format             { return protocol.OpenAIFormat(raw) }
 func formatRefused(model string) string                    { return protocol.FormatRefused(model) }
@@ -116,7 +142,7 @@ func annotationLacksOffsets(a json.RawMessage) bool { return protocol.Annotation
 
 func geminiNamed(id string) bool            { return protocol.GeminiNamed(id) }
 func geminiSchemaShapes(body []byte) []byte { return protocol.GeminiSchemaShapes(body) }
-func geminiToolTypes(body []byte) []byte    { return protocol.GeminiToolTypes(body, geminiFreeObjects) }
+func geminiToolTypes(body []byte) []byte    { return protocol.GeminiToolTypes(body) }
 
 func unphased(it map[string]any) bool          { return protocol.Unphased(it) }
 func anyUnphased(output gjson.Result) bool     { return protocol.AnyUnphased(output) }
@@ -193,6 +219,68 @@ func withHistoryTools(proto provider.Protocol, body []byte) ([]byte, []string, b
 	return protocol.WithHistoryTools(proto, body)
 }
 func historyCallNames(r *Request) []string { return protocol.HistoryCallNames(r) }
+
+func takesEffortUpdates(p provider.Provider, model string) bool {
+	return protocol.TakesEffortUpdates(p, model)
+}
+func withEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bool) {
+	return protocol.WithEffortUpdates(conv, who, model, effort, body)
+}
+func effortUpdatesRefused(who, model string) { protocol.EffortUpdatesRefused(who, model) }
+func resetEffortThreads()                    { protocol.ResetEffortThreads() }
+func effortUpdated(body []byte) string       { return protocol.EffortUpdated(body) }
+func updateEffort(it []byte) string          { return protocol.UpdateEffort(it) }
+func withEffortUpdated(body []byte, effort string) []byte {
+	return protocol.WithEffortUpdated(body, effort)
+}
+
+func unfence(said string) (string, bool)           { return protocol.Unfence(said) }
+func unfencedResult(res Result, r *Request) Result { return protocol.UnfencedResult(res, r) }
+
+func notesPlaceholders(p provider.Provider, from provider.Protocol, body []byte) bool {
+	return protocol.NotesPlaceholders(p, from, body)
+}
+func withPlaceholderNote(from provider.Protocol, body []byte) []byte {
+	return protocol.WithPlaceholderNote(from, body)
+}
+func insertAt(body []byte, i int, s string) []byte { return protocol.InsertAt(body, i, s) }
+func isSystemRole(m gjson.Result) bool             { return protocol.IsSystemRole(m) }
+
+func freeObjectSpots(root gjson.Result) []freeObjectSpot  { return protocol.FreeObjectSpots(root) }
+func geminiFreeObjects(body []byte) []byte                { return protocol.GeminiFreeObjects(body) }
+func freeObjectPaths(tools []Tool) map[string][][]string  { return protocol.FreeObjectPaths(tools) }
+func freeObjectPathsOf(body []byte) map[string][][]string { return protocol.FreeObjectPathsOf(body) }
+func geminiServed(wires map[string]string, p provider.Provider, model string) bool {
+	return protocol.GeminiServed(wires, p, model)
+}
+func freeArgs(args string, paths [][]string) string { return protocol.FreeArgs(args, paths) }
+func freeResult(res Result, tools map[string][][]string) Result {
+	return protocol.FreeResult(res, tools)
+}
+
+func glmFlash(id string) bool { return protocol.GLMFlash(id) }
+func glmServed(wires map[string]string, p provider.Provider, model string) bool {
+	return protocol.GLMServed(wires, p, model)
+}
+func dropCR(s string) string     { return protocol.DropCR(s) }
+func dropRawCR(s string) string  { return protocol.DropRawCR(s) }
+func crResult(res Result) Result { return protocol.CRResult(res) }
+
+func textCallNames(tools []Tool) map[string]bool  { return protocol.TextCallNames(tools) }
+func chatToolNames(body []byte) map[string]bool   { return protocol.ChatToolNames(body) }
+func geminiToolNames(body []byte) map[string]bool { return protocol.GeminiToolNames(body) }
+func textCallAt(s string) (int, int)              { return protocol.TextCallAt(s) }
+func parseTextCalls(s string, names map[string]bool) ([]writtenCall, string, bool) {
+	return protocol.ParseTextCalls(s, names)
+}
+func tagsOnly(s string) bool { return protocol.TagsOnly(s) }
+func textCallID() string     { return protocol.TextCallID() }
+func mayWriteCalls(b []byte, names map[string]bool) bool {
+	return protocol.MayWriteCalls(b, names)
+}
+func wholeTextCalls(msg map[string]json.RawMessage, names map[string]bool) (bool, bool) {
+	return protocol.WholeTextCalls(msg, names)
+}
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

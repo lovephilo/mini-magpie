@@ -27,13 +27,13 @@ func (e *usageEncoder) capture() {
 	}
 }
 
-func (e *usageEncoder) event(ev Event) {
-	e.streamEncoder.event(ev)
+func (e *usageEncoder) Event(ev Event) {
+	e.streamEncoder.Event(ev)
 	e.capture()
 }
 
-func (e *usageEncoder) finish() {
-	e.streamEncoder.finish()
+func (e *usageEncoder) Finish() {
+	e.streamEncoder.Finish()
 	e.capture()
 }
 

@@ -1694,7 +1694,7 @@ func (e *chatEncoder) start(ev Event) {
 	e.chunk(map[string]any{"role": "assistant", "content": ""}, nil, nil)
 }
 
-func (e *chatEncoder) event(ev Event) {
+func (e *chatEncoder) Event(ev Event) {
 	if ev.Kind != KStart && !e.started {
 		e.start(Event{})
 	}
@@ -1738,11 +1738,11 @@ func (e *chatEncoder) event(ev Event) {
 	e.col.Add(ev)
 }
 
-// keepalive is an SSE comment, as OpenAI-compatible servers keep a Chat
+// Keepalive is an SSE comment, as OpenAI-compatible servers keep a Chat
 // Completions stream alive; its readers skip one.
-func (e *chatEncoder) keepalive() { e.w.Comment("keepalive") }
+func (e *chatEncoder) Keepalive() { e.w.Comment("keepalive") }
 
-func (e *chatEncoder) finish() {
+func (e *chatEncoder) Finish() {
 	if !e.started {
 		e.start(Event{})
 	}

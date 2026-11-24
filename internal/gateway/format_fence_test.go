@@ -171,12 +171,12 @@ func TestStructuredOutputFencePreservesIncompleteReplies(t *testing.T) {
 		t.Run(map[bool]string{false: "length", true: "error"}[failed], func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			enc := encoder(provider.Responses, newSSEWriter(rec), &Request{Model: "m", Format: &Format{Type: "json_object"}})
-			enc.event(Event{Kind: KText, Text: partial})
+			enc.Event(Event{Kind: KText, Text: partial})
 			if failed {
-				enc.event(Event{Kind: KError, Text: "upstream interrupted", Code: "server_error"})
+				enc.Event(Event{Kind: KError, Text: "upstream interrupted", Code: "server_error"})
 			} else {
-				enc.event(Event{Kind: KStop, Stop: "length"})
-				enc.finish()
+				enc.Event(Event{Kind: KStop, Stop: "length"})
+				enc.Finish()
 			}
 			out := rec.Body.String()
 			if got := responsesText(t, out, true); got != partial {
@@ -196,7 +196,7 @@ func TestStructuredOutputFencePreservesIncompleteReplies(t *testing.T) {
 func TestStructuredOutputUnfencedTextStreamsImmediately(t *testing.T) {
 	rec := httptest.NewRecorder()
 	enc := encoder(provider.Responses, newSSEWriter(rec), &Request{Model: "m", Format: &Format{Type: "json_object"}})
-	enc.event(Event{Kind: KText, Text: `{"raw_memory":`})
+	enc.Event(Event{Kind: KText, Text: `{"raw_memory":`})
 	if got := responsesText(t, rec.Body.String(), true); got != `{"raw_memory":` {
 		t.Fatalf("initial delta buffered: %q", got)
 	}

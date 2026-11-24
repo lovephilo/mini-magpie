@@ -46,7 +46,7 @@ func relayStatus(w http.ResponseWriter, from provider.Protocol, name string, req
 			if ev.Kind == KStart || ev.Kind == KUsage {
 				usage.Add(ev.Usage)
 			}
-			enc.event(ev)
+			enc.Event(ev)
 			if ev.Kind == KError {
 				failed = ev.Text
 				return false
@@ -62,7 +62,7 @@ func relayStatus(w http.ResponseWriter, from provider.Protocol, name string, req
 			abort()
 			return 200, failed
 		}
-		enc.finish()
+		enc.Finish()
 		return 200, ""
 	}
 	var col collector

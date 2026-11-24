@@ -34,14 +34,14 @@ event: message_stop
 data: {"type":"message_stop"}
 
 `
-	tc := &anthropicTextCalls{names: map[string]bool{"read_url": true}, sse: true}
+	tc := &anthropicTextCalls{Names: map[string]bool{"read_url": true}, SSE: true}
 	var out []byte
 	for chunk := range strings.SplitSeq(stream, "\n\n") {
 		if chunk != "" {
-			out = append(out, tc.write([]byte(chunk+"\n\n"))...)
+			out = append(out, tc.Write([]byte(chunk+"\n\n"))...)
 		}
 	}
-	out = append(out, tc.flush()...)
+	out = append(out, tc.Flush()...)
 	var order []string
 	for _, ev := range events(string(out)) {
 		typ, _ := ev["type"].(string)

@@ -743,10 +743,10 @@ func (e *geminiEncoder) chunk(parts []map[string]any, finish string, usage map[s
 	e.w.Event("", msg)
 }
 
-// keepalive sends nothing: Google's SDK takes a stream's "data: " lines
+// Keepalive sends nothing: Google's SDK takes a stream's "data: " lines
 // one after another from the front and gets stuck on anything else, a
 // comment too, and there is no event without content to send instead.
-func (e *geminiEncoder) keepalive() {}
+func (e *geminiEncoder) Keepalive() {}
 
 func (e *geminiEncoder) start(ev Event) {
 	if e.started {
@@ -774,7 +774,7 @@ func (e *geminiEncoder) flushTool() {
 	e.args.Reset()
 }
 
-func (e *geminiEncoder) event(ev Event) {
+func (e *geminiEncoder) Event(ev Event) {
 	if ev.Kind != KStart && !e.started {
 		e.start(Event{})
 	}
@@ -814,7 +814,7 @@ func (e *geminiEncoder) event(ev Event) {
 	e.col.Add(ev)
 }
 
-func (e *geminiEncoder) finish() {
+func (e *geminiEncoder) Finish() {
 	if !e.started {
 		e.start(Event{})
 	}

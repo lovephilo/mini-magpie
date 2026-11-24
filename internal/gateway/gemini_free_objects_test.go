@@ -115,7 +115,7 @@ func TestGeminiFreeObjectsWhich(t *testing.T) {
 	got := freeObjectSpots(gjson.Parse(params))
 	var paths []string
 	for _, sp := range got {
-		paths = append(paths, strings.Join(sp.path, "."))
+		paths = append(paths, strings.Join(sp.Path, "."))
 	}
 	want := []string{"free", "emptied", "more", "shaped.k", "list.[]"}
 	if !reflect.DeepEqual(paths, want) {

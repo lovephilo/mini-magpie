@@ -15,11 +15,11 @@ func toAnthropic(t *testing.T, decode func(string, func(Event)) error, chunks ..
 	rec := httptest.NewRecorder()
 	enc := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
 	for _, c := range chunks {
-		if err := decode(c, enc.event); err != nil {
+		if err := decode(c, enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	enc.finish()
+	enc.Finish()
 	var out []map[string]any
 	sc := bufio.NewScanner(strings.NewReader(rec.Body.String()))
 	for sc.Scan() {

@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"cmp"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
@@ -1542,58 +1540,6 @@ func anthropicID(id string) string {
 	return "msg_" + strings.TrimPrefix(id, "chatcmpl-")
 }
 
-// Anthropic's Messages API, and Claude Code with it, takes a tool_use id
-// only of [A-Za-z0-9_-]: Claude Code drops a call whose id has another
-// character, and the turn fails "could not be parsed" (#1304). Other
-// vendors' ids can have one (Devin's "Bash:0#a65b…", a plugin's or a
-// relay's), so a call's id goes to an Anthropic client as anthropicOutID
-// makes it, and an id that comes back in the client's request is turned
-// back by anthropicInID, so the upstream that made the call gets its own
-// id on the next turn. An id that is already
-// safe goes both ways byte for byte, and Devin's "dv_…" ids, safe already,
-// are not encoded twice.
-
-func anthropicOutID(id string) string {
-	if id == "" {
-		return id
-	}
-	return safeCallID(anthropicIDMark, id)
-}
-
-func anthropicInID(id string) string {
-	// an id a relayed reply's was salted to (saltCallID, #4910) goes to a
-	// translated upstream as the client holds it: unique, and safe as it
-	// is, where decoding it would hand the upstream the salt's NUL
-	if _, salted := unsaltCallID(id); salted {
-		return id
-	}
-	return rawCallID(anthropicIDMark, id)
-}
-
-// safeCallID is id as one of [A-Za-z0-9_-] only: an id with another
-// character, or one beginning with mark, is mark and its base64url, which
-// rawCallID turns back; any other id is itself. It keeps no state, so an
-// id comes back the same from any request, after any restart.
-func safeCallID(mark, id string) string {
-	if safeIDChars.MatchString(id) && !strings.HasPrefix(id, mark) {
-		return id
-	}
-	return mark + base64.RawURLEncoding.EncodeToString([]byte(id))
-}
-
-// rawCallID is the id safeCallID was given for id, or id itself when
-// safeCallID didn't make it.
-func rawCallID(mark, id string) string {
-	if !strings.HasPrefix(id, mark) || !safeIDChars.MatchString(id) {
-		return id
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(id[len(mark):])
-	if err != nil || len(raw) == 0 || !utf8.Valid(raw) || safeCallID(mark, string(raw)) != id {
-		return id
-	}
-	return string(raw)
-}
-
 func (e *anthropicEncoder) start(ev Event) {
 	if e.started {
 		return
@@ -1677,7 +1623,7 @@ func (e *anthropicEncoder) sayCited(text string, cites []map[string]any, tail bo
 	e.delta(map[string]any{"type": "text_delta", "text": text})
 }
 
-func (e *anthropicEncoder) event(ev Event) {
+func (e *anthropicEncoder) Event(ev Event) {
 	if ev.Kind != KStart && !e.started {
 		e.start(Event{})
 	}
@@ -1788,7 +1734,7 @@ func (e *anthropicEncoder) event(ev Event) {
 // message_start it is a comment too: the SDKs' MessageStream fails on
 // any event before it ("Unexpected event order, got ping before
 // message_start"), and Anthropic sends none.
-func (e *anthropicEncoder) keepalive() {
+func (e *anthropicEncoder) Keepalive() {
 	if !e.started || !e.pinged.IsZero() && time.Since(e.pinged) < pingEvery {
 		e.w.Comment("keepalive")
 		return
@@ -1797,7 +1743,7 @@ func (e *anthropicEncoder) keepalive() {
 	e.w.Event("ping", map[string]any{"type": "ping"})
 }
 
-func (e *anthropicEncoder) finish() {
+func (e *anthropicEncoder) Finish() {
 	if !e.started {
 		e.start(Event{})
 	}

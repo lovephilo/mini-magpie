@@ -67,7 +67,7 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 			switch ev.Kind {
 			case KAlive:
 				if sw.Quiet() >= keepaliveGap {
-					enc.keepalive()
+					enc.Keepalive()
 				}
 				return
 			case KError:
@@ -80,7 +80,7 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 			case KStop:
 				stop = ev.Stop
 			}
-			enc.event(ev)
+			enc.Event(ev)
 		}
 		for _, ev := range head {
 			see(ev)
@@ -102,7 +102,7 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 		}
 		// an error event already ended the reply in the client's protocol
 		if failed == "" {
-			enc.finish()
+			enc.Finish()
 		}
 		return 200, failed
 	}

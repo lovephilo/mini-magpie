@@ -62,9 +62,9 @@ func TestCodeAssistStreamsImages(t *testing.T) {
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"inlineData":{"mimeType":"image/png","data":"ZHJhZnQ="}}]}}]}}`,
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/jpeg","data":"aGk="}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":1567}}}`,
 	} {
-		d.decode(line, enc.event)
+		d.decode(line, enc.Event)
 	}
-	enc.finish()
+	enc.Finish()
 	body := rec.Body.String()
 	if !strings.Contains(body, `"inlineData":{"data":"aGk=","mimeType":"image/jpeg"}`) {
 		t.Errorf("image dropped: %s", body)

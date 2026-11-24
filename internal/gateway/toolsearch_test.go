@@ -74,9 +74,9 @@ func TestToolSearchCallStreamedAndRendered(t *testing.T) {
 	req := &Request{Model: "m", Namespaced: map[string]nsTool{"tool_search": {Search: true}}}
 	rec := httptest.NewRecorder()
 	enc := encoder(provider.Responses, newSSEWriter(rec), req)
-	enc.event(Event{Kind: KToolStart, ID: "s2", Name: "tool_search"})
-	enc.event(Event{Kind: KToolArgs, Text: `{"query":"calendar"}`})
-	enc.finish()
+	enc.Event(Event{Kind: KToolStart, ID: "s2", Name: "tool_search"})
+	enc.Event(Event{Kind: KToolArgs, Text: `{"query":"calendar"}`})
+	enc.Finish()
 	var items []map[string]any
 	for _, ev := range events(rec.Body.String()) {
 		switch ev["type"] {

@@ -39,9 +39,9 @@ func encoded(evs ...Event) string {
 	rec := httptest.NewRecorder()
 	enc := encoder(provider.Responses, newSSEWriter(rec), &Request{Model: "m"})
 	for _, ev := range evs {
-		enc.event(ev)
+		enc.Event(ev)
 	}
-	enc.finish()
+	enc.Finish()
 	return rec.Body.String()
 }
 

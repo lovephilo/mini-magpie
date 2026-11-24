@@ -66,10 +66,10 @@ func TestEncoderUsageKeepsActualClientResponseID(t *testing.T) {
 					rec := httptest.NewRecorder()
 					if stream {
 						enc := encoder(proto, newSSEWriter(rec), req, &u)
-						enc.event(Event{Kind: KStart, MsgID: upstreamID})
-						enc.event(Event{Kind: KText, Text: "answer"})
-						enc.event(Event{Kind: KUsage, Usage: Usage{Input: 10, Output: 2}})
-						enc.finish()
+						enc.Event(Event{Kind: KStart, MsgID: upstreamID})
+						enc.Event(Event{Kind: KText, Text: "answer"})
+						enc.Event(Event{Kind: KUsage, Usage: Usage{Input: 10, Output: 2}})
+						enc.Finish()
 					} else {
 						rec.Write(renderUsage(proto, Result{ID: upstreamID, Model: "model", Parts: []Part{{Kind: Text, Text: "answer"}}}, req, &u))
 					}

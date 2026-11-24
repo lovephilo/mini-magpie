@@ -449,6 +449,14 @@ func (r *Request) UserLast() *Request {
 	return &q
 }
 
+// StreamEncoder receives canonical protocol Events and writes them to a
+// client's wire stream.
+type StreamEncoder interface {
+	Event(Event)
+	Finish()
+	Keepalive()
+}
+
 // EventKind is what a streamed event carries.
 type EventKind int
 

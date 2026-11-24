@@ -27,11 +27,11 @@ func translateStream(t *testing.T, to, from provider.Protocol, lines ...string) 
 	enc := makeEncoder(from, newSSEWriter(rec), &Request{Model: "m", Stream: true})
 	dec := decoder(to)
 	for _, l := range lines {
-		if err := dec(l, enc.event); err != nil {
+		if err := dec(l, enc.Event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	enc.finish()
+	enc.Finish()
 	return sseData(t, rec.Body.Bytes())
 }
 

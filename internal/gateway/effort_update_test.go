@@ -88,9 +88,7 @@ func effortCodexAccount(t *testing.T, f *fake) {
 	old := provider.CodexBase
 	provider.CodexBase = up.URL + "/backend-api/codex"
 	t.Cleanup(func() { provider.CodexBase = old })
-	effortThreads.Lock()
-	effortThreads.m, effortThreads.no = map[string]*effortThread{}, map[string]time.Time{}
-	effortThreads.Unlock()
+	resetEffortThreads()
 }
 
 var effortReply = sse(
@@ -217,9 +215,7 @@ func TestTakesEffortUpdates(t *testing.T) {
 // the agent sent it.
 func TestEffortChangeOtherVendor(t *testing.T) {
 	t.Setenv("MAGPIE_EFFORT_UPDATES", "on")
-	effortThreads.Lock()
-	effortThreads.m, effortThreads.no = map[string]*effortThread{}, map[string]time.Time{}
-	effortThreads.Unlock()
+	resetEffortThreads()
 	f := &fake{t: t, reply: effortReply}
 	setup(t, provider.Responses, f)
 	for _, b := range []string{effortTurn("t1", "low", "a"), effortTurn("t1", "high", "a", "b")} {

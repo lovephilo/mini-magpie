@@ -191,9 +191,9 @@ func TestNoSearchNoCitations(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
-	e.event(Event{Kind: KText, Text: "See https://go.dev/dl/."})
-	e.event(Event{Kind: KText, Text: "\nAnd more.\n"})
-	e.finish()
+	e.Event(Event{Kind: KText, Text: "See https://go.dev/dl/."})
+	e.Event(Event{Kind: KText, Text: "\nAnd more.\n"})
+	e.Finish()
 	blocks, _ := textBlocksOf(t, rec.Body.String(), true)
 	if !reflect.DeepEqual(blocks, []citedBlock{{Text: text}}) || strings.Contains(rec.Body.String(), "citation") {
 		t.Fatalf("%#v\n%s", blocks, rec.Body.String())

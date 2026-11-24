@@ -1,8 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // anthropicTextCalls does what textCallTidy does in a Messages reply
@@ -22,9 +25,9 @@ import (
 // goes as it came: Anthropic judged the calls it made by their ids, and a
 // call made here would have an id it never judged, which Claude Code
 // can't match to a verdict (xybio on Discord). Its text goes as text.
-type anthropicTextCalls struct {
-	names map[string]bool
-	sse   bool
+type AnthropicTextCalls struct {
+	Names map[string]bool
+	SSE   bool
 	buf   []byte
 
 	idx       int    // the open text block's index
@@ -38,20 +41,20 @@ type anthropicTextCalls struct {
 	top       int  // one past the highest block index seen
 }
 
-func (t *anthropicTextCalls) write(b []byte) []byte {
+func (t *AnthropicTextCalls) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
-	out, rest := tidyEvents(t.buf, t.event)
+	out, rest := stream.TidyEvents(t.buf, t.event)
 	t.buf = rest
 	return out
 }
 
-func (t *anthropicTextCalls) flush() []byte {
+func (t *AnthropicTextCalls) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		return t.whole(b)
 	}
 	var out []byte
@@ -63,26 +66,26 @@ func (t *anthropicTextCalls) flush() []byte {
 
 // messagesEvent is a Messages stream event of v.
 func messagesEvent(typ string, v any) []byte {
-	b, _ := marshalPlain(v)
+	b, _ := wirejson.MarshalPlain(v)
 	return []byte("event: " + typ + "\ndata: " + string(b) + "\n\n")
 }
 
-func (t *anthropicTextCalls) textDelta(s string) []byte {
+func (t *AnthropicTextCalls) textDelta(s string) []byte {
 	return messagesEvent("content_block_delta", map[string]any{"type": "content_block_delta", "index": t.idx,
 		"delta": map[string]any{"type": "text_delta", "text": s}})
 }
 
 // event is one whole event, given on, held or made into others.
-func (t *anthropicTextCalls) event(ev []byte) []byte {
-	data := eventData(ev)
+func (t *AnthropicTextCalls) event(ev []byte) []byte {
+	data := stream.EventData(ev)
 	var m map[string]json.RawMessage
-	if len(data) == 0 || decodeJSON(data, &m) != nil || m == nil {
+	if len(data) == 0 || wirejson.Decode(data, &m) != nil || m == nil {
 		return ev
 	}
 	var typ string
-	decodeJSON(m["type"], &typ)
+	wirejson.Decode(m["type"], &typ)
 	var index int
-	decodeJSON(m["index"], &index)
+	wirejson.Decode(m["index"], &index)
 	switch typ {
 	case "content_block_start":
 		pre := t.release()
@@ -91,7 +94,7 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}
-		decodeJSON(m["content_block"], &cb)
+		wirejson.Decode(m["content_block"], &cb)
 		if cb.Type == "tool_use" || cb.Type == "server_tool_use" {
 			t.native = true
 		}
@@ -106,7 +109,7 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}
-		decodeJSON(m["delta"], &d)
+		wirejson.Decode(m["delta"], &d)
 		if !t.text || index != t.idx {
 			return ev
 		}
@@ -123,7 +126,7 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 			t.held += s
 			return nil
 		}
-		if at, tail := textCallAt(s); at >= 0 {
+		if at, tail := TextCallAt(s); at >= 0 {
 			t.holding, t.held, s = true, s[at:], s[:at]
 		} else {
 			t.pending, s = s[len(s)-tail:], s[:len(s)-tail]
@@ -149,7 +152,7 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 	case "message_delta":
 		var pre []byte
 		if t.holding && !t.native && !hasReview(m["delta"]) {
-			if calls, rest, ok := parseTextCalls(t.held, t.names); ok {
+			if calls, rest, ok := ParseTextCalls(t.held, t.Names); ok {
 				t.held, t.holding = "", false
 				rest = t.pending + rest
 				t.pending = ""
@@ -173,7 +176,7 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 				for i, c := range calls {
 					at := next + i
 					pre = append(pre, messagesEvent("content_block_start", map[string]any{"type": "content_block_start", "index": at,
-						"content_block": map[string]any{"type": "tool_use", "id": anthropicOutID(textCallID()), "name": c.Name, "input": map[string]any{}}})...)
+						"content_block": map[string]any{"type": "tool_use", "id": AnthropicOutID(TextCallID()), "name": c.Name, "input": map[string]any{}}})...)
 					pre = append(pre, messagesEvent("content_block_delta", map[string]any{"type": "content_block_delta", "index": at,
 						"delta": map[string]any{"type": "input_json_delta", "partial_json": string(c.Args)}})...)
 					pre = append(pre, messagesEvent("content_block_stop", map[string]any{"type": "content_block_stop", "index": at})...)
@@ -181,9 +184,9 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 				t.top = next + len(calls)
 				if len(calls) > 0 {
 					var delta map[string]json.RawMessage
-					if decodeJSON(m["delta"], &delta) == nil && delta != nil {
+					if wirejson.Decode(m["delta"], &delta) == nil && delta != nil {
 						delta["stop_reason"] = json.RawMessage(`"tool_use"`)
-						m["delta"], _ = marshalPlain(delta)
+						m["delta"], _ = wirejson.MarshalPlain(delta)
 						return append(append(pre, t.release()...), messagesEvent(typ, m)...)
 					}
 				}
@@ -200,7 +203,7 @@ func (t *anthropicTextCalls) event(ev []byte) []byte {
 
 // release hands on as text what is held, in the block it was held from,
 // with that block's start and stop when they were held.
-func (t *anthropicTextCalls) release() []byte {
+func (t *AnthropicTextCalls) release() []byte {
 	s := t.pending + t.held
 	t.pending, t.held, t.holding = "", "", false
 	var out []byte
@@ -222,57 +225,57 @@ func (t *anthropicTextCalls) release() []byte {
 // reply that came whole: they become tool_use blocks after it and the
 // reply stops for tool_use. A reply that made a call itself, or whose
 // written blocks aren't all calls of names, goes as it came.
-func (t *anthropicTextCalls) whole(b []byte) []byte {
-	if !mayWriteCalls(b, t.names) {
+func (t *AnthropicTextCalls) whole(b []byte) []byte {
+	if !MayWriteCalls(b, t.Names) {
 		return b
 	}
 	var reply map[string]json.RawMessage
-	if decodeJSON(b, &reply) != nil || reply == nil {
+	if wirejson.Decode(b, &reply) != nil || reply == nil {
 		return b
 	}
 	if _, ok := reply["safeguard_results"]; ok {
 		return b
 	}
 	var content []map[string]json.RawMessage
-	if decodeJSON(reply["content"], &content) != nil || len(content) == 0 {
+	if wirejson.Decode(reply["content"], &content) != nil || len(content) == 0 {
 		return b
 	}
 	for _, c := range content {
 		var typ string
-		decodeJSON(c["type"], &typ)
+		wirejson.Decode(c["type"], &typ)
 		if typ == "tool_use" || typ == "server_tool_use" {
 			return b
 		}
 	}
 	last := content[len(content)-1]
 	var typ, s string
-	if decodeJSON(last["type"], &typ) != nil || typ != "text" || decodeJSON(last["text"], &s) != nil {
+	if wirejson.Decode(last["type"], &typ) != nil || typ != "text" || wirejson.Decode(last["text"], &s) != nil {
 		return b
 	}
-	at, _ := textCallAt(s)
+	at, _ := TextCallAt(s)
 	if at < 0 {
 		return b
 	}
-	calls, rest, ok := parseTextCalls(s[at:], t.names)
+	calls, rest, ok := ParseTextCalls(s[at:], t.Names)
 	if !ok {
 		return b
 	}
 	content = content[:len(content)-1]
 	if text := strings.TrimRight(s[:at]+rest, " \t\r\n"); text != "" {
-		last["text"], _ = marshalPlain(text)
+		last["text"], _ = wirejson.MarshalPlain(text)
 		content = append(content, last)
 	}
 	for _, c := range calls {
 		content = append(content, map[string]json.RawMessage{
-			"type": json.RawMessage(`"tool_use"`), "id": mustPlain(anthropicOutID(textCallID())),
+			"type": json.RawMessage(`"tool_use"`), "id": mustPlain(AnthropicOutID(TextCallID())),
 			"name": mustPlain(c.Name), "input": c.Args,
 		})
 	}
-	reply["content"], _ = marshalPlain(content)
+	reply["content"], _ = wirejson.MarshalPlain(content)
 	if len(calls) > 0 {
 		reply["stop_reason"] = json.RawMessage(`"tool_use"`)
 	}
-	nb, err := marshalPlain(reply)
+	nb, err := wirejson.MarshalPlain(reply)
 	if err != nil {
 		return b
 	}
@@ -283,7 +286,7 @@ func (t *anthropicTextCalls) whole(b []byte) []byte {
 // mode's review results.
 func hasReview(delta json.RawMessage) bool {
 	var d map[string]json.RawMessage
-	if decodeJSON(delta, &d) != nil {
+	if wirejson.Decode(delta, &d) != nil {
 		return false
 	}
 	_, ok := d["safeguard_results"]
@@ -291,6 +294,6 @@ func hasReview(delta json.RawMessage) bool {
 }
 
 func mustPlain(v any) json.RawMessage {
-	b, _ := marshalPlain(v)
+	b, _ := wirejson.MarshalPlain(v)
 	return b
 }

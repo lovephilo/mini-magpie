@@ -24,8 +24,8 @@ func TestAnthropicReplyID(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
-		e.event(Event{Kind: KStart, MsgID: c.in, Model: "m"})
-		e.finish()
+		e.Event(Event{Kind: KStart, MsgID: c.in, Model: "m"})
+		e.Finish()
 		if !strings.Contains(rec.Body.String(), `"id":"`+c.want+`"`) {
 			t.Fatalf("%q streamed as %s", c.in, rec.Body.String())
 		}

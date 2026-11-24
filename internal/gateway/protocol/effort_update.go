@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 // An agent that changes its reasoning effort mid-thread changes the
 // request's reasoning.effort, and the upstream's cached prompt with it
@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -67,11 +68,11 @@ var effortThreads = struct {
 
 const effortThreadKeep = 24 * time.Hour
 
-// takesEffortUpdates: a GPT-6 model, through a ChatGPT account or
+// TakesEffortUpdates: a GPT-6 model, through a ChatGPT account or
 // OpenAI's own API, asked in Responses, with MAGPIE_EFFORT_UPDATES=on — a
 // preview until it is seen on the real backends: one that took the item
 // and ignored it would leave an effort change doing nothing, unseen.
-func takesEffortUpdates(p provider.Provider, model string) bool {
+func TakesEffortUpdates(p provider.Provider, model string) bool {
 	if os.Getenv("MAGPIE_EFFORT_UPDATES") != "on" || p.Base(provider.Responses) == "" {
 		return false
 	}
@@ -84,11 +85,11 @@ func takesEffortUpdates(p provider.Provider, model string) bool {
 	return strings.HasPrefix(strings.ToLower(model), "gpt-6")
 }
 
-// withEffortUpdates is a Responses request to who's model, asking for
+// WithEffortUpdates is a Responses request to who's model, asking for
 // effort (as fitted to the model), with the thread's effort changes as
 // configuration_update items, conv naming the conversation; ok is false
 // when it goes as it is.
-func withEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bool) {
+func WithEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bool) {
 	var q map[string]json.RawMessage
 	if json.Unmarshal(body, &q) != nil {
 		return nil, false
@@ -118,7 +119,7 @@ func withEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bo
 	_, prev := q["previous_response_id"]
 	_, managed := q["context_management"]
 	if prev || managed || string(q["truncation"]) == `"auto"` || effort == "" || effort == "none" ||
-		bodyHas(q["input"], `"configuration_update"`) {
+		wirejson.BodyHas(q["input"], `"configuration_update"`) {
 		delete(effortThreads.m, k)
 		return nil, false
 	}
@@ -132,7 +133,7 @@ func withEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bo
 		pruneEffortThreads(now)
 		return nil, false
 	}
-	if slices.Index(effortRank, effort) > slices.Index(effortRank, t.base) {
+	if slices.Index(EffortRank, effort) > slices.Index(EffortRank, t.base) {
 		// more than the thread started at: the backend gives an update
 		// a fraction of the reasoning it asks — gpt-6.1-sol started at
 		// low and updated to xhigh reasons as at high, a quarter of
@@ -176,7 +177,7 @@ func withEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bo
 			if e == "ultra" {
 				e = "max" // Codex CLI's name for it
 			}
-			raw, _ := marshalPlain(map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": e}})
+			raw, _ := wirejson.MarshalPlain(map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": e}})
 			out = append(out, raw)
 			u++
 		}
@@ -185,21 +186,29 @@ func withEffortUpdates(conv, who, model, effort string, body []byte) ([]byte, bo
 		}
 	}
 	reasoning["effort"], _ = json.Marshal(t.base)
-	q["reasoning"], _ = marshalPlain(reasoning)
-	q["input"], _ = marshalPlain(out)
-	b, err := marshalPlain(q)
+	q["reasoning"], _ = wirejson.MarshalPlain(reasoning)
+	q["input"], _ = wirejson.MarshalPlain(out)
+	b, err := wirejson.MarshalPlain(q)
 	if err != nil {
 		return nil, false
 	}
 	return b, true
 }
 
-// effortUpdatesRefused notes that who's model turned the items away: its
+// EffortUpdatesRefused notes that who's model turned the items away: its
 // requests go as the agent sent them from now on.
-func effortUpdatesRefused(who, model string) {
+func EffortUpdatesRefused(who, model string) {
 	effortThreads.Lock()
 	defer effortThreads.Unlock()
 	effortThreads.no[who+"|"+model] = time.Now()
+}
+
+// ResetEffortThreads clears all cached mid-thread effort tracking state (for tests).
+func ResetEffortThreads() {
+	effortThreads.Lock()
+	effortThreads.m = map[string]*effortThread{}
+	effortThreads.no = map[string]time.Time{}
+	effortThreads.Unlock()
 }
 
 func pruneEffortThreads(now time.Time) {
@@ -241,16 +250,16 @@ func isUserItem(raw json.RawMessage) bool {
 // out for (forVendor) or a translation was asked at medium (zzzkl3994 on
 // Discord).
 
-// effortUpdated is the effort the last configuration_update in a Responses
+// EffortUpdated is the effort the last configuration_update in a Responses
 // request's input asks for: "" with none.
-func effortUpdated(body []byte) string {
-	if !bodyHas(body, `"configuration_update"`) {
+func EffortUpdated(body []byte) string {
+	if !wirejson.BodyHas(body, `"configuration_update"`) {
 		return ""
 	}
 	e := ""
-	inputItems(body, func(it []byte) bool {
-		if string(memberOrNil(it, "type")) == `"configuration_update"` {
-			if u := updateEffort(it); u != "" {
+	wirejson.InputItems(body, func(it []byte) bool {
+		if string(wirejson.MemberOrNil(it, "type")) == `"configuration_update"` {
+			if u := UpdateEffort(it); u != "" {
 				e = u
 			}
 		}
@@ -259,58 +268,58 @@ func effortUpdated(body []byte) string {
 	return e
 }
 
-// updateEffort is the effort a configuration_update item asks for.
-func updateEffort(it []byte) string {
+// UpdateEffort is the effort a configuration_update item asks for.
+func UpdateEffort(it []byte) string {
 	var u struct {
 		Reasoning *struct {
 			Effort string `json:"effort"`
 		} `json:"reasoning"`
 	}
-	if decodeJSON(it, &u) != nil || u.Reasoning == nil {
+	if wirejson.Decode(it, &u) != nil || u.Reasoning == nil {
 		return ""
 	}
 	return u.Reasoning.Effort
 }
 
-// withEffortUpdated is a Responses request whose last configuration_update
+// WithEffortUpdated is a Responses request whose last configuration_update
 // asks for effort, the rest as it came: magpie's own pick for the request
 // goes where the agent's last change of effort went, so the upstream
 // that reads the items isn't asked another by them, and the thread's
 // prefix stays as it was. The body as it is when it has none.
-func withEffortUpdated(body []byte, effort string) []byte {
-	if !bodyHas(body, `"configuration_update"`) {
+func WithEffortUpdated(body []byte, effort string) []byte {
+	if !wirejson.BodyHas(body, `"configuration_update"`) {
 		return body
 	}
-	q, err := rawObject(body)
+	q, err := wirejson.RawObject(body)
 	if err != nil || q == nil {
 		return body
 	}
-	items, err := rawArray(q["input"])
+	items, err := wirejson.RawArray(q["input"])
 	if err != nil {
 		return body
 	}
 	last := -1
 	for i, raw := range items {
-		if string(memberOrNil(raw, "type")) == `"configuration_update"` && updateEffort(raw) != "" {
+		if string(wirejson.MemberOrNil(raw, "type")) == `"configuration_update"` && UpdateEffort(raw) != "" {
 			last = i
 		}
 	}
 	if last < 0 {
 		return body
 	}
-	it, err := rawObject(items[last])
+	it, err := wirejson.RawObject(items[last])
 	if err != nil || it == nil {
 		return body
 	}
-	reasoning, err := rawObject(it["reasoning"])
+	reasoning, err := wirejson.RawObject(it["reasoning"])
 	if err != nil || reasoning == nil {
 		return body
 	}
 	reasoning["effort"], _ = json.Marshal(effort)
-	it["reasoning"], _ = marshalPlain(reasoning)
-	items[last], _ = marshalPlain(it)
-	q["input"], _ = marshalPlain(items)
-	b, err := marshalPlain(q)
+	it["reasoning"], _ = wirejson.MarshalPlain(reasoning)
+	items[last], _ = wirejson.MarshalPlain(it)
+	q["input"], _ = wirejson.MarshalPlain(items)
+	b, err := wirejson.MarshalPlain(q)
 	if err != nil {
 		return body
 	}

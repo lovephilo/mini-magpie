@@ -6946,20 +6946,20 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	// calls a model wrote into its text are made calls (textcalls.go)
 	var written interface {
-		write([]byte) []byte
-		flush() []byte
+		Write([]byte) []byte
+		Flush() []byte
 	}
 	if names := chatToolNames(body); proto == provider.Chat && sse && names != nil {
-		written = &textCallTidy{names: names}
+		written = &textCallTidy{Names: names}
 	} else if proto == provider.Anthropic && names != nil {
 		// a Messages reply, streamed or whole (textcalls_anthropic.go)
-		written = &anthropicTextCalls{names: names, sse: sse}
+		written = &anthropicTextCalls{Names: names, SSE: sse}
 	} else if proto == provider.Responses && names != nil {
 		// a Responses reply, streamed or whole (textcalls_relay.go)
-		written = &responsesTextCalls{names: names, sse: sse, seq: -1}
+		written = &responsesTextCalls{Names: names, SSE: sse, Seq: -1}
 	} else if names := geminiToolNames(body); proto == provider.Gemini && names != nil {
 		// a Gemini reply, streamed or whole (textcalls_relay.go)
-		written = &geminiTextCalls{names: names, sse: sse}
+		written = &geminiTextCalls{Names: names, SSE: sse}
 	}
 	// a reply that came whole: JSON, or one under text/plain or no type
 	// that eventStream found isn't a stream
@@ -7000,7 +7000,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// goes as it came
 	var crArgs *crTidy
 	if (proto == provider.Responses || proto == provider.Chat || proto == provider.Anthropic) && (glmFlash(model) || glmFlash(upstream)) {
-		crArgs = &crTidy{proto: proto, sse: sse}
+		crArgs = &crTidy{Proto: proto, SSE: sse}
 	}
 	// a Gemini model's objects of any fields, asked for as JSON text, read
 	// back in its calls (gemini_free_objects.go, #7363); after crArgs,
@@ -7008,7 +7008,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	var free *freeTidy
 	if (proto == provider.Responses || proto == provider.Chat || proto == provider.Anthropic) && (geminiNamed(model) || geminiNamed(upstream)) {
 		if tools := freeObjectPathsOf(body); len(tools) > 0 {
-			free = &freeTidy{proto: proto, sse: sse, tools: tools}
+			free = &freeTidy{Proto: proto, SSE: sse, Tools: tools}
 		}
 	}
 	// a message the upstream gave no phase gets one, as OpenAI's own
@@ -7183,7 +7183,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				out = spaces.write(out)
 			}
 			if written != nil {
-				out = written.write(out)
+				out = written.Write(out)
 			}
 			if whole != nil {
 				out = whole.write(out)
@@ -7192,10 +7192,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				out = search.write(out)
 			}
 			if crArgs != nil {
-				out = crArgs.write(out)
+				out = crArgs.Write(out)
 			}
 			if free != nil {
-				out = free.write(out)
+				out = free.Write(out)
 			}
 			if made != nil {
 				out = made.Write(out)
@@ -7234,10 +7234,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// that held it
 	sign := func(b []byte) []byte {
 		if crArgs != nil {
-			b = crArgs.write(b)
+			b = crArgs.Write(b)
 		}
 		if free != nil {
-			b = free.write(b)
+			b = free.Write(b)
 		}
 		if made != nil {
 			b = made.Write(b)
@@ -7250,11 +7250,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	if tidy != nil {
 		out := tidy.flush()
 		if written != nil {
-			out = append(written.write(out), written.flush()...)
+			out = append(written.Write(out), written.Flush()...)
 		}
 		write(sign(out))
 	} else if written != nil {
-		write(sign(written.flush()))
+		write(sign(written.Flush()))
 	}
 	if whole != nil {
 		out := whole.flush()
@@ -7274,11 +7274,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		write(sign(spaces.flush()))
 	}
 	if crArgs != nil {
-		b := crArgs.flush()
+		b := crArgs.Flush()
 		if free != nil {
 			// free, after crArgs, holds what it can't say yet to its own
 			// drain below
-			b = free.write(b)
+			b = free.Write(b)
 		}
 		if made != nil {
 			b = made.Write(b)
@@ -7291,7 +7291,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	if free != nil {
 		// past crArgs, drained above: what free held goes on through the
 		// filters after it
-		b := free.flush()
+		b := free.Flush()
 		if made != nil {
 			b = made.Write(b)
 		}
@@ -7426,10 +7426,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			// reading it dies on its JSON before the error is reached
 			dropHalf()
 			tail := sniff.resp
-			if rc, ok := written.(*responsesTextCalls); ok && int64(rc.seq) >= tail.next {
+			if rc, ok := written.(*responsesTextCalls); ok && int64(rc.Seq) >= tail.next {
 				// the stream's events were numbered again on their way
 				// out: the failure follows the last the client got
-				tail.next = int64(rc.seq) + 1
+				tail.next = int64(rc.Seq) + 1
 			}
 			tail.model = cmp.Or(sniff.served, model)
 			w.Write(append(apart(), streamFailureAt(proto, failed, tail)...))
@@ -8815,8 +8815,8 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		if names == nil {
 			return see, func() {}
 		}
-		t := &textCallSee{names: names, see: see}
-		return t.event, t.release
+		t := &textCallSee{Names: names, See: see}
+		return t.Event, t.Release
 	}
 	var col collector
 	ended := false // the upstream said its reply ended
@@ -9217,14 +9217,6 @@ func decoder(proto provider.Protocol) func(data string, emit func(Event)) error 
 	return d.decode
 }
 
-type streamEncoder interface {
-	event(Event)
-	finish()
-	// keepalive tells the client the reply goes on, as its protocol does
-	// with no answer to give: one its idle timeout counts (#436)
-	keepalive()
-}
-
 // keepaliveGap is how long a translated reply's client may hear nothing
 // while its provider is heard from (a keepalive, an event that has nothing
 // for the client) before it is sent a keepalive of its own.
@@ -9323,7 +9315,7 @@ func relayEvents(events <-chan Event, sw *sseWriter, enc streamEncoder, see func
 			}
 		case <-tick.C:
 			if time.Since(last) < keepaliveLongest && sw.Quiet() >= keepaliveEvery/2 {
-				enc.keepalive()
+				enc.Keepalive()
 			}
 		}
 	}
@@ -9338,15 +9330,15 @@ func encoder(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage)
 		// a Gemini model's objects of any fields, which it was asked for
 		// as JSON text, read back (gemini_free_objects.go, #7363); past
 		// crEncoder, which drops what would keep the text from parsing
-		enc = &freeEncoder{streamEncoder: enc, tools: r.Free}
+		enc = &freeEncoder{StreamEncoder: enc, Tools: r.Free}
 	}
 	if r.CR {
-		enc = &crEncoder{streamEncoder: enc}
+		enc = &crEncoder{StreamEncoder: enc}
 	}
 	if r.WantsJSON() {
 		// a fenced JSON answer reaches a structured-output client as the
 		// JSON it asked for (format_fence.go)
-		enc = &fenceEncoder{streamEncoder: enc}
+		enc = &fenceEncoder{StreamEncoder: enc}
 	}
 	return enc
 }
@@ -10234,7 +10226,7 @@ func streamError(w http.ResponseWriter, proto provider.Protocol, model string, s
 		// on Discord)
 		ev.Code = "context_length_exceeded"
 	}
-	makeEncoder(proto, sw, &Request{Model: model}).event(ev)
+	makeEncoder(proto, sw, &Request{Model: model}).Event(ev)
 }
 
 // failOverloaded is how the Routing page words a failure told in a

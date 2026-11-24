@@ -435,7 +435,7 @@ func (c *continuation) emit(enc streamEncoder, ev Event) {
 		}
 	}
 	c.add(ev)
-	enc.event(ev)
+	enc.Event(ev)
 }
 
 // add journals an event the client has.
@@ -593,7 +593,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		// the provider's keepalives aren't events to translate: while it
 		// is heard from, the client hears from magpie (#436)
 		if failed == "" && sw.Quiet() >= keepaliveGap {
-			enc.keepalive()
+			enc.Keepalive()
 		}
 	}
 	var serr error
@@ -661,8 +661,8 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual)
 				attemptSee := emit
 				if names := textCallNames(request.Tools); names != nil {
-					t := &textCallSee{names: names, see: emit}
-					attemptSee, held = t.event, t.release
+					t := &textCallSee{Names: names, See: emit}
+					attemptSee, held = t.Event, t.Release
 				}
 				ended := false // the upstream said its reply ended
 				var tail chatTail
@@ -674,7 +674,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				var wmu sync.Mutex
 				heard, stopKeep := keepThroughSilence(keepaliveEvery, &wmu, func() {
 					if failed == "" && !cut && !relooped && sw.Quiet() >= keepaliveEvery/2 {
-						enc.keepalive()
+						enc.Keepalive()
 					}
 				})
 				serr = readSSEAlive(rd, func(_, data string) error {
@@ -753,7 +753,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			relooped = false
 			before, this = before.Plus(this, false), Usage{}
 			kept, stop = nil, ""
-			enc.keepalive()
+			enc.Keepalive()
 			select {
 			case <-time.After(retryPause):
 			case <-r.Context().Done():
@@ -775,7 +775,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					empties++
 					before, this = before.Plus(this, false), Usage{}
 					kept, stop = nil, ""
-					enc.keepalive()
+					enc.Keepalive()
 					select {
 					case <-time.After(retryPause << (empties - 1)):
 					case <-r.Context().Done():
@@ -804,7 +804,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 						roomed.MaxTokens, request = n, &roomed
 						before, this = before.Plus(this, false), Usage{}
 						kept, stop = nil, ""
-						enc.keepalive()
+						enc.Keepalive()
 						continue
 					}
 				}
@@ -812,9 +812,9 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				break
 			}
 			for _, ev := range kept {
-				enc.event(ev)
+				enc.Event(ev)
 			}
-			enc.finish()
+			enc.Finish()
 			return 200, ""
 		}
 		// an error the client already has ends the reply: nothing of it
@@ -829,7 +829,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			break
 		}
 		before, this = before.Plus(this, false), Usage{}
-		enc.keepalive() // the client waits while the same conversation is asked again
+		enc.Keepalive() // the client waits while the same conversation is asked again
 		select {
 		case <-time.After(retryPause << again):
 		case <-r.Context().Done():
@@ -851,7 +851,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		noteSaidStatus(w, errNamed)
 	}
 	if !errSent {
-		enc.event(Event{Kind: KError, Text: failed, Code: failedCode})
+		enc.Event(Event{Kind: KError, Text: failed, Code: failedCode})
 	}
 	return 200, failed
 }

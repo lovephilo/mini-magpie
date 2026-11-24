@@ -92,11 +92,11 @@ func namespacedReq() *Request {
 func TestNamespacedCallStreamed(t *testing.T) {
 	rec := httptest.NewRecorder()
 	enc := encoder(provider.Responses, newSSEWriter(rec), namespacedReq())
-	enc.event(Event{Kind: KToolStart, ID: "c1", Name: "collaboration__spawn_agent"})
-	enc.event(Event{Kind: KToolArgs, Text: `{"message":"x"}`})
-	enc.event(Event{Kind: KToolStart, ID: "c2", Name: "exec_command"})
-	enc.event(Event{Kind: KToolArgs, Text: `{}`})
-	enc.finish()
+	enc.Event(Event{Kind: KToolStart, ID: "c1", Name: "collaboration__spawn_agent"})
+	enc.Event(Event{Kind: KToolArgs, Text: `{"message":"x"}`})
+	enc.Event(Event{Kind: KToolStart, ID: "c2", Name: "exec_command"})
+	enc.Event(Event{Kind: KToolArgs, Text: `{}`})
+	enc.Finish()
 	var done []map[string]any
 	for _, line := range strings.Split(rec.Body.String(), "\n") {
 		data, ok := strings.CutPrefix(line, "data: ")

@@ -371,14 +371,14 @@ func TestAnthropicKeepaliveBeforeStartIsAComment(t *testing.T) {
 	t.Cleanup(func() { pingEvery = was })
 	rec := httptest.NewRecorder()
 	e := &anthropicEncoder{w: newSSEWriter(rec), model: "m"}
-	e.keepalive()
-	e.keepalive()
+	e.Keepalive()
+	e.Keepalive()
 	if body := rec.Body.String(); strings.Contains(body, "event:") || !strings.Contains(body, ": keepalive") {
 		t.Fatalf("before message_start: %q", body)
 	}
-	e.event(Event{Kind: KStart, MsgID: "msg_1", Model: "m"})
-	e.keepalive()
-	e.keepalive()
+	e.Event(Event{Kind: KStart, MsgID: "msg_1", Model: "m"})
+	e.Keepalive()
+	e.Keepalive()
 	body := rec.Body.String()
 	if !strings.HasPrefix(strings.TrimPrefix(body[strings.Index(body, "event:"):], "event: "), "message_start") {
 		t.Fatalf("an event before message_start: %q", body)

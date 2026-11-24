@@ -2278,7 +2278,7 @@ func (e *responsesEncoder) openItem(k Kind, prefix string, item map[string]any) 
 	e.send("response.output_item.added", map[string]any{"output_index": e.item, "item": item})
 }
 
-func (e *responsesEncoder) event(ev Event) {
+func (e *responsesEncoder) Event(ev Event) {
 	if ev.Kind != KStart && !e.started {
 		e.start(Event{})
 	}
@@ -2414,9 +2414,9 @@ func (e *responsesEncoder) event(ev Event) {
 	e.col.Add(ev)
 }
 
-// keepalive is response.in_progress again: Codex's idle timeout counts
+// Keepalive is response.in_progress again: Codex's idle timeout counts
 // events only, an SSE comment never reaching it, and skips this one.
-func (e *responsesEncoder) keepalive() {
+func (e *responsesEncoder) Keepalive() {
 	if !e.started {
 		e.start(Event{}) // response.created and response.in_progress
 		return
@@ -2425,7 +2425,7 @@ func (e *responsesEncoder) keepalive() {
 	e.write("response.in_progress", map[string]any{"response": e.response("in_progress", nil)})
 }
 
-func (e *responsesEncoder) finish() {
+func (e *responsesEncoder) Finish() {
 	if !e.started {
 		e.start(Event{})
 	}

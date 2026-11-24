@@ -42,16 +42,14 @@ import (
 // Responses and Messages bodies.
 // GeminiToolTypes rewrites a request body for Gemini models so every untyped
 // tool parameter schema carries a Vertex-compatible type, after stripping
-// boolean schemas / x- keywords (GeminiSchemaShapes) and running an optional
-// rewriteFree pass (e.g. geminiFreeObjects).
-func GeminiToolTypes(body []byte, rewriteFree func([]byte) []byte) []byte {
+// boolean schemas / x- keywords (GeminiSchemaShapes) and encoding free-object
+// schemas as JSON text strings (GeminiFreeObjects).
+func GeminiToolTypes(body []byte) []byte {
 	if !GeminiNamed(gjson.GetBytes(body, "model").String()) {
 		return body
 	}
 	body = GeminiSchemaShapes(body)
-	if rewriteFree != nil {
-		body = rewriteFree(body)
-	}
+	body = GeminiFreeObjects(body)
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.IsArray() || tools.Index <= 0 {
 		return body

@@ -17,10 +17,10 @@ func TestToolSearchCallHasTscID(t *testing.T) {
 	req := &Request{Model: "m", Namespaced: map[string]nsTool{"tool_search": {Search: true}}}
 	rec := httptest.NewRecorder()
 	enc := encoder(provider.Responses, newSSEWriter(rec), req)
-	enc.event(Event{Kind: KToolStart, ID: "s2", Name: "tool_search"})
-	enc.event(Event{Kind: KToolArgs, Text: `{"query":"calendar"}`})
-	enc.event(Event{Kind: KToolStart, ID: "c1", Name: "shell"})
-	enc.finish()
+	enc.Event(Event{Kind: KToolStart, ID: "s2", Name: "tool_search"})
+	enc.Event(Event{Kind: KToolArgs, Text: `{"query":"calendar"}`})
+	enc.Event(Event{Kind: KToolStart, ID: "c1", Name: "shell"})
+	enc.Finish()
 	ids := map[string]string{}
 	for _, ev := range events(rec.Body.String()) {
 		if ev["type"] == "response.output_item.done" {

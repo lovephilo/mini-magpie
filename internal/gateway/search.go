@@ -1176,7 +1176,7 @@ func textCallRound(tools []Tool, ask round) round {
 			return in, status, msg
 		}
 		out := make(chan Event, 16)
-		t := &textCallSee{names: names, see: func(ev Event) {
+		t := &textCallSee{Names: names, See: func(ev Event) {
 			select {
 			case out <- ev:
 			case <-ctx.Done():
@@ -1188,13 +1188,13 @@ func textCallRound(tools []Tool, ask round) round {
 				select {
 				case <-ctx.Done():
 				default:
-					t.event(ev)
+					t.Event(ev)
 				}
 			}
 			// a round that ended without its stop still hands on the
 			// text held from a mark begun, as the routes without a
 			// search do at their reply's end
-			t.release()
+			t.Release()
 		}()
 		return out, status, msg
 	}

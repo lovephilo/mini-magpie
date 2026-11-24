@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -19,46 +20,46 @@ import (
 // cure's cost. The cure runs only on the routes the defect was seen on:
 // another model's reply goes as it came, healthy or not.
 
-// glmFlash is whether id, the model as magpie or its upstream names it,
+// GLMFlash is whether id, the model as magpie or its upstream names it,
 // is one of those flash models, under whatever vendor prefix a relay or
 // router gives it.
-func glmFlash(id string) bool {
+func GLMFlash(id string) bool {
 	if i := strings.LastIndexByte(id, '/'); i >= 0 {
 		id = id[i+1:]
 	}
 	return strings.HasPrefix(strings.ToLower(id), "glm-5.3-flash")
 }
 
-// glmServed is whether a request for model on p goes to one of those
+// GLMServed is whether a request for model on p goes to one of those
 // models, by magpie's id for it or the name it is sent upstream under.
-func glmServed(wires map[string]string, p provider.Provider, model string) bool {
-	return glmFlash(model) || glmFlash(provider.UpstreamNameIn(wires, p.ID, model))
+func GLMServed(wires map[string]string, p provider.Provider, model string) bool {
+	return GLMFlash(model) || GLMFlash(provider.UpstreamNameIn(wires, p.ID, model))
 }
 
-// crDropper takes a stream of an argument's text, a piece at a time, and
+// CRDropper takes a stream of an argument's text, a piece at a time, and
 // gives it back without the \r escapes, keeping them the pair \r\n begins.
 // An escape cut between two pieces waits in pend for the next one.
-type crDropper struct {
+type CRDropper struct {
 	pend string
 }
 
-func (d *crDropper) write(s string) string {
+func (d *CRDropper) Write(s string) string {
 	if d.pend != "" {
 		s, d.pend = d.pend+s, ""
 	}
 	return d.scan(s, false)
 }
 
-// flush gives back what is pending at the end of the stream: a trailing
+// Flush gives back what is pending at the end of the stream: a trailing
 // \r escape is alone (nothing follows to pair with it), and goes; a
 // trailing backslash is said as it came.
-func (d *crDropper) flush() string {
+func (d *CRDropper) Flush() string {
 	s := d.pend
 	d.pend = ""
 	return d.scan(s, true)
 }
 
-func (d *crDropper) scan(s string, final bool) string {
+func (d *CRDropper) scan(s string, final bool) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
@@ -100,39 +101,39 @@ func (d *crDropper) scan(s string, final bool) string {
 	return b.String()
 }
 
-// dropCR is a call's whole arguments text with the stitched CR gone, for
+// DropCR is a call's whole arguments text with the stitched CR gone, for
 // the replies said at once: the text arrives complete, so the dropper's
 // whole stream is one piece.
-func dropCR(s string) string {
-	var d crDropper
-	return d.write(s) + d.flush()
+func DropCR(s string) string {
+	var d CRDropper
+	return d.Write(s) + d.Flush()
 }
 
-// crBytes takes a custom tool's raw input text, a piece at a time, and
+// CRBytes takes a custom tool's raw input text, a piece at a time, and
 // gives it back without the lone CR bytes: a CRLF pair is the line ending
 // it says, and stays. A patch carries real bytes, not JSON escapes, so
 // the same cure reads them as bytes; a backslash and an r are two of the
 // text's own characters and stand.
-type crBytes struct {
+type CRBytes struct {
 	pend string
 }
 
-func (d *crBytes) write(s string) string {
+func (d *CRBytes) Write(s string) string {
 	if d.pend != "" {
 		s, d.pend = d.pend+s, ""
 	}
 	return d.scan(s, false)
 }
 
-// flush gives back what is pending at the end of the stream: a trailing
+// Flush gives back what is pending at the end of the stream: a trailing
 // CR is alone, and goes.
-func (d *crBytes) flush() string {
+func (d *CRBytes) Flush() string {
 	s := d.pend
 	d.pend = ""
 	return d.scan(s, true)
 }
 
-func (d *crBytes) scan(s string, final bool) string {
+func (d *CRBytes) scan(s string, final bool) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); i++ {
@@ -156,55 +157,55 @@ func (d *crBytes) scan(s string, final bool) string {
 	return b.String()
 }
 
-// dropRawCR is a custom tool's whole input text with the lone CR bytes
+// DropRawCR is a custom tool's whole input text with the lone CR bytes
 // gone.
-func dropRawCR(s string) string {
-	var d crBytes
-	return d.write(s) + d.flush()
+func DropRawCR(s string) string {
+	var d CRBytes
+	return d.Write(s) + d.Flush()
 }
 
-// crEncoder hands its encoder one of those models' reply with the stitched
+// CREncoder hands its encoder one of those models' reply with the stitched
 // CR of its calls' arguments dropped, streamed in pieces. An escape cut at
 // a piece's end waits in the dropper for the next, so the events that end
 // a call say what it holds: a \r that turned out alone is already gone,
 // and a bare \ is said as it came.
-type crEncoder struct {
-	streamEncoder
-	args crDropper
+type CREncoder struct {
+	StreamEncoder
+	args CRDropper
 }
 
-func (e *crEncoder) event(ev Event) {
+func (e *CREncoder) Event(ev Event) {
 	switch ev.Kind {
 	case KToolArgs:
-		if ev.Text = e.args.write(ev.Text); ev.Text == "" {
+		if ev.Text = e.args.Write(ev.Text); ev.Text == "" {
 			return // held: what the next piece may finish
 		}
 	case KToolStart:
-		e.say(e.args.flush()) // the last call's tail, before this one opens
-		e.args = crDropper{}
+		e.say(e.args.Flush()) // the last call's tail, before this one opens
+		e.args = CRDropper{}
 	case KStop:
-		e.say(e.args.flush())
+		e.say(e.args.Flush())
 	}
-	e.streamEncoder.event(ev)
+	e.StreamEncoder.Event(ev)
 }
 
 // say gives a call's held tail to its encoder: say gets "" for a tail
 // that turned out to be a lone \r, and says anything else as it came.
-func (e *crEncoder) say(tail string) {
+func (e *CREncoder) say(tail string) {
 	if tail != "" {
-		e.streamEncoder.event(Event{Kind: KToolArgs, Text: tail})
+		e.StreamEncoder.Event(Event{Kind: KToolArgs, Text: tail})
 	}
 }
 
-// crResult is a whole reply from one of those models with the stitched CR
+// CRResult is a whole reply from one of those models with the stitched CR
 // of its calls' arguments dropped.
-func crResult(res Result) Result {
+func CRResult(res Result) Result {
 	var parts []Part
 	for i, p := range res.Parts {
 		if p.Kind != ToolCall || len(p.Args) == 0 {
 			continue
 		}
-		if a := dropCR(string(p.Args)); a != string(p.Args) {
+		if a := DropCR(string(p.Args)); a != string(p.Args) {
 			if parts == nil {
 				parts = append([]Part(nil), res.Parts...)
 			}
@@ -220,7 +221,7 @@ func crResult(res Result) Result {
 // crSeq is the two bytes every JSON \r escape begins with.
 var crSeq = []byte{'\\', 'r'}
 
-// crTidy drops, in one of those models' reply relayed as it came, the
+// CRTidy drops, in one of those models' reply relayed as it came, the
 // stitched CR of its calls' arguments: Responses' function_call items and
 // argument deltas (a custom tool's input the same way), Chat's tool_calls,
 // and Messages' tool_use input. Which events carry arguments is read from
@@ -230,19 +231,23 @@ var crSeq = []byte{'\\', 'r'}
 // end. A line's end is looked for in the new bytes of a read alone, and a
 // region without the escape comes back as it came, so a healthy reply
 // pays a scan and a copy it was going to pay anyway.
-type crTidy struct {
-	proto provider.Protocol
-	sse   bool
+type CRTidy struct {
+	Proto provider.Protocol
+	SSE   bool
 	buf   []byte
-	calls map[string]*crDropper // a streamed call's cut escape, by its index or item id
-	texts map[string]*crBytes   // a custom tool's input, by its item id
+	calls map[string]*CRDropper // a streamed call's cut escape, by its index or item id
+	texts map[string]*CRBytes   // a custom tool's input, by its item id
 	// looked is how many bytes were searched for a line's end or the
 	// escape, what a test bounds by the stream's length (#5282)
 	looked int
 }
 
-func (t *crTidy) write(b []byte) []byte {
-	if !t.sse {
+// Looked reports how many bytes CRTidy scanned while searching for line
+// boundaries or CR escapes (used to verify linear-time scanning).
+func (t *CRTidy) Looked() int { return t.looked }
+
+func (t *CRTidy) Write(b []byte) []byte {
+	if !t.SSE {
 		t.buf = append(t.buf, b...)
 		return nil
 	}
@@ -263,10 +268,10 @@ func (t *crTidy) write(b []byte) []byte {
 	return out
 }
 
-func (t *crTidy) flush() []byte {
+func (t *CRTidy) Flush() []byte {
 	b := t.buf
 	t.buf, t.calls, t.texts = nil, nil, nil
-	if !t.sse {
+	if !t.SSE {
 		if nb, ok := t.event(b); ok {
 			return nb
 		}
@@ -278,7 +283,7 @@ func (t *crTidy) flush() []byte {
 // cut is whether a call's text waits for the piece that says what its cut
 // escape is: the lines of that call must be read even when they carry no
 // escape of their own.
-func (t *crTidy) cut() bool {
+func (t *CRTidy) cut() bool {
 	for _, d := range t.calls {
 		if d.pend != "" {
 			return true
@@ -295,9 +300,9 @@ func (t *crTidy) cut() bool {
 // lines is a region's lines, each said once. copy says whether the region
 // still has a tail waiting behind it, in whose room an unchanged region
 // would not survive being said from where it lies.
-func (t *crTidy) lines(b []byte, copy bool) []byte {
+func (t *CRTidy) lines(b []byte, copy bool) []byte {
 	t.looked += len(b)
-	if !bodyHasBytes(b, crSeq) && !t.cut() {
+	if !wirejson.BodyHasBytes(b, crSeq) && !t.cut() {
 		if copy {
 			return append([]byte(nil), b...)
 		}
@@ -336,9 +341,9 @@ func (t *crTidy) lines(b []byte, copy bool) []byte {
 // line is the line, its ending kept, with the stitched CR of the arguments
 // its event carries gone. A line with none of the escape, and no cut one
 // to answer, goes as it came.
-func (t *crTidy) line(l []byte) ([]byte, bool) {
+func (t *CRTidy) line(l []byte) ([]byte, bool) {
 	t.looked += len(l)
-	if !bodyHasBytes(l, crSeq) && !t.cut() {
+	if !wirejson.BodyHasBytes(l, crSeq) && !t.cut() {
 		return l, false
 	}
 	body := bytes.TrimRight(l, "\r\n")
@@ -355,7 +360,7 @@ func (t *crTidy) line(l []byte) ([]byte, bool) {
 
 // event is an event, or a reply that came whole, with its calls'
 // arguments' stitched CR dropped, and whether that changed it.
-func (t *crTidy) event(data []byte) ([]byte, bool) {
+func (t *CRTidy) event(data []byte) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber() // the event's own numbers as they came
 	var ev map[string]any
@@ -363,7 +368,7 @@ func (t *crTidy) event(data []byte) ([]byte, bool) {
 		return nil, false
 	}
 	var changed bool
-	switch t.proto {
+	switch t.Proto {
 	case provider.Responses:
 		changed = t.responses(ev)
 	case provider.Chat:
@@ -374,7 +379,7 @@ func (t *crTidy) event(data []byte) ([]byte, bool) {
 	if !changed {
 		return nil, false
 	}
-	nb, err := marshalPlain(ev)
+	nb, err := wirejson.MarshalPlain(ev)
 	if err != nil {
 		return nil, false
 	}
@@ -382,32 +387,32 @@ func (t *crTidy) event(data []byte) ([]byte, bool) {
 }
 
 // stream is the state of the streamed call at key, made on first sight.
-func (t *crTidy) stream(key string) *crDropper {
+func (t *CRTidy) stream(key string) *CRDropper {
 	if t.calls == nil {
-		t.calls = map[string]*crDropper{}
+		t.calls = map[string]*CRDropper{}
 	}
 	d := t.calls[key]
 	if d == nil {
-		d = &crDropper{}
+		d = &CRDropper{}
 		t.calls[key] = d
 	}
 	return d
 }
 
 // rawText is the same for a custom tool's input text.
-func (t *crTidy) rawText(key string) *crBytes {
+func (t *CRTidy) rawText(key string) *CRBytes {
 	if t.texts == nil {
-		t.texts = map[string]*crBytes{}
+		t.texts = map[string]*CRBytes{}
 	}
 	d := t.texts[key]
 	if d == nil {
-		d = &crBytes{}
+		d = &CRBytes{}
 		t.texts[key] = d
 	}
 	return d
 }
 
-func (t *crTidy) responses(ev map[string]any) bool {
+func (t *CRTidy) responses(ev map[string]any) bool {
 	changed := false
 	// a call said whole: a function call's arguments are JSON text, a
 	// custom tool's input the raw text
@@ -417,9 +422,9 @@ func (t *crTidy) responses(ev map[string]any) bool {
 		}
 		switch it["type"] {
 		case "function_call":
-			changed = set(it, "arguments", dropCR) || changed
+			changed = SetArgString(it, "arguments", DropCR) || changed
 		case "custom_tool_call":
-			changed = set(it, "input", dropRawCR) || changed
+			changed = SetArgString(it, "input", DropRawCR) || changed
 		}
 	}
 	it, _ := ev["item"].(map[string]any)
@@ -428,21 +433,21 @@ func (t *crTidy) responses(ev map[string]any) bool {
 	// fragments travel here, a text or reasoning delta never
 	switch ev["type"] {
 	case "response.function_call_arguments.delta":
-		if set(ev, "delta", t.stream(callKeyOf(ev)).write) {
+		if SetArgString(ev, "delta", t.stream(CallKeyOf(ev)).Write) {
 			changed = true
 		}
 	case "response.custom_tool_call_input.delta":
-		if set(ev, "delta", t.rawText(callKeyOf(ev)).write) {
+		if SetArgString(ev, "delta", t.rawText(CallKeyOf(ev)).Write) {
 			changed = true
 		}
 	case "response.function_call_arguments.done":
-		delete(t.calls, callKeyOf(ev))
-		if set(ev, "arguments", dropCR) {
+		delete(t.calls, CallKeyOf(ev))
+		if SetArgString(ev, "arguments", DropCR) {
 			changed = true
 		}
 	case "response.custom_tool_call_input.done":
-		delete(t.texts, callKeyOf(ev))
-		if set(ev, "input", dropRawCR) {
+		delete(t.texts, CallKeyOf(ev))
+		if SetArgString(ev, "input", DropRawCR) {
 			changed = true
 		}
 	}
@@ -460,7 +465,7 @@ func (t *crTidy) responses(ev map[string]any) bool {
 	return changed
 }
 
-func (t *crTidy) chat(ev map[string]any) bool {
+func (t *CRTidy) chat(ev map[string]any) bool {
 	changed := false
 	choices, _ := ev["choices"].([]any)
 	for _, c := range choices {
@@ -477,11 +482,11 @@ func (t *crTidy) chat(ev map[string]any) bool {
 				if fn == nil {
 					continue
 				}
-				idx := jsonText(tm["index"])
+				idx := JSONText(tm["index"])
 				if tm["index"] == nil {
 					idx = strconv.Itoa(j)
 				}
-				if set(fn, "arguments", t.stream(jsonText(cm["index"])+"/"+idx).write) {
+				if SetArgString(fn, "arguments", t.stream(JSONText(cm["index"])+"/"+idx).Write) {
 					changed = true
 				}
 			}
@@ -491,7 +496,7 @@ func (t *crTidy) chat(ev map[string]any) bool {
 			calls, _ := m["tool_calls"].([]any)
 			for _, tc := range calls {
 				tm, _ := tc.(map[string]any)
-				if fn, _ := tm["function"].(map[string]any); fn != nil && set(fn, "arguments", dropCR) {
+				if fn, _ := tm["function"].(map[string]any); fn != nil && SetArgString(fn, "arguments", DropCR) {
 					changed = true
 				}
 			}
@@ -500,18 +505,18 @@ func (t *crTidy) chat(ev map[string]any) bool {
 	return changed
 }
 
-func (t *crTidy) anthropic(ev map[string]any) bool {
+func (t *CRTidy) anthropic(ev map[string]any) bool {
 	changed := false
 	// a whole reply's tool_use blocks, their input an object
 	block := func(b map[string]any) {
 		if b == nil || b["type"] != "tool_use" || b["input"] == nil {
 			return
 		}
-		in, err := marshalPlain(b["input"])
+		in, err := wirejson.MarshalPlain(b["input"])
 		if err != nil {
 			return
 		}
-		if out := dropCR(string(in)); out != string(in) {
+		if out := DropCR(string(in)); out != string(in) {
 			b["input"] = json.RawMessage(out)
 			changed = true
 		}
@@ -526,7 +531,7 @@ func (t *crTidy) anthropic(ev map[string]any) bool {
 	// a stream's input, in pieces by the block's index
 	if ev["type"] == "content_block_delta" {
 		if d, _ := ev["delta"].(map[string]any); d != nil && d["type"] == "input_json_delta" {
-			if set(d, "partial_json", t.stream(jsonText(ev["index"])).write) {
+			if SetArgString(d, "partial_json", t.stream(JSONText(ev["index"])).Write) {
 				changed = true
 			}
 		}
@@ -535,7 +540,7 @@ func (t *crTidy) anthropic(ev map[string]any) bool {
 	// A \r it held was alone, and its going is the cure; a bare \ the
 	// client never saw said, which only malformed arguments reach.
 	if ev["type"] == "content_block_stop" {
-		delete(t.calls, jsonText(ev["index"]))
+		delete(t.calls, JSONText(ev["index"]))
 	}
 	return changed
 }

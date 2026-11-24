@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/stream"
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
 )
 
@@ -21,8 +23,8 @@ import (
 // calls goes on as it came. A reply that came whole is read as
 // wholeTextCalls reads a Chat one.
 
-// geminiToolNames are the function tools of a Gemini request.
-func geminiToolNames(body []byte) map[string]bool {
+// GeminiToolNames are the function tools of a Gemini request.
+func GeminiToolNames(body []byte) map[string]bool {
 	var q struct {
 		Tools []struct {
 			FunctionDeclarations []struct {
@@ -30,7 +32,7 @@ func geminiToolNames(body []byte) map[string]bool {
 			} `json:"functionDeclarations"`
 		} `json:"tools"`
 	}
-	if decodeJSON(body, &q) != nil || len(q.Tools) == 0 {
+	if wirejson.Decode(body, &q) != nil || len(q.Tools) == 0 {
 		return nil
 	}
 	m := map[string]bool{}
@@ -47,11 +49,11 @@ func geminiToolNames(body []byte) map[string]bool {
 	return m
 }
 
-type responsesTextCalls struct {
-	names map[string]bool
-	sse   bool
+type ResponsesTextCalls struct {
+	Names map[string]bool
+	SSE   bool
 	buf   []byte
-	seq   int // the last sequence_number sent on, -1 before the first
+	Seq   int // the last sequence_number sent on, -1 before the first
 	// numbers: the stream numbers its events, so the reply's own are too
 	numbers bool
 
@@ -69,20 +71,20 @@ type responsesTextCalls struct {
 	itemDone []byte // its output_item.done, held
 }
 
-func (t *responsesTextCalls) write(b []byte) []byte {
+func (t *ResponsesTextCalls) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
-	out, rest := tidyEvents(t.buf, t.event)
+	out, rest := stream.TidyEvents(t.buf, t.event)
 	t.buf = rest
 	return t.numbered(out)
 }
 
-func (t *responsesTextCalls) flush() []byte {
+func (t *ResponsesTextCalls) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		return t.whole(b)
 	}
 	var out []byte
@@ -98,35 +100,35 @@ func (t *responsesTextCalls) flush() []byte {
 // them go after them, so the upstream's numbers would go back or repeat.
 // Such an event goes as one past the last sent; one already past it keeps
 // its number, so a stream nothing was made in goes on as it came.
-func (t *responsesTextCalls) numbered(out []byte) []byte {
+func (t *ResponsesTextCalls) numbered(out []byte) []byte {
 	if len(out) == 0 {
 		return out
 	}
 	var res []byte
 	for rest := out; len(rest) > 0; {
-		n := eventEnd(rest)
+		n := stream.EventEnd(rest)
 		if n < 0 {
 			n = len(rest)
 		}
 		ev := rest[:n]
 		rest = rest[n:]
-		data := eventData(ev)
+		data := stream.EventData(ev)
 		sq := gjson.GetBytes(data, "sequence_number")
 		if sq.Type != gjson.Number || sq.Index <= 0 {
 			res = append(res, ev...)
 			continue
 		}
 		want := int(sq.Int())
-		if t.seq >= 0 && want <= t.seq {
-			want = t.seq + 1
+		if t.Seq >= 0 && want <= t.Seq {
+			want = t.Seq + 1
 		}
-		t.seq = want
+		t.Seq = want
 		if int(sq.Int()) == want {
 			res = append(res, ev...)
 			continue
 		}
 		nd := append(append(append([]byte(nil), data[:sq.Index]...), strconv.Itoa(want)...), data[sq.Index+len(sq.Raw):]...)
-		res = append(res, withData(ev, nd)...)
+		res = append(res, stream.WithData(ev, nd)...)
 	}
 	return res
 }
@@ -134,21 +136,21 @@ func (t *responsesTextCalls) numbered(out []byte) []byte {
 // reData is ev with its data given again as v said, nil when it can't be
 // said.
 func reData(ev []byte, v any) []byte {
-	nb, err := marshalPlain(v)
+	nb, err := wirejson.MarshalPlain(v)
 	if err != nil {
 		return nil
 	}
-	return withData(ev, nb)
+	return stream.WithData(ev, nb)
 }
 
 // send is one event of the reply's own, numbered on from the last one
 // sent (numbered) when the stream numbers its events.
-func (t *responsesTextCalls) send(typ string, fields map[string]any) []byte {
+func (t *ResponsesTextCalls) send(typ string, fields map[string]any) []byte {
 	if t.numbers {
-		fields["sequence_number"] = t.seq + 1
+		fields["sequence_number"] = t.Seq + 1
 	}
 	fields["type"] = typ
-	b, err := marshalPlain(fields)
+	b, err := wirejson.MarshalPlain(fields)
 	if err != nil {
 		return nil
 	}
@@ -156,7 +158,7 @@ func (t *responsesTextCalls) send(typ string, fields map[string]any) []byte {
 }
 
 // textDelta is the held text's part given another delta of text.
-func (t *responsesTextCalls) textDelta(s string) []byte {
+func (t *ResponsesTextCalls) textDelta(s string) []byte {
 	if s == "" {
 		return nil
 	}
@@ -166,7 +168,7 @@ func (t *responsesTextCalls) textDelta(s string) []byte {
 
 // release hands back what is held: the text as a delta of its own, the
 // part's and the item's done events as they came.
-func (t *responsesTextCalls) release() []byte {
+func (t *ResponsesTextCalls) release() []byte {
 	out := t.textDelta(t.pending + t.held)
 	t.pending, t.held, t.holding = "", "", false
 	out = append(out, t.textDone...)
@@ -177,7 +179,7 @@ func (t *responsesTextCalls) release() []byte {
 }
 
 // doneText rewrites the text of the held done events to s.
-func (t *responsesTextCalls) doneText(s string) []byte {
+func (t *ResponsesTextCalls) doneText(s string) []byte {
 	var out []byte
 	for _, ev := range [][]byte{t.textDone, t.partDone} {
 		if ev == nil {
@@ -185,7 +187,7 @@ func (t *responsesTextCalls) doneText(s string) []byte {
 		}
 		var e map[string]any
 		ne := ev
-		if decodeNumbers(eventData(ev), &e) == nil {
+		if wirejson.DecodeNumbers(stream.EventData(ev), &e) == nil {
 			if _, ok := e["part"]; ok {
 				if part, _ := e["part"].(map[string]any); part != nil {
 					part["text"] = s
@@ -203,13 +205,13 @@ func (t *responsesTextCalls) doneText(s string) []byte {
 }
 
 // itemText rewrites the held message item's part's text to s.
-func (t *responsesTextCalls) itemText(s string) []byte {
+func (t *ResponsesTextCalls) itemText(s string) []byte {
 	if t.itemDone == nil {
 		return nil
 	}
 	var e map[string]any
 	ne := t.itemDone
-	if decodeNumbers(eventData(t.itemDone), &e) == nil {
+	if wirejson.DecodeNumbers(stream.EventData(t.itemDone), &e) == nil {
 		if item, _ := e["item"].(map[string]any); item != nil {
 			if content, _ := item["content"].([]any); len(content) > t.partIdx {
 				if part, _ := content[t.partIdx].(map[string]any); part != nil && part["type"] == "output_text" {
@@ -226,8 +228,8 @@ func (t *responsesTextCalls) itemText(s string) []byte {
 
 // event is one whole event of the stream, given on, held or made into
 // others.
-func (t *responsesTextCalls) event(ev []byte) []byte {
-	data := eventData(ev)
+func (t *ResponsesTextCalls) event(ev []byte) []byte {
+	data := stream.EventData(ev)
 	typ := gjson.GetBytes(data, "type").String()
 	if !t.numbers && gjson.GetBytes(data, "sequence_number").Exists() {
 		t.numbers = true
@@ -254,7 +256,7 @@ func (t *responsesTextCalls) event(ev []byte) []byte {
 			t.held += s
 			return nil
 		}
-		if at, tail := textCallAt(s); at >= 0 {
+		if at, tail := TextCallAt(s); at >= 0 {
 			t.holding, t.held, s = true, s[at:], s[:at]
 		} else {
 			t.pending, s = s[len(s)-tail:], s[:len(s)-tail]
@@ -264,7 +266,7 @@ func (t *responsesTextCalls) event(ev []byte) []byte {
 			return nil
 		}
 		var e map[string]any
-		if decodeNumbers(data, &e) != nil {
+		if wirejson.DecodeNumbers(data, &e) != nil {
 			return ev
 		}
 		e["delta"] = s
@@ -307,14 +309,14 @@ func (t *responsesTextCalls) event(ev []byte) []byte {
 
 // completed is the reply's end: the held calls become the items the reply
 // made, in the events and in the completed response's output.
-func (t *responsesTextCalls) completed(ev, data []byte) []byte {
+func (t *ResponsesTextCalls) completed(ev, data []byte) []byte {
 	if !t.holding {
 		return append(t.release(), ev...)
 	}
 	prefix := func(done []byte) string {
-		s := gjson.GetBytes(eventData(done), "text").String()
+		s := gjson.GetBytes(stream.EventData(done), "text").String()
 		if s == "" {
-			if part := gjson.GetBytes(eventData(done), "part.text"); part.Exists() {
+			if part := gjson.GetBytes(stream.EventData(done), "part.text"); part.Exists() {
 				s = part.String()
 			}
 		}
@@ -323,7 +325,7 @@ func (t *responsesTextCalls) completed(ev, data []byte) []byte {
 	if t.native {
 		// tags left in the text of a reply that made calls itself go, as
 		// a Chat reply's do; anything else goes as it came
-		if !tagsOnly(t.held) {
+		if !TagsOnly(t.held) {
 			return append(t.release(), ev...)
 		}
 		s := strings.TrimRight(prefix(t.textDone), " \t\r\n")
@@ -333,7 +335,7 @@ func (t *responsesTextCalls) completed(ev, data []byte) []byte {
 		t.textDone, t.partDone, t.itemDone = nil, nil, nil
 		return append(out, t.rewritten(ev, data, s, nil)...)
 	}
-	calls, rest, ok := parseTextCalls(t.held, t.names)
+	calls, rest, ok := ParseTextCalls(t.held, t.Names)
 	if !ok {
 		return append(t.release(), ev...)
 	}
@@ -352,7 +354,7 @@ func (t *responsesTextCalls) completed(ev, data []byte) []byte {
 	t.pending, t.held, t.holding = "", "", false
 	t.textDone, t.partDone, t.itemDone = nil, nil, nil
 	for _, c := range calls {
-		id, callID := "fc_"+newID(), "call_"+newID()
+		id, callID := "fc_"+NewID(), "call_"+NewID()
 		item := map[string]any{"type": "function_call", "id": id, "call_id": callID,
 			"name": c.Name, "arguments": string(c.Args), "status": "completed"}
 		out = append(out, t.send("response.output_item.added", map[string]any{"output_index": next,
@@ -373,12 +375,12 @@ func (t *responsesTextCalls) completed(ev, data []byte) []byte {
 // rewritten is the reply's last event with its output saying what the
 // client was told: the held text's item's part saying s, the calls made
 // items of the reply.
-func (t *responsesTextCalls) rewritten(ev, data []byte, s string, items []map[string]any) []byte {
+func (t *ResponsesTextCalls) rewritten(ev, data []byte, s string, items []map[string]any) []byte {
 	if len(items) == 0 && t.itemDone == nil {
 		return ev
 	}
 	var e map[string]any
-	if decodeNumbers(data, &e) != nil {
+	if wirejson.DecodeNumbers(data, &e) != nil {
 		return ev
 	}
 	res, _ := e["response"].(map[string]any)
@@ -418,12 +420,12 @@ func (t *responsesTextCalls) rewritten(ev, data []byte, s string, items []map[st
 // reply that came whole: they become function_call items of the reply's
 // output. A reply that made a call itself, or whose written blocks aren't
 // all calls of names, goes as it came.
-func (t *responsesTextCalls) whole(b []byte) []byte {
-	if !mayWriteCalls(b, t.names) {
+func (t *ResponsesTextCalls) whole(b []byte) []byte {
+	if !MayWriteCalls(b, t.Names) {
 		return b
 	}
 	var reply map[string]any
-	if decodeNumbers(b, &reply) != nil || reply == nil {
+	if wirejson.DecodeNumbers(b, &reply) != nil || reply == nil {
 		return b
 	}
 	out, _ := reply["output"].([]any)
@@ -452,7 +454,7 @@ func (t *responsesTextCalls) whole(b []byte) []byte {
 				continue
 			}
 			s, _ := p["text"].(string)
-			if n, _ := textCallAt(s); n >= 0 {
+			if n, _ := TextCallAt(s); n >= 0 {
 				at, part = n, p
 			}
 		}
@@ -464,30 +466,30 @@ func (t *responsesTextCalls) whole(b []byte) []byte {
 	if native {
 		// tags left in the text of a reply that made calls itself go, as
 		// a Chat reply's do
-		if !tagsOnly(s[at:]) {
+		if !TagsOnly(s[at:]) {
 			return b
 		}
 		part["text"] = strings.TrimRight(s[:at], " \t\r\n")
 	} else {
-		calls, rest, ok := parseTextCalls(s[at:], t.names)
+		calls, rest, ok := ParseTextCalls(s[at:], t.Names)
 		if !ok {
 			return b
 		}
 		part["text"] = s[:at] + rest
 		for _, c := range calls {
-			out = append(out, map[string]any{"type": "function_call", "id": "fc_" + newID(),
-				"call_id": "call_" + newID(), "name": c.Name, "arguments": string(c.Args), "status": "completed"})
+			out = append(out, map[string]any{"type": "function_call", "id": "fc_" + NewID(),
+				"call_id": "call_" + NewID(), "name": c.Name, "arguments": string(c.Args), "status": "completed"})
 		}
 	}
 	reply["output"] = out
-	nb, err := marshalPlain(reply)
+	nb, err := wirejson.MarshalPlain(reply)
 	if err != nil {
 		return b
 	}
 	return nb
 }
 
-// geminiTextCalls does the same in a Gemini reply relayed as it came
+// GeminiTextCalls does the same in a Gemini reply relayed as it came
 // (#4743). At the candidate's finishReason, calls held from its text
 // become functionCall parts. Whole replies are read from
 // candidates[].content.parts.
@@ -499,14 +501,14 @@ type gemHold struct {
 	native  bool // the candidate made a call itself
 }
 
-type geminiTextCalls struct {
-	names map[string]bool
-	sse   bool
+type GeminiTextCalls struct {
+	Names map[string]bool
+	SSE   bool
 	buf   []byte
 	holds map[int]*gemHold
 }
 
-func (t *geminiTextCalls) hold(i int) *gemHold {
+func (t *GeminiTextCalls) hold(i int) *gemHold {
 	if t.holds == nil {
 		t.holds = map[int]*gemHold{}
 	}
@@ -516,9 +518,9 @@ func (t *geminiTextCalls) hold(i int) *gemHold {
 	return t.holds[i]
 }
 
-func (t *geminiTextCalls) write(b []byte) []byte {
+func (t *GeminiTextCalls) Write(b []byte) []byte {
 	t.buf = append(t.buf, b...)
-	if !t.sse {
+	if !t.SSE {
 		return nil
 	}
 	i := bytes.LastIndexByte(t.buf, '\n')
@@ -533,10 +535,10 @@ func (t *geminiTextCalls) write(b []byte) []byte {
 	return out
 }
 
-func (t *geminiTextCalls) flush() []byte {
+func (t *GeminiTextCalls) Flush() []byte {
 	b := t.buf
 	t.buf = nil
-	if !t.sse {
+	if !t.SSE {
 		return t.whole(b)
 	}
 	var out []byte
@@ -546,7 +548,7 @@ func (t *geminiTextCalls) flush() []byte {
 	return out
 }
 
-func (t *geminiTextCalls) line(line []byte) []byte {
+func (t *GeminiTextCalls) line(line []byte) []byte {
 	body := bytes.TrimRight(line, "\r\n")
 	data, ok := bytes.CutPrefix(body, []byte("data:"))
 	if !ok {
@@ -557,13 +559,13 @@ func (t *geminiTextCalls) line(line []byte) []byte {
 		return line
 	}
 	var ch map[string]any
-	if decodeNumbers(data, &ch) != nil || ch == nil {
+	if wirejson.DecodeNumbers(data, &ch) != nil || ch == nil {
 		return line
 	}
 	if !t.candidates(ch) {
 		return line
 	}
-	nb, err := marshalPlain(ch)
+	nb, err := wirejson.MarshalPlain(ch)
 	if err != nil {
 		return line
 	}
@@ -573,7 +575,7 @@ func (t *geminiTextCalls) line(line []byte) []byte {
 // candidates reads a chunk's candidates in place: text parts held or
 // trimmed, the held calls made functionCall parts at the finishReason. It
 // says whether the chunk changed.
-func (t *geminiTextCalls) candidates(ch map[string]any) bool {
+func (t *GeminiTextCalls) candidates(ch map[string]any) bool {
 	cands, _ := ch["candidates"].([]any)
 	changed := false
 	for i, ci := range cands {
@@ -610,7 +612,7 @@ func (t *geminiTextCalls) candidates(ch map[string]any) bool {
 					changed = true
 					continue
 				}
-				if at, tail := textCallAt(s); at >= 0 {
+				if at, tail := TextCallAt(s); at >= 0 {
 					h.holding, h.held, s = true, s[at:], s[:at]
 				} else {
 					h.pending, s = s[len(s)-tail:], s[:len(s)-tail]
@@ -633,7 +635,7 @@ func (t *geminiTextCalls) candidates(ch map[string]any) bool {
 				h.holding = false
 				switch {
 				case !h.native:
-					if calls, rest, ok := parseTextCalls(h.held, t.names); ok {
+					if calls, rest, ok := ParseTextCalls(h.held, t.Names); ok {
 						h.held = ""
 						s += rest
 						for _, c := range calls {
@@ -644,7 +646,7 @@ func (t *geminiTextCalls) candidates(ch map[string]any) bool {
 						s += h.held
 					}
 					h.held = ""
-				case tagsOnly(h.held):
+				case TagsOnly(h.held):
 					h.held = ""
 				default:
 					s += h.held
@@ -667,12 +669,12 @@ func (t *geminiTextCalls) candidates(ch map[string]any) bool {
 // whole reads the calls written into the last text part of each of a
 // Gemini reply's candidates: they become functionCall parts after it. A
 // candidate that made a call itself goes as it came.
-func (t *geminiTextCalls) whole(b []byte) []byte {
-	if !mayWriteCalls(b, t.names) {
+func (t *GeminiTextCalls) whole(b []byte) []byte {
+	if !MayWriteCalls(b, t.Names) {
 		return b
 	}
 	var ch map[string]any
-	if decodeNumbers(b, &ch) != nil || ch == nil {
+	if wirejson.DecodeNumbers(b, &ch) != nil || ch == nil {
 		return b
 	}
 	cands, _ := ch["candidates"].([]any)
@@ -704,11 +706,11 @@ func (t *geminiTextCalls) whole(b []byte) []byte {
 			continue
 		}
 		s, _ := part["text"].(string)
-		at, _ := textCallAt(s)
+		at, _ := TextCallAt(s)
 		if at < 0 {
 			continue
 		}
-		calls, rest, ok := parseTextCalls(s[at:], t.names)
+		calls, rest, ok := ParseTextCalls(s[at:], t.Names)
 		if !ok {
 			continue
 		}
@@ -723,7 +725,7 @@ func (t *geminiTextCalls) whole(b []byte) []byte {
 	if !changed {
 		return b
 	}
-	nb, err := marshalPlain(ch)
+	nb, err := wirejson.MarshalPlain(ch)
 	if err != nil {
 		return b
 	}

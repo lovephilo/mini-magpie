@@ -541,12 +541,12 @@ func TestResponsesTextCallsNumberOn(t *testing.T) {
 		lines = append(lines, "event: "+e["type"].(string)+"\ndata: "+string(b))
 	}
 	stream := sse(lines...)
-	tc := &responsesTextCalls{names: map[string]bool{"ToolSearch": true}, sse: true, seq: -1}
+	tc := &responsesTextCalls{Names: map[string]bool{"ToolSearch": true}, SSE: true, Seq: -1}
 	var out []byte
 	for _, p := range cutInto(stream, 37) {
-		out = append(out, tc.write([]byte(p))...)
+		out = append(out, tc.Write([]byte(p))...)
 	}
-	out = append(out, tc.flush()...)
+	out = append(out, tc.Flush()...)
 	_, names, _, _, _ := responsesStreamRead(t, string(out))
 	if len(names) != 1 || names[0] != "ToolSearch" {
 		t.Fatalf("names %v\n%s", names, out)
