@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,16 +65,22 @@ func TestFolderVarsAreListed(t *testing.T) {
 	found := map[string]string{}
 	var files []string
 	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			n := d.Name()
+			if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+				return nil
+			}
+			files = append(files, path)
+			return nil
+		})
 		if err != nil {
 			t.Fatal(err)
-		}
-		for _, e := range entries {
-			n := e.Name()
-			if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
-				continue
-			}
-			files = append(files, filepath.Join(dir, n))
 		}
 	}
 	files = append(files, filepath.Join("..", "appdir", "codex.go"))
