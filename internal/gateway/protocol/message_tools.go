@@ -1,8 +1,9 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
 )
 
@@ -17,7 +18,7 @@ import (
 // so the model could never call the tool on any route. Such tools join the
 // request's tools as Codex's additional_tools do (liftAdditionalTools).
 
-// liftMessageTools is a Chat request with the tools its messages carry
+// LiftMessageTools is a Chat request with the tools its messages carry
 // moved into its own tools, each once by name: a tool the request already
 // has, or an earlier message gave, keeps that first definition, as a
 // tool_addition's does (withoutDeferredTools). A system or developer
@@ -25,8 +26,8 @@ import (
 // empty system message; one with content keeps its place without its
 // tools. A request with no message tools, or one that doesn't parse, is
 // as it came.
-func liftMessageTools(body []byte) []byte {
-	if !bodyHas(body, `"tools"`) {
+func LiftMessageTools(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"tools"`) {
 		return body
 	}
 	if len(gjson.GetBytes(body, "messages.#.tools").Array()) == 0 {
@@ -62,7 +63,7 @@ func liftMessageTools(body []byte) []byte {
 			}
 		}
 		role := m.Get("role").String()
-		if (role == "system" || role == "developer") && emptyContent(m.Get("content")) {
+		if (role == "system" || role == "developer") && EmptyContent(m.Get("content")) {
 			continue
 		}
 		var mm map[string]json.RawMessage
@@ -71,7 +72,7 @@ func liftMessageTools(body []byte) []byte {
 			continue
 		}
 		delete(mm, "tools")
-		out, err := marshalPlain(mm)
+		out, err := wirejson.MarshalPlain(mm)
 		if err != nil {
 			return body
 		}
@@ -81,7 +82,26 @@ func liftMessageTools(body []byte) []byte {
 	if len(tools) > 0 {
 		fields["tools"] = tools
 	}
-	return withFields(body, fields)
+	return wirejson.WithFields(body, fields)
+}
+
+// EmptyContent reports whether a message's content has nothing in it:
+// missing, "", or [] (or text blocks with no text).
+func EmptyContent(c gjson.Result) bool {
+	switch {
+	case !c.Exists() || c.Type == gjson.Null:
+		return true
+	case c.Type == gjson.String:
+		return c.String() == ""
+	case c.IsArray():
+		empty := true
+		c.ForEach(func(_, b gjson.Result) bool {
+			empty = b.Get("type").String() == "text" && b.Get("text").String() == ""
+			return empty
+		})
+		return empty
+	}
+	return false
 }
 
 // chatToolKey is a Chat tool's name, a hosted tool's without one by its

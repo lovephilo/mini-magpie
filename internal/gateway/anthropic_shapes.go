@@ -347,25 +347,6 @@ func withSystemOnTop(body []byte) []byte {
 	return withFields(body, fields)
 }
 
-// emptyContent is a message's content with nothing in it: missing, "", or
-// [] (or text blocks with no text).
-func emptyContent(c gjson.Result) bool {
-	switch {
-	case !c.Exists() || c.Type == gjson.Null:
-		return true
-	case c.Type == gjson.String:
-		return c.String() == ""
-	case c.IsArray():
-		empty := true
-		c.ForEach(func(_, b gjson.Result) bool {
-			empty = b.Get("type").String() == "text" && b.Get("text").String() == ""
-			return empty
-		})
-		return empty
-	}
-	return false
-}
-
 // deferredBlock is a message block of Claude Code's deferred tools.
 func deferredBlock(typ string) bool {
 	return typ == "tool_addition" || typ == "tool_removal" || typ == "tool_reference"

@@ -70,6 +70,17 @@ func bodyIndex(b []byte, sep string) int         { return wirejson.BodyIndex(b, 
 func bodyHasBytes(b, sep []byte) bool            { return wirejson.BodyHasBytes(b, sep) }
 func bodyIndexBytes(b, sep []byte) int           { return wirejson.BodyIndexBytes(b, sep) }
 func textBody(h http.Header, body []byte) []byte { return wirejson.TextBody(h, body) }
+func carries(raw json.RawMessage) bool           { return wirejson.Carries(raw) }
+func withFields(body []byte, fields map[string]any) []byte {
+	return wirejson.WithFields(body, fields)
+}
+func withoutFields(body []byte, fields ...string) []byte {
+	return wirejson.WithoutFields(body, fields...)
+}
+func withMembers(body []byte, set map[string][]byte) []byte {
+	return wirejson.WithMembers(body, set)
+}
+func rewriteModel(body []byte, model string) []byte { return wirejson.RewriteModel(body, model) }
 
 func withTypes(body []byte, ins []typeInsert) []byte { return wirejson.WithTypes(body, ins) }
 func valuesType(vals []gjson.Result) string          { return wirejson.ValuesType(vals) }

@@ -57,6 +57,7 @@ type (
 	anthropicTextCalls = protocol.AnthropicTextCalls
 	responsesTextCalls = protocol.ResponsesTextCalls
 	geminiTextCalls    = protocol.GeminiTextCalls
+	citer              = protocol.Citer
 )
 
 const (
@@ -72,6 +73,13 @@ const (
 	stubToolDescription = protocol.StubToolDescription
 	placeholderNote     = protocol.PlaceholderNote
 	noteBlock           = protocol.NoteBlock
+	KindCompact         = protocol.KindCompact
+	continueText        = protocol.ContinueText
+	compactLastText     = protocol.CompactLastText
+	toolStrictRefused   = protocol.ToolStrictRefused
+	liteHeader          = protocol.LiteHeader
+	liteNamespace       = protocol.LiteNamespace
+	citedTextMost       = protocol.CitedTextMost
 
 	Text          = protocol.Text
 	Image         = protocol.Image
@@ -106,6 +114,11 @@ var (
 	idlessReasoningRefusal = protocol.IDlessReasoningRefusal
 	effortRank             = protocol.EffortRank
 	billingHeader          = protocol.BillingHeader
+	anthropicModel         = protocol.AnthropicModel
+	prefillRefusal         = protocol.PrefillRefusal
+	toolStrictRefusal      = protocol.ToolStrictRefusal
+	contentParts           = protocol.ContentParts
+	contentPartsSpace      = protocol.ContentPartsSpace
 )
 
 func newID() string                   { return protocol.NewID() }
@@ -281,6 +294,49 @@ func mayWriteCalls(b []byte, names map[string]bool) bool {
 func wholeTextCalls(msg map[string]json.RawMessage, names map[string]bool) (bool, bool) {
 	return protocol.WholeTextCalls(msg, names)
 }
+
+func badRequest(status int) bool                  { return protocol.BadRequest(status) }
+func compacting(req *Request) bool                { return protocol.Compacting(req) }
+func prefillRefused(model string) string          { return protocol.PrefillRefused(model) }
+func refusesPrefill(status int, body []byte) bool { return protocol.RefusesPrefill(status, body) }
+func modelLastAsk(r *Request) string              { return protocol.ModelLastAsk(r) }
+func userLastBody(chat bool, body []byte) ([]byte, bool) {
+	return protocol.UserLastBody(chat, body)
+}
+func withoutToolStrict(proto provider.Protocol, body []byte) ([]byte, bool) {
+	return protocol.WithoutToolStrict(proto, body)
+}
+func inputKindsRefused(model string) string { return protocol.InputKindsRefused(model) }
+func hasOtherItem(body []byte) bool         { return protocol.HasOtherItem(body) }
+func keepsBillingLine(to provider.Protocol, model, wire string) bool {
+	return protocol.KeepsBillingLine(to, model, wire)
+}
+func dropsBillingLine(p provider.Provider, to provider.Protocol, model, wire string) bool {
+	return protocol.DropsBillingLine(p, to, model, wire)
+}
+func withoutBillingLine(body []byte) []byte  { return protocol.WithoutBillingLine(body) }
+func shapeChatTools(body []byte) []byte      { return protocol.ShapeChatTools(body) }
+func textPartsAsString(body []byte) []byte   { return protocol.TextPartsAsString(body) }
+func emptyContent(c gjson.Result) bool       { return protocol.EmptyContent(c) }
+func liftMessageTools(body []byte) []byte    { return protocol.LiftMessageTools(body) }
+func fromLite(body []byte) []byte            { return protocol.FromLite(body) }
+func withoutLiteMetadata(body []byte) []byte { return protocol.WithoutLiteMetadata(body) }
+func withoutReasoningContext(body []byte) []byte {
+	return protocol.WithoutReasoningContext(body)
+}
+func liteKept(p provider.Provider, to provider.Protocol, codex bool, model string) bool {
+	return protocol.LiteKept(p, to, codex, model)
+}
+func codexModel(model string) bool           { return protocol.CodexModel(model) }
+func liftAdditionalTools(body []byte) []byte { return protocol.LiftAdditionalTools(body) }
+func toolsByName(tools []any) map[string]map[string]any {
+	return protocol.ToolsByName(tools)
+}
+func addTool(tools []any, have map[string]map[string]any, tm map[string]any) []any {
+	return protocol.AddTool(tools, have, tm)
+}
+func citesOf(line string, hits []Hit) []map[string]any { return protocol.CitesOf(line, hits) }
+func firstRunes(s string, n int) string                { return protocol.FirstRunes(s, n) }
 
 // Local JSON object helpers retained for gateway_hooks.go and gateway helpers.
 func raw(v any) json.RawMessage {

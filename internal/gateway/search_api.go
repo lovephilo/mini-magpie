@@ -719,18 +719,6 @@ func readWSASearch(b []byte) ([]foundPage, error) {
 	return pages, nil
 }
 
-// firstRunes is s cut to at most n characters, with nothing added.
-func firstRunes(s string, n int) string {
-	i := 0
-	for at := range s {
-		if i == n {
-			return s[:at]
-		}
-		i++
-	}
-	return s
-}
-
 // readYouSearch reads You.com's reply, free or keyed alike: its pages
 // under results.web, then results.news, each with a description and the
 // snippets that matched.

@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import "strings"
 
@@ -81,8 +81,8 @@ func leads(text, p string) bool {
 	return i >= 0 && i <= compactLead
 }
 
-// compacting reports whether req is an agent compacting its conversation.
-func compacting(req *Request) bool {
+// Compacting reports whether req is an agent compacting its conversation.
+func Compacting(req *Request) bool {
 	if req == nil {
 		return false
 	}

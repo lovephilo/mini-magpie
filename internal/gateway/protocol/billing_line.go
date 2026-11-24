@@ -1,9 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 	"github.com/tidwall/gjson"
@@ -21,32 +22,35 @@ import (
 // because their request hooks can match the billing and identity lines
 // together.
 
+// AnthropicModel matches Claude model ids (with or without vendor prefix).
+var AnthropicModel = lazyre.New(`(?i)(?:^|[/.:-])claude-`)
+
 // billingLine is a system block that is the billing line and nothing else.
 var billingLine = lazyre.New(`^x-anthropic-billing-header:(\s*[A-Za-z_]+=[^;\s]*;)*\s*$`)
 
-// keepsBillingLine says whether a request for model (wire, the vendor's name
+// KeepsBillingLine says whether a request for model (wire, the vendor's name
 // for it) asked on to keeps Claude Code's billing line: a Claude model on
 // Anthropic's Messages API.
-func keepsBillingLine(to provider.Protocol, model, wire string) bool {
-	return to == provider.Anthropic && (anthropicModel.MatchString(model) || anthropicModel.MatchString(wire))
+func KeepsBillingLine(to provider.Protocol, model, wire string) bool {
+	return to == provider.Anthropic && (AnthropicModel.MatchString(model) || AnthropicModel.MatchString(wire))
 }
 
-// dropsBillingLine says whether p's request for model asked on to goes
+// DropsBillingLine says whether p's request for model asked on to goes
 // without the billing line.
-func dropsBillingLine(p provider.Provider, to provider.Protocol, model, wire string) bool {
+func DropsBillingLine(p provider.Provider, to provider.Protocol, model, wire string) bool {
 	if to == provider.CodeAssist {
 		return false
 	}
-	return !p.IsRemoteMagpie() && !keepsBillingLine(to, model, wire)
+	return !p.IsRemoteMagpie() && !KeepsBillingLine(to, model, wire)
 }
 
-// withoutBillingLine is an Anthropic Messages body without Claude Code's
+// WithoutBillingLine is an Anthropic Messages body without Claude Code's
 // billing line in its system: a block that is the line is left out, and the
 // line at the start of the first block or of a system string is cut from
 // it. Everything else goes as it was sent, byte for byte; a body without
 // the line is body itself.
-func withoutBillingLine(body []byte) []byte {
-	if !bodyHas(body, "x-anthropic-billing-header:") {
+func WithoutBillingLine(body []byte) []byte {
+	if !wirejson.BodyHas(body, "x-anthropic-billing-header:") {
 		return body
 	}
 	sys := gjson.GetBytes(body, "system")
@@ -56,7 +60,7 @@ func withoutBillingLine(body []byte) []byte {
 	var out []byte
 	switch {
 	case sys.Type == gjson.String:
-		cut := withoutBillingHeader(sys.Str)
+		cut := WithoutBillingHeader(sys.Str)
 		if cut == sys.Str {
 			return body
 		}
@@ -79,7 +83,7 @@ func withoutBillingLine(body []byte) []byte {
 				continue
 			}
 			if i == 0 {
-				if cut := withoutBillingHeader(text.Str); cut != text.Str && text.Index > 0 {
+				if cut := WithoutBillingHeader(text.Str); cut != text.Str && text.Index > 0 {
 					b = append(append(append([]byte(nil), b[:text.Index]...), billingJSON(cut)...), b[text.Index+len(text.Raw):]...)
 					changed = true
 				}
@@ -91,7 +95,7 @@ func withoutBillingLine(body []byte) []byte {
 		}
 		if len(kept) == 0 {
 			// a system that was the line alone: none
-			return withoutFields(body, "system")
+			return wirejson.WithoutFields(body, "system")
 		}
 		out = append([]byte("["), bytes.Join(kept, []byte(","))...)
 		out = append(out, ']')

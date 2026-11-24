@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"strings"
@@ -185,10 +184,4 @@ func streamErrorText(data string, errs ...json.RawMessage) string {
 		}
 	}
 	return provider.APIError([]byte(data), "the upstream reported an error")
-}
-
-// carries says whether a JSON value is there and not null.
-func carries(raw json.RawMessage) bool {
-	s := bytes.TrimSpace(raw)
-	return len(s) > 0 && string(s) != "null"
 }

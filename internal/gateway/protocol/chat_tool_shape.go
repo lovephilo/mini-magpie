@@ -1,8 +1,9 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
 )
 
@@ -15,12 +16,12 @@ import (
 // invalid, should be set", "function cannot be empty"), and parseChat read
 // no name from them, so a translated request offered a tool with none.
 
-// shapeChatTools is a Chat request with each such tool in the Chat shape.
+// ShapeChatTools is a Chat request with each such tool in the Chat shape.
 // A tool that already has its function object, a hosted tool (any other
 // type), one with no name, and a request that doesn't parse are as they
 // came; a tool's other fields stay beside its function.
-func shapeChatTools(body []byte) []byte {
-	if !bodyHas(body, `"tools"`) {
+func ShapeChatTools(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"tools"`) {
 		return body
 	}
 	tools := gjson.GetBytes(body, "tools")
@@ -64,19 +65,19 @@ func shapeChatTools(body []byte) []byte {
 				delete(m, k)
 			}
 		}
-		f, err := marshalPlain(fn)
+		f, err := wirejson.MarshalPlain(fn)
 		if err != nil {
 			continue
 		}
 		m["type"] = json.RawMessage(`"function"`)
 		m["function"] = f
-		out, err := marshalPlain(m)
+		out, err := wirejson.MarshalPlain(m)
 		if err != nil {
 			continue
 		}
 		raw[i] = out
 	}
-	return withFields(body, map[string]any{"tools": raw})
+	return wirejson.WithFields(body, map[string]any{"tools": raw})
 }
 
 // unshapedChatTool is whether t is a function tool with its name at the

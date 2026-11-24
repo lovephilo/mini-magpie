@@ -1,10 +1,11 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
 
@@ -31,28 +32,28 @@ import (
 // X). So a request leaving Lite has all three taken off too (fromLite,
 // liteHeaderKept).
 
-// liteHeader says a Codex request is Responses Lite.
-const liteHeader = "X-OpenAI-Internal-Codex-Responses-Lite"
+// LiteHeader says a Codex request is Responses Lite.
+const LiteHeader = "X-OpenAI-Internal-Codex-Responses-Lite"
 
-// fromLite is a Responses request Codex sent as Responses Lite in the shape
+// FromLite is a Responses request Codex sent as Responses Lite in the shape
 // it sends a model that isn't Lite: its additional_tools in its tools
-// (liftAdditionalTools), no reasoning context, and no Lite marker in
+// (LiftAdditionalTools), no reasoning context, and no Lite marker in
 // client_metadata. A request that isn't Lite is returned as it was.
-func fromLite(body []byte) []byte {
-	return withoutLiteMetadata(withoutReasoningContext(liftAdditionalTools(body)))
+func FromLite(body []byte) []byte {
+	return WithoutLiteMetadata(WithoutReasoningContext(LiftAdditionalTools(body)))
 }
 
-// withoutLiteMetadata is body without the Lite marker a Codex websocket
+// WithoutLiteMetadata is body without the Lite marker a Codex websocket
 // turn repeats in client_metadata, the rest of client_metadata and every
 // other member byte for byte as they were. The marker is removed whatever
 // its value, as the header is: a request leaving Lite must not still claim
 // to be one.
-func withoutLiteMetadata(body []byte) []byte {
+func WithoutLiteMetadata(body []byte) []byte {
 	const marker = "ws_request_header_x_openai_internal_codex_responses_lite"
-	if !bodyHas(body, marker) {
+	if !wirejson.BodyHas(body, marker) {
 		return body
 	}
-	r, found, ok := topMember(body, "client_metadata")
+	r, found, ok := wirejson.TopMember(body, "client_metadata")
 	if !found || !ok || len(r) == 0 || r[0] != '{' {
 		return body
 	}
@@ -68,16 +69,16 @@ func withoutLiteMetadata(body []byte) []byte {
 	if err != nil {
 		return body
 	}
-	return withMembers(body, map[string][]byte{"client_metadata": nb})
+	return wirejson.WithMembers(body, map[string][]byte{"client_metadata": nb})
 }
 
-// withoutReasoningContext is body without reasoning.context, the rest of
+// WithoutReasoningContext is body without reasoning.context, the rest of
 // reasoning and every other member byte for byte as they were.
-func withoutReasoningContext(body []byte) []byte {
-	if !bodyHas(body, `"context"`) {
+func WithoutReasoningContext(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"context"`) {
 		return body
 	}
-	r, found, ok := topMember(body, "reasoning")
+	r, found, ok := wirejson.TopMember(body, "reasoning")
 	if !found || !ok {
 		return body
 	}
@@ -93,41 +94,41 @@ func withoutReasoningContext(body []byte) []byte {
 	if err != nil {
 		return body
 	}
-	return withMembers(body, map[string][]byte{"reasoning": nb})
+	return wirejson.WithMembers(body, map[string][]byte{"reasoning": nb})
 }
 
-// liteKept says a Responses request to p goes in Codex's Lite shape as it
+// LiteKept says a Responses request to p goes in Codex's Lite shape as it
 // was sent: to OpenAI, to a ChatGPT account, to a relay that takes Codex's
 // requests as Codex sent them (Provider.CodexAsSent, #1758), and to another
 // magpie's codex model, which that magpie serves through its ChatGPT
-// account (codexModel, #4445).
-func liteKept(p provider.Provider, to provider.Protocol, codex bool, model string) bool {
+// account (CodexModel, #4445).
+func LiteKept(p provider.Provider, to provider.Protocol, codex bool, model string) bool {
 	if to != provider.Responses {
 		return false
 	}
 	return p.Account != nil && p.Account.Agent == "codex" ||
 		strings.HasSuffix(p.VendorHost(), "openai.com") ||
 		p.CodexAsSent && p.Account == nil && codex ||
-		p.IsRemoteMagpie() && codexModel(model)
+		p.IsRemoteMagpie() && CodexModel(model)
 }
 
-// codexModel is a magpie's ChatGPT account model: one named codex/<model>,
+// CodexModel is a magpie's ChatGPT account model: one named codex/<model>,
 // the account's namespace in every magpie's catalog, so a remote magpie
 // lists one only when that account is there to serve it. The backend turns
 // a request for one of its Lite models away without reasoning context
 // "all_turns" (#4445), and what a Lite request carries is that account's to
 // pass on, not this magpie's to take off: the shape and header lifted for
 // anyone else leave the account a request its backend refuses.
-func codexModel(model string) bool {
+func CodexModel(model string) bool {
 	name, _, ok := strings.Cut(model, "/")
 	return ok && name == "codex"
 }
 
-// liteNamespace is the namespace Responses Lite groups Codex's own
+// LiteNamespace is the namespace Responses Lite groups Codex's own
 // functions in (codex_protocol::DEFAULT_FUNCTION_NAMESPACE).
-const liteNamespace = "functions"
+const LiteNamespace = "functions"
 
-// liftAdditionalTools is a Responses request with its additional_tools items
+// LiftAdditionalTools is a Responses request with its additional_tools items
 // moved into its tools, or the request as it was when it has none.
 //
 // Only the additional_tools items and the tools are decoded; every other
@@ -137,29 +138,29 @@ const liteNamespace = "functions"
 // request was read so twice (its turn and its folder): ~110 MB of a
 // 4 MB conversation, held at once by each request in flight, so a few
 // subagents at once took the app toward 2 GB (XiaoYin_OK on X).
-func liftAdditionalTools(body []byte) []byte {
-	if !bodyHas(body, `"additional_tools"`) {
+func LiftAdditionalTools(body []byte) []byte {
+	if !wirejson.BodyHas(body, `"additional_tools"`) {
 		return body
 	}
-	in, found, ok := topMember(body, "input")
+	in, found, ok := wirejson.TopMember(body, "input")
 	if !ok || !found || len(in) == 0 || in[0] != '[' {
 		return body
 	}
 	var tools []any
-	if raw, has, _ := topMember(body, "tools"); has {
+	if raw, has, _ := wirejson.TopMember(body, "tools"); has {
 		if t, ok := decodeAny(raw).([]any); ok {
 			tools = t
 		}
 	}
-	have := toolsByName(tools)
+	have := ToolsByName(tools)
 	var kept [][]byte
 	lifted, bad := false, false
-	eachElement(in, func(it []byte) bool {
-		if ty, ok := stringBytes(memberOrNil(it, "type")); !ok || string(ty) != "additional_tools" {
+	wirejson.EachElement(in, func(it []byte) bool {
+		if ty, ok := wirejson.StringBytes(wirejson.MemberOrNil(it, "type")); !ok || string(ty) != "additional_tools" {
 			// a call the model made to one of Codex's own tools, under the
 			// namespace they were grouped in, is the plain call it now is
-			if ns, ok := stringBytes(memberOrNil(it, "namespace")); ok && string(ns) == liteNamespace {
-				it = withoutTopMember(it, "namespace")
+			if ns, ok := wirejson.StringBytes(wirejson.MemberOrNil(it, "namespace")); ok && string(ns) == LiteNamespace {
+				it = wirejson.WithoutTopMember(it, "namespace")
 			}
 			kept = append(kept, it)
 			return true
@@ -176,16 +177,16 @@ func liftAdditionalTools(body []byte) []byte {
 			if tm == nil {
 				continue
 			}
-			if tm["type"] == "namespace" && tm["name"] == liteNamespace {
+			if tm["type"] == "namespace" && tm["name"] == LiteNamespace {
 				nested, _ := tm["tools"].([]any)
 				for _, n := range nested {
 					if nm, _ := n.(map[string]any); nm != nil {
-						tools = addTool(tools, have, nm)
+						tools = AddTool(tools, have, nm)
 					}
 				}
 				continue
 			}
-			tools = addTool(tools, have, tm)
+			tools = AddTool(tools, have, tm)
 		}
 		return true
 	})
@@ -194,7 +195,7 @@ func liftAdditionalTools(body []byte) []byte {
 	}
 	var toolsJSON []byte
 	if len(tools) > 0 {
-		t, err := marshalPlain(tools)
+		t, err := wirejson.MarshalPlain(tools)
 		if err != nil {
 			return body
 		}
@@ -202,12 +203,12 @@ func liftAdditionalTools(body []byte) []byte {
 	}
 	// written once, at its size: the input with the kept items, the tools
 	// given again, every other byte of the body as it was
-	raw := trimJSON(body)
+	raw := wirejson.TrimJSON(body)
 	out := make([]byte, 0, len(raw)+len(toolsJSON)+len(`,"tools":`))
 	last, hadTools := 0, false
-	eachMemberAt(raw, func(k0, k1, v0, v1 int) bool {
+	wirejson.EachMemberAt(raw, func(k0, k1, v0, v1 int) bool {
 		switch key := raw[k0:k1]; {
-		case keyIs(key, "input"):
+		case wirejson.KeyIs(key, "input"):
 			out = append(append(out, raw[last:v0]...), '[')
 			for i, it := range kept {
 				if i > 0 {
@@ -217,7 +218,7 @@ func liftAdditionalTools(body []byte) []byte {
 			}
 			out = append(out, ']')
 			last = v1
-		case keyIs(key, "tools"):
+		case wirejson.KeyIs(key, "tools"):
 			hadTools = true
 			if toolsJSON != nil {
 				out = append(append(out, raw[last:v0]...), toolsJSON...)
@@ -246,9 +247,9 @@ func decodeAny(raw []byte) any {
 	return v
 }
 
-// toolsByName is a request's tools by their names, a hosted tool without
+// ToolsByName is a request's tools by their names, a hosted tool without
 // one (web_search) by its type.
-func toolsByName(tools []any) map[string]map[string]any {
+func ToolsByName(tools []any) map[string]map[string]any {
 	have := map[string]map[string]any{}
 	for _, t := range tools {
 		if tm, _ := t.(map[string]any); tm != nil {
@@ -266,9 +267,9 @@ func toolKey(tm map[string]any) string {
 	return "#" + ty
 }
 
-// addTool is tools with tm among them: a tool added once, and a namespace
+// AddTool is tools with tm among them: a tool added once, and a namespace
 // given again adding to the one there the tools it didn't have.
-func addTool(tools []any, have map[string]map[string]any, tm map[string]any) []any {
+func AddTool(tools []any, have map[string]map[string]any, tm map[string]any) []any {
 	k := toolKey(tm)
 	old := have[k]
 	if old == nil {

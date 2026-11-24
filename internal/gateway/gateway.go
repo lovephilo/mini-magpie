@@ -8625,11 +8625,6 @@ func refusedInMessages(status int, msg, body []byte) []string {
 // fieldAtPosition is Kimi's refusal of a thinking field in a message.
 var fieldAtPosition = lazyre.New(`\bthe (reasoning_details|reasoning_content|reasoning) at position \d+\b`)
 
-// badRequest is a status an upstream refuses a request's contents with.
-func badRequest(status int) bool {
-	return status == http.StatusBadRequest || status == http.StatusUnprocessableEntity
-}
-
 // wrongEndpoint is catalog.WrongEndpoint, whose words a model's test
 // reads too (#3766).
 func wrongEndpoint(status int, body []byte) bool { return catalog.WrongEndpoint(status, body) }
@@ -9460,25 +9455,6 @@ func modelOf(body []byte) string {
 	return v.Model
 }
 
-// rewriteModel swaps the model field, keeping every other byte as it was:
-// the fields in their order, and the text unescaped. A relay that only lets
-// Claude Code in (packy) takes a body with its fields sorted and its < and >
-// escaped, as re-encoding leaves it, for one tampered with (#179).
-func rewriteModel(body []byte, model string) []byte {
-	v := gjson.GetBytes(body, "model")
-	if v.Type == gjson.String && v.Str == model {
-		return body
-	}
-	if v.Type != gjson.String || v.Index <= 0 || !gjson.ValidBytes(body) {
-		return withFields(body, map[string]any{"model": model})
-	}
-	name, _ := json.Marshal(model)
-	out := make([]byte, 0, len(body)+len(name))
-	out = append(out, body[:v.Index]...)
-	out = append(out, name...)
-	return append(out, body[v.Index+len(v.Raw):]...)
-}
-
 // developerAsSystem turns "developer" messages into "system" ones. Agents
 // such as Pi send the developer role to reasoning models, which OpenAI
 // accepts, but other Chat Completions backends (DeepSeek among them) reject
@@ -10110,53 +10086,6 @@ func withoutReasoningOff(body []byte) ([]byte, bool) {
 	}
 	out, err := json.Marshal(fields)
 	return out, err == nil
-}
-
-// withFields sets top-level fields, keeping every other field as it was.
-func withFields(body []byte, fields map[string]any) []byte {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil {
-		return body
-	}
-	for k, v := range fields {
-		m[k] = v
-	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false) // <, > and & as the agent wrote them
-	if enc.Encode(m) != nil {
-		return body
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
-}
-
-// withoutFields drops fields the vendor refuses to see: Qoder asks every
-// model for Qwen's enable_thinking, which OpenAI turns away as an
-// unrecognized argument.
-func withoutFields(body []byte, fields ...string) []byte {
-	found := false
-	for _, f := range fields {
-		found = found || bodyHas(body, `"`+f+`"`)
-	}
-	if !found {
-		return body
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil {
-		return body
-	}
-	for _, f := range fields {
-		delete(m, f)
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return body
-	}
-	return out
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

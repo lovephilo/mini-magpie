@@ -450,10 +450,6 @@ func withThinkingOnToolTurns(body []byte) []byte {
 	return nb
 }
 
-// anthropicModel is one of Anthropic's own models, which think only when asked,
-// so a request for one is left as the agent sent it.
-var anthropicModel = lazyre.New(`(?i)(?:^|[/.:-])claude-`)
-
 // alwaysThinks is a vendor refusing to turn a model's thinking off: Z.ai's
 // GLM-5.3 answers 1210, "…always engages in thinking…", or, in Chinese
 // (ZCode's GLM-5.3-Flash), "该模型始终支持思考，不可关闭" (#699); DashScope's
@@ -1631,7 +1627,7 @@ func (e *anthropicEncoder) Event(ev Event) {
 	case KText, KUsage, KStart, KTextSig, KStop, KAlive:
 	default:
 		// anything else ends the text: its last line is said
-		e.cite.flush(e.sayCited)
+		e.cite.Flush(e.sayCited)
 	}
 	switch ev.Kind {
 	case KStart:
@@ -1640,8 +1636,8 @@ func (e *anthropicEncoder) Event(ev Event) {
 		if ev.Text == "" {
 			return
 		}
-		if e.cite.on() {
-			e.cite.feed(ev.Text, e.sayCited)
+		if e.cite.On() {
+			e.cite.Feed(ev.Text, e.sayCited)
 			break
 		}
 		e.openBlock(Text, map[string]any{"text": ""})
@@ -1708,7 +1704,7 @@ func (e *anthropicEncoder) Event(ev Event) {
 		e.index++
 		e.w.Event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
 			"content_block": searchResultBlock(id, ev.Hits)})
-		e.cite.hits = append(e.cite.hits, ev.Hits...)
+		e.cite.Hits = append(e.cite.Hits, ev.Hits...)
 		e.w.Event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 		e.index++
 	case KError:
@@ -1747,7 +1743,7 @@ func (e *anthropicEncoder) Finish() {
 	if !e.started {
 		e.start(Event{})
 	}
-	e.cite.flush(e.sayCited)
+	e.cite.Flush(e.sayCited)
 	e.close()
 	res := e.col.Finish()
 	delta := map[string]any{"stop_reason": stopToAnthropic(res.Stop), "stop_sequence": nil}
@@ -1773,7 +1769,7 @@ func renderAnthropic(res Result, model string) []byte {
 			if p.Text == "" && p.Signature != "" {
 				continue // only Gemini's signature, which is Gemini's
 			}
-			if cite.on() {
+			if cite.On() {
 				content = append(content, citedBlocks(&cite, p.Text)...)
 				continue
 			}
@@ -1798,7 +1794,7 @@ func renderAnthropic(res Result, model string) []byte {
 			content = append(content,
 				map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]any{"query": p.Text}},
 				searchResultBlock(id, p.Hits))
-			cite.hits = append(cite.hits, p.Hits...)
+			cite.Hits = append(cite.Hits, p.Hits...)
 		}
 	}
 	id := anthropicID(res.ID)
@@ -1838,8 +1834,8 @@ func citedBlocks(c *citer, text string) []any {
 		blocks = append(blocks, open)
 		cited = false
 	}
-	c.feed(text, say)
-	c.flush(say)
+	c.Feed(text, say)
+	c.Flush(say)
 	return blocks
 }
 

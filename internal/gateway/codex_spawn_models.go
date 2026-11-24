@@ -147,24 +147,6 @@ func moreSpawnItem(el []byte, choices []spawnChoice) ([]byte, bool) {
 	return rawJSON(it), true
 }
 
-// withMembers is body, a valid JSON object, with the members set names
-// given set's values, every other byte of it as it was (a name the body
-// has twice is given the value at both).
-func withMembers(body []byte, set map[string][]byte) []byte {
-	raw := trimJSON(body)
-	out := make([]byte, 0, len(raw)+len(set["tools"])+len(set["input"]))
-	last := 0
-	eachMemberAt(raw, func(k0, k1, v0, v1 int) bool {
-		name, ok := unquoteJSON(raw[k0:k1])
-		if v, has := set[name]; ok && has {
-			out = append(append(out, raw[last:v0]...), v...)
-			last = v1
-		}
-		return true
-	})
-	return append(out, raw[last:]...)
-}
-
 // moreSpawnTools is raw, a list of tools (a request's, or the ones a
 // tool_search_output hands the model), with the spawn_agent among them,
 // on its own or in Codex's collaboration namespace, naming choices too;

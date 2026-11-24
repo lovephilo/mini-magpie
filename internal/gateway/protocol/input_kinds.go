@@ -1,7 +1,9 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
+
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 )
 
 // A Responses API that knows OpenAI's first input items alone — messages,
@@ -18,14 +20,14 @@ import (
 // the compaction's summary ask reads too (inputKindRefused): that ask is
 // left to its own way on, the conversation as text (inCompaction).
 
-// inputKindsRefused is how unfit remembers model turning away input
+// InputKindsRefused is how unfit remembers model turning away input
 // items other than the first ones.
-func inputKindsRefused(model string) string { return "input kinds\x00" + model }
+func InputKindsRefused(model string) string { return "input kinds\x00" + model }
 
-// hasOtherItem reports whether a Responses body's input carries an item
+// HasOtherItem reports whether a Responses body's input carries an item
 // other than a message, a function call, its output or reasoning.
-func hasOtherItem(body []byte) bool {
-	if !bodyHas(body, `"input"`) {
+func HasOtherItem(body []byte) bool {
+	if !wirejson.BodyHas(body, `"input"`) {
 		return false
 	}
 	var q struct {

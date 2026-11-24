@@ -1,9 +1,17 @@
-package gateway
+package protocol
 
 import (
 	"strings"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/tidwall/gjson"
+)
+
+var (
+	// ContentParts and ContentPartsSpace are fast substring probes for array-form
+	// Chat message content fields.
+	ContentParts      = []byte(`"content":[`)
+	ContentPartsSpace = []byte(`"content": [`)
 )
 
 // textPartsAsString turns a Chat request's message content that is a list
@@ -23,8 +31,8 @@ import (
 // (OpenRouter's Claude cache points) keeps the whole list as it is. Every
 // other byte of the body stays as sent, and a body with no such list
 // comes back as it was.
-func textPartsAsString(body []byte) []byte {
-	if !bodyHasBytes(body, contentParts) && !bodyHasBytes(body, contentPartsSpace) {
+func TextPartsAsString(body []byte) []byte {
+	if !wirejson.BodyHasBytes(body, ContentParts) && !wirejson.BodyHasBytes(body, ContentPartsSpace) {
 		return body
 	}
 	msgs := gjson.GetBytes(body, "messages")
@@ -48,7 +56,7 @@ func textPartsAsString(body []byte) []byte {
 		if !ok {
 			return true
 		}
-		s, err := marshalPlain(text)
+		s, err := wirejson.MarshalPlain(text)
 		if err != nil {
 			return true
 		}

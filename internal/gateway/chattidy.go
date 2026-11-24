@@ -109,8 +109,6 @@ var (
 	emptyFinishReason = []byte(`"finish_reason":""`)
 	emptyToolName     = []byte(`"name":""`)
 	emptyToolCalls    = []byte(`"tool_calls":[]`)
-	contentParts      = []byte(`"content":[`)
-	contentPartsSpace = []byte(`"content": [`)
 	toolCallsField    = []byte(`"tool_calls"`)
 	functionCallField = []byte(`"function_call":{`)
 )

@@ -1,9 +1,9 @@
-package gateway
+package protocol
 
 import (
 	"encoding/json"
+	"net/http"
 
-	"github.com/lovephilo/mini-magpie/internal/gateway/protocol"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 )
 
@@ -33,41 +33,44 @@ import (
 // of it turns the model's turn last away, so it never goes out so
 // (buildCodeAssistSent, modelLastAsk).
 
-// prefillRefusal is an upstream's refusal of a conversation ending with
+// BadRequest reports whether status is one an upstream uses to refuse a
+// request's contents.
+func BadRequest(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusUnprocessableEntity
+}
+
+// PrefillRefusal is an upstream's refusal of a conversation ending with
 // the assistant's message.
-var prefillRefusal = lazyre.New(`(?i)does not support (?:assistant message )?prefill|requests ending with a model turn are not supported`)
+var PrefillRefusal = lazyre.New(`(?i)does not support (?:assistant message )?prefill|requests ending with a model turn are not supported`)
 
-// prefillRefused is how unfit remembers a provider's model refusing a
+// PrefillRefused is how unfit remembers a provider's model refusing a
 // conversation ending with the assistant's message.
-func prefillRefused(model string) string { return "prefill\x00" + model }
+func PrefillRefused(model string) string { return "prefill\x00" + model }
 
-// refusesPrefill says whether an upstream's answer refuses a prefill.
-func refusesPrefill(status int, body []byte) bool {
-	return badRequest(status) && prefillRefusal.Match(body)
+// RefusesPrefill says whether an upstream's answer refuses a prefill.
+func RefusesPrefill(status int, body []byte) bool {
+	return BadRequest(status) && PrefillRefusal.Match(body)
 }
 
-// continueText is the user turn asked after a conversation the client
-// ended with the assistant's message, for a model that takes no prefill.
-const continueText = protocol.ContinueText
+// CompactLastText is the user turn asked after a conversation ending with
+// the assistant's message when the conversation is an agent compacting it
+// with the ask in the system prompt (Compacting): "Continue." there reads
+// as going on with the task, and the summary isn't written.
+const CompactLastText = "Write the summary of the conversation above that the system prompt asks for."
 
-// compactLastText is that user turn when the conversation is an agent
-// compacting it with the ask in the system prompt (compacting): "Continue."
-// there reads as going on with the task, and the summary isn't written.
-const compactLastText = "Write the summary of the conversation above that the system prompt asks for."
-
-// modelLastAsk is the user turn put after a conversation ending with the
+// ModelLastAsk is the user turn put after a conversation ending with the
 // model's turn, for an upstream that takes none (buildCodeAssistSent).
-func modelLastAsk(r *Request) string {
-	if compacting(r) {
-		return compactLastText
+func ModelLastAsk(r *Request) string {
+	if Compacting(r) {
+		return CompactLastText
 	}
-	return continueText
+	return ContinueText
 }
 
-// userLastBody is a Chat or Responses request relayed as it is, with a
+// UserLastBody is a Chat or Responses request relayed as it is, with a
 // user turn after its last message when that is the assistant's; false
 // when it isn't.
-func userLastBody(chat bool, body []byte) ([]byte, bool) {
+func UserLastBody(chat bool, body []byte) ([]byte, bool) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(body, &m) != nil {
 		return body, false
@@ -89,9 +92,9 @@ func userLastBody(chat bool, body []byte) ([]byte, bool) {
 	if last.Role != "assistant" || last.Type != "" && last.Type != "message" || len(last.ToolCalls) > 0 {
 		return body, false
 	}
-	var turn any = map[string]any{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": continueText}}}
+	var turn any = map[string]any{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": ContinueText}}}
 	if chat {
-		turn = map[string]string{"role": "user", "content": continueText}
+		turn = map[string]string{"role": "user", "content": ContinueText}
 	}
 	t, _ := json.Marshal(turn)
 	m[field], _ = json.Marshal(append(items, t))

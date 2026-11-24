@@ -1,4 +1,4 @@
-package gateway
+package protocol
 
 import "strings"
 
@@ -17,25 +17,25 @@ import "strings"
 // (searchResultBlock). cited_text is what the search said of the page, when
 // it said something (Hit.Cited), else "".
 
-// citedTextMost is how much of a page's text a citation quotes, as
+// CitedTextMost is how much of a page's text a citation quotes, as
 // Anthropic's does (up to 150 characters).
-const citedTextMost = 150
+const CitedTextMost = 150
 
-// citer cuts a reply's text into lines once a search has found pages, and
+// Citer cuts a reply's text into lines once a search has found pages, and
 // says which of the pages each line cites. A line that is only whitespace
 // is held for the next, so no block is whitespace alone (Anthropic turns
 // such a block away when the client sends it back).
-type citer struct {
-	hits []Hit
+type Citer struct {
+	Hits []Hit
 	line string // the line being said, not yet ended
 	held string // whitespace lines held for the next line
 }
 
-// on is whether there are pages a line may cite.
-func (c *citer) on() bool { return len(c.hits) > 0 }
+// On is whether there are pages a line may cite.
+func (c *Citer) On() bool { return len(c.Hits) > 0 }
 
-// feed takes text and says each line it ends: its text and citations.
-func (c *citer) feed(text string, say func(text string, cites []map[string]any, tail bool)) {
+// Feed takes text and says each line it ends: its text and citations.
+func (c *Citer) Feed(text string, say func(text string, cites []map[string]any, tail bool)) {
 	c.line += text
 	for {
 		i := strings.IndexByte(c.line, '\n')
@@ -48,18 +48,18 @@ func (c *citer) feed(text string, say func(text string, cites []map[string]any, 
 	}
 }
 
-func (c *citer) end(line string, say func(string, []map[string]any, bool)) {
+func (c *Citer) end(line string, say func(string, []map[string]any, bool)) {
 	if strings.TrimSpace(line) == "" {
 		c.held += line
 		return
 	}
 	line, c.held = c.held+line, ""
-	say(line, citesOf(line, c.hits), false)
+	say(line, CitesOf(line, c.Hits), false)
 }
 
-// flush says what is left: a line not ended, and the whitespace held,
+// Flush says what is left: a line not ended, and the whitespace held,
 // which goes on the block said last (tail).
-func (c *citer) flush(say func(string, []map[string]any, bool)) {
+func (c *Citer) Flush(say func(string, []map[string]any, bool)) {
 	line := c.line
 	c.line = ""
 	if strings.TrimSpace(line) != "" {
@@ -72,9 +72,9 @@ func (c *citer) flush(say func(string, []map[string]any, bool)) {
 	}
 }
 
-// citesOf are the citations of the pages line names, in the order it
+// CitesOf are the citations of the pages line names, in the order it
 // names them, each once.
-func citesOf(line string, hits []Hit) []map[string]any {
+func CitesOf(line string, hits []Hit) []map[string]any {
 	type at struct {
 		i int
 		h Hit
@@ -103,9 +103,21 @@ func citesOf(line string, hits []Hit) []map[string]any {
 	cites := make([]map[string]any, 0, len(found))
 	for _, f := range found {
 		cites = append(cites, map[string]any{"type": "web_search_result_location", "url": f.h.URL, "title": f.h.Title,
-			"encrypted_index": "", "cited_text": firstRunes(strings.TrimSpace(f.h.Cited), citedTextMost)})
+			"encrypted_index": "", "cited_text": FirstRunes(strings.TrimSpace(f.h.Cited), CitedTextMost)})
 	}
 	return cites
+}
+
+// FirstRunes is s cut to at most n characters, with nothing added.
+func FirstRunes(s string, n int) string {
+	i := 0
+	for at := range s {
+		if i == n {
+			return s[:at]
+		}
+		i++
+	}
+	return s
 }
 
 // urlIn is where line names the address u (its trailing slash cut), the

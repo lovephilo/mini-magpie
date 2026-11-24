@@ -1,9 +1,10 @@
-package gateway
+package protocol
 
 import (
 	"bytes"
 	"encoding/json"
 
+	"github.com/lovephilo/mini-magpie/internal/gateway/wirejson"
 	"github.com/lovephilo/mini-magpie/internal/lazyre"
 	"github.com/lovephilo/mini-magpie/internal/provider"
 )
@@ -17,23 +18,23 @@ import (
 // with strict left out of its tools, and so from then on; one that takes
 // it still gets it as sent.
 
-// toolStrictRefusal is an upstream refusing the strict field of a request's
+// ToolStrictRefusal is an upstream refusing the strict field of a request's
 // tools: the field's path (tools[0].function.strict, tools.0.strict, a
 // segment in between as a relay may mask it) said unsupported, unknown or
 // not allowed, before or after it, or Pydantic's extra_forbidden located
 // there. An invalid value or a schema strict mode can't take is a
 // different fault and doesn't match.
-var toolStrictRefusal = lazyre.New(`(?i)(?:unsupported|unknown|unrecognized|not (?:supported|allowed|permitted)|extra (?:fields?|inputs?|parameters?)|forbidden)[^\n{}]{0,120}?\btools(?:\[\d+\]|\.\d+)(?:\.[^\s.'"\x60]+)?\.strict\b|\btools(?:\[\d+\]|\.\d+)(?:\.[^\s.'"\x60]+)?\.strict\b['"\x60]?[^\n{}]{0,40}?(?:unsupported|unknown|unrecognized|not (?:supported|allowed|permitted)|extra_forbidden|forbidden)|"loc"\s*:\s*\[\s*(?:"body"\s*,\s*)?"tools"\s*,\s*\d+\s*,\s*(?:"function"\s*,\s*)?"strict"\s*\][^{}]*"type"\s*:\s*"extra_forbidden"|"type"\s*:\s*"extra_forbidden"[^{}]*"loc"\s*:\s*\[\s*(?:"body"\s*,\s*)?"tools"\s*,\s*\d+\s*,\s*(?:"function"\s*,\s*)?"strict"\s*\]`)
+var ToolStrictRefusal = lazyre.New(`(?i)(?:unsupported|unknown|unrecognized|not (?:supported|allowed|permitted)|extra (?:fields?|inputs?|parameters?)|forbidden)[^\n{}]{0,120}?\btools(?:\[\d+\]|\.\d+)(?:\.[^\s.'"\x60]+)?\.strict\b|\btools(?:\[\d+\]|\.\d+)(?:\.[^\s.'"\x60]+)?\.strict\b['"\x60]?[^\n{}]{0,40}?(?:unsupported|unknown|unrecognized|not (?:supported|allowed|permitted)|extra_forbidden|forbidden)|"loc"\s*:\s*\[\s*(?:"body"\s*,\s*)?"tools"\s*,\s*\d+\s*,\s*(?:"function"\s*,\s*)?"strict"\s*\][^{}]*"type"\s*:\s*"extra_forbidden"|"type"\s*:\s*"extra_forbidden"[^{}]*"loc"\s*:\s*\[\s*(?:"body"\s*,\s*)?"tools"\s*,\s*\d+\s*,\s*(?:"function"\s*,\s*)?"strict"\s*\]`)
 
-// toolStrictRefused is how unfit remembers a provider refusing it: the
+// ToolStrictRefused is how unfit remembers a provider refusing it: the
 // provider's validator, not a model, turns it away.
-const toolStrictRefused = "tools[].strict"
+const ToolStrictRefused = "tools[].strict"
 
-// withoutToolStrict is a Chat or Responses body with strict left out of
+// WithoutToolStrict is a Chat or Responses body with strict left out of
 // its function tools (a Responses namespace's included), and whether any
 // was.
-func withoutToolStrict(proto provider.Protocol, body []byte) ([]byte, bool) {
-	if (proto != provider.Chat && proto != provider.Responses) || !bodyHas(body, `"strict"`) {
+func WithoutToolStrict(proto provider.Protocol, body []byte) ([]byte, bool) {
+	if (proto != provider.Chat && proto != provider.Responses) || !wirejson.BodyHas(body, `"strict"`) {
 		return body, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -46,7 +47,7 @@ func withoutToolStrict(proto provider.Protocol, body []byte) ([]byte, bool) {
 	if !dropToolStrict(proto, tools) {
 		return body, false
 	}
-	out, err := marshalPlain(m)
+	out, err := wirejson.MarshalPlain(m)
 	if err != nil {
 		return body, false
 	}
