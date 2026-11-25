@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/balance"
 )
 
 // wallet is a reading of a balance-only window (AStudio's 通用积分): what
@@ -39,9 +41,7 @@ func TestWalletSpendCounted(t *testing.T) {
 		}
 	}
 	// a restart reads the count back
-	walletSpends.Lock()
-	walletSpends.path = ""
-	walletSpends.Unlock()
+	balance.ResetWalletSpends()
 	if w := read(700, t0.Add(time.Hour)); *w.Spent != 350 {
 		t.Fatalf("after a restart: spent %v", *w.Spent)
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/balance"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -100,8 +101,8 @@ func keyRateHome(t *testing.T) {
 	t.Helper()
 	priceHome(t)
 	priceCatalog(t)
-	probeLocal = true
-	t.Cleanup(func() { probeLocal = false })
+	balance.SetProbeLocal(true)
+	t.Cleanup(func() { balance.SetProbeLocal(false) })
 }
 
 // @YIXIE233 on X: a sub2api relay reports each key's group rate, and the
@@ -196,19 +197,20 @@ func TestKeyGroupRateFailedReadIsUnknown(t *testing.T) {
 	}
 	// the relay goes down; the rate read before stands, tried again soon
 	f.set("sk-good", func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) })
-	keyRates.Lock()
-	m := keyRatesLocked()
-	r := m[keyRateKey("openai", keyID("sk-good"))]
-	r.At = time.Now().Add(-keyRateEvery - time.Minute)
-	m[keyRateKey("openai", keyID("sk-good"))] = r
-	keyRates.Unlock()
+	balance.MutateKeyRates(histDir(), func(m map[string]balance.KeyRateRead) {
+		k := keyRateKey("openai", keyID("sk-good"))
+		r := m[k]
+		r.At = time.Now().Add(-keyRateEvery - time.Minute)
+		m[k] = r
+	})
 	readKeyRatesDue(t.Context())
 	if got := price("sk-good"); !near(got, 0.4) {
 		t.Fatalf("a failed reread lost the rate: $%v", got)
 	}
-	keyRates.Lock()
-	r = keyRatesLocked()[keyRateKey("openai", keyID("sk-good"))]
-	keyRates.Unlock()
+	var r balance.KeyRateRead
+	balance.MutateKeyRates(histDir(), func(m map[string]balance.KeyRateRead) {
+		r = m[keyRateKey("openai", keyID("sk-good"))]
+	})
 	if r.Err == "" || strings.Contains(r.Err, "sk-good") {
 		t.Fatalf("its error: %q", r.Err)
 	}
@@ -251,7 +253,7 @@ func TestKeyGroupRateOnlyWhenAsked(t *testing.T) {
 	if err := Save(*p); err != nil {
 		t.Fatal(err)
 	}
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	readKeyRatesDue(t.Context())
 	if n := f.count(); n != 0 {
 		t.Fatalf("a relay on loopback asked %d times", n)

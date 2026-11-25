@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lovephilo/mini-magpie/internal/agentenv"
+	"github.com/lovephilo/mini-magpie/internal/provider/balance"
 )
 
 func probeSandbox(t *testing.T) {
@@ -26,16 +27,12 @@ func probeSandbox(t *testing.T) {
 		t.Setenv(v, "")
 	}
 	keyBalanceCache.data = nil
-	probeLocal = true
-	probed.Lock()
-	probed.m = nil
-	probed.Unlock()
+	balance.SetProbeLocal(true)
+	balance.ResetProbed()
 	t.Cleanup(func() {
 		keyBalanceCache.data = nil
-		probeLocal = false
-		probed.Lock()
-		probed.m = nil
-		probed.Unlock()
+		balance.SetProbeLocal(false)
+		balance.ResetProbed()
 	})
 }
 
@@ -249,12 +246,12 @@ func TestBalanceFoundOnlyForRelaysByHand(t *testing.T) {
 // ageProbes moves every probe kept back by d, as if d had gone by.
 func ageProbes(t *testing.T, d time.Duration) {
 	t.Helper()
-	probed.Lock()
-	defer probed.Unlock()
-	for k, f := range probed.m {
-		f.until = f.until.Add(-d)
-		probed.m[k] = f
-	}
+	balance.MutateProbed(histDir(), func(m map[string]balance.ProbeFound) {
+		for k, f := range m {
+			f.Until = f.Until.Add(-d)
+			m[k] = f
+		}
+	})
 }
 
 // TestHostnameOfKept: the provider list asks each provider's base URL's

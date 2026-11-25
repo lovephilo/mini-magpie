@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/balance"
 )
 
 // spentStub counts what each key spent, as usage.KeySpent would, and
@@ -46,7 +48,7 @@ func ownCards(t *testing.T) map[string]SubscriptionQuota {
 // an estimate is no reading the balance history keeps.
 func TestTypedBalanceCountsDown(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false // a relay on this computer is never looked at
+	balance.SetProbeLocal(false) // a relay on this computer is never looked at
 	main, spare, off := keyID("sk-main"), keyID("sk-spare"), keyID("sk-off")
 	asked := spentStub(t, map[string]float64{main: 7.5, spare: 3, off: 1})
 	if err := Save(Provider{ID: "plain", Name: "Plain", Chat: "http://127.0.0.1:1/v1", Key: "sk-main", KeyName: "Main",
@@ -207,17 +209,13 @@ func TestOwnBalanceParsed(t *testing.T) {
 // none ever learned.
 func rateStub(t *testing.T, rate float64, ok bool) {
 	t.Helper()
-	old := cnyPerUSD
-	cnyPerUSD = func() (float64, bool) { return rate, ok }
-	t.Cleanup(func() { cnyPerUSD = old })
+	t.Cleanup(balance.SetCNYPerUSD(func() (float64, bool) { return rate, ok }))
 }
 
 // clockStub holds the clock a balance typed is counted by.
 func clockStub(t *testing.T, now time.Time) {
 	t.Helper()
-	old := ownNow
-	ownNow = func() time.Time { return now }
-	t.Cleanup(func() { ownNow = old })
+	t.Cleanup(balance.SetOwnNow(func() time.Time { return now }))
 }
 
 // A balance typed in yuan (tenacious_eagle_96548 on Discord) is counted
@@ -227,7 +225,7 @@ func clockStub(t *testing.T, now time.Time) {
 // or a guess. With nothing spent yet, it needs no rate.
 func TestTypedBalanceInYuan(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	spentStub(t, map[string]float64{keyID("sk-cny"): 2})
 	if err := Save(Provider{ID: "cnrelay", Name: "CN Relay", Chat: "http://127.0.0.1:1/v1", Key: "sk-cny",
 		Keys: []KeyAccount{{Name: "Fresh", Key: "sk-fresh"}}}); err != nil {
@@ -284,7 +282,7 @@ func TestTypedBalanceInYuan(t *testing.T) {
 // not UTC's, is the one that counts.
 func TestTypedBalanceRefills(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	asked := spentStub(t, map[string]float64{keyID("sk-r"): 3})
 	if err := Save(Provider{ID: "monthly", Name: "Monthly", Chat: "http://127.0.0.1:1/v1", Key: "sk-r"}); err != nil {
 		t.Fatal(err)
@@ -342,7 +340,7 @@ func TestTypedBalanceRefills(t *testing.T) {
 		t.Fatalf("no refill: %+v", e)
 	}
 	// refused: a refill that isn't one; one for a key with no balance
-	for _, bad := range []Refill{{RefillMonth, 0}, {RefillMonth, 32}, {RefillWeek, 8}, {"year", 1}, {RefillDay, 1}} {
+	for _, bad := range []Refill{{Every: RefillMonth, Day: 0}, {Every: RefillMonth, Day: 32}, {Every: RefillWeek, Day: 8}, {Every: "year", Day: 1}, {Every: RefillDay, Day: 1}} {
 		if err := SetKeyBalanceRefill("monthly", keyID("sk-r"), &bad); err == nil {
 			t.Errorf("%+v taken", bad)
 		}
@@ -350,7 +348,7 @@ func TestTypedBalanceRefills(t *testing.T) {
 	if err := Save(Provider{ID: "keyless", Name: "Keyless", Chat: "http://127.0.0.1:1/v1", Key: "sk-none"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetKeyBalanceRefill("keyless", keyID("sk-none"), &Refill{RefillMonth, 1}); err == nil {
+	if err := SetKeyBalanceRefill("keyless", keyID("sk-none"), &Refill{Every: RefillMonth, Day: 1}); err == nil {
 		t.Error("a refill for a key with no balance typed")
 	}
 }
@@ -361,7 +359,7 @@ func TestTypedBalanceRefills(t *testing.T) {
 // counted from the midnight just past and the next is the one after.
 func TestTypedBalanceRefillsDaily(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	asked := spentStub(t, map[string]float64{keyID("sk-d"): 2})
 	if err := Save(Provider{ID: "daily", Name: "Daily", Chat: "http://127.0.0.1:1/v1", Key: "sk-d"}); err != nil {
 		t.Fatal(err)
@@ -409,23 +407,23 @@ func TestRefillDays(t *testing.T) {
 		now        time.Time
 		last, next time.Time
 	}{
-		{Refill{RefillMonth, 1}, at(2026, 11, 8, 10), at(2026, 11, 1, 0), at(2026, 12, 1, 0)},
-		{Refill{RefillMonth, 1}, at(2026, 11, 1, 0), at(2026, 11, 1, 0), at(2026, 12, 1, 0)},
-		{Refill{RefillMonth, 15}, at(2026, 11, 8, 10), at(2026, 10, 15, 0), at(2026, 11, 15, 0)},
-		{Refill{RefillMonth, 31}, at(2027, 3, 5, 0), at(2027, 2, 28, 0), at(2027, 3, 31, 0)},
-		{Refill{RefillMonth, 31}, at(2028, 3, 5, 0), at(2028, 2, 29, 0), at(2028, 3, 31, 0)},
-		{Refill{RefillMonth, 31}, at(2026, 12, 31, 12), at(2026, 12, 31, 0), at(2027, 1, 31, 0)},
-		{Refill{RefillMonth, 5}, at(2027, 1, 3, 0), at(2026, 12, 5, 0), at(2027, 1, 5, 0)},
+		{Refill{Every: RefillMonth, Day: 1}, at(2026, 11, 8, 10), at(2026, 11, 1, 0), at(2026, 12, 1, 0)},
+		{Refill{Every: RefillMonth, Day: 1}, at(2026, 11, 1, 0), at(2026, 11, 1, 0), at(2026, 12, 1, 0)},
+		{Refill{Every: RefillMonth, Day: 15}, at(2026, 11, 8, 10), at(2026, 10, 15, 0), at(2026, 11, 15, 0)},
+		{Refill{Every: RefillMonth, Day: 31}, at(2027, 3, 5, 0), at(2027, 2, 28, 0), at(2027, 3, 31, 0)},
+		{Refill{Every: RefillMonth, Day: 31}, at(2028, 3, 5, 0), at(2028, 2, 29, 0), at(2028, 3, 31, 0)},
+		{Refill{Every: RefillMonth, Day: 31}, at(2026, 12, 31, 12), at(2026, 12, 31, 0), at(2027, 1, 31, 0)},
+		{Refill{Every: RefillMonth, Day: 5}, at(2027, 1, 3, 0), at(2026, 12, 5, 0), at(2027, 1, 5, 0)},
 		// 2026-11-08 is a Sunday
-		{Refill{RefillWeek, 1}, at(2026, 11, 8, 10), at(2026, 11, 2, 0), at(2026, 11, 9, 0)},
-		{Refill{RefillWeek, 7}, at(2026, 11, 8, 10), at(2026, 11, 8, 0), at(2026, 11, 15, 0)},
-		{Refill{RefillWeek, 5}, at(2026, 11, 8, 10), at(2026, 11, 6, 0), at(2026, 11, 13, 0)},
+		{Refill{Every: RefillWeek, Day: 1}, at(2026, 11, 8, 10), at(2026, 11, 2, 0), at(2026, 11, 9, 0)},
+		{Refill{Every: RefillWeek, Day: 7}, at(2026, 11, 8, 10), at(2026, 11, 8, 0), at(2026, 11, 15, 0)},
+		{Refill{Every: RefillWeek, Day: 5}, at(2026, 11, 8, 10), at(2026, 11, 6, 0), at(2026, 11, 13, 0)},
 		// each day (Kelen_Yc on X): the midnight before, the one after,
 		// across a month's and a year's end
-		{Refill{RefillDay, 0}, at(2026, 11, 8, 10), at(2026, 11, 8, 0), at(2026, 11, 9, 0)},
-		{Refill{RefillDay, 0}, at(2026, 11, 8, 0), at(2026, 11, 8, 0), at(2026, 11, 9, 0)},
-		{Refill{RefillDay, 0}, at(2026, 11, 30, 23), at(2026, 11, 30, 0), at(2026, 12, 1, 0)},
-		{Refill{RefillDay, 0}, at(2026, 12, 31, 23), at(2026, 12, 31, 0), at(2027, 1, 1, 0)},
+		{Refill{Every: RefillDay, Day: 0}, at(2026, 11, 8, 10), at(2026, 11, 8, 0), at(2026, 11, 9, 0)},
+		{Refill{Every: RefillDay, Day: 0}, at(2026, 11, 8, 0), at(2026, 11, 8, 0), at(2026, 11, 9, 0)},
+		{Refill{Every: RefillDay, Day: 0}, at(2026, 11, 30, 23), at(2026, 11, 30, 0), at(2026, 12, 1, 0)},
+		{Refill{Every: RefillDay, Day: 0}, at(2026, 12, 31, 23), at(2026, 12, 31, 0), at(2027, 1, 1, 0)},
 	} {
 		if l, n := c.r.Last(c.now), c.r.Next(c.now); !l.Equal(c.last) || !n.Equal(c.next) {
 			t.Errorf("%+v at %v: last %v next %v, want %v and %v", c.r, c.now, l, n, c.last, c.next)
@@ -460,8 +458,8 @@ func TestOwnBalanceParsedInYuanAndRefill(t *testing.T) {
 			t.Errorf("%q taken", in)
 		}
 	}
-	for in, want := range map[string]Refill{"monthly": {RefillMonth, 1}, "monthly:15": {RefillMonth, 15}, "weekly": {RefillWeek, 1},
-		"weekly:fri": {RefillWeek, 5}, "weekly:Sunday": {RefillWeek, 7}, "weekly:3": {RefillWeek, 3}, "daily": {RefillDay, 0}, "Day": {RefillDay, 0}} {
+	for in, want := range map[string]Refill{"monthly": {Every: RefillMonth, Day: 1}, "monthly:15": {Every: RefillMonth, Day: 15}, "weekly": {Every: RefillWeek, Day: 1},
+		"weekly:fri": {Every: RefillWeek, Day: 5}, "weekly:Sunday": {Every: RefillWeek, Day: 7}, "weekly:3": {Every: RefillWeek, Day: 3}, "daily": {Every: RefillDay, Day: 0}, "Day": {Every: RefillDay, Day: 0}} {
 		if r, err := ParseRefill(in); err != nil || r == nil || *r != want {
 			t.Errorf("%q: %+v %v, want %+v", in, r, err, want)
 		}
@@ -477,11 +475,11 @@ func TestOwnBalanceParsedInYuanAndRefill(t *testing.T) {
 			t.Errorf("%q taken", in)
 		}
 	}
-	n := normalKeyOwnBalances(map[string]OwnBalance{"a": {USD: 5, Refill: &Refill{"year", 1}}, "b": {USD: 5, Refill: &Refill{RefillDay, 0}}})
+	n := normalKeyOwnBalances(map[string]OwnBalance{"a": {USD: 5, Refill: &Refill{Every: "year", Day: 1}}, "b": {USD: 5, Refill: &Refill{Every: RefillDay, Day: 0}}})
 	if n["a"].USD != 5 || n["a"].Refill != nil {
 		t.Errorf("a refill that isn't one, written by hand: %+v", n)
 	}
-	if n["b"].Refill == nil || *n["b"].Refill != (Refill{RefillDay, 0}) {
+	if n["b"].Refill == nil || *n["b"].Refill != (Refill{Every: RefillDay, Day: 0}) {
 		t.Errorf("a daily refill was dropped as read back: %+v", n["b"])
 	}
 }
@@ -491,7 +489,7 @@ func TestOwnBalanceParsedInYuanAndRefill(t *testing.T) {
 func spendAt(t *testing.T, calls map[time.Time]float64) {
 	t.Helper()
 	t.Cleanup(SetKeySpent(func(_ string, start time.Time) float64 {
-		n, sum := ownNow(), 0.0
+		n, sum := balance.OwnNow(), 0.0
 		for at, usd := range calls {
 			if !at.Before(start) && !at.After(n) {
 				sum += usd
@@ -509,7 +507,7 @@ func spendAt(t *testing.T, calls map[time.Time]float64) {
 // and UTC, so the local day ends it, not UTC's.
 func TestTypedBalanceExpires(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	rateStub(t, 7, true)
 	if err := Save(Provider{ID: "gift", Name: "Gift", Chat: "http://127.0.0.1:1/v1", Key: "sk-g"}); err != nil {
 		t.Fatal(err)
@@ -686,7 +684,7 @@ func TestExpiringParsed(t *testing.T) {
 // grant left unspent never reaches the rest.
 func TestTypedBalanceGrantsSoonestFirst(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	if err := Save(Provider{ID: "promo", Name: "Promo", Chat: "http://127.0.0.1:1/v1", Key: "sk-p"}); err != nil {
 		t.Fatal(err)
 	}
@@ -751,7 +749,7 @@ func TestTypedBalanceGrantsSoonestFirst(t *testing.T) {
 // written.
 func TestTypedBalanceGrantsEdited(t *testing.T) {
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	spendAt(t, nil)
 	if err := Save(Provider{ID: "promo", Name: "Promo", Chat: "http://127.0.0.1:1/v1", Key: "sk-p"}); err != nil {
 		t.Fatal(err)
@@ -870,7 +868,7 @@ func TestTypedBalanceOneGrantMigrated(t *testing.T) {
 
 	// counted as v0.1.3305 counted it: $2 spent of 10 and 5 that expires
 	probeSandbox(t)
-	probeLocal = false
+	balance.SetProbeLocal(false)
 	at := func(d, h int) time.Time { return time.Date(2026, 11, d, h, 0, 0, 0, time.UTC) }
 	spendAt(t, map[time.Time]float64{at(2, 10): 2})
 	clockStub(t, at(3, 9))

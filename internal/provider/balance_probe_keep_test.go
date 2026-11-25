@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/balance"
 )
 
 // usageRelay answers /v1/usage with a balance for sk-k and counts the asks.
@@ -25,9 +27,7 @@ func usageRelay(t *testing.T, asked *atomic.Int32) *httptest.Server {
 
 // restart is what a new run of magpie starts with: nothing in memory.
 func restart() {
-	probed.Lock()
-	probed.m = nil
-	probed.Unlock()
+	balance.ResetProbed()
 }
 
 // What was found is kept on disk: after a restart the relay is not asked

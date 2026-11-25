@@ -2,135 +2,29 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/balance"
 )
 
-// A relay added by hand, with no Balance URL, is asked where relays tell a
-// key its balance: a sub2api relay's /v1/usage, then a new-api (one-api)
-// relay's /api/usage/token, both with the key alone. A relay imported from
-// its own site names its query; one typed in had none, so its balance
-// showed nowhere until the user found the field at the foot of the form
-// (小鱼 of yylx.io, 11-05: deleted and imported again, it worked).
-//
-// What is found is kept for the origin and key, for balanceProbeHit, and
-// then looked for again, so a relay that moved to other software is not
-// read at a query that now means something else; finding nothing is kept
-// for balanceProbeMiss.
-var balanceProbes = []string{sub2APIKeyUsage, newAPIKeyUsage}
-
-// balanceProbeDown is how long a relay that couldn't be reached at all
-// is left before it is looked at again.
 const (
-	balanceProbeHit  = 24 * time.Hour
-	balanceProbeMiss = 6 * time.Hour
-	balanceProbeDown = 5 * time.Minute
+	balanceProbeHit      = balance.ProbeHitTTL
+	balanceProbeMiss     = balance.ProbeMissTTL
+	balanceProbeDown     = balance.ProbeDownTTL
+	errBalanceUndetected = balance.ErrUndetected
 )
 
-type probeFound struct {
-	url   string    // "" when neither query told a balance
-	until time.Time // when it is looked for again
-}
+func probesPath() string           { return balance.ProbesPath(histDir()) }
+func hostOf(raw string) string     { return balance.HostOf(raw) }
+func hostnameOf(raw string) string { return balance.HostnameOf(raw) }
 
-// probeLocal lets a test's relay on loopback be looked at.
-var probeLocal bool
-
-var probed struct {
-	sync.Mutex
-	m map[string]probeFound
-}
-
-// What was found, or not found, is kept in balance-probes.json beside
-// providers.json, so a restart does not ask every relay again: an entry
-// holds until its time (balanceProbeHit, balanceProbeMiss), and the key
-// is only a hash of the origins and the key.
-type probeSaved struct {
-	URL   string    `json:"url,omitempty"`
-	Until time.Time `json:"until"`
-}
-
-func probesPath() string { return filepath.Join(filepath.Dir(Path()), "balance-probes.json") }
-
-// probedLocked is the map, read from the file the first time. A file that
-// can't be read or doesn't parse is no entries: the relays are asked again.
-// The caller holds probed.
-func probedLocked() map[string]probeFound {
-	if probed.m != nil {
-		return probed.m
-	}
-	probed.m = map[string]probeFound{}
-	var saved map[string]probeSaved
-	if b, err := os.ReadFile(probesPath()); err == nil && json.Unmarshal(b, &saved) == nil {
-		for k, v := range saved {
-			if v.Until.After(time.Now()) {
-				probed.m[k] = probeFound{v.URL, v.Until}
-			}
-		}
-	}
-	return probed.m
-}
-
-// saveProbedLocked writes the entries still holding, for the next start.
-// The caller holds probed.
-func saveProbedLocked() {
-	saved := map[string]probeSaved{}
-	for k, v := range probed.m {
-		if v.until.After(time.Now()) {
-			saved[k] = probeSaved{v.url, v.until}
-		}
-	}
-	b, err := json.Marshal(saved)
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(probesPath()), 0o700)
-	_ = writeFileAtomic(probesPath(), b)
-}
-
-// ForgetBalanceProbe drops what was found for p, so its balance is looked
-// for again at the next read (the editor's Check balance).
-func ForgetBalanceProbe(p Provider) {
-	p = keyQueryOf(p)
-	if !probesBalance(p) {
-		return
-	}
-	probed.Lock()
-	delete(probedLocked(), balanceProbeKey(probeOrigins(p), p.Key))
-	saveProbedLocked()
-	probed.Unlock()
-	ForgetBalances()
-}
-
-// errBalanceUndetected is the card of a relay looked at, with neither
-// query telling a balance. It is not a balance of 0, and the editor has
-// the Balance URL for one of its own.
-const errBalanceUndetected = "no balance query found at this address: give its Balance URL in the provider's settings"
-
-// balanceUndetected says p was looked at and no query told a balance.
-func balanceUndetected(p Provider) bool {
-	if !probesBalance(p) {
-		return false
-	}
-	probed.Lock()
-	defer probed.Unlock()
-	f, ok := probedLocked()[balanceProbeKey(probeOrigins(p), p.Key)]
-	return ok && f.url == "" && time.Now().Before(f.until)
-}
-
-// balanceProbeKey is what a probe is kept by: the origins and the key
-// (hashed, never kept as it is).
 func balanceProbeKey(origins []string, key string) string {
-	return strings.Join(origins, " ") + " " + keyTag("probe", key)
+	return balance.ProbeKey(origins, keyTag("probe", key))
 }
 
-// probesBalance reports whether a key can use automatic relay balance discovery.
 func probesBalance(p Provider) bool {
 	if p.NoBalanceProbe || p.Account != nil || p.IsRemoteMagpie() || p.Key == "" || strings.TrimSpace(p.BalanceURL) != "" {
 		return false
@@ -141,47 +35,14 @@ func probesBalance(p Provider) bool {
 	return len(probeOrigins(p)) > 0
 }
 
-// noProbeHosts are hosted gateways that do not expose a relay's balance
-// or group-rate API.
-var noProbeHosts = []string{"opencode.ai", "api.cline.bot"}
-
-// probeOrigins are the scheme and host of each base the provider names,
-// each once, leaving out a vendor's own host and a local one.
 func probeOrigins(p Provider) []string {
-	var out []string
-	for _, raw := range []string{p.Chat, p.Responses, p.Anthropic} {
-		u, err := url.Parse(strings.TrimSpace(raw))
-		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-			continue
-		}
-		if notProbed(u.Hostname()) {
-			continue
-		}
-		o := u.Scheme + "://" + strings.ToLower(u.Host)
-		if !contains(out, o) {
-			out = append(out, o)
-		}
-	}
-	return out
+	return balance.ProbeOrigins([]string{p.Chat, p.Responses, p.Anthropic}, notProbed)
 }
 
-// notProbed is a host never asked a relay's query: this computer, or a
-// host a vendor's or a local server's preset names.
 func notProbed(host string) bool {
-	host = strings.ToLower(host)
-	if !probeLocal && (isLoopback(host) || strings.HasSuffix(host, ".localhost")) {
-		return true
-	}
-	if contains(noProbeHosts, host) {
-		return true
-	}
-	return presetHosts()[host]
+	return balance.NotProbed(host, presetHosts(), isLoopback)
 }
 
-// presetHosts are the hostnames, lowered, that a vendor's or a local
-// server's preset names. The presets never change, and gathering their
-// bases again for every provider of every Providers poll was 3.5 MB of
-// what forty polls allocated with real accounts.
 var presetHosts = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for _, d := range presets {
@@ -194,7 +55,7 @@ var presetHosts = sync.OnceValue(func() map[string]bool {
 		}
 		for _, b := range bases {
 			if b != "" {
-				if h := strings.ToLower(hostnameOf(b)); h != "" {
+				if h := strings.ToLower(balance.HostnameOf(b)); h != "" {
 					out[h] = true
 				}
 			}
@@ -203,55 +64,33 @@ var presetHosts = sync.OnceValue(func() map[string]bool {
 	return out
 })
 
-func hostOf(raw string) string     { return hostParts(raw).host }
-func hostnameOf(raw string) string { return hostParts(raw).name }
-
-// hostParts are raw's host (port kept, lowered: hostOf) and hostname,
-// parsed once per URL.
-func hostParts(raw string) parsedHost {
-	hostnames.Lock()
-	h, ok := hostnames.m[raw]
-	hostnames.Unlock()
-	if ok {
-		return h
+// ForgetBalanceProbe drops what was found for p, so its balance is looked for
+// again at the next read.
+func ForgetBalanceProbe(p Provider) {
+	p = keyQueryOf(p)
+	if !probesBalance(p) {
+		return
 	}
-	if u, err := url.Parse(raw); err == nil {
-		h = parsedHost{strings.ToLower(u.Host), u.Hostname()}
-	}
-	hostnames.Lock()
-	if hostnames.m == nil || len(hostnames.m) >= 512 {
-		hostnames.m = map[string]parsedHost{}
-	}
-	hostnames.m[raw] = h
-	hostnames.Unlock()
-	return h
+	balance.ForgetProbe(histDir(), balanceProbeKey(probeOrigins(p), p.Key))
+	ForgetBalances()
 }
 
-type parsedHost struct{ host, name string }
-
-// hostnames are the base URLs hostParts has parsed: the provider list
-// asks every provider's on each poll (hostnameOf, hostOf), and parsing them again was ~0.4 MB
-// of its garbage an ask. A URL's hostname is the same every time.
-var hostnames struct {
-	sync.Mutex
-	m map[string]parsedHost
+func balanceUndetected(p Provider) bool {
+	if !probesBalance(p) {
+		return false
+	}
+	return balance.Undetected(histDir(), balanceProbeKey(probeOrigins(p), p.Key))
 }
 
-// probedBalanceURL is the query found for p, without asking: "" when none
-// was found or none was looked for yet.
 func probedBalanceURL(p Provider) string {
 	if !probesBalance(p) {
 		return ""
 	}
-	probed.Lock()
-	defer probed.Unlock()
-	return probedLocked()[balanceProbeKey(probeOrigins(p), p.Key)].url
+	return balance.ProbedURL(histDir(), balanceProbeKey(probeOrigins(p), p.Key))
 }
 
-// BalanceFound is the balance query magpie found for p by itself, with
-// its field ("" when none was found yet), and whether p is one it looks
-// for at all: a relay added by hand with no Balance URL. The editor shows
-// it, so a wrong amount can be put right with a Balance URL of the user's.
+// BalanceFound is the balance query magpie found for p by itself, with its
+// field ("" when none was found yet), and whether p is eligible for probing.
 func BalanceFound(p Provider) (u, field string, looked bool) {
 	p = keyQueryOf(p)
 	if !probesBalance(p) {
@@ -264,8 +103,7 @@ func BalanceFound(p Provider) (u, field string, looked bool) {
 	return u, field, true
 }
 
-// BalanceProbeState says whether magpie looks for p's balance query (the
-// off switch aside, so the editor can offer to turn it on again), and
+// BalanceProbeState says whether magpie looks for p's balance query and
 // whether it looked and found none.
 func BalanceProbeState(p Provider) (eligible, undetected bool) {
 	p = keyQueryOf(p)
@@ -277,64 +115,13 @@ func BalanceProbeState(p Provider) (eligible, undetected bool) {
 	return true, !off && balanceUndetected(p)
 }
 
-// probeBalance looks for p's balance query, asking each origin's relay
-// queries in turn, and is what was found (false: none told a balance).
-// A query that answers 200 with its field read is the one; a failure to
-// reach the relay is not kept, so the next read looks again.
 func probeBalance(ctx context.Context, p Provider) (string, bool) {
 	origins := probeOrigins(p)
-	k := balanceProbeKey(origins, p.Key)
-	probed.Lock()
-	f, seen := probedLocked()[k]
-	probed.Unlock()
-	if seen && time.Now().Before(f.until) {
-		return f.url, f.url != ""
-	}
-	found, reached, refused := "", false, false
-	for _, o := range origins {
-		for _, path := range balanceProbes {
-			ok, code := askProbe(ctx, p, o+path)
-			reached = reached || code != 0
-			if o+path == f.url && (code == http.StatusUnauthorized || code == http.StatusForbidden) {
-				refused = true
-			}
-			if ok {
-				found = o + path
-				break
-			}
-		}
-		if found != "" {
-			break
-		}
-	}
-	if ctx.Err() != nil {
-		return "", false // cut short: nothing learnt
-	}
-	wait := balanceProbeMiss
-	switch {
-	case found != "":
-		wait = balanceProbeHit
-	case f.url != "" && (refused || !reached):
-		// the query found before turned the key away, or the relay is
-		// down: still its query, where the card says what went wrong
-		found, wait = f.url, balanceProbeDown
-		if refused {
-			wait = balanceProbeHit
-		}
-	case !reached:
-		wait = balanceProbeDown
-	}
-	probed.Lock()
-	probedLocked()[k] = probeFound{found, time.Now().Add(wait)}
-	if wait != balanceProbeDown {
-		saveProbedLocked() // a relay that was down is asked again at once
-	}
-	probed.Unlock()
-	return found, found != ""
+	return balance.ProbeBalance(ctx, histDir(), balanceProbeKey(origins, p.Key), origins, func(ctx context.Context, raw string) (bool, int) {
+		return askProbe(ctx, p, raw)
+	})
 }
 
-// askProbe asks one relay query as balanceRead asks it, and is whether it
-// told a balance, and the status the relay answered with (0: none).
 func askProbe(ctx context.Context, p Provider, raw string) (ok bool, code int) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
@@ -344,7 +131,7 @@ func askProbe(ctx context.Context, p Provider, raw string) (ok bool, code int) {
 		req.Header.Set(k, v)
 	}
 	for k, v := range p.SentHeaders(ctx) {
-		req.Header.Set(k, withBalanceKey(v, p.Key, false))
+		req.Header.Set(k, balance.WithKey(v, p.Key, false))
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := Keyed(http.DefaultClient).Do(req)
@@ -358,6 +145,6 @@ func askProbe(ctx context.Context, p Provider, raw string) (ok bool, code int) {
 	}
 	q := p
 	q.BalanceURL, q.BalancePath = raw, ""
-	amount, err := readBalancePath(b, balancePathOf(q))
+	amount, err := balance.ReadPath(b, balancePathOf(q))
 	return err == nil && amount != "", res.StatusCode
 }
