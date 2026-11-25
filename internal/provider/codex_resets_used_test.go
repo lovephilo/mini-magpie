@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -25,9 +26,9 @@ import (
 func TestResetUsesKept(t *testing.T) {
 	signIn(t)
 	rememberLogins(true) // the account kept, as the Usage page lists it
-	old, oldUntil := expiring.next, expiring.until
-	expiring.next, expiring.until = map[string]time.Time{}, map[string]time.Time{}
-	t.Cleanup(func() { expiring.next, expiring.until = old, oldUntil })
+	old, oldUntil := codex.DefaultExpiring.Next, codex.DefaultExpiring.Until
+	codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = map[string]time.Time{}, map[string]time.Time{}
+	t.Cleanup(func() { codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = old, oldUntil })
 	soon := time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)
 	var weekUsed atomic.Int32
 	weekUsed.Store(35)
@@ -189,7 +190,7 @@ func TestResetUsesUnreadableKeptAside(t *testing.T) {
 		t.Fatalf("after a use: %+v", got)
 	}
 	// an old one goes on the next write
-	old := []ResetUse{{User: "me@example.com", At: time.Now().Add(-resetsUsedKeep - time.Hour), Why: ResetUsedWeek}}
+	old := []ResetUse{{User: "me@example.com", At: time.Now().Add(-codex.ResetsUsedKeep - time.Hour), Why: ResetUsedWeek}}
 	b, _ := json.Marshal(old)
 	os.WriteFile(p, b, 0o600)
 	noteResetUsed("me@example.com", ResetUsedExpiring, ResetOutcome{Code: "reset", Windows: 1})

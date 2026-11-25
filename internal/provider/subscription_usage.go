@@ -542,7 +542,9 @@ type accountStatusError struct {
 	body       []byte        // the start of what it answered (accountJSON)
 }
 
-func (e *accountStatusError) Error() string { return http.StatusText(e.status) }
+func (e *accountStatusError) Error() string    { return http.StatusText(e.status) }
+func (e *accountStatusError) HTTPStatus() int  { return e.status }
+func (e *accountStatusError) HTTPBody() []byte { return e.body }
 
 func readNow(q SubscriptionQuota) SubscriptionQuota {
 	if q.Error == "" && q.AsOf == nil && q.ReadAt == nil && (len(q.Windows) > 0 || q.Balance != "") {

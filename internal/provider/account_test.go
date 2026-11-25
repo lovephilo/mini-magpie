@@ -14,6 +14,7 @@ import (
 
 	"github.com/lovephilo/mini-magpie/internal/codexcat"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
+	codexpkg "github.com/lovephilo/mini-magpie/internal/provider/codex"
 )
 
 // fakeJWT is a token whose payload is the given claims; nobody checks the
@@ -74,13 +75,13 @@ func isolate(t testing.TB) {
 	t.Cleanup(func() { endReadsOut(t, "after the test") })
 	// nor Codex's keychain item (#2367): a test's has nothing in it,
 	// whatever the system
-	oldCodexKeychain, oldCodexHere := codexKeychain, codexKeychainHere
-	codexKeychain = &fakeKeychain{}
+	oldCodexKeychain, oldCodexHere := codexpkg.ActiveKeychain, codexpkg.KeychainHere
+	codexpkg.ActiveKeychain = &fakeKeychain{}
 	resetCodexKeychain()
 	// a test's keychain answers at once: however loaded the machine, a
 	// read isn't taken for one waiting on a prompt
-	oldHold := keychainHold
-	keychainHold = time.Minute
+	oldHold := codexpkg.KeychainHold
+	codexpkg.KeychainHold = time.Minute
 	// nor an account's allowance another test read, which LoginUsage and
 	// the Usage page share
 	loginUsageCache.Lock()
@@ -94,8 +95,8 @@ func isolate(t testing.TB) {
 	codexSavedAsked.m = map[string]time.Time{}
 	codexSavedAsked.Unlock()
 	t.Cleanup(func() {
-		codexKeychain, codexKeychainHere = oldCodexKeychain, oldCodexHere
-		keychainHold = oldHold
+		codexpkg.ActiveKeychain, codexpkg.KeychainHere = oldCodexKeychain, oldCodexHere
+		codexpkg.KeychainHold = oldHold
 		resetCodexKeychain()
 	})
 }

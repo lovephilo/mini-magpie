@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -144,13 +145,13 @@ func TestAutoResetKeptPastRestart(t *testing.T) {
 	if err := SetCodexAutoReset("me@example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	a := &autoReset
+	a := &codex.DefaultAutoReset
 	a.Lock()
-	a.path = "" // read afresh
-	a.load()
-	a.spent["me@example.com"] = autoResetSpent{Until: time.Now().Add(72 * time.Hour), At: time.Now().Add(-time.Hour), Out: ResetOutcome{Code: "reset", Windows: 2}}
-	a.save()
-	a.path = "" // as a new magpie would
+	a.Path = "" // read afresh
+	a.Load()
+	a.Spent["me@example.com"] = autoResetSpent{Until: time.Now().Add(72 * time.Hour), At: time.Now().Add(-time.Hour), Out: ResetOutcome{Code: "reset", Windows: 2}}
+	a.Save()
+	a.Path = "" // as a new magpie would
 	a.Unlock()
 	fakeCodexResets(t, 1, nil) // would say the week is not used up, if asked
 	out, err := AutoUseCodexReset(t.Context(), "me@example.com")
@@ -158,7 +159,7 @@ func TestAutoResetKeptPastRestart(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 	a.Lock()
-	_, kept := a.spent["me@example.com"]
+	_, kept := a.Spent["me@example.com"]
 	a.Unlock()
 	if !kept {
 		t.Fatal("what was spent was forgotten")
@@ -175,15 +176,15 @@ func TestAutoResetUnreadableKeptAside(t *testing.T) {
 	if err := SetCodexAutoReset("me@example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	p := autoReset.where()
+	p := codex.DefaultAutoReset.Where()
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	bad := strings.Repeat("\x00", 64) // what a hard power-off left of #1505's files
 	if err := os.WriteFile(p, []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := &autoReset
+	a := &codex.DefaultAutoReset
 	a.Lock()
-	a.path = "" // read afresh, as a new magpie would
+	a.Path = "" // read afresh, as a new magpie would
 	a.Unlock()
 
 	consumed := fakeWeekUsedUp(t)
@@ -200,9 +201,9 @@ func TestAutoResetUnreadableKeptAside(t *testing.T) {
 	}
 	// and the use itself is kept: read afresh, no second one this week
 	a.Lock()
-	a.path = "" // as a new magpie would
-	a.load()
-	_, ok := a.spent["me@example.com"]
+	a.Path = "" // as a new magpie would
+	a.Load()
+	_, ok := a.Spent["me@example.com"]
 	a.Unlock()
 	if !ok {
 		t.Fatal("what was spent was forgotten")
@@ -251,14 +252,14 @@ func fakeWeekUsedUp(t *testing.T) *atomic.Int32 {
 // unreadableAutoReset leaves codex-autoreset.json as #1505's crash left
 // its files, zeroed at full length, for a new magpie to read.
 func unreadableAutoReset(t *testing.T) {
-	p := autoReset.where()
+	p := codex.DefaultAutoReset.Where()
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	if err := os.WriteFile(p, make([]byte, 64), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	autoReset.Lock()
-	autoReset.path = ""
-	autoReset.Unlock()
+	codex.DefaultAutoReset.Lock()
+	codex.DefaultAutoReset.Path = ""
+	codex.DefaultAutoReset.Unlock()
 }
 
 // A codex-autoreset.json that can't be read is not "none spent" (#2017):
@@ -314,17 +315,17 @@ func TestAutoResetNothingKnownSpendsNone(t *testing.T) {
 		if _, err := AutoUseCodexReset(t.Context(), "me@example.com"); err != nil {
 			t.Fatal(err)
 		}
-		autoReset.Lock()
-		autoReset.path = "" // as a new magpie would
-		autoReset.Unlock()
+		codex.DefaultAutoReset.Lock()
+		codex.DefaultAutoReset.Path = "" // as a new magpie would
+		codex.DefaultAutoReset.Unlock()
 	}
 	if consumed.Load() != 0 {
 		t.Fatalf("spent %d resets with nothing known of the week", consumed.Load())
 	}
-	autoReset.Lock()
-	autoReset.load()
-	s := autoReset.spent[autoResetAny]
-	autoReset.Unlock()
+	codex.DefaultAutoReset.Lock()
+	codex.DefaultAutoReset.Load()
+	s := codex.DefaultAutoReset.Spent[autoResetAny]
+	codex.DefaultAutoReset.Unlock()
 	if d := time.Until(s.Until); d < 6*24*time.Hour || d > autoResetWeek {
 		t.Fatalf("held off until %v", s.Until)
 	}

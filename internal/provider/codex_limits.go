@@ -2,7 +2,6 @@ package provider
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -158,23 +157,6 @@ func heardAllowance(a Allowance, heard []CodexLimit) Allowance {
 		}
 	}
 	return out
-}
-
-// CodexGoesOnCredits is whether a ChatGPT account goes on past its
-// allowance on credits, told as Codex reads them (/wham/usage's credits,
-// the x-codex-credits-* headers, a codex.rate_limits event's credits):
-// unlimited, or holding them (has_credits) — a balance said and spent (0
-// or less) is none left, whatever has_credits says. A balance not said,
-// or not a number, is held.
-func CodexGoesOnCredits(has, unlimited bool, balance string) bool {
-	if unlimited {
-		return true
-	}
-	if !has {
-		return false
-	}
-	n, err := strconv.ParseFloat(strings.TrimSpace(balance), 64)
-	return err != nil || n > 0
 }
 
 // NoteCodexCredits keeps what a reply said of the credits of agent's

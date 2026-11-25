@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 )
 
 // fakeKeychain is the system keychain for a test: no test reaches the
@@ -130,7 +132,7 @@ func codexInKeychain(t *testing.T, home, store string) (*fakeKeychain, string) {
 	os.Remove(filepath.Join(dir, "auth.json"))
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = \""+store+"\"\n"), 0o600)
 	k := &fakeKeychain{items: map[string][]byte{codexKeychainAccount(dir): one}}
-	codexKeychain, codexKeychainHere = k, true // isolate puts them back
+	codex.ActiveKeychain, codex.KeychainHere = k, true // isolate puts them back
 	resetCodexKeychain()
 	return k, codexKeychainAccount(dir)
 }
@@ -195,7 +197,7 @@ func TestCodexSignedInInKeychain(t *testing.T) {
 func TestCodexKeychainFallback(t *testing.T) {
 	home := signIn(t)
 	dir := filepath.Join(home, ".codex")
-	codexKeychain, codexKeychainHere = &fakeKeychain{}, true
+	codex.ActiveKeychain, codex.KeychainHere = &fakeKeychain{}, true
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = \"auto\"\n"), 0o600)
 	if _, ok := codexAccount(home); !ok {
 		t.Fatal("auto, no item: auth.json wasn't read")
@@ -206,7 +208,7 @@ func TestCodexKeychainFallback(t *testing.T) {
 		t.Fatal("keyring, no item: auth.json left beside it was taken for the sign-in")
 	}
 	// auto, the keychain refusing: Codex reads the file then too
-	codexKeychain = &fakeKeychain{findErr: errKeychainRefused, items: map[string][]byte{codexKeychainAccount(dir): []byte(`{}`)}}
+	codex.ActiveKeychain = &fakeKeychain{findErr: errKeychainRefused, items: map[string][]byte{codexKeychainAccount(dir): []byte(`{}`)}}
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = \"auto\"\n"), 0o600)
 	resetCodexKeychain()
 	if _, ok := codexAccount(home); !ok {
@@ -312,7 +314,7 @@ func TestCodexStoreNotReadIsLeftAlone(t *testing.T) {
 			t.Errorf("%s: saved", name)
 		}
 	}
-	codexKeychainHere = false
+	codex.KeychainHere = false
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\n"), 0o600)
 	if _, ok := codexAccount(home); ok {
 		t.Error("keychain not read here: read as signed in")
@@ -327,7 +329,7 @@ func TestCodexStoreNotReadIsLeftAlone(t *testing.T) {
 		t.Fatalf("auth.json written: %v", err)
 	}
 
-	codexKeychainHere = true
+	codex.KeychainHere = true
 	os.WriteFile(filepath.Join(dir, "auth.json"), login, 0o600)
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = [\n"), 0o600)
 	if b, ok := CodexSignIn(dir); !ok || string(b) != string(login) {
@@ -366,7 +368,7 @@ func TestCodexKeychainAskedSeldom(t *testing.T) {
 		if _, ok := codexAccount(home); !ok {
 			t.Fatal("not read later")
 		}
-		if b, err := findCodexKeychain(filepath.Join(home, ".codex"), true); err != nil || len(b) == 0 {
+		if b, err := codex.FindKeychain(filepath.Join(home, ".codex"), true); err != nil || len(b) == 0 {
 			t.Fatalf("a read to be spent: %v", err)
 		}
 	}
@@ -380,7 +382,7 @@ func TestCodexKeychainAskedSeldom(t *testing.T) {
 	b, _ := json.Marshal(m)
 	k.set(account, b)
 	ageCodexKeychain(account, time.Hour)
-	if got, err := findCodexKeychain(filepath.Join(home, ".codex"), false); err != nil || !strings.Contains(string(got), "last_refresh") {
+	if got, err := codex.FindKeychain(filepath.Join(home, ".codex"), false); err != nil || !strings.Contains(string(got), "last_refresh") {
 		t.Fatalf("the changed item: %s %v", got, err)
 	}
 	if finds, _ := k.counts(); finds != 2 {
@@ -391,7 +393,7 @@ func TestCodexKeychainAskedSeldom(t *testing.T) {
 	delete(k.items, account)
 	k.mu.Unlock()
 	ageCodexKeychain(account, time.Hour)
-	if _, err := findCodexKeychain(filepath.Join(home, ".codex"), false); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := codex.FindKeychain(filepath.Join(home, ".codex"), false); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("an item gone: %v", err)
 	}
 	if finds, _ := k.counts(); finds != 2 {
@@ -413,11 +415,7 @@ func TestCodexKeychainAskedSeldom(t *testing.T) {
 // ageCodexKeychain has what is kept for account read, and last looked
 // at, ago.
 func ageCodexKeychain(account string, ago time.Duration) {
-	codexKeychainMu.Lock()
-	defer codexKeychainMu.Unlock()
-	r := codexKeychainCache[account]
-	r.at, r.checked = r.at.Add(-ago), r.checked.Add(-ago)
-	codexKeychainCache[account] = r
+	codex.AgeKeychainForTest(account, ago)
 }
 
 // The secret is read with room for the user at macOS' prompts (#2367,
@@ -431,17 +429,17 @@ func TestCodexKeychainPromptWaitedFor(t *testing.T) {
 	k, account := codexInKeychain(t, home, "keyring")
 	gate := make(chan struct{})
 	k.gate = gate
-	defer func(h time.Duration) { keychainHold = h }(keychainHold)
-	keychainHold = 50 * time.Millisecond
+	defer func(h time.Duration) { codex.KeychainHold = h }(codex.KeychainHold)
+	codex.KeychainHold = 50 * time.Millisecond
 
-	if _, err := findCodexKeychain(dir, false); !errors.Is(err, errKeychainWaiting) {
+	if _, err := codex.FindKeychain(dir, false); !errors.Is(err, errKeychainWaiting) {
 		t.Fatalf("a read while the prompt is up: %v", err)
 	}
 	// others, meanwhile: told at once, nothing more put up, and the lock
 	// free (an Excluded, a page, a request)
 	done := make(chan error, 8)
 	for range 8 {
-		go func() { _, err := findCodexKeychain(dir, false); done <- err }()
+		go func() { _, err := codex.FindKeychain(dir, false); done <- err }()
 	}
 	for range 8 {
 		select {
@@ -456,16 +454,14 @@ func TestCodexKeychainPromptWaitedFor(t *testing.T) {
 	if _, _, err := readCodexLogin(dir, false); !codexKeychainUnread(err) || !strings.Contains(err.Error(), "waiting for an answer") {
 		t.Fatalf("readCodexLogin while the prompt is up: %v", err)
 	}
-	codexKeychainMu.Lock()
-	ask := codexKeychainAsks[account]
-	codexKeychainMu.Unlock()
-	if ask == nil {
+	askDone := codex.KeychainAskDoneForTest(account)
+	if askDone == nil {
 		t.Fatal("no read in flight")
 	}
 	// the user allows, however late
 	close(gate)
-	<-ask.done
-	if b, err := findCodexKeychain(dir, false); err != nil || !strings.Contains(string(b), "agent_identity") {
+	<-askDone
+	if b, err := codex.FindKeychain(dir, false); err != nil || !strings.Contains(string(b), "agent_identity") {
 		t.Fatalf("after the Allow: %s %v", b, err)
 	}
 	if finds, _ := k.counts(); finds != 1 {
@@ -576,11 +572,11 @@ func TestCodexSignInKnown(t *testing.T) {
 	os.Remove(auth)
 	check("logged out", false, true)
 
-	codexKeychain, codexKeychainHere = &fakeKeychain{}, true
+	codex.ActiveKeychain, codex.KeychainHere = &fakeKeychain{}, true
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\n"), 0o600)
 	resetCodexKeychain()
 	check("keyring, no item", false, true)
-	codexKeychain = &fakeKeychain{findErr: errKeychainRefused, items: map[string][]byte{codexKeychainAccount(dir): []byte(`{}`)}}
+	codex.ActiveKeychain = &fakeKeychain{findErr: errKeychainRefused, items: map[string][]byte{codexKeychainAccount(dir): []byte(`{}`)}}
 	resetCodexKeychain()
 	check("keyring, the keychain refusing", false, false)
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("cli_auth_credentials_store = \"ephemeral\"\n"), 0o600)

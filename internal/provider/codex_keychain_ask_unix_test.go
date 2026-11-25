@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
@@ -38,15 +39,15 @@ echo '    "mdat"<timedate>=0x32303236313031353138333235375A00  "20261015183257Z\
 `
 	testenv.Program(t, filepath.Join(bin, "security"), script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	defer func(w, a time.Duration) { keychainWait, keychainAsk = w, a }(keychainWait, keychainAsk)
+	defer func(w, a time.Duration) { codex.KeychainWait, codex.KeychainAsk = w, a }(codex.KeychainWait, codex.KeychainAsk)
 	k := securityKeychain{}
 	// the user answers after twice the wait a run with no prompt has
-	keychainWait, keychainAsk = time.Second, time.Minute
+	codex.KeychainWait, codex.KeychainAsk = time.Second, time.Minute
 	t.Setenv("FAKE_SECURITY", "slow")
 	if b, err := k.Find(codexKeychainService, "cli|x"); err != nil || string(b) != `{"tokens":{}}` {
 		t.Fatalf("a read the user answered late: %s %v", b, err)
 	}
-	keychainWait = time.Minute
+	codex.KeychainWait = time.Minute
 	t.Setenv("FAKE_SECURITY", "")
 	if d, err := k.Stat(codexKeychainService, "cli|x"); err != nil || !strings.Contains(d, "20261015183257Z") {
 		t.Fatalf("Stat: %q %v", d, err)
@@ -62,7 +63,7 @@ echo '    "mdat"<timedate>=0x32303236313031353138333235375A00  "20261015183257Z\
 		t.Errorf("Stat, missing: %v", err)
 	}
 	// no answer at all
-	keychainAsk = 300 * time.Millisecond
+	codex.KeychainAsk = 300 * time.Millisecond
 	t.Setenv("FAKE_SECURITY", "hang")
 	if _, err := k.Find(codexKeychainService, "cli|x"); !errors.Is(err, errKeychainNoAnswer) {
 		t.Errorf("Find, no answer: %v", err)

@@ -7,7 +7,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 )
+
+func checkExpiring(e *expiringResets, user string, now time.Time, look func() ([]QuotaWindow, *ResetCredits, error), spend func() (ResetOutcome, error)) (ResetOutcome, error) {
+	return e.Check(user, now, func() ([]codex.Window, *ResetCredits, bool, time.Time, error) {
+		ws, resets, err := look()
+		if err != nil {
+			return nil, nil, false, time.Time{}, err
+		}
+		q := SubscriptionQuota{Windows: ws}
+		return codexWindowsDTO(ws), resets, usedUp(q, now), BackAt(q, now), nil
+	}, spend)
+}
 
 // A reset is spent by itself only within resetLead of running out,
 // and only when the account's windows have something to start again; an
@@ -24,31 +37,31 @@ func TestResetSpentBeforeItRunsOut(t *testing.T) {
 		spend   bool
 		next    time.Duration // when it is read again
 	}{
-		"runs out soon, used":            {week(40), &ResetCredits{Count: 1, Until: at(20 * time.Minute)}, true, resetExpiryClose},
-		"runs out within the hour, used": {week(40), &ResetCredits{Count: 1, Until: at(time.Hour)}, false, resetExpiryClose},
-		"runs out soon, nothing used":    {week(0), &ResetCredits{Count: 1, Until: at(20 * time.Minute)}, false, resetExpiryClose},
-		"on-demand only used":            {[]QuotaWindow{{Span: 30 * 24 * time.Hour, Used: 50, Aside: true}}, &ResetCredits{Count: 1, Until: at(20 * time.Minute)}, false, resetExpiryClose},
-		"runs out tomorrow":              {week(40), &ResetCredits{Count: 1, Until: at(24 * time.Hour)}, false, resetExpiryWatch},
-		"runs out in five hours":         {week(40), &ResetCredits{Count: 1, Until: at(5 * time.Hour)}, false, resetExpiryWatch},
+		"runs out soon, used":            {week(40), &ResetCredits{Count: 1, Until: at(20 * time.Minute)}, true, codex.ResetExpiryClose},
+		"runs out within the hour, used": {week(40), &ResetCredits{Count: 1, Until: at(time.Hour)}, false, codex.ResetExpiryClose},
+		"runs out soon, nothing used":    {week(0), &ResetCredits{Count: 1, Until: at(20 * time.Minute)}, false, codex.ResetExpiryClose},
+		"on-demand only used":            {[]QuotaWindow{{Span: 30 * 24 * time.Hour, Used: 50, Aside: true}}, &ResetCredits{Count: 1, Until: at(20 * time.Minute)}, false, codex.ResetExpiryClose},
+		"runs out tomorrow":              {week(40), &ResetCredits{Count: 1, Until: at(24 * time.Hour)}, false, codex.ResetExpiryWatch},
+		"runs out in five hours":         {week(40), &ResetCredits{Count: 1, Until: at(5 * time.Hour)}, false, codex.ResetExpiryWatch},
 		"runs out in 80 minutes":         {week(40), &ResetCredits{Count: 1, Until: at(80 * time.Minute)}, false, 20 * time.Minute},
-		"never runs out":                 {week(40), &ResetCredits{Count: 1}, false, resetExpiryFar},
-		"none held":                      {week(40), nil, false, resetExpiryFar},
-		"ran out already":                {week(40), &ResetCredits{Count: 1, Until: at(-time.Minute)}, false, resetExpiryClose},
+		"never runs out":                 {week(40), &ResetCredits{Count: 1}, false, codex.ResetExpiryFar},
+		"none held":                      {week(40), nil, false, codex.ResetExpiryFar},
+		"ran out already":                {week(40), &ResetCredits{Count: 1, Until: at(-time.Minute)}, false, codex.ResetExpiryClose},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := expiringResets{next: map[string]time.Time{}}
+			e := expiringResets{Next: map[string]time.Time{}}
 			spent := 0
-			out, err := e.check("Me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return c.windows, c.resets, nil },
+			out, err := checkExpiring(&e, "Me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return c.windows, c.resets, nil },
 				func() (ResetOutcome, error) { spent++; return ResetOutcome{Code: "reset", Windows: 2}, nil })
 			if err != nil || (spent == 1) != c.spend || (out.Code == "reset") != c.spend {
 				t.Fatalf("spent %d, %+v %v", spent, out, err)
 			}
-			if got := e.next["me@example.com"].Sub(now); got != c.next {
+			if got := e.Next["me@example.com"].Sub(now); got != c.next {
 				t.Fatalf("read again in %v, want %v", got, c.next)
 			}
 			// not read again before then
 			looked := false
-			e.check("me@example.com", now.Add(c.next-time.Second), func() ([]QuotaWindow, *ResetCredits, error) { looked = true; return nil, nil, nil },
+			checkExpiring(&e, "me@example.com", now.Add(c.next-time.Second), func() ([]QuotaWindow, *ResetCredits, error) { looked = true; return nil, nil, nil },
 				func() (ResetOutcome, error) { t.Fatal("spent"); return ResetOutcome{}, nil })
 			if looked {
 				t.Fatal("read again too soon")
@@ -61,18 +74,18 @@ func TestResetSpentBeforeItRunsOut(t *testing.T) {
 func TestResetExpiryRetriesLater(t *testing.T) {
 	now := time.Now()
 	soon := now.Add(20 * time.Minute)
-	e := expiringResets{next: map[string]time.Time{}}
-	_, err := e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return nil, nil, http.ErrHandlerTimeout },
+	e := expiringResets{Next: map[string]time.Time{}}
+	_, err := checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return nil, nil, http.ErrHandlerTimeout },
 		func() (ResetOutcome, error) { t.Fatal("spent"); return ResetOutcome{}, nil })
-	if err == nil || e.next["me@example.com"].Sub(now) != resetExpiryWatch {
-		t.Fatalf("%v, next %v", err, e.next["me@example.com"].Sub(now))
+	if err == nil || e.Next["me@example.com"].Sub(now) != codex.ResetExpiryWatch {
+		t.Fatalf("%v, next %v", err, e.Next["me@example.com"].Sub(now))
 	}
-	e.next = map[string]time.Time{}
-	out, _ := e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
+	e.Next = map[string]time.Time{}
+	out, _ := checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
 		return []QuotaWindow{{Span: 5 * time.Hour, Used: 10}}, &ResetCredits{Count: 1, Until: &soon}, nil
 	}, func() (ResetOutcome, error) { return ResetOutcome{Code: "nothing_to_reset"}, nil })
-	if out.Code != "nothing_to_reset" || e.next["me@example.com"].Sub(now) != resetExpiryClose {
-		t.Fatalf("%+v, next %v", out, e.next["me@example.com"].Sub(now))
+	if out.Code != "nothing_to_reset" || e.Next["me@example.com"].Sub(now) != codex.ResetExpiryClose {
+		t.Fatalf("%+v, next %v", out, e.Next["me@example.com"].Sub(now))
 	}
 }
 
@@ -81,9 +94,9 @@ func TestResetExpiryRetriesLater(t *testing.T) {
 // that one; an account that doesn't let it is never read.
 func TestSpendExpiringCodexResets(t *testing.T) {
 	signIn(t)
-	old, oldUntil := expiring.next, expiring.until
-	expiring.next, expiring.until = map[string]time.Time{}, map[string]time.Time{}
-	t.Cleanup(func() { expiring.next, expiring.until = old, oldUntil })
+	old, oldUntil := codex.DefaultExpiring.Next, codex.DefaultExpiring.Until
+	codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = map[string]time.Time{}, map[string]time.Time{}
+	t.Cleanup(func() { codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = old, oldUntil })
 	soon := time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)
 	later := time.Now().Add(20 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	var read, consumed atomic.Int32
@@ -157,9 +170,9 @@ func TestSpendExpiringCodexResets(t *testing.T) {
 // counts as used up.
 func TestExpiringSpendKeptToTheCreditChecked(t *testing.T) {
 	signIn(t)
-	old, oldUntil := expiring.next, expiring.until
-	expiring.next, expiring.until = map[string]time.Time{}, map[string]time.Time{}
-	t.Cleanup(func() { expiring.next, expiring.until = old, oldUntil })
+	old, oldUntil := codex.DefaultExpiring.Next, codex.DefaultExpiring.Until
+	codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = map[string]time.Time{}, map[string]time.Time{}
+	t.Cleanup(func() { codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = old, oldUntil })
 	soon := time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)
 	later := time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	var reads, consumed atomic.Int32
@@ -204,9 +217,9 @@ func TestExpiringSpendKeptToTheCreditChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	due := func() {
-		expiring.Lock()
-		expiring.next["me@example.com"] = time.Time{}
-		expiring.Unlock()
+		codex.DefaultExpiring.Lock()
+		codex.DefaultExpiring.Next["me@example.com"] = time.Time{}
+		codex.DefaultExpiring.Unlock()
 	}
 
 	expireSoon.Store(true)
@@ -235,9 +248,9 @@ func TestExpiringSpendKeptToTheCreditChecked(t *testing.T) {
 // allowance and spends none of their resets, even with auto-use on.
 func TestExpiringResetLeftAlone(t *testing.T) {
 	signIn(t)
-	old, oldUntil := expiring.next, expiring.until
-	expiring.next, expiring.until = map[string]time.Time{}, map[string]time.Time{}
-	t.Cleanup(func() { expiring.next, expiring.until = old, oldUntil })
+	old, oldUntil := codex.DefaultExpiring.Next, codex.DefaultExpiring.Until
+	codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = map[string]time.Time{}, map[string]time.Time{}
+	t.Cleanup(func() { codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = old, oldUntil })
 	soon := time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)
 	var read, consumed atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -330,12 +343,12 @@ func TestResetSpentAsLateAsSafe(t *testing.T) {
 		"nothing used":                         {windows(0, clock(17, 9), 0), time.Time{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := expiringResets{next: map[string]time.Time{}}
+			e := expiringResets{Next: map[string]time.Time{}}
 			var spent time.Time
 			var looks []time.Time
 			// the loop goes over the accounts every resetExpiryClose
-			for now := clock(15, 20); now.Before(until.Add(time.Hour)); now = now.Add(resetExpiryClose) {
-				e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
+			for now := clock(15, 20); now.Before(until.Add(time.Hour)); now = now.Add(codex.ResetExpiryClose) {
+				checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
 					looks = append(looks, now)
 					if !spent.IsZero() || !now.Before(until) {
 						return c.windows(now), nil, nil
@@ -383,26 +396,26 @@ func TestResetExpiryLastHour(t *testing.T) {
 	}
 
 	until := now.Add(50 * time.Minute)
-	e := expiringResets{next: map[string]time.Time{}}
+	e := expiringResets{Next: map[string]time.Time{}}
 	// read once, not due yet
-	e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return used, &ResetCredits{Count: 1, Until: &until}, nil },
+	checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return used, &ResetCredits{Count: 1, Until: &until}, nil },
 		func() (ResetOutcome, error) { t.Fatal("spent early"); return ResetOutcome{}, nil })
 	// a failed read: again in five minutes, by the reset read before
 	now = now.Add(5 * time.Minute)
-	if _, err := e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return nil, nil, http.ErrHandlerTimeout },
-		func() (ResetOutcome, error) { return ResetOutcome{}, nil }); err == nil || e.next["me@example.com"].Sub(now) != resetExpiryClose {
-		t.Fatalf("failed read: %v, next in %v", err, e.next["me@example.com"].Sub(now))
+	if _, err := checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return nil, nil, http.ErrHandlerTimeout },
+		func() (ResetOutcome, error) { return ResetOutcome{}, nil }); err == nil || e.Next["me@example.com"].Sub(now) != codex.ResetExpiryClose {
+		t.Fatalf("failed read: %v, next in %v", err, e.Next["me@example.com"].Sub(now))
 	}
 	// due, and the spend fails: again in five minutes
 	now = until.Add(-25 * time.Minute)
-	out, err := e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return used, &ResetCredits{Count: 1, Until: &until}, nil },
+	out, err := checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return used, &ResetCredits{Count: 1, Until: &until}, nil },
 		func() (ResetOutcome, error) { return ResetOutcome{}, http.ErrHandlerTimeout })
-	if err == nil || out.Code != "" || e.next["me@example.com"].Sub(now) != resetExpiryClose {
-		t.Fatalf("failed spend: %+v %v, next in %v", out, err, e.next["me@example.com"].Sub(now))
+	if err == nil || out.Code != "" || e.Next["me@example.com"].Sub(now) != codex.ResetExpiryClose {
+		t.Fatalf("failed spend: %+v %v, next in %v", out, err, e.Next["me@example.com"].Sub(now))
 	}
 	// the Mac asleep past the lead: spent on the first look awake
 	now = until.Add(-3 * time.Minute)
-	if out, _ = e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return used, &ResetCredits{Count: 1, Until: &until}, nil },
+	if out, _ = checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) { return used, &ResetCredits{Count: 1, Until: &until}, nil },
 		func() (ResetOutcome, error) { return ResetOutcome{Code: "reset"}, nil }); out.Code != "reset" {
 		t.Fatalf("after sleeping: %+v", out)
 	}
@@ -445,9 +458,9 @@ func TestExpiringSpendReadAgain(t *testing.T) {
 // account is looked at again by the card last read, and spends it.
 func TestExpiringResetSpentPastAFailedRead(t *testing.T) {
 	signIn(t)
-	old, oldUntil := expiring.next, expiring.until
-	expiring.next, expiring.until = map[string]time.Time{}, map[string]time.Time{}
-	t.Cleanup(func() { expiring.next, expiring.until = old, oldUntil })
+	old, oldUntil := codex.DefaultExpiring.Next, codex.DefaultExpiring.Until
+	codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = map[string]time.Time{}, map[string]time.Time{}
+	t.Cleanup(func() { codex.DefaultExpiring.Next, codex.DefaultExpiring.Until = old, oldUntil })
 	soon := time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)
 	var used, creditsDown atomic.Bool
 	var consumed atomic.Int32
@@ -486,19 +499,19 @@ func TestExpiringResetSpentPastAFailedRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	due := func() { // the next look's time has come
-		expiring.Lock()
-		expiring.next["me@example.com"] = time.Time{}
-		expiring.Unlock()
+		codex.DefaultExpiring.Lock()
+		codex.DefaultExpiring.Next["me@example.com"] = time.Time{}
+		codex.DefaultExpiring.Unlock()
 	}
 	wait := func() time.Duration {
-		expiring.Lock()
-		defer expiring.Unlock()
-		return time.Until(expiring.next["me@example.com"])
+		codex.DefaultExpiring.Lock()
+		defer codex.DefaultExpiring.Unlock()
+		return time.Until(codex.DefaultExpiring.Next["me@example.com"])
 	}
 
 	// the card is seen, 20 minutes left, nothing used yet: kept, looked at again soon
 	SpendExpiringCodexResets(t.Context())
-	if consumed.Load() != 0 || wait() > resetExpiryClose {
+	if consumed.Load() != 0 || wait() > codex.ResetExpiryClose {
 		t.Fatalf("spent %d, next look in %v", consumed.Load(), wait())
 	}
 	// the account is used, and the read of when the card runs out fails
@@ -509,7 +522,7 @@ func TestExpiringResetSpentPastAFailedRead(t *testing.T) {
 	if consumed.Load() != 0 {
 		t.Fatalf("spent %d with the card unread", consumed.Load())
 	}
-	if w := wait(); w > resetExpiryClose {
+	if w := wait(); w > codex.ResetExpiryClose {
 		t.Fatalf("a failed read leaves the account for %v, past the card running out", w)
 	}
 	// the next look reads it, and spends it
@@ -535,11 +548,11 @@ func TestCodexResetsUntilUnread(t *testing.T) {
 		}})
 	}))
 	t.Cleanup(fake.Close)
-	if r := codexResets(t.Context(), fake.URL, "tok", "", 1); r.Until != nil || r.untilUnread {
+	if r := codexResets(t.Context(), fake.URL, "tok", "", 1); r.Until != nil || r.UntilUnread {
 		t.Fatalf("one that never runs out: %+v", r)
 	}
 	down.Store(true)
-	if r := codexResets(t.Context(), fake.URL, "tok", "", 1); r.Until != nil || !r.untilUnread {
+	if r := codexResets(t.Context(), fake.URL, "tok", "", 1); r.Until != nil || !r.UntilUnread {
 		t.Fatalf("a failed read: %+v", r)
 	}
 	// the background look waits longer than the card's 4s for it
@@ -550,13 +563,13 @@ func TestCodexResetsUntilUnread(t *testing.T) {
 		}})
 	}))
 	t.Cleanup(slow.Close)
-	oldWait := codexResetDetailsTimeout
-	codexResetDetailsTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { codexResetDetailsTimeout = oldWait })
-	if r := codexResets(t.Context(), slow.URL, "tok", "", 1); !r.untilUnread {
+	oldWait := codex.ResetDetailsTimeout
+	codex.ResetDetailsTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { codex.ResetDetailsTimeout = oldWait })
+	if r := codexResets(t.Context(), slow.URL, "tok", "", 1); !r.UntilUnread {
 		t.Fatalf("the card's look past its bound: %+v", r)
 	}
-	if r := codexResets(withResetDetailsWait(t.Context(), 10*time.Second), slow.URL, "tok", "", 1); r.Until == nil || r.untilUnread {
+	if r := codexResets(withResetDetailsWait(t.Context(), 10*time.Second), slow.URL, "tok", "", 1); r.Until == nil || r.UntilUnread {
 		t.Fatalf("the background look: %+v", r)
 	}
 }

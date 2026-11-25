@@ -438,7 +438,7 @@ func codexTokenRenewing(ctx context.Context, dir, stale string) (tok, accountID 
 			}
 		} else if exp, _ := jwtClaims(a.Tokens.AccessToken)["exp"].(float64); exp == 0 || time.Until(time.Unix(int64(exp), 0)) > 5*time.Minute {
 			return a.Tokens.AccessToken, codexAccountID(a), nil
-		} else if st.keychain {
+		} else if st.Keychain() {
 			// about to be refreshed: the store's own, not a kept read,
 			// which Codex may have rotated since (its refresh token spent)
 			b, st, err = readCodexLogin(dir, true)
@@ -493,9 +493,9 @@ func codexTokenRenewing(ctx context.Context, dir, stale string) (tok, accountID 
 		return tok, accountID, nil
 	}
 	if out, err := json.MarshalIndent(raw, "", "  "); err == nil {
-		if werr := st.write(out); werr != nil {
-			where := st.file()
-			if st.keychain {
+		if werr := st.Write(out); werr != nil {
+			where := st.File()
+			if st.Keychain() {
 				where = "the keychain item " + codexKeychainService
 			}
 			log.Printf("codex: the refreshed sign-in didn't reach %s: %v", where, werr)
@@ -605,7 +605,7 @@ func codexRefresh(ctx context.Context, raw map[string]any, reason string) (strin
 		err := refreshFailed(res.StatusCode, "Codex", "Codex is signed out (token refresh failed); sign in to this account again")
 		if res.StatusCode != 200 && codexRefreshGone(res.StatusCode, b) {
 			// refused for good, by Codex's own rule (#4308)
-			err = codexRefreshGoneError{err}
+			err = codexRefreshGoneError{Err: err}
 		}
 		return "", err
 	}

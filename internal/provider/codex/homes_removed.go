@@ -1,4 +1,4 @@
-package provider
+package codex
 
 // An account Codex is signed in to in another of its folders (codexHomeLogins)
 // was read again from there at every look, so Remove refused it and said to
@@ -23,33 +23,33 @@ import (
 // codexAsideMu guards the record's file.
 var codexAsideMu sync.Mutex
 
-// codexAsidePath is the record: a Codex folder to the hash of the sign-in
-// in it that the user removed from magpie (codexAsideKey).
-func codexAsidePath() string {
-	return filepath.Join(filepath.Dir(Path()), "codex-homes-removed.json")
+// AsidePath is the record: a Codex folder to the hash of the sign-in
+// in it that the user removed from magpie (AsideKey).
+func AsidePath(stateDir string) string {
+	return filepath.Join(stateDir, "codex-homes-removed.json")
 }
 
-// codexAsideKey names the sign-in auth holds without keeping it: its
+// AsideKey names the sign-in auth holds without keeping it: its
 // refresh token, or its access token when it has none. "" for none.
-func codexAsideKey(auth []byte) string {
-	var a codexAuth
+func AsideKey(auth []byte) string {
+	var a authTokens
 	if json.Unmarshal(auth, &a) != nil {
 		return ""
 	}
 	if a.Tokens.RefreshToken != "" {
-		return codexGoneHash(a.Tokens.RefreshToken)
+		return GoneHash(a.Tokens.RefreshToken)
 	}
 	if a.Tokens.AccessToken != "" {
-		return codexGoneHash(a.Tokens.AccessToken)
+		return GoneHash(a.Tokens.AccessToken)
 	}
 	return ""
 }
 
-// readCodexAside reads the record. None yet is empty; one that can't be
+// ReadAside reads the record. None yet is empty; one that can't be
 // read or doesn't parse is an error: what it sets aside is unknown.
-func readCodexAside() (map[string]string, error) {
+func ReadAside(stateDir string) (map[string]string, error) {
 	m := map[string]string{}
-	b, err := os.ReadFile(codexAsidePath())
+	b, err := os.ReadFile(AsidePath(stateDir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
 	}
@@ -62,16 +62,16 @@ func readCodexAside() (map[string]string, error) {
 	return m, nil
 }
 
-// setCodexAside records that the sign-in auth in the Codex folder dir was
+// SetAside records that the sign-in auth in the Codex folder dir was
 // removed from magpie.
-func setCodexAside(dir string, auth []byte) error {
-	key := codexAsideKey(auth)
+func SetAside(stateDir, dir string, auth []byte) error {
+	key := AsideKey(auth)
 	if key == "" {
 		return nil
 	}
 	codexAsideMu.Lock()
 	defer codexAsideMu.Unlock()
-	m, err := readCodexAside()
+	m, err := ReadAside(stateDir)
 	if err != nil {
 		// a record that doesn't parse is kept aside, then begun again
 		m = map[string]string{}
@@ -79,17 +79,17 @@ func setCodexAside(dir string, auth []byte) error {
 	m[filepath.Clean(dir)] = key
 	out, err := json.MarshalIndent(m, "", "  ")
 	if err == nil {
-		err = lastgood.KeepUnparsed(codexAsidePath(), lastgood.Into[map[string]string])
+		err = lastgood.KeepUnparsed(AsidePath(stateDir), lastgood.Into[map[string]string])
 	}
 	if err == nil {
-		err = writePrivate(codexAsidePath(), append(out, '\n'))
+		err = WritePrivate(AsidePath(stateDir), append(out, '\n'))
 	}
 	return err
 }
 
-// codexSetAside says whether l, read from its folder l.Home, is the sign-in
-// the user removed from magpie there, by the record m (readCodexAside).
-func codexSetAside(l savedLogin, m map[string]string) bool {
-	key := codexAsideKey(l.Auth)
-	return key != "" && m[filepath.Clean(l.Home)] == key
+// IsSetAside says whether the sign-in auth in home is the one the user removed
+// from magpie there, by the record m (ReadAside).
+func IsSetAside(home string, auth []byte, m map[string]string) bool {
+	key := AsideKey(auth)
+	return key != "" && m[filepath.Clean(home)] == key
 }

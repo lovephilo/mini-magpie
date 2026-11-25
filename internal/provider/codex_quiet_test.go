@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 )
 
 // The background look at Codex's accounts (KeepOnAnAccountWithRoom) reads
@@ -177,7 +179,7 @@ func TestCodexAccountCallsGoAsCodex(t *testing.T) {
 	if _, _, resets, _, _, err := codexWindows(ctx, "tok", "acct-1"); err != nil || resets == nil {
 		t.Fatalf("usage: resets %+v, %v", resets, err)
 	}
-	if _, err := consumeCodexReset(ctx, fake.URL+"/backend-api", "tok", "acct-1", "c1", newRedeemID()); err != nil {
+	if _, err := consumeCodexReset(ctx, fake.URL+"/backend-api", "tok", "acct-1", "c1", codex.NewRedeemID()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := codexRefresh(ctx, map[string]any{"tokens": map[string]any{"refresh_token": "r-1"}}, codexRefreshScheduled); err != nil {

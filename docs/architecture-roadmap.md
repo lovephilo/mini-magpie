@@ -353,6 +353,17 @@ hard compatibility invariants:
     LOC) — content-addressed icon storage, SSRF-guarded HTTP fetching via
     `iconproxy`, site/panel favicon discovery, 256px PNG thumbnail cache, and
     plugin/market/repo icon resolution with `hook.Slot` test overrides.
+  - **Provider balance** (`e8b73e01`): `internal/provider/balance` (7 files,
+    2.1k LOC) — balance path expression parser/evaluator, manual `OwnBalance` /
+    `Expiring` / `Refill` spend simulation with `hook.Slot` test overrides,
+    `SpendCap` windowing, persisted wallet-spend & key-rate tracking, shared
+    balance detection, and relay endpoint probing.
+  - **Provider codex**: `internal/provider/codex` (10 files, 2.4k LOC) —
+    Codex credential store & macOS keychain cache/prompt coordination,
+    removed-home aside & permanent refresh-refusal records, Codex service-tier /
+    client / compact / suggestions / review-free / credits settings policies,
+    usage failure copy, rate-limit reset credits & usage ledger, and weekly +
+    expiring auto-reset engines.
 - **Remaining Phase 3 extractions**:
   - `internal/gateway`:
     1. Grow `internal/gateway/media` (draw/video/speech/audio/embedding/rerank)
@@ -361,7 +372,7 @@ hard compatibility invariants:
     2. Grow `internal/gateway/routing` (fallback/affinity/decide/rules/rate-limits)
        and `internal/gateway/observability` (trace/conversations/history/live/masking beside `archive`).
   - `internal/provider`:
-    - Continue splitting `store`, remaining `codex` account/quota helpers,
+    - Continue splitting `store`, remaining `codex` OAuth/usage/quota helpers,
       `group`, and `quota` alerts/refresh orchestration.
 
 ### Phase 4: Real Vertical Slices for Standalone Built-in Plugins (Completed)

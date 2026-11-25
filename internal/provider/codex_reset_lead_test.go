@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
@@ -48,15 +49,15 @@ func TestResetLeadFollowsSetting(t *testing.T) {
 		t.Fatalf("routing within the lead: %v", got)
 	}
 	// and the check spends it then, not before
-	e := expiringResets{next: map[string]time.Time{}}
+	e := expiringResets{Next: map[string]time.Time{}}
 	used := []QuotaWindow{{Span: 7 * 24 * time.Hour, Used: 40}}
-	if out, _ := e.check("me@example.com", want.Add(-time.Minute), func() ([]QuotaWindow, *ResetCredits, error) {
+	if out, _ := checkExpiring(&e, "me@example.com", want.Add(-time.Minute), func() ([]QuotaWindow, *ResetCredits, error) {
 		return used, &ResetCredits{Count: 1, Until: &until}, nil
 	}, func() (ResetOutcome, error) { return ResetOutcome{Code: "reset"}, nil }); out.Code != "" {
 		t.Fatalf("spent a minute before the lead: %+v", out)
 	}
-	e.next = map[string]time.Time{}
-	if out, _ := e.check("me@example.com", want, func() ([]QuotaWindow, *ResetCredits, error) {
+	e.Next = map[string]time.Time{}
+	if out, _ := checkExpiring(&e, "me@example.com", want, func() ([]QuotaWindow, *ResetCredits, error) {
 		return used, &ResetCredits{Count: 1, Until: &until}, nil
 	}, func() (ResetOutcome, error) { return ResetOutcome{Code: "reset"}, nil }); out.Code != "reset" {
 		t.Fatalf("not spent at the lead: %+v", out)
@@ -74,12 +75,12 @@ func TestResetLeadLooksInsideLongLead(t *testing.T) {
 	until := start.Add(12 * time.Hour)
 	due := until.Add(-6 * time.Hour)
 	used := []QuotaWindow{{Span: 7 * 24 * time.Hour, Used: 40}}
-	e := expiringResets{next: map[string]time.Time{}}
+	e := expiringResets{Next: map[string]time.Time{}}
 	var spent time.Time
 	var looks []time.Time
 	tries := 0
-	for now := start; now.Before(until); now = now.Add(resetExpiryClose) {
-		e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
+	for now := start; now.Before(until); now = now.Add(codex.ResetExpiryClose) {
+		checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
 			looks = append(looks, now)
 			if !spent.IsZero() {
 				return used, nil, nil
@@ -94,7 +95,7 @@ func TestResetLeadLooksInsideLongLead(t *testing.T) {
 			return ResetOutcome{Code: "reset"}, nil
 		})
 	}
-	if want := due.Add(resetExpiryClose); !spent.Equal(want) {
+	if want := due.Add(codex.ResetExpiryClose); !spent.Equal(want) {
 		t.Fatalf("spent %v before it runs out, want %v (looked at %v)", until.Sub(spent), until.Sub(want), looks)
 	}
 	// looked at every five minutes from half an hour before the lead
@@ -156,10 +157,10 @@ func TestResetLeadUnreadIsDefault(t *testing.T) {
 func runLoop(t *testing.T, start, until time.Time, spend func(try int, now time.Time) (ResetOutcome, error, time.Duration)) (spent time.Time, tries []time.Time) {
 	t.Helper()
 	used := []QuotaWindow{{Span: 7 * 24 * time.Hour, Used: 40}}
-	e := expiringResets{next: map[string]time.Time{}}
+	e := expiringResets{Next: map[string]time.Time{}}
 	for now := start; now.Before(until); {
 		took := 3 * time.Second
-		e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
+		checkExpiring(&e, "me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
 			if !spent.IsZero() {
 				return used, nil, nil
 			}
@@ -174,7 +175,7 @@ func runLoop(t *testing.T, start, until time.Time, spend func(try int, now time.
 			return out, err
 		})
 		now = now.Add(took)
-		now = now.Add(e.wake(now))
+		now = now.Add(e.Wake(now))
 	}
 	return spent, tries
 }
@@ -269,35 +270,35 @@ func TestShortLeadSpentInTime(t *testing.T) {
 // turned off) doesn't wake it.
 func TestResetLoopWakesForTheSoonestLook(t *testing.T) {
 	now := time.Now().Round(0)
-	e := expiringResets{next: map[string]time.Time{}}
-	if got := e.wake(now); got != resetExpiryClose {
+	e := expiringResets{Next: map[string]time.Time{}}
+	if got := e.Wake(now); got != codex.ResetExpiryClose {
 		t.Fatalf("none due: %v", got)
 	}
 	passed := func(keys ...string) {
 		for _, k := range keys {
-			e.check(k, now.Add(-time.Hour), func() ([]QuotaWindow, *ResetCredits, error) { t.Fatal("looked"); return nil, nil, nil },
+			checkExpiring(&e, k, now.Add(-time.Hour), func() ([]QuotaWindow, *ResetCredits, error) { t.Fatal("looked"); return nil, nil, nil },
 				func() (ResetOutcome, error) { t.Fatal("spent"); return ResetOutcome{}, nil })
 		}
 	}
-	e.next["skipped"] = now.Add(-time.Hour)
-	e.next["far"] = now.Add(time.Hour)
+	e.Next["skipped"] = now.Add(-time.Hour)
+	e.Next["far"] = now.Add(time.Hour)
 	passed("far")
-	if got := e.wake(now); got != resetExpiryClose {
+	if got := e.Wake(now); got != codex.ResetExpiryClose {
 		t.Fatalf("skipped and far: %v", got)
 	}
-	e.next["soon"] = now.Add(97 * time.Second)
+	e.Next["soon"] = now.Add(97 * time.Second)
 	passed("far", "soon")
-	if got := e.wake(now); got != 97*time.Second {
+	if got := e.Wake(now); got != 97*time.Second {
 		t.Fatalf("one in 97s: %v", got)
 	}
 	// each pass names its own accounts: soon isn't waited for unless asked about again
 	passed("far")
-	if got := e.wake(now); got != resetExpiryClose {
+	if got := e.Wake(now); got != codex.ResetExpiryClose {
 		t.Fatalf("soon not in the pass: %v", got)
 	}
-	e.next["overdue"] = now.Add(-30 * time.Second)
+	e.Next["overdue"] = now.Add(-30 * time.Second)
 	passed("far", "overdue")
-	if got := e.wake(now); got != time.Second {
+	if got := e.Wake(now); got != time.Second {
 		t.Fatalf("one due while the pass ran: %v", got)
 	}
 }

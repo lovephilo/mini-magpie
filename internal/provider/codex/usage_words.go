@@ -1,4 +1,4 @@
-package provider
+package codex
 
 // Why a ChatGPT account's usage read failed, in words the account's row
 // can say (hmy on Discord: five ChatGPT accounts in use, each saying only
@@ -23,72 +23,70 @@ import (
 	"strings"
 )
 
-// codexUsageFailed is a failed /wham/usage read: err as it was, and the
+// StatusError is satisfied by upstream HTTP status errors carrying status and body.
+type StatusError interface {
+	error
+	HTTPStatus() int
+	HTTPBody() []byte
+}
+
+// UsageFailed is a failed /wham/usage read: err as it was, and the
 // words it is said in.
-type codexUsageFailed struct {
+type UsageFailed struct {
 	err   error
 	words string
 }
 
-func (e *codexUsageFailed) Error() string { return e.words }
-func (e *codexUsageFailed) Unwrap() error { return e.err }
+func (e *UsageFailed) Error() string { return e.words }
+func (e *UsageFailed) Unwrap() error { return e.err }
 
-// codexUsageWords is err, a failed /wham/usage read, with words that say
-// why. A read held back (allowances read only when asked) is left as it
-// is: it isn't a failure, and readDeferred knows its words.
-func codexUsageWords(err error) error {
-	if err == nil || errors.Is(err, errNotAsked) || strings.Contains(err.Error(), errNotAsked.Error()) {
+// UsageWords is err, a failed /wham/usage read, with words that say
+// why. A read held back (errNotAsked) is left as it is.
+func UsageWords(err, errNotAsked error) error {
+	if err == nil || (errNotAsked != nil && (errors.Is(err, errNotAsked) || strings.Contains(err.Error(), errNotAsked.Error()))) {
 		return err
 	}
-	var se *accountStatusError
+	var se StatusError
 	var ue *url.Error
 	var syn *json.SyntaxError
 	var te *json.UnmarshalTypeError
 	switch {
 	case errors.As(err, &se):
-		return &codexUsageFailed{err, codexStatusWords(se)}
+		return &UsageFailed{err, StatusWords(se.HTTPStatus(), se.HTTPBody())}
 	case errors.As(err, &ue):
-		return &codexUsageFailed{err, "couldn't reach chatgpt.com for the usage read: " + ue.Err.Error()}
+		return &UsageFailed{err, "couldn't reach chatgpt.com for the usage read: " + ue.Err.Error()}
 	case errors.As(err, &syn), errors.As(err, &te):
-		return &codexUsageFailed{err, "ChatGPT's usage reply isn't one magpie reads: " + err.Error()}
+		return &UsageFailed{err, "ChatGPT's usage reply isn't one magpie reads: " + err.Error()}
 	}
 	return err
 }
 
-// codexStatusWords says what a non-2xx /wham/usage answer was: always
-// with its status as "HTTP <code> <text>", and the backend's own words
-// when it gave some. A 401 that says the token expired or the sign-in
-// is gone is renewed or marked by codexWindowsRenewing; any other is
-// unknown (TestCodexUsageOtherFailuresMarkNobody), so it is told as it
-// was, never as a sign-in to make again.
-func codexStatusWords(se *accountStatusError) string {
-	status := strings.TrimSpace(fmt.Sprintf("HTTP %d %s", se.status, http.StatusText(se.status)))
-	if cloudflareChallenge(se.body) {
+// StatusWords says what a non-2xx /wham/usage answer was.
+func StatusWords(code int, body []byte) string {
+	status := strings.TrimSpace(fmt.Sprintf("HTTP %d %s", code, http.StatusText(code)))
+	if CloudflareChallenge(body) {
 		// Cloudflare's "Just a moment..." page, sent in place of the
 		// backend's answer to a client it wants a browser check of
 		return "ChatGPT's Cloudflare check turned the usage read away (" + status + "): chatgpt.com wants a browser check from this network; a proxy or VPN address is the usual cause"
 	}
-	said := codexSaid(se.body)
+	said := Said(body)
 	if said != "" {
 		said = ": " + said
 	}
 	return "ChatGPT answered the usage read with " + status + said
 }
 
-// cloudflareChallenge says body is Cloudflare's challenge page rather
+// CloudflareChallenge says body is Cloudflare's challenge page rather
 // than anything the backend wrote.
-func cloudflareChallenge(body []byte) bool {
+func CloudflareChallenge(body []byte) bool {
 	b := bytes.ToLower(body)
 	return bytes.Contains(b, []byte("<html")) && (bytes.Contains(b, []byte("just a moment")) ||
 		bytes.Contains(b, []byte("challenge-platform")) || bytes.Contains(b, []byte("cf_chl")) ||
 		bytes.Contains(b, []byte("cf-chl")) || bytes.Contains(b, []byte("attention required")))
 }
 
-// codexSaid is the backend's own words in an error body: its detail, as
-// a string ({"detail":"…"}) or an object ({"detail":{"message","code"}}),
-// or an OpenAI-style {"error":{"message","code"}}; "" when it said none
-// magpie can find. Cut to a line's length.
-func codexSaid(body []byte) string {
+// Said is the backend's own words in an error body.
+func Said(body []byte) string {
 	var v struct {
 		Detail json.RawMessage `json:"detail"`
 		Error  json.RawMessage `json:"error"`

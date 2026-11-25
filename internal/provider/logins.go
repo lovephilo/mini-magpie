@@ -629,7 +629,7 @@ func codexSignedOutWhy() string {
 	var se *codexStoreError
 	if !errors.As(err, &se) {
 		where := codexAuthPath()
-		if s, serr := readCodexStoreSetting(codexHome()); serr == nil && s.keychainItem() {
+		if s, serr := readCodexStoreSetting(codexHome()); serr == nil && s.KeychainItem() {
 			where = fmt.Sprintf("the keychain item %q for %s", codexKeychainService, codexHome())
 			if s.Mode == "auto" {
 				where += " nor " + codexAuthPath()

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 )
 
 // Codex's rule for a refresh refused for good, as codex-rs
@@ -56,7 +58,7 @@ func TestCodexSignInGoneWhenRefusedForGood(t *testing.T) {
 	loginUsageCache.Lock()
 	loginUsageCache.m = nil
 	loginUsageCache.Unlock()
-	t.Cleanup(func() { codexWasGone.Store(false) })
+	t.Cleanup(func() { codex.WasGone.Store(false) })
 	dir := filepath.Join(home, ".codex")
 	auth := func() []byte {
 		b, err := os.ReadFile(filepath.Join(dir, "auth.json"))
@@ -129,7 +131,7 @@ func TestCodexSignInGoneWhenRefusedForGood(t *testing.T) {
 		t.Fatalf("refused for good: gone %v known %v", g, known)
 	}
 	noteCodexGoneNow()
-	if !codexWasGone.Load() {
+	if !codex.WasGone.Load() {
 		t.Fatal("the loop's look doesn't see it gone")
 	}
 	// the record names no token
@@ -156,7 +158,7 @@ func TestCodexSignInGoneWhenRefusedForGood(t *testing.T) {
 		t.Fatalf("signed in again: gone %v known %v", g, known)
 	}
 	noteCodexGoneNow()
-	if codexWasGone.Load() {
+	if codex.WasGone.Load() {
 		t.Fatal("the loop's look still sees it gone after a sign-in")
 	}
 }

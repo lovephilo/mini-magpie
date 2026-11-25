@@ -20,13 +20,13 @@
 package provider
 
 import (
-	"errors"
 	"os"
 
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 	"github.com/lovephilo/mini-magpie/internal/settings"
 )
 
-var errAccountDiscoveryOff = errors.New("subscription accounts are off in magpie (Settings › Privacy, or `magpie accounts discovery on`)")
+var errAccountDiscoveryOff = codex.ErrAccountDiscoveryOff
 
 // discoveryOff is whether agents' sign-ins are left unread; see above.
 func discoveryOff() bool { return settings.AccountDiscoveryOff() }

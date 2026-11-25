@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lovephilo/mini-magpie/internal/provider/codex"
 )
 
 // fakeCodexResets serves a Codex account's usage with count resets (none
@@ -152,7 +154,7 @@ func TestConsumeCodexReset(t *testing.T) {
 		{"already_redeemed", 0, "that reset was already used"},
 	} {
 		answer = map[string]any{"code": c.code, "windows_reset": c.windows}
-		out, err := consumeCodexReset(context.Background(), base, "tok", "acct-1", "cr-1", newRedeemID())
+		out, err := consumeCodexReset(context.Background(), base, "tok", "acct-1", "cr-1", codex.NewRedeemID())
 		if err != nil || out.Code != c.code || out.Windows != c.windows || out.Text() != c.text {
 			t.Fatalf("%s: %+v %q %v", c.code, out, out.Text(), err)
 		}
@@ -162,11 +164,11 @@ func TestConsumeCodexReset(t *testing.T) {
 		t.Fatalf("requests %v", got)
 	}
 	status = 401
-	if _, err := consumeCodexReset(context.Background(), base, "tok", "acct-1", "cr-1", newRedeemID()); err == nil {
+	if _, err := consumeCodexReset(context.Background(), base, "tok", "acct-1", "cr-1", codex.NewRedeemID()); err == nil {
 		t.Fatal("a refused spend said nothing")
 	}
 	status, answer = 200, map[string]any{}
-	if _, err := consumeCodexReset(context.Background(), base, "tok", "acct-1", "cr-1", newRedeemID()); err == nil {
+	if _, err := consumeCodexReset(context.Background(), base, "tok", "acct-1", "cr-1", codex.NewRedeemID()); err == nil {
 		t.Fatal("an empty answer taken for an outcome")
 	}
 }
