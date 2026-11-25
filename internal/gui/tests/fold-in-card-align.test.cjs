@@ -102,7 +102,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // a draw replaced before its model was read (settings read again)
         // answers late, with its rows gone: the fold stays where it is
         const kept = await page.evaluate(() => {
-          window.pmFolder(document.createElement("div"), document.createElement("div"), { supported: true, folder: "/x" }, () => {});
+          magpieCore.pmFolder(document.createElement("div"), document.createElement("div"), { supported: true, folder: "/x" }, () => {});
           return !!document.getElementById("pmFolderRow");
         });
         assert(kept, "a late answer for rows gone took the fold away");

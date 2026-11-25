@@ -4,6 +4,7 @@
 // with boot.js before the first paint and is asked again every few seconds
 // while the page shows, so one picked in Omarchy's menu is taken at once.
 // Everywhere else nothing here does anything.
+var magpieCore = window.magpieCore = window.magpieCore || Object.create(null);
 (() => {
   const root = document.documentElement;
   let stamp = "";
@@ -24,7 +25,7 @@
     // the panel's own tints (set on the body) win over the theme
     style.textContent = `:root.omarchy, :root.omarchy body { ${decls} color-scheme: ${th.mode === "light" ? "light" : "dark"}; }`;
     for (const e of document.querySelectorAll(".om-theme-name")) e.textContent = th.name || "";
-    window.omarchyTheme = th;
+    magpieCore.omarchyTheme = th;
     window.dispatchEvent(new CustomEvent("omarchy-theme", { detail: th }));
   }
   const boot = window.bootPrefs && window.bootPrefs.omarchy;
@@ -32,7 +33,7 @@
   apply(boot);
   // the settings' theme name is drawn after this script runs
   document.addEventListener("DOMContentLoaded", () => { for (const e of document.querySelectorAll(".om-theme-name")) e.textContent = th().name || ""; });
-  const th = () => window.omarchyTheme || boot;
+  const th = () => magpieCore.omarchyTheme || boot;
   async function poll() {
     if (document.visibilityState === "visible") {
       try {

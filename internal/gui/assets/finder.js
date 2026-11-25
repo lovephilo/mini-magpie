@@ -102,7 +102,7 @@ function findQuery(q, mode = "") {
   };
   return { key: "~" + q, near: true, test: (text, name = text) => about(name) || loose(name), any: (text) => about(text) || piecesIn(ps, text) > 0 };
 }
-window.findQuery = findQuery;
+magpieCore.findQuery = findQuery;
 
 // Settings' own rows matching the words, shown or English, by their text,
 // section heading or part name (sgfvdsg86265 on X); Escape restores
@@ -142,8 +142,8 @@ function setRows(fq) {
   return out;
 }
 const setCount = (fq) => setRows(fq).reduce((s, [, , , rows]) => s + rows.filter((r) => r[2]).length, 0)
-  + (window.setFeatsFind?.(fq, true) || 0) + elseFind(fq, true);
-window.setFind = function () {
+  + (magpieCore.setFeatsFind?.(fq, true) || 0) + elseFind(fq, true);
+magpieCore.setFind = function () {
   if (!provLinksDrawn && setQuery) provLinksDraw();
   const v = $("#view-settings");
   v.classList.add("set-searching");
@@ -176,10 +176,10 @@ window.setFind = function () {
     page.hidden = !hits;
     any ||= hits > 0;
   }
-  window.setFolds?.(v); // a hit under a folded Advanced (provlinks.js)
+  magpieCore.setFolds?.(v); // a hit under a folded Advanced (provlinks.js)
   // the built-ins that match (setfeats.js)
-  if (window.setFeatsFind) any = setFeatsFind(fq) > 0 || any;
-  else import("./setfeats.js").then(() => setQuery && setFind(), () => {});
+  if (magpieCore.setFeatsFind) any = magpieCore.setFeatsFind(fq) > 0 || any;
+  else import("./setfeats.js").then(() => setQuery && magpieCore.setFind(), () => {});
   any = elseFind(fq) > 0 || any;
   const none = $("#setNone"), typed = $("#setQ").value.trim();
   none.hidden = any && !near;
@@ -289,12 +289,12 @@ function places() {
     }
   }
   // the routing groups, read by their page (plugins/routing/client.js)
-  const gs = pageOn("groups") && window.routingFind?.();
+  const gs = pageOn("groups") && magpieCore.routingFind?.();
   for (const g of gs?.groups || []) {
     const of = (g.name + " " + g.id + " " + (g.note || "")).toLowerCase();
-    out.push({ page: "groups", key: "g:" + g.id, name: g.name, sub: g.note, own: of, open: (go) => { jumpFrom("groups"); return routingOpenGroup(g.id, "", go); } });
+    out.push({ page: "groups", key: "g:" + g.id, name: g.name, sub: g.note, own: of, open: (go) => { jumpFrom("groups"); return magpieCore.routingOpenGroup(g.id, "", go); } });
     for (const [f, name, words] of gs.fields) {
-      out.push({ page: "groups", key: "g:" + g.id + ":" + f, name, sub: g.name, own: words, of, open: (go) => { jumpFrom("groups"); return routingOpenGroup(g.id, f, go); } });
+      out.push({ page: "groups", key: "g:" + g.id + ":" + f, name, sub: g.name, own: words, of, open: (go) => { jumpFrom("groups"); return magpieCore.routingOpenGroup(g.id, f, go); } });
     }
   }
   return out;
@@ -358,4 +358,4 @@ function elseFind(fq, dry) {
   box.hidden = !found.length;
   return found.length;
 }
-window.findElse = elseFind;
+magpieCore.findElse = elseFind;

@@ -5,7 +5,7 @@
 // (image_cap.go). The provider editor's Advanced draws it under Max
 // output; app.js imports this as the editor opens (outputField), so it
 // weighs nothing on the core.
-window.maxImagesField = function (p) {
+magpieCore.maxImagesField = function (p) {
   // the one for all models first, then model=n by id; the draft takes it
   // only when typed, so an editor opened and closed has nothing to discard
   const was = draft?.maxImages ?? Object.entries(p?.maxImages || {}).sort(([a], [b]) => (a !== "*") - (b !== "*") || (a > b) - (a < b)).map(([k, n]) => (k === "*" ? n : k + "=" + n)).join(", ");
@@ -18,7 +18,7 @@ window.maxImagesField = function (p) {
 // maxImagesOf is the draft's Images per request as saved, by model id
 // ("*" for all, {} for none), or false once its error is shown; with no
 // field drawn it is undefined, and the save keeps what was set
-window.maxImagesOf = function (ed) {
+magpieCore.maxImagesOf = function (ed) {
   const im = ed.querySelector("input.max-images");
   if (!im) return undefined;
   const map = {};

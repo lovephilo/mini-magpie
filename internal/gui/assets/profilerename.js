@@ -2,7 +2,7 @@
 // holding it, Enter renames through profileAction (its pending chip and
 // rollback), Escape or a click away puts the name back. app.js imports
 // this when Rename is pressed, so it weighs nothing on the core.
-window.profRename = function (d, p) {
+magpieCore.profRename = function (d, p) {
   const name = d.querySelector(".pd-name");
   if (!name) return;
   const input = el("input", "chip-input pd-rename-input");

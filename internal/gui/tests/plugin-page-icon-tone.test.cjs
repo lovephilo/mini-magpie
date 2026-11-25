@@ -101,7 +101,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         }
         // the tab's list read again (a plugin turned on, a language picked)
         // retitles the tab and keeps its mark
-        await page.evaluate(() => window.loadPluginPages());
+        await page.evaluate(() => magpieCore.loadPluginPages());
         await page.waitForTimeout(300);
         assert.equal(await tab("day-card").locator(":scope > span").textContent(), "Day card", "the title in its own span");
         assert.equal(await tab("day-card").locator(".nav-pic .mask").count(), 1, "the mark kept on a second read");

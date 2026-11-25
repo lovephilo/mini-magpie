@@ -10,7 +10,7 @@
 const WINDOW_SIZES = [128e3, 200e3, 256e3, 400e3, 512e3, 1e6];
 const windowWord = (n) => contextsText({ "*": n }).toUpperCase();
 
-window.agentWindowFill = function (list, a) {
+magpieCore.agentWindowFill = function (list, a) {
   const kind = a.id.split("#")[0];
   const row = el("div", "row pref agent-window");
   row.dataset.agent = kind;

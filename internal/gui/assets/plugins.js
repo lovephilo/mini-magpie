@@ -5,7 +5,7 @@
 (() => {
   const page = $("#view-plugins");
   if (!page) return;
-  window.mdRender = markdown;
+  magpieCore.mdRender = markdown;
   mdLoad(); // the Library's skill files read through it too
 
   let mine = null;       // /api/plugins: what's installed
@@ -148,7 +148,7 @@
       mine = await api("plugins");
       failed = "";
       // a plugin turned on or off brings its page's tab, or takes it
-      window.loadPluginPages?.();
+      magpieCore.loadPluginPages?.();
     } catch (e) {
       failed = e.message;
     }
@@ -228,23 +228,23 @@
   async function load() {
     if (!mine && !listings) draw();
     const parts = [
-      loadMine().then(() => { draw(); window.renderPluginDot?.(); }),
+      loadMine().then(() => { draw(); magpieCore.renderPluginDot?.(); }),
       loadListings().then(draw),
       loadTagged().then(drawBody),
       loadBuiltins(),
       providers ? null : loadProviders().then(drawBody, () => {}),
     ];
-    import("./plugincounts.js").then(() => window.pmCounts.load(drawBody), () => {});
+    import("./plugincounts.js").then(() => magpieCore.pmCounts.load(drawBody), () => {});
     await Promise.all(parts);
     askNPM();
     askGit();
   }
-  window.loadPlugins = load;
+  magpieCore.loadPlugins = load;
   // the sidebar's dot, followed: Plugins opens on Installed, where the
   // plugins with an update are named at the top
-  window.pluginTabTo = (id) => { tab = id; };
+  magpieCore.pluginTabTo = (id) => { tab = id; };
   // pluginQuery: Discover, looking for q (the add sheet found nothing by it)
-  window.pluginQuery = (q) => {
+  magpieCore.pluginQuery = (q) => {
     query = q;
     tab = "discover";
     clearTimeout(searchTimer);
@@ -258,7 +258,7 @@
   // the click is fresh: Agents drawn later, the listings slow, is left
   // where the page is.
   let agentsFor = null; // the click that asked for Agents, till they are drawn
-  window.pluginAgentsTo = (ev) => {
+  magpieCore.pluginAgentsTo = (ev) => {
     query = "";
     tab = "discover";
     clearTimeout(searchTimer);
@@ -274,7 +274,7 @@
   async function refresh() {
     // a plugin installed, switched on or off, or removed brings its
     // page's tab, or takes it, now: not on the Plugins page's next load
-    window.loadPluginPages?.();
+    magpieCore.loadPluginPages?.();
     try {
       const [m, p] = await Promise.all([api("plugins"), api("providers")]);
       mine = m;
@@ -284,7 +284,7 @@
       if (view === "providers") renderProviders();
     } catch (e) { statusErr(e); }
     draw();
-    window.renderPluginDot?.();
+    magpieCore.renderPluginDot?.();
     askNPM(true);
     askGit(true);
   }
@@ -346,7 +346,7 @@
     }
     checking = false;
     draw();
-    window.renderPluginDot?.();
+    magpieCore.renderPluginDot?.();
   }
   // why npm said nothing of a plugin, in the page's words; a git one's
   // repository, in its own
@@ -533,7 +533,7 @@
       meta.append(o);
     }
     if (l.github) meta.append(stars(l.github.stars));
-    window.pmCounts?.chips(meta, l.package);
+    magpieCore.pmCounts?.chips(meta, l.package);
     if (l.npm?.weekly) {
       const d = el("span", "pm-dl");
       d.append(glyph(DOWN, 11, 1.5), el("span", "", t("{n}/week", { n: count(l.npm.weekly) })));
@@ -595,7 +595,7 @@
   // that has come, and for a short list, every card is drawn
   let vg;
   const inst = { kind: "", src: "" }, iload = () => iload.p ||= import("./plugininstalled.js").then(drawBody, () => {});
-  const vload = () => vload.p = vload.p || import("./plugingrid.js").then(() => vg = pmVirtualGrids(page, card, () => body, drawBody), () => {});
+  const vload = () => vload.p = vload.p || import("./plugingrid.js").then(() => vg = magpieCore.pmVirtualGrids(page, card, () => body, drawBody), () => {});
   function cardGrid(list) {
     const g = el("div", "pm-grid");
     if (list.length >= vg?.min) return vg.grid(g, list);
@@ -619,7 +619,7 @@
   const hotOf = (l) => l.npm?.weekly || 0;
   const nameOrder = (a, b) => a.name.localeCompare(b.name, intlLang());
   const byHot = (a, b) => hotOf(b) - hotOf(a) || (b.github?.stars || 0) - (a.github?.stars || 0) || nameOrder(a, b);
-  const ranked = (list, how = sortPick) => [...list].sort(how === "name" ? nameOrder : how === "liked" && window.pmCounts ? (a, b) => pmCounts.order(a, b, byHot) : byHot);
+  const ranked = (list, how = sortPick) => [...list].sort(how === "name" ? nameOrder : how === "liked" && magpieCore.pmCounts ? (a, b) => magpieCore.pmCounts.order(a, b, byHot) : byHot);
   // the day in the reader's own calendar, which the daily pick turns on
   const today = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 6e4) / 864e5); };
 
@@ -686,7 +686,7 @@
     const stats = el("div", "pm-stats");
     const stat = (v, k) => { const s = el("div", "pm-stat"); s.append(el("b", "", v), el("span", "", k)); stats.append(s); };
     stat(count(hotOf(l)), t("Downloads last week"));
-    const u = window.pmCounts?.users(l.package);
+    const u = magpieCore.pmCounts?.users(l.package);
     if (u) stat(count(u), t("Users"));
     stat(t(SHORT[kindOf(l)]), t("Kind"));
     if (l.npm?.version) stat("v" + l.npm.version, t("Version"));
@@ -978,7 +978,7 @@
     // the search field keeps its focus: only the body is redrawn while
     // typing, and the GitHub section's field is kept in it
     if (tab === "installed" || tab === "builtin" || !listings) body.replaceChildren();
-    if (tab === "installed") return drawInstalled(), window.pmLeftovers?.(body, mine, logo, act, busy);
+    if (tab === "installed") return drawInstalled(), magpieCore.pmLeftovers?.(body, mine, logo, act, busy);
     if (tab === "builtin") return drawBuiltin();
     if (failedList && !listings) {
       body.append(el("p", "pm-empty", t("Couldn't load the plugins: {error}", { error: failedList })));
@@ -999,7 +999,7 @@
       out.push(manual(), footer());
       if (mine?.registry) {
         out.push(regBox = regBox || el("div", "pm-registry"));
-        import("./registry.js").then(() => pmRegistry(regBox, mine, askNPM), statusTErr);
+        import("./registry.js").then(() => magpieCore.pmRegistry(regBox, mine, askNPM), statusTErr);
       }
       replaceKeeping(body, out);
       vg?.now();
@@ -1126,7 +1126,7 @@
     list.id = "builtinList";
     body.append(say, list);
     if (builtinsFailed && !builtins) list.append(el("p", "pm-empty", t(builtinsFailed)));
-    else if (builtins) window.renderBuiltins(list, builtins, (next) => { builtins = next; drawBody(); });
+    else if (builtins) magpieCore.renderBuiltins(list, builtins, (next) => { builtins = next; drawBody(); });
   }
 
   function drawInstalled() {
@@ -1163,7 +1163,7 @@
     }
     // narrowed by Discover's kinds and origins (plugininstalled.js), the
     // list drawn whole until that has come
-    const f = window.pmInstalled ? pmInstalled({ es, st: inst, everything, entryOf, kindOf, srcOf, name, isGit, ORDER, SOURCES, kindStrip, originButton, drawBody }) : (iload(), { shown: es });
+    const f = magpieCore.pmInstalled ? magpieCore.pmInstalled({ es, st: inst, everything, entryOf, kindOf, srcOf, name, isGit, ORDER, SOURCES, kindStrip, originButton, drawBody }) : (iload(), { shown: es });
     // by name, in the order the reader picked (#481), not the order they
     // were installed in
     const list = el("div", "list pm-list");
@@ -1708,7 +1708,7 @@
   // the plugin's page: what it is, what npm says of it, and its README
   // the README's renderer, pluginmd.js, loaded once plugins.js has run
   function mdLoad() { return import("./pluginmd.js").catch(() => {}); }
-  function markdown(src) { return window.pluginMarkdown ? window.pluginMarkdown(src) : el("div", "pm-md", src); }
+  function markdown(src) { return magpieCore.pluginMarkdown ? magpieCore.pluginMarkdown(src) : el("div", "pm-md", src); }
   async function detail(l) {
     await mdLoad();
     // a folder plugin: what it is comes from the folder, not from npm; a

@@ -131,7 +131,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "no sideways scroll");
 
         // a point opens its request in Routing, with its card
-        await page.evaluate(() => { window.__opened = []; window.openRoute = (id, time, o) => { window.__opened.push([id, time, o]); return Promise.resolve(); }; });
+        await page.evaluate(() => { window.__opened = []; magpieCore.openRoute = (id, time, o) => { window.__opened.push([id, time, o]); return Promise.resolve(); }; });
         await hits.nth(1).dispatchEvent("click");
         assert.deepEqual(await page.evaluate(() => window.__opened), [[12, POINTS[1].time, { context: true }]]);
 

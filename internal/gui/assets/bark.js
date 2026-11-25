@@ -6,7 +6,7 @@
 
 let barkDraft = { server: "", key: "" };
 
-window.barkPaint = function (s) {
+magpieCore.barkPaint = function (s) {
   const box = $("#barkBox");
   const set = !!s.barkKeySet;
   const save = (body, done) => writingPrefs(api("settings/bark", body))

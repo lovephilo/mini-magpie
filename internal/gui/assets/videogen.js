@@ -7,7 +7,7 @@
 // Settings draws Image generation, so it weighs nothing on the core.
 
 // videoGenFill draws the row into r
-window.videoGenFill = function (r, s, keep) {
+magpieCore.videoGenFill = function (r, s, keep) {
   const models = s.videoGenModels || [];
   const v = s.videoGen || "";
   const named = namedIn(models);

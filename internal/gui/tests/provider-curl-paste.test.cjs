@@ -87,22 +87,22 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     const page = await (await browser.newContext()).newPage();
     await page.route("**/*", serve("en", []));
     await page.goto("http://magpie.test/?view=providers");
-    await page.waitForFunction(() => typeof curlOf === "function");
+    await page.waitForFunction(() => typeof magpieCore.curlOf === "function");
     for (const [file, w] of Object.entries(want)) {
       const text = await fs.readFile(path.join(fixtures, file), "utf8");
-      const got = await page.evaluate((s) => curlOf(s), text);
+      const got = await page.evaluate((s) => magpieCore.curlOf(s), text);
       const { url, ...rest } = got;
       assert.deepEqual(rest, w, file);
       // and as a Windows clipboard gives it, with CRLF line ends
-      const crlf = await page.evaluate((s) => curlOf(s), text.replace(/\n/g, "\r\n"));
+      const crlf = await page.evaluate((s) => magpieCore.curlOf(s), text.replace(/\n/g, "\r\n"));
       assert.deepEqual({ ...crlf, url: undefined }, { ...w, url: undefined }, file + " (CRLF)");
     }
-    const own = await page.evaluate((s) => curlOf(s), await withKey());
+    const own = await page.evaluate((s) => magpieCore.curlOf(s), await withKey());
     assert.equal(own.key, ownKey, "a key of the user's own is taken");
     assert.equal(own.placeholder, "");
     // what isn't a curl command is no curl command
     for (const s of ["https://api.moonshot.cn/v1", "sk-a\nsk-b", "curly braces", "  ", "echo curl https://api.openai.com/v1/chat/completions"]) {
-      assert.equal(await page.evaluate((x) => curlOf(x), s), null, JSON.stringify(s));
+      assert.equal(await page.evaluate((x) => magpieCore.curlOf(x), s), null, JSON.stringify(s));
     }
   });
 

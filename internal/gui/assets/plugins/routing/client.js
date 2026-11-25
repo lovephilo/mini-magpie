@@ -44,7 +44,7 @@ magpie.plugin("routing", (ctx) => {
     title: "Routing groups",
     html: `<div class="rt-gpage" id="rtGroups"></div>`,
     // Try again filled the page with its markup anew: the groups go back in
-    mount(main) { window.routingGroupsHome?.(main); },
+    mount(main) { magpieCore.routingGroupsHome?.(main); },
   });
 });
 
@@ -275,7 +275,7 @@ function routingPage(part) {
   const actUsage = el("button", "text rt-acts-usage");
   actUsage.type = "button";
   actUsage.dataset.feature = "usage"; // it opens on the Usage page
-  actUsage.onclick = () => window.openUsageOverview();
+  actUsage.onclick = () => magpieCore.openUsageOverview();
   actFoot.append(actMore, el("span", "grow"), actUsage);
   const hist = el("div", "rt-cols");
   const colA = el("div", "rt-col"), colB = el("div", "rt-col");
@@ -3465,7 +3465,7 @@ function routingPage(part) {
       if (!rp && r.done) {
         const usage = el("button", "text", t("View usage"));
         usage.dataset.feature = "usage"; // it opens on the Usage page
-        usage.onclick = () => window.openUsageRoute(logR);
+        usage.onclick = () => magpieCore.openUsageRoute(logR);
         const open = bodiesFor === r.id;
         const wire = el("button", "text rt-bodies-b", t(open ? "Hide request and response" : "Request and response"));
         wire.setAttribute("aria-expanded", String(open));
@@ -3633,7 +3633,7 @@ function routingPage(part) {
   // reader keeps folded
   let ctxKey = "", ctxShown = 0, ctxTab = "all", ctxFor = 0;
   function renderCtx(r) {
-    if (!r.prompt || !window.ctxCard) {
+    if (!r.prompt || !magpieCore.ctxCard) {
       // a live request whose prompt the gateway is still reading keeps
       // the card in its place until it has it, rather than the card
       // going and coming back a moment later
@@ -3671,7 +3671,7 @@ function routingPage(part) {
     const still = ctxShown === r.id;
     ctxShown = r.id;
     const card = ctxBox.firstElementChild;
-    const draw = card?.ctxUpdate && (still || !pinned) ? card.ctxUpdate : (r, o) => ctxBox.replaceChildren(window.ctxCard(r, o));
+    const draw = card?.ctxUpdate && (still || !pinned) ? card.ctxUpdate : (r, o) => ctxBox.replaceChildren(magpieCore.ctxCard(r, o));
     // the session's last answered request before this one, with usage:
     // its cache stands for a request under way's till that one is read
     const prev = !r.done && series ? sessionReqs.filter((x) => same(x) && x.done && x.id < r.id && x.usage?.length).sort((a, b) => b.id - a.id)[0] : null;
@@ -3715,7 +3715,7 @@ function routingPage(part) {
     const live = [...sessions.values()]
       .filter((g) => g.rows.some((r) => !r.done) || at - (Date.parse(g.last.time) || 0) <= CTX_LIVE)
       .sort((a, b) => b.first.id - a.first.id).slice(0, CTX_SESS_MAX);
-    const showing = live.length > 1 && !!window.ctxStack;
+    const showing = live.length > 1 && !!magpieCore.ctxStack;
     ctxSess.hidden = !showing;
     if (!showing) { if (ctxSess.firstChild) { ctxSess.replaceChildren(); ctxSessBlocks.clear(); } return; }
     setAttr(ctxSess, "aria-label", t("Each session's context window"));
@@ -3740,8 +3740,8 @@ function routingPage(part) {
       const title = g.rows.map(sessionName).find(Boolean) || "";
       const id = groupSession(r) || r.conv || "";
       setText(x.name, title || (folder ? lastLevel(folder) : "") || id.slice(0, 8) || agentName(r.agent));
-      setText(x.sub, agentName(r.agent) + " · " + window.ctxFmt(p.tokens) + (w ? " / " + window.ctxFmt(w) + " · " + Math.round(p.tokens / w * 100) + "%" : ""));
-      const bar = window.ctxStack(p);
+      setText(x.sub, agentName(r.agent) + " · " + magpieCore.ctxFmt(p.tokens) + (w ? " / " + magpieCore.ctxFmt(w) + " · " + Math.round(p.tokens / w * 100) + "%" : ""));
+      const bar = magpieCore.ctxStack(p);
       if (!x.bar) { x.bar = bar; x.b.append(bar); }
       else {
         setAttr(x.bar, "aria-label", bar.getAttribute("aria-label"));
@@ -3935,7 +3935,7 @@ function routingPage(part) {
 
   // o.context: opened to see its context window (the Usage page's
   // Context tab), which shows unfolded for it
-  window.openRoute = async (id, time, o = {}) => {
+  magpieCore.openRoute = async (id, time, o = {}) => {
     let r = routes.get(id);
     if (!r) {
       const res = await fetch("/api/gateway/route?id=" + encodeURIComponent(id) + "&day=" + encodeURIComponent(time.slice(0, 10)));
@@ -3964,7 +3964,7 @@ function routingPage(part) {
   // model it searches with (a DeepSeek chat showing GPT calls, #314)
   const knownKind = (k) => Object.hasOwn(REQUEST_KINDS, k) ? REQUEST_KINDS[k] : null;
   const kindName = (k) => knownKind(k) ? t(knownKind(k).name) : k;
-  window.kindName = kindName; // the Usage page's Requests say it too (#714)
+  magpieCore.kindName = kindName; // the Usage page's Requests say it too (#714)
   // The catalog is generated from usage.PurposeKinds; unknown names stay literal.
   const purposeOf = (kind) => !kind ? "unmarked" : knownKind(kind)?.purpose || "kind:" + kind;
   const purposeOptions = (ids, selected) => [...new Set([...ids, ...(selected ? [selected] : [])])].sort().map((id) => {
@@ -3973,8 +3973,8 @@ function routingPage(part) {
       ? t("No purpose was recorded; this may be a conversation turn or an older record.")
       : knownKind(kind) ? "" : t("Unrecognized request purpose") };
   });
-  window.purposeOf = purposeOf;
-  window.purposeOptions = purposeOptions;
+  magpieCore.purposeOf = purposeOf;
+  magpieCore.purposeOptions = purposeOptions;
   // a Claude Code subagent's turn, Desktop's or a terminal's, names no kind
   // (Route.SubagentID): it is tagged and told as Codex's subagents are, its
   // purpose left unmarked as the ledger keeps it
@@ -4009,7 +4009,7 @@ function routingPage(part) {
     // no tick to point to: since 11-06 Cline refuses the pin it wrote (#5442)
     return s + " " + t("No provider was asked for, and its reply didn't say which one answered.");
   }
-  window.swapWhy = swapWhy; // the Usage page's Requests say it too
+  magpieCore.swapWhy = swapWhy; // the Usage page's Requests say it too
   // a try that asked a remote magpie for one of its routing groups: the
   // reply names the member the group routed to, which is the group
   // picking, not a swap — shown plain, as a model that answered
@@ -4019,7 +4019,7 @@ function routingPage(part) {
     return k;
   }
   const routedWhy = (tr) => t("{sent} is a routing group of the remote magpie, and it routed the request to {served}: the group picking one of its models, not the vendor swapping the model.", { sent: tr.model, served: tr.served });
-  window.routedWhy = routedWhy;
+  magpieCore.routedWhy = routedWhy;
   // the provider an aggregator (OpenRouter …) said answered behind it:
   // DeepInfra, Novita… (leslie_luo on Discord)
   function upstreamTag(tr) {
@@ -5046,8 +5046,8 @@ function routingPage(part) {
     const cards = ms.map((m) => cardOf(m.w));
     if (cards.some((q) => !q) || new Set(cards).size !== cards.length) return null;
     if (new Set(cards.map((q) => q.plan || "")).size > 1) return null;
-    if (!window.mergeQuotas) { quotaAllJS().then(renderAll); return null; }
-    const ws = familyWindows(mergeQuotas(cards).windows) || [];
+    if (!magpieCore.mergeQuotas) { quotaAllJS().then(renderAll); return null; }
+    const ws = familyWindows(magpieCore.mergeQuotas(cards).windows) || [];
     if (!ws.length) return null;
     const shares = ws.filter((w) => !w.unlimited && !quotaNoShare(w));
     const bar = shares.length ? shares.reduce((a, b) => (b.used > a.used ? b : a)) : null;
@@ -6370,11 +6370,11 @@ function routingPage(part) {
   // accounts, goes under Routing's requests, where it was before 11-06.
   // app.js asks again when a built-in is switched (applyFeatures).
   const gHome = () => $("#rtGroups");
-  window.routingGroupsHome = (main) => {
+  magpieCore.routingGroupsHome = (main) => {
     const to = featuresOff.has("groups") ? more : main?.querySelector("#rtGroups") || gHome();
     if (to && gsec.parentElement !== to) to.append(gsec);
   };
-  window.routingGroupsHome();
+  magpieCore.routingGroupsHome();
   if (gHome()) byWidth(gHome(), { max520: (w) => w <= 520 });
   const ROUTE_OPTS = [["", "Quota first"], ["order", "In order"], ["drain", "Until used up"], ["rotate", "In turn"], ["usage", "Least used first"], ["pace", "Use before expiry"], ["free", "Free first"], ["fast", "Speed first"]];
   // a group may also be routed by hand: every request to the member the
@@ -6896,8 +6896,8 @@ function routingPage(part) {
       const subs = quotas.filter((q) => !q.from && q.provider === i.provider && (q.error || q.windows?.length));
       if (!subs.length) continue;
       // mergeQuotas is quotaall.js's: once it is in, the groups are drawn again
-      if (!window.mergeQuotas) { quotaAllJS().then(() => { groupsQuotas = null; }); return []; }
-      const all = mergeQuotas(subs);
+      if (!magpieCore.mergeQuotas) { quotaAllJS().then(() => { groupsQuotas = null; }); return []; }
+      const all = magpieCore.mergeQuotas(subs);
       const ws = (familyWindows(all.windows) || []).slice(0, 3);
       if (!ws.length) continue;
       const figs = ws.map((w) => t(w.name) + (w.plan ? " · " + planName(w.plan) : "") + " " + quotaText(w)).join(" · ");
@@ -9523,13 +9523,13 @@ function routingPage(part) {
   const G_FIELDS = [["Name"], ["Note"], ["In agents’ lists", "hidden show"], ["Models", "members model"], ["Accounts", "keys"], ["Gateway keys"],
     ["Masking", "redact"], ["Patterns", "match"], ["Model lists"], ["Routing", "strategy order turn", "Routing strategies", ...GROUP_ROUTE_OPTS.map((x) => x[1])],
     ["Rate limited", "429"], ["Slow to start", "first token timeout"], ["Every member busy"], ["Context", "window"], ["Compact at", "compaction"], ["Stays", "affinity session sticky"]];
-  window.routingFind = () => featuresOff.has("groups") || !groups ? null : {
+  magpieCore.routingFind = () => featuresOff.has("groups") || !groups ? null : {
     groups: groups.groups.filter((g) => !g.hidden).map((g) => ({ id: g.id, name: g.name || g.id, note: g.note || "" })),
     fields: G_FIELDS.map(([f, more = "", ...also]) => [f, t(f), [f, t(f), more, ...also.flatMap((x) => [x, t(x)])].join(" ").toLowerCase()]),
   };
   // routingOpenGroup: the group's editor, at field (its label, in English)
   // when given, in sight when the reader's click asked (go) and lit
-  window.routingOpenGroup = async (id, field, go) => {
+  magpieCore.routingOpenGroup = async (id, field, go) => {
     if (gView().hidden && !(await window.show("groups"))) return;
     if (!groups) await loadGroups();
     const g = groups?.groups.find((x) => x.id === id);
@@ -9548,7 +9548,7 @@ function routingPage(part) {
   // model of a provider kept for routing groups that no group has, which
   // agents can reach no other way. The picker and the provider's editor
   // ask it (and the tray panel, by ?newgroup= on the window it opens).
-  window.newGroupWith = async (id, name, ev) => {
+  magpieCore.newGroupWith = async (id, name, ev) => {
     // app.js's show, the page's: this one's own show is the stage's caption
     if (document.body.classList.contains("window") && gView().hidden && !(await window.show("groups"))) return;
     if (!groups) await loadGroups();
@@ -9572,7 +9572,7 @@ function routingPage(part) {
     ed?.querySelector("input")?.focus({ preventScroll: true });
   }
   const askedGroup = document.body.classList.contains("window") && params.get("newgroup");
-  if (askedGroup) loadGroups().then(() => window.newGroupWith(askedGroup, ""));
+  if (askedGroup) loadGroups().then(() => magpieCore.newGroupWith(askedGroup, ""));
   else loadGroups();
 
   // ---------- where the reader is, as requests come ----------
@@ -9609,7 +9609,7 @@ function routingPage(part) {
     try { today = await api("usage?period=today"); } catch { return; }
     renderPanel();
   }
-  window.panelRoutingShown = () => {
+  magpieCore.panelRoutingShown = () => {
     inSightAgain();
     if (pShown() && performance.now() - todayAt > 5e3) loadToday();
     // a group switched on the Routing page or by `magpie group pick`

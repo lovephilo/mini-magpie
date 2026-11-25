@@ -7,7 +7,7 @@
 
 // rateWindowsPaint draws d's windows into box, and Add a window under
 // them while there is room for one more.
-window.rateWindowsPaint = function paint(box, d) {
+magpieCore.rateWindowsPaint = function paint(box, d) {
   box.replaceChildren();
   if (!box.nextElementSibling) {
     const help = el("div", "hint", t("Inside a window a call costs the official price times its rate, on top of the price rate; outside every window the price rate alone counts. The first window that holds a call wins. Times are on the clock of the computer magpie runs on, and 22:00–6:00 crosses midnight. No day ticked is every day. A price you set for a model is scaled by the window too. Changing the windows prices the calls already counted again, as a changed price rate does."));
@@ -105,7 +105,7 @@ function clockOf(v) {
 // rateWindowsOfDraft is the draft's windows as saved, null for none, or
 // false when one is typed wrong (provider.CheckRateWindows' rules). Not
 // loaded yet, the save leaves them out, which keeps them as they are.
-window.rateWindowsOfDraft = function () {
+magpieCore.rateWindowsOfDraft = function () {
   const out = [];
   for (const w of draft.rateWindows || []) {
     const start = clockOf(w.start), end = clockOf(w.end);
@@ -117,7 +117,7 @@ window.rateWindowsOfDraft = function () {
   return out.length ? out : null;
 };
 
-window.rateWindowsError = function (ed) {
+magpieCore.rateWindowsError = function (ed) {
   shown(ed.querySelector(".rate-windows input"))?.focus({ preventScroll: true });
   return editorError(t("Rate windows: every window is days, a time like 09:00, another time for it to end, and a rate from 0 to 1000 with at most three decimals"), "warn");
 };

@@ -5,7 +5,7 @@
 // curlOf reads a pasted curl command (@mark_li21) into the editor's API,
 // base URL, key and model; a stand-in key ($KEY, <API_KEY>) is the
 // placeholder; null if it isn't curl
-window.curlOf = function curlOf(text) {
+magpieCore.curlOf = function curlOf(text) {
   let s = pasteClean(text);
   const head = /^curl(?:\.exe)?(?=\s)/i.exec(s);
   if (!head) return null;
@@ -85,7 +85,7 @@ window.curlOf = function curlOf(text) {
 // with bases, every API the text names a URL for, and name, the site's
 // name taken from the first. A key that only stands for one is placeholder.
 // null for text with none of those names.
-window.envOf = function envOf(text) {
+magpieCore.envOf = function envOf(text) {
   const vars = {};
   const put = (k, v) => { if (typeof v === "string" && v.trim() && !(k in vars)) vars[k] = v.trim(); };
   const body = pasteClean(text);
@@ -154,7 +154,7 @@ window.envOf = function envOf(text) {
     [out.api, out.base] = out.bases[0];
     out.url = out.base;
     out.urlHole = (/\{[^}]*\}|<[^>]*>|\$\{?\w+\}?|%\w+%/.exec(out.base) || [""])[0];
-    out.name = siteName(out.base);
+    out.name = magpieCore.siteName(out.base);
   }
   return out;
 };
@@ -174,12 +174,12 @@ function pasteClean(text) {
 // give the name, URL, API and key; the site's icon is asked for with the URL
 // and name only, and the key goes nowhere but the draft. A setup with no
 // address still opens, saying so. False for text that is no setup.
-window.pastedProvider = function pastedProvider(text) {
-  const c = window.curlOf(text) || window.envOf(text);
+magpieCore.pastedProvider = function pastedProvider(text) {
+  const c = magpieCore.curlOf(text) || magpieCore.envOf(text);
   const bases = c?.bases || (c?.api && c.base ? [[c.api, c.base]] : []);
   // a word after KEY or TOKEN ("token plan") is no key
   if (!c || !bases.length && !(/^\S{8,}$/.test(c.key) || c.placeholder)) return false;
-  const name = c.name || siteName(c.base) || t("Custom provider");
+  const name = c.name || magpieCore.siteName(c.base) || t("Custom provider");
   const d = { id: slug(name), name, preset: "", chat: "", responses: "", anthropic: "", decide: "", catalog: "", key: c.key, api: c.api || "openai", chosen: [], extra: c.model ? [c.model] : [], headers: [], icon: "" };
   for (const [a, base] of bases) d[apiField[a]] = base;
   editing = { custom: true }; draft = d; presetQuery = "";
@@ -236,7 +236,7 @@ function plainOf(text) {
   const cut = u.replace(/\/+$/, "").replace(/\/(?:chat\/completions|messages|responses)$/i, "");
   const api = urlAPI(cut);
   const base = respellURL(cut, api);
-  const out = { url: base, api, base, bases: [[api, base]], urlHole: "", key: "", placeholder: "", model: "", name: siteName(base) };
+  const out = { url: base, api, base, bases: [[api, base]], urlHole: "", key: "", placeholder: "", model: "", name: magpieCore.siteName(base) };
   if (standIn(key)) out.placeholder = key; else out.key = key;
   return out;
 }
@@ -244,7 +244,7 @@ function plainOf(text) {
 // siteName is what to call the provider at a URL: the name in its host,
 // api.moonshot.cn → Moonshot, open.bigmodel.cn → Bigmodel; an address
 // stays as it is.
-window.siteName = function siteName(u) {
+magpieCore.siteName = function siteName(u) {
   let h = "";
   try { h = new URL(u).hostname; } catch { return ""; }
   if (/^[\d.]+$|:|^localhost$/.test(h)) return h;

@@ -59,7 +59,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const c = document.createElement("canvas");
         c.width = 3; c.height = 2;
         const png = await new Promise((r) => c.toBlob(r, "image/png"));
-        try { return { ok: await pageShare("/x/day", false, { png }) }; } catch (e) { return { err: e.message, name: e.name }; }
+        try { return { ok: await magpieCore.pageShare("/x/day", false, { png }) }; } catch (e) { return { err: e.message, name: e.name }; }
       });
       assert.equal(await page.evaluate(() => navigator.clipboard), undefined, "the fixture has no clipboard");
 

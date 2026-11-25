@@ -10,10 +10,10 @@ const pipeChecks = {}; // kind → { busy } or what the check found
 function pipeRun(kind) {
   if (pipeChecks[kind]?.busy) return;
   pipeChecks[kind] = { busy: true };
-  pipeCheckFill();
+  magpieCore.pipeCheckFill();
   api("pipelines/check", { kind })
     .then((r) => { pipeChecks[kind] = r; }, (e) => { pipeChecks[kind] = { error: t(e.message) }; })
-    .finally(pipeCheckFill);
+    .finally(magpieCore.pipeCheckFill);
 }
 
 // pipeSaid: what a check found, and whether it is a failure
@@ -33,7 +33,7 @@ function pipePartSaid(r) {
 
 // pipeCheckFill draws the rows into #pipeCheckList, once, and then each
 // row's state in place, so a press keeps its focus
-window.pipeCheckFill = function () {
+magpieCore.pipeCheckFill = function () {
   const box = document.getElementById("pipeCheckList");
   if (!box) return;
   const all = document.getElementById("pipeCheckAll");

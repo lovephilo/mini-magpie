@@ -192,7 +192,7 @@ async function loadUsage(asked) {
   if (asked && usageTab === "usage") quotasOpened();
   if (usageTab === "sessions") return loadSessions();
   if (usageTab === "requests") return loadLedger(asked && ledger && ledgerWant === ledParams({ offset: ledOffset, limit: LED_PAGE }) ? "open" : false);
-  if (usageTab === "context") return window.loadContext?.();
+  if (usageTab === "context") return magpieCore.loadContext?.();
   // the figures on hand are this period's: opened again (its tab pressed
   // while on it, the Overview's tab) they stay, and are read again behind
   // them as the timer reads them, so the page neither empties nor moves
@@ -1733,8 +1733,8 @@ function renderQuotaOff() {
       b.type = "button";
       b.onclick = async (e) => {
         e.stopPropagation();
-        try { window.ciNowSend || await import(new URL("checkinnow.js", document.baseURI).href); } catch (err) { return statusErr(err); }
-        ciNowSend({ key: q.checkinKey, user: q.user }, q.checkinBy || "", (o) => {
+        try { magpieCore.ciNowSend || await import(new URL("checkinnow.js", document.baseURI).href); } catch (err) { return statusErr(err); }
+        magpieCore.ciNowSend({ key: q.checkinKey, user: q.user }, q.checkinBy || "", (o) => {
           b.disabled = !!o.busy;
           b.classList.toggle("busy", !!o.busy);
           if (!o.busy) loadOffCards();
@@ -1883,7 +1883,7 @@ const LED_UNLEND = {
 const ledOwn = (k) => ledLent.delete(k);
 
 let ledRouteInfo = null, ledBeforeRoute = null;
-window.openUsageRoute = (route) => {
+magpieCore.openUsageRoute = (route) => {
   if (!ledBeforeRoute) ledBeforeRoute = { period, ledOffset, ledPurpose, ledAgent, ledProvider, ledAccount, ledCallerKey, ledFailed, ledRetried, ledQuery, ledModel, ledComputer, ledDay, ledVia, lent: [...ledLent] };
   ledRoute = route.id;
   ledRouteInfo = route;
@@ -1899,7 +1899,7 @@ window.openUsageRoute = (route) => {
 };
 // Routing's account list sends its reader to each account's
 // allowances in full: the Overview, its tab not kept as the reader's own
-window.openUsageOverview = () => {
+magpieCore.openUsageOverview = () => {
   if (usageTab === "requests") ledLeave();
   usageTab = "usage";
   show("usage");
@@ -2058,12 +2058,12 @@ function ledServed(r) {
   if (!r.served) return el("span", "faint", "—");
   if (r.routed && !r.swapped) {
     const k = el("span", "muted model-value routed", r.served);
-    k.title = window.routedWhy ? window.routedWhy({ model: r.model, served: r.served }) : "";
+    k.title = magpieCore.routedWhy ? magpieCore.routedWhy({ model: r.model, served: r.served }) : "";
     return k;
   }
   if (!r.swapped) return el("span", "model-value", r.served);
   const k = el("span", "swap", r.served);
-  k.title = window.swapWhy ? window.swapWhy({ model: r.model, served: r.served, upstream: r.upstream }, { pinUnknown: true }) : "";
+  k.title = magpieCore.swapWhy ? magpieCore.swapWhy({ model: r.model, served: r.served, upstream: r.upstream }, { pinUnknown: true }) : "";
   return k;
 }
 
@@ -2238,7 +2238,7 @@ function ledDetail(r) {
   // (with the Routing page switched off there is nowhere to see it)
   if (r.route_id && !featuresOff.has("routing")) {
     const go = el("button", "text led-route-link", t("View routing"));
-    go.onclick = (e) => { e.stopPropagation(); window.openRoute(r.route_id, r.t).catch((err) => status(err.message, "err")); };
+    go.onclick = (e) => { e.stopPropagation(); magpieCore.openRoute(r.route_id, r.t).catch((err) => status(err.message, "err")); };
     const dd = el("dd");
     dd.append(go);
     dl.append(el("dt", "", t("Routing")), dd);
@@ -2289,7 +2289,7 @@ function ledDetail(r) {
   // a call that isn't a turn of the conversation says what it was for, as
   // the agent named it: a subagent's, a title, an approval check… — a
   // model the conversation never picked reads as what it is (#714)
-  if (r.kind) add("Called for", window.kindName ? window.kindName(r.kind) : r.kind);
+  if (r.kind) add("Called for", magpieCore.kindName ? magpieCore.kindName(r.kind) : r.kind);
   if (r.ttft_ms) add("First token", ledTook(r.ttft_ms));
   // of it, what came before the request went to the vendor, and the
   // vendor's wait from then to its first token. Before it, magpie's own
@@ -2615,8 +2615,8 @@ function drawLedSpeed(l) {
     go.type = "button";
     go.title = t("Check {model} on {provider} with a few small real calls", { model: x.name || x.model, provider: x.provider_name || x.provider });
     go.onclick = async () => {
-      try { window.relayCheck || await import(new URL("relaycheck.js", document.baseURI).href); } catch (err) { return status(err.message, "err"); }
-      relayCheck(x.provider, x.model, x.provider_name || x.provider, x.name || x.model);
+      try { magpieCore.relayCheck || await import(new URL("relaycheck.js", document.baseURI).href); } catch (err) { return status(err.message, "err"); }
+      magpieCore.relayCheck(x.provider, x.model, x.provider_name || x.provider, x.name || x.model);
     };
     act.append(go);
     tr.append(act);
@@ -3667,7 +3667,7 @@ function renderLedger() {
   costHead(fmtCost(l), l.unpriced ? unpricedCalls(l.unpriced) : "", unpricedCallsWhy(l.unpriced));
 
   // the filters: choices seen in the period, and failures alone
-  sessPick($("#ledPurpose"), "All purposes", ledPurpose, purposeOptions(l.purposes || [], ledPurpose), "Purpose", (v) => { ledPurpose = v; ledOwn("purpose"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
+  sessPick($("#ledPurpose"), "All purposes", ledPurpose, magpieCore.purposeOptions(l.purposes || [], ledPurpose), "Purpose", (v) => { ledPurpose = v; ledOwn("purpose"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
   $("#ledPurpose").title = t("Purpose");
   sessPick($("#ledComputer"), "All computers", ledComputer, computers, "Computer", (v) => { ledComputer = v; ledOwn("computer"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
   sessPick($("#ledAgent"), "All agents", ledAgent, l.agents.map((a) => ({ v: a.id, name: a.name, note: "", icon: a.icon || "generic" })), "Agent", (v) => { ledAgent = v; ledOwn("agent"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
@@ -3717,7 +3717,7 @@ function renderLedger() {
   const big = l.big_write;
   if (l.total && big?.route) {
     const jump = el("button", "text", t("{n} largest write", { n: fmtN(big.n) }));
-    jump.onclick = () => window.openUsageRoute({ id: big.route, time: big.at, model: big.model });
+    jump.onclick = () => magpieCore.openUsageRoute({ id: big.route, time: big.at, model: big.model });
     $("#ledSum").append(" · ", jump);
   }
   $("#ledSum").title = sum.join() == exact.join() ? "" : exact.join(" · ");
@@ -3905,7 +3905,7 @@ function renderLedger() {
       badges.append(k);
     }
     if (probe) {
-      const k = el("span", "src probe", window.kindName ? window.kindName(r.kind) : r.kind);
+      const k = el("span", "src probe", magpieCore.kindName ? magpieCore.kindName(r.kind) : r.kind);
       k.title = probeWhy();
       badges.append(k);
     }
@@ -4094,12 +4094,12 @@ function sessCtxLine(s, shown) {
   const k = s.agent + "/" + s.id;
   const draw = (c) => {
     if (!c?.points?.length) { shown(false); return; }
-    const fmtK = window.ctxFmt, fill = c.window ? c.peak / c.window : 0;
-    const [tone] = window.ctxHealth(fill);
+    const fmtK = magpieCore.ctxFmt, fill = c.window ? c.peak / c.window : 0;
+    const [tone] = magpieCore.ctxHealth(fill);
     const peak = el("span", "ctx-sess-peak " + tone, c.window ? Math.round(fill * 100) + "%" : fmtK(c.peak));
     peak.dataset.tt = t("Its largest prompt: {tokens} of {window}", { tokens: fmtK(c.peak), window: fmtK(c.window) });
-    box.replaceChildren(window.ctxSpark(c.points, c.latestId, c.window, (pt) => {
-      if (!featuresOff.has("routing")) window.openRoute(pt.id, pt.time, { context: true }).catch(statusErr);
+    box.replaceChildren(magpieCore.ctxSpark(c.points, c.latestId, c.window, (pt) => {
+      if (!featuresOff.has("routing")) magpieCore.openRoute(pt.id, pt.time, { context: true }).catch(statusErr);
     }), peak);
     shown(true);
   };
@@ -4131,7 +4131,7 @@ function sessUsageDetail(d, s, line) {
   }
   (s.via || []).forEach((v, i) => line(i ? "" : t("Routed"), viaText(v) + " · " + t("{n} tokens", { n: fmtN(v.tokens) }) + (v.credited ? " · " + ledCredits(v).textContent : "")));
   // how full its context was, request by request
-  if (s.via?.length && window.ctxSpark) {
+  if (s.via?.length && magpieCore.ctxSpark) {
     const l = el("div", "sess-line sess-ctx");
     l.append(el("span", "k", t("Context")), sessCtxLine(s, (on) => { l.hidden = !on; }));
     d.append(l);
@@ -5602,7 +5602,7 @@ function refreshUsage(now = false) {
         // the newest page takes the requests as they come; an older one stays put
         if (ledger && (want || !ledOffset)) await loadLedger(true);
       } else if (usageTab === "context") {
-        await window.loadContext?.();
+        await magpieCore.loadContext?.();
       } else {
         // A manual refresh also asks for every allowance.
         let q = null;

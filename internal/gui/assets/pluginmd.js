@@ -3,7 +3,7 @@
 // the Library's skill files read through it too (window.mdRender).
 // markdown: a README as text, links and code — no HTML of its own, no
 // pictures (a README's badges and screenshots come from anywhere)
-window.pluginMarkdown = function markdown(src) {
+magpieCore.pluginMarkdown = function markdown(src) {
   const root = el("div", "pm-md");
   const lines = src.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/\[\s*!\[[^\]]*\]\([^)]*\)\s*\]\([^)]*\)/g, "") // a badge: a picture in a link

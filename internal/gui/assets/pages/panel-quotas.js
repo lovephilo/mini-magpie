@@ -228,7 +228,7 @@ function renderQuotas(lazy) {
   const shown = overviewCards(quotas);
   subscriptions.hidden = !shown.length;
   // the table: a row an account, in the cards' order
-  const rows = quotaView === "table" && shown.length && (window.quotaTable ? quotaTable(byUsageOrder(keyCards(shown))) : void quotaTableJS());
+  const rows = quotaView === "table" && shown.length && (magpieCore.quotaTable ? magpieCore.quotaTable(byUsageOrder(keyCards(shown))) : void quotaTableJS());
   subscriptions.classList.toggle("tabled", !!rows);
   if (rows) {
     usagePack.disconnect();
@@ -275,7 +275,7 @@ function renderQuotas(lazy) {
     }
     const all = !keys && several && quotaAllOf(subs);
     if (all) card.append(all);
-    const shut = all && quotaAllFolded(first.provider); // quotaall.js
+    const shut = all && magpieCore.quotaAllFolded(first.provider); // quotaall.js
     // many accounts (Linx on X: twenty-odd): the same, each a row
     const accts = !shut && !keys && several && subs.length > ACCTS_FOLD;
     const folded = shut ? new Set(subs) : keys ? keysFolded(subs) : accts ? acctsFolded(subs) : new Set();
@@ -1261,7 +1261,7 @@ function setPanelTab(tab) {
   slide(tabs, "ptabs");
   panelAge();
   syncTitle();
-  window.panelRoutingShown?.();
+  magpieCore.panelRoutingShown?.();
   // the tab remembered is drawn as the page loads, before what the tab is drawn with,
   // further down, is set: a microtask later, when all of it is
   queueMicrotask(panelUseShown);
@@ -1321,7 +1321,7 @@ function focusQuotaCard() {
   const target = box.querySelector(`[data-card="${id}"]`) || box.querySelector(`[data-bal-card="${id}"]`) || box.querySelector(`[data-provider="${id}"]`);
   // The one asked for is unfolded and opened in full.
   const quota = quotas?.find((q) => trayCardID(q) === quotaFocus);
-  if (quota?.user && window.setQuotaAllFolded?.(quota.provider, false)) return;
+  if (quota?.user && magpieCore.setQuotaAllFolded?.(quota.provider, false)) return;
   if (quota?.user && !usageAcctOpen(quota, quotas.filter((q) => q.user && q.provider === quota.provider))) {
     setUsageAccts([quota], true);
     return; // the redraw queues focus once the account is visible
@@ -1621,8 +1621,8 @@ function renderPanelQuota(lazy) {
     fit();
     return;
   }
-  if (panelArranging && window.panelArrange) {
-    box.append(panelArrange(subs));
+  if (panelArranging && magpieCore.panelArrange) {
+    box.append(magpieCore.panelArrange(subs));
     if (view && view.scrollTop !== keep) view.scrollTop = keep;
     fit();
     return;
@@ -1685,7 +1685,7 @@ function renderPanelQuota(lazy) {
     const all = qs.length > 1 && quotaAllOf(qs, "pq-all", 3);
     if (all) g.append(all);
     // the accounts in full; none of them, the one in sight; folded, none
-    const shut = all && quotaAllFolded(qs[0].provider);
+    const shut = all && magpieCore.quotaAllFolded(qs[0].provider);
     const full = qs.length > 1 ? qs.filter((q) => usageAcctOpen(q, qs)) : qs;
     if (!shut) for (const q of full.length ? full : [usageShown(qs)]) g.append(panelQuotaCard(q, first && sameUser(q.user, first.user)));
     if (qs.length > 1 && !shut) g.append(usageMore(qs, "pq-more"));
@@ -1736,7 +1736,7 @@ function panelFirstMenu(qs, f) {
   b.setAttribute("aria-label", b.title);
   menuOf(b);
   b.append(el("span", "", String(qs.length)), svg(CHEV, 9, 1.8));
-  b.onclick = (e) => { e.stopPropagation(); if (b.classList.contains("open")) return closeProtoMenu(); loadAsset("panelfirst.js").then(() => panelFirstOpen(b, qs, f), statusErr); };
+  b.onclick = (e) => { e.stopPropagation(); if (b.classList.contains("open")) return closeProtoMenu(); loadAsset("panelfirst.js").then(() => magpieCore.panelFirstOpen(b, qs, f), statusErr); };
   return b;
 }
 

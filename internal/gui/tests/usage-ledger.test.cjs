@@ -402,7 +402,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const { page, errors } = await open(lang, "light", asked);
         await page.evaluate(() => {
           period = "7d"; ledAgent = "codex"; ledCallerKey = "server"; ledFailed = true; ledQuery = "sol"; ledOffset = 100;
-          window.openUsageRoute({ id: 123, time: new Date().toISOString(), model: "gpt-6-sol" });
+          magpieCore.openUsageRoute({ id: 123, time: new Date().toISOString(), model: "gpt-6-sol" });
         });
         await lastAsked(page, asked, q=>q.get("route") === "123" && !q.has("callerKey"));
         assert.equal(await page.locator(".led tbody tr").count(), 2, "the previous caller filter must not hide this route");

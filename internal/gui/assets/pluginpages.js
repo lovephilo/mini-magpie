@@ -142,10 +142,10 @@
         return api("plugin-pages/read", { spec: e.spec, read: name, params: m.params?.params || {} });
       }
       case "asset":
-        return import("./pageshare.js").then(() => pageAsset(e.url, m.params?.url));
+        return import("./pageshare.js").then(() => magpieCore.pageAsset(e.url, m.params?.url));
       case "image.copy":
       case "image.save":
-        return import("./pageshare.js").then(() => pageShare(e.spec, m.method === "image.save", m.params));
+        return import("./pageshare.js").then(() => magpieCore.pageShare(e.spec, m.method === "image.save", m.params));
     }
     throw new Error(t("No such call: {what}", { what: String(m.method) }));
   }
@@ -424,7 +424,7 @@
     for (const box of document.querySelectorAll(".plugin-slot[data-slot]")) fill(box);
   }
 
-  window.loadPluginPages = load;
+  magpieCore.loadPluginPages = load;
   load();
   // a new language: the tabs and the panels' heads are titled in it
   let lang = document.documentElement.lang;

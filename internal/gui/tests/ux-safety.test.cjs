@@ -148,7 +148,7 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
       const leave = () => page.evaluate(() => { show("agents"); });
       await answer(page, leave, false, dirtyText);
       assert.equal(await modal.locator('input[type="url"]').first().inputValue(), "https://leave.test/v1");
-      const fromModel = () => page.evaluate(() => { window.newGroupWith("relay/fixture-model", "Fixture model"); });
+      const fromModel = () => page.evaluate(() => { magpieCore.newGroupWith("relay/fixture-model", "Fixture model"); });
       await answer(page, fromModel, false, dirtyText);
       assert.equal(await page.locator("#view-providers").evaluate((e) => e.hidden), false, "Cancel keeps the provider page when creating a group from its model");
       assert.equal(await page.locator(".rt-gedit").count(), 0, "Cancel creates no routing draft behind the provider editor");

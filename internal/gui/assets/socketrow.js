@@ -5,7 +5,7 @@
 // X), so there it opens ticked, saves off unticked and "" ticked again.
 // app.js imports this when it draws the editor, so it weighs nothing on
 // the core; show is handed the row's showSocket.
-window.socketRow = function ({ p, draft, at, socketable, addressOf, show }) {
+magpieCore.socketRow = function ({ p, draft, at, socketable, addressOf, show }) {
   const def = () => /^\s*https:\/\/api\.openai\.com(?:[:/]|\s*$)/i.test(addressOf("responses"));
   const [stk, scb] = tick(t("Send Responses turns over WebSocket"), draft.socket ? draft.socket !== "off" : def());
   stk.classList.add("socket-tick");

@@ -7,7 +7,7 @@
 // page is first drawn, so it weighs nothing on the core; until then the
 // list is drawn whole. st holds the picks; the strip and the menu show
 // only where there are two or more to pick from.
-window.pmInstalled = function ({ es, st, everything, entryOf, kindOf, srcOf, name, isGit, ORDER, SOURCES, kindStrip, originButton, drawBody }) {
+magpieCore.pmInstalled = function ({ es, st, everything, entryOf, kindOf, srcOf, name, isGit, ORDER, SOURCES, kindStrip, originButton, drawBody }) {
   const card = new Map();
   for (const l of everything(() => true)) { const e = entryOf(l.package); if (e && !card.has(e)) card.set(e, l); }
   const sorted = es.map((e) => {
@@ -42,7 +42,7 @@ window.pmInstalled = function ({ es, st, everything, entryOf, kindOf, srcOf, nam
 // Bun installs each again with every plugin, and one it can't install
 // failed them all (agency-agents, CHENGJIAHEGOXIS on X). Each can be
 // removed here, below Installed's list, empty or not.
-window.pmLeftovers = function (body, mine, logo, act, busy) {
+magpieCore.pmLeftovers = function (body, mine, logo, act, busy) {
   const ls = mine?.leftovers || [];
   if (!ls.length) return;
   const box = el("section", "pm-sec pm-leftovers");

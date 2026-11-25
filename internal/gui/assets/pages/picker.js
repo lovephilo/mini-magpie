@@ -882,7 +882,7 @@ function fastToggle(o) {
 // speedLazy: the Speed beside Model and Effort (agentspeed.js), for an
 // agent whose model has a fast mode; Details imports it before it measures
 const speedOf = (a, f = a.fields.find((f) => f.key == "model")) => f && optionFor(f, f.value)?.fastFor;
-const speedLazy = (a, at = el("span", "field")) => !speedOf(a) ? "" : window.speedField ? speedField(a) || "" : (at.hidden = 1, loadAsset("agentspeed.js").then(() => at.replaceWith(speedField(a) || ""), () => {}), at);
+const speedLazy = (a, at = el("span", "field")) => !speedOf(a) ? "" : magpieCore.speedField ? magpieCore.speedField(a) || "" : (at.hidden = 1, loadAsset("agentspeed.js").then(() => at.replaceWith(magpieCore.speedField(a) || ""), () => {}), at);
 
 // boltIcon: Fast's bolt, or Ultrafast's two
 function boltIcon(ultra, size) {
@@ -962,7 +962,7 @@ function keptNote(m) {
       ev.stopPropagation();
       closePicker();
       if (mode !== "window") api("window/main?view=groups&newgroup=" + encodeURIComponent(m.id), {}).catch(statusErr);
-      else window.newGroupWith?.(m.id, m.name, ev);
+      else magpieCore.newGroupWith?.(m.id, m.name, ev);
     };
   }
   li.append(words, act);

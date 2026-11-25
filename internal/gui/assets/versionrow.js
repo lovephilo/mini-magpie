@@ -14,7 +14,7 @@ const parts = (r) => {
 // The app's window closes with the app, and the new one opens its own; a
 // browser's page (magpie web, or a browser on the app's page) reloads once
 // another run, of the same version, answers /api/update (its run).
-window.restartSelf = async function (r, u) {
+magpieCore.restartSelf = async function (r, u) {
   const { val, sub, dim } = parts(r);
   const mine = seqOf(r) + 1;
   updateSeq.set(r, mine); // stops timers: their redraw would drop the line
@@ -38,7 +38,7 @@ window.restartSelf = async function (r, u) {
 };
 
 // fromGitHub drops the mirror that failed and downloads from GitHub
-window.fromGitHub = async function (r) {
+magpieCore.fromGitHub = async function (r) {
   if (updateBusy) return;
   parts(r).dim();
   try {

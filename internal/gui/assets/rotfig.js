@@ -6,7 +6,7 @@
 // Wing8Aqua on X: the words alone left the unit that goes round unclear.
 // app.js's drawRotFig imports this when In turn is first shown, so it
 // weighs nothing on the core.
-window.rotateFigure = function (affinity) {
+magpieCore.rotateFigure = function (affinity) {
   const NS = "http://www.w3.org/2000/svg";
   const mk = (tag, attrs, text) => {
     const n = document.createElementNS(NS, tag);

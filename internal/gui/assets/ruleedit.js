@@ -7,7 +7,7 @@
 // checked as an added rule is: one magpie can't use is said in the row,
 // what was typed kept and every rule as it was. Cancel (or Escape) leaves
 // the rule as it was.
-window.editRedactRule = function (r, n, row) {
+magpieCore.editRedactRule = function (r, n, row) {
   const d = ruleEdit;
   const kind = input(d.kind, "API_KEY");
   const match = input(d.match, d.by === "prefix" ? "oc_sk_" : "oc_sk_[A-Za-z0-9]{20,}");

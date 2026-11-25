@@ -1,7 +1,7 @@
 // Settings › Usage › Currency and Advanced's Menu bar currency.
 // Loaded when Settings draws its usage prefs (renderTrayUsage).
 
-window.currencyPrefs = function currencyPrefs(s, keep) {
+magpieCore.currencyPrefs = function currencyPrefs(s, keep) {
   const currencies = CURRENCIES.map(([id, name]) => [id, t(name)]);
   $("#currencySegs").replaceChildren(segs(currencies, s.currency || "usd", (v) => savePrefs({ ...keep, currency: v })));
   // the menu bar's and its tooltip's totals in a currency of their own, or

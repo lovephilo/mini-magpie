@@ -24,7 +24,7 @@
   const CELLS = 400;
   const partName = (k) => t(PART_NAMES[k] || k);
   // the Codexes here before 0.163 or of no known version (app.js too)
-  const codexHeld = window.codexHeld = (held) => t("{who}: the share needs Codex 0.163 or later; until it's updated magpie writes only async_compaction = true, at 65%", { who: held.map((r) => t({ app: "Codex app", ide: "Codex editor extension" }[r.kind] || "Codex CLI") + (r.version ? " " + r.version : "")).join(", ") });
+  const codexHeld = magpieCore.codexHeld = (held) => t("{who}: the share needs Codex 0.163 or later; until it's updated magpie writes only async_compaction = true, at 65%", { who: held.map((r) => t({ app: "Codex app", ide: "Codex editor extension" }[r.kind] || "Codex CLI") + (r.version ? " " + r.version : "")).join(", ") });
 
   const fmtK = (n) => {
     n = Math.max(0, Math.round(n || 0));
@@ -421,7 +421,7 @@
     }
     return bar;
   }
-  window.ctxStack = stackBar;
+  magpieCore.ctxStack = stackBar;
   function ctxCard(r, opts = {}) {
     const card = el("div", "ctx-card" + (opts.foldable && ctxShut && !opts.open ? " shut" : ""));
     card.dataset.place = opts.place || "";
@@ -961,7 +961,7 @@
     fill(r, opts);
     return card;
   }
-  window.ctxCard = ctxCard;
+  magpieCore.ctxCard = ctxCard;
 
   // clickable makes e a button for the keyboard too, its handlers set as
   // properties, so a morphed card keeps them
@@ -983,8 +983,8 @@
   // from the request's body: an item alone (a tool, a file, a turn), or
   // the part's items, each opened to its text (ctxtext.js, loaded then)
   const openCtxText = (...a) => import("./ctxtext.js").then((m) => m.open({ fmtK, partName, itemName, itemLabel, tagOf }, ...a)).catch(statusErr);
-  window.openCtxText = openCtxText;
-  window.ctxFmt = fmtK;
+  magpieCore.openCtxText = openCtxText;
+  magpieCore.ctxFmt = fmtK;
 
   // ---------- the Usage page's Context tab ----------
 
@@ -1122,7 +1122,7 @@
       const go = el("button", "text", t("Latest request"));
       go.type = "button";
       go.dataset.feature = "routing"; // it opens on the Routing page
-      go.onclick = () => window.openRoute(a.latestId, a.latestTime, { context: true }).catch(statusErr);
+      go.onclick = () => magpieCore.openRoute(a.latestId, a.latestTime, { context: true }).catch(statusErr);
       foot.append(go);
     }
     card.append(head, scores, tags, facts, mix, foot);
@@ -1158,14 +1158,14 @@
         still: true, cache, place: "session",
         series: s.points,
         crumbs: [agentLabel(s.agent), s.title || s.key.slice(0, 12), t("latest request")],
-        onPoint: (pt) => { if (!featuresOff.has("routing")) window.openRoute(pt.id, pt.time, { context: true }).catch(statusErr); },
+        onPoint: (pt) => { if (!featuresOff.has("routing")) magpieCore.openRoute(pt.id, pt.time, { context: true }).catch(statusErr); },
       }));
     }
     return box;
   }
 
-  window.ctxSpark = spark;
-  window.ctxHealth = health;
+  magpieCore.ctxSpark = spark;
+  magpieCore.ctxHealth = health;
 
   // ---------- tuned for you: the settings that would have spent the fewest tokens ----------
 
@@ -1584,6 +1584,6 @@
     ctxData = data, ctxJSON = json;
     renderContext();
   }
-  window.loadContext = loadContext;
-  window.renderContext = renderContext;
+  magpieCore.loadContext = loadContext;
+  magpieCore.renderContext = renderContext;
 })();

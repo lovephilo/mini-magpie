@@ -10,7 +10,7 @@
 
 // autoSwitchTip puts the hint's lines in box and its mark after the
 // switch's name in head, for p's agent (Codex or Claude Code)
-window.autoSwitchTip = function (box, head, p) {
+magpieCore.autoSwitchTip = function (box, head, p) {
   const m = p.signInMoves;
   if (!m || !(m.mode === "moves" || m.mode === "kept" && !m.routed) || box.querySelector(":scope > .hint")) return;
   const codex = p.account?.agent === "codex";

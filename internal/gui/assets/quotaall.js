@@ -136,7 +136,7 @@ function setQuotaAllFolded(p, fold) {
   renderQuotas();
   return true;
 }
-window.mergeQuotas = mergeQuotas;
-window.quotaAllFolded = quotaAllFolded;
-window.setQuotaAllFolded = setQuotaAllFolded;
-window.quotaAll = quotaAll;
+magpieCore.mergeQuotas = mergeQuotas;
+magpieCore.quotaAllFolded = quotaAllFolded;
+magpieCore.setQuotaAllFolded = setQuotaAllFolded;
+magpieCore.quotaAll = quotaAll;

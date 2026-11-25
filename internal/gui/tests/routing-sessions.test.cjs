@@ -462,7 +462,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator(".rt-req").nth(59).waitFor(); // live trace retains only 60 rows
         await page.locator(".rt-group-by button").nth(1).click();
         // openRoute loads the full day, then appends a row outside its 2,000-row page.
-        await page.evaluate(({ id, time }) => window.openRoute(id, time), extra);
+        await page.evaluate(({ id, time }) => magpieCore.openRoute(id, time), extra);
         // the list draws the rows in sight only (#2524): the day's 2,001 are
         // counted in its note, and a session far down is scrolled to
         await page.waitForFunction(() => /2001/.test(document.querySelector(".rt-req-head .note")?.textContent || ""));

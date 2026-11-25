@@ -253,7 +253,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         // an older request's text from the archive, its reply too, cut short
         const old = { id: 31, time: ago(60 * 30) };
-        await page.evaluate((r) => window.openCtxText(r, "tools"), old);
+        await page.evaluate((r) => magpieCore.openCtxText(r, "tools"), old);
         await view.locator(".ctx-vi-head", { hasText: "exec_command" }).waitFor();
         assert.match(await view.locator(".ctx-view-note").innerText(), new RegExp(w.archive));
         await replyBtn().click();
@@ -263,7 +263,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await close();
 
         // a request whose text is no longer kept says so, its reply too
-        await page.evaluate(() => window.openCtxText({ id: 30, time: new Date().toISOString() }, "tools"));
+        await page.evaluate(() => magpieCore.openCtxText({ id: 30, time: new Date().toISOString() }, "tools"));
         await view.locator(".ctx-view-gone").waitFor();
         assert.match(await view.locator(".ctx-view-gone").innerText(), /10/);
         await replyBtn().click();
@@ -272,7 +272,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await close();
 
         // one the archive named and doesn't have says the archive lost it
-        await page.evaluate(() => window.openCtxText({ id: 32, time: new Date().toISOString() }, "tools"));
+        await page.evaluate(() => magpieCore.openCtxText({ id: 32, time: new Date().toISOString() }, "tools"));
         await view.locator(".ctx-view-gone").waitFor();
         const lost = await view.locator(".ctx-view-gone").innerText();
         assert.match(lost, new RegExp(w.archive));

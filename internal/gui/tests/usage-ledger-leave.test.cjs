@@ -141,7 +141,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await click(p, p.locator("#ledSplit .opt").nth(3));
         await click(p, p.locator("#ledRank .rk", { hasText: "Codex" }));
         await lastAsked(p, asked, (q) => q.get("agent") === "codex", "the click lists Codex's requests");
-        await p.evaluate(() => window.openUsageRoute({ id: 123, time: new Date().toISOString(), model: "gpt-5.5" }));
+        await p.evaluate(() => magpieCore.openUsageRoute({ id: 123, time: new Date().toISOString(), model: "gpt-5.5" }));
         await lastAsked(p, asked, (q) => q.get("route") === "123", "the route is listed");
         await awayByPage(p);
         await allAgents(p, asked, "back from another page");

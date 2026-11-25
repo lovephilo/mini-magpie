@@ -6,7 +6,7 @@
 // imports this the first time the model row draws, so it weighs nothing on
 // the core.
 let pmFolderOpen = false;
-window.pmFolder = function (row, score, m, act) {
+magpieCore.pmFolder = function (row, score, m, act) {
   // last in the card, under Rules too: Advanced closes its card rather than
   // sitting between two of its rows (the owner, 11-21: 这个高级没有左对齐)
   let box = document.getElementById("pmFolderRow");

@@ -242,7 +242,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.locator("#prefs").click();
     await openPart(page, "sync");
     await page.locator("#syncList .row.pref").first().waitFor({ state: "visible" });
-    await page.waitForFunction(() => typeof window.autoBackupFill === "function");
+    await page.waitForFunction(() => typeof magpieCore.autoBackupFill === "function");
     await page.evaluate(() => { renderSync(); renderSync(); });
     release();
     await page.locator("#syncList .auto-backup-fold").waitFor({ state: "visible" });

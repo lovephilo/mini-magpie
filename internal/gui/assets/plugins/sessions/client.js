@@ -708,7 +708,7 @@ magpie.plugin("sessions", (ctx) => {
     const at = { privacy: "#sessionReadsList .row", general: "#sessionTerminalRow" };
     const where = (tab) => t("Settings") + " › " + $("#setTab-" + tab).textContent;
     go.onclick = (e) => {
-      if (!sessionTerminalShows(prefs)) return openSettingsAt(e, "privacy", at.privacy);
+      if (!magpieCore.sessionTerminalShows(prefs)) return openSettingsAt(e, "privacy", at.privacy);
       e.stopPropagation();
       if (go.classList.contains("open")) return closeProtoMenu();
       openProtoMenu(go, [{ v: "privacy", name: "Agents' session history", note: where("privacy") }, { v: "general", name: "Session terminal", note: where("general") }],

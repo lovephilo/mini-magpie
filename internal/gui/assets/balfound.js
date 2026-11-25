@@ -4,7 +4,7 @@
 // so an amount read at the wrong query can be put right. app.js imports
 // this when the editor draws a relay's balance with no Balance URL.
 let balFoundAt = null;
-window.balFound = function (box, p, draft, bal, pathOf) {
+magpieCore.balFound = function (box, p, draft, bal, pathOf) {
   const line = el("div", "bal-found");
   line.hidden = true;
   balFoundAt = { line, draft, bal, pathOf, p };
@@ -22,10 +22,10 @@ window.balFound = function (box, p, draft, bal, pathOf) {
     line.hidden = !line.dataset.show || typed;
     if (row) row.hidden = typed;
   });
-  window.balFoundShow({ found: p.balanceFound, foundField: p.balanceFoundField, undetected: p.balanceUndetected });
+  magpieCore.balFoundShow({ found: p.balanceFound, foundField: p.balanceFoundField, undetected: p.balanceUndetected });
 };
 // what the editor's Check balance found (app.js), drawn again
-window.balFoundShow = function (r) {
+magpieCore.balFoundShow = function (r) {
   const s = balFoundAt;
   if (!s || !s.line.isConnected) return;
   const { line, draft, bal, pathOf } = s;

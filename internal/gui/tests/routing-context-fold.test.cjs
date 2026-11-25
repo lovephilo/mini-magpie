@@ -185,7 +185,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await scrollTop(page), y, "the pick doesn't move the page");
 
       // the Usage page's Context tab's Latest request, or a point of its line
-      await page.evaluate((r) => window.openRoute(r.id, r.time, { context: true }), routes[2]);
+      await page.evaluate((r) => magpieCore.openRoute(r.id, r.time, { context: true }), routes[2]);
       await page.locator(".rt-ctx .ctx-card:not(.shut) .ctx-waffle").waitFor();
       assert.equal(await crumb(), "#103");
       assert.equal(await page.locator(".rt-ctx .ctx-fold").getAttribute("aria-expanded"), "true");
@@ -198,13 +198,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await page.locator(".rt-ctx .ctx-fold").getAttribute("aria-expanded"), "false");
 
       // opened for it again, then folded by its title: folded it stays, for it and the next
-      await page.evaluate((r) => window.openRoute(r.id, r.time, { context: true }), routes[2]);
+      await page.evaluate((r) => magpieCore.openRoute(r.id, r.time, { context: true }), routes[2]);
       await page.locator(".rt-ctx .ctx-card:not(.shut)").waitFor();
       await click(page, page.locator(".rt-ctx .ctx-fold"));
       assert.equal(await shut(), true, "the title folds it");
       assert.equal(await stored(page), "1");
       await click(page, page.locator(".rt-req").nth(5));
-      await page.evaluate((r) => window.openRoute(r.id, r.time), routes[2]);
+      await page.evaluate((r) => magpieCore.openRoute(r.id, r.time), routes[2]);
       await page.waitForTimeout(300);
       assert.equal(await crumb(), "#103");
       assert.equal(await shut(), true, "a request opened from the list or a link stays folded");

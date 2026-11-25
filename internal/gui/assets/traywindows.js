@@ -6,7 +6,7 @@
 // with two or more, every window unless some are picked. A window the card shows only when picked
 // (trayExtra: money aside, one model's, Cursor's Grok Bot, CrazyJal on X)
 // is offered too; its usual windows ticked alone are no pick at all.
-window.trayWindowsRow = function trayWindowsRow(s, keep, ids, mac) {
+magpieCore.trayWindowsRow = function trayWindowsRow(s, keep, ids, mac) {
   // a menu bar is the Mac's: Windows and Linux call it the tray
   if (!mac) for (const e of document.querySelectorAll("#setPage-usage [data-t]")) {
     const w = TRAY_WORDS[e.dataset.en];

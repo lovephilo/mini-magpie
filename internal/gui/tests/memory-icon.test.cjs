@@ -83,7 +83,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // the sidebar's Memory tab: the brain, and no other tab has it
         await page.goto("http://magpie.test/?view=library");
         await page.waitForSelector("body.side-nav");
-        await page.waitForFunction(() => window.NAV_SUB_IC && document.querySelectorAll('.nav-sub[data-view="library"]:not(.leaving) .nav-s').length >= 8);
+        await page.waitForFunction(() => magpieCore.NAV_SUB_IC && document.querySelectorAll('.nav-sub[data-view="library"]:not(.leaving) .nav-s').length >= 8);
         const tabs = await page.evaluate(() => [...document.querySelectorAll('.nav-sub[data-view="library"]:not(.leaving) .nav-s')].map((s) => ({
           text: s.querySelector(":scope > span")?.textContent, d: s.querySelector(":scope > svg path")?.getAttribute("d") || "",
         })));

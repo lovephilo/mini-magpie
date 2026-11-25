@@ -50,10 +50,10 @@ function keySpendLine(k) {
 
 // keySpendFill puts key k's spend cap pill in its row, before the gap, and
 // its held line under the row's other lines
-window.keySpendFill = function (row, p, k) {
+magpieCore.keySpendFill = function (row, p, k) {
   // and its typed balance, in keybalance.js, for a provider that takes one
-  if (window.keyBalanceFill) keyBalanceFill(row, p, k);
-  else if (p.takesOwnBalance) import("./keybalance.js").then(() => keyBalanceFill(row, p, k), () => {});
+  if (magpieCore.keyBalanceFill) magpieCore.keyBalanceFill(row, p, k);
+  else if (p.takesOwnBalance) import("./keybalance.js").then(() => magpieCore.keyBalanceFill(row, p, k), () => {});
   row.querySelector(":scope > .aspend")?.remove();
   row.querySelector(":scope > .acap")?.remove();
   row.querySelector(":scope > .key-cap-line")?.remove();

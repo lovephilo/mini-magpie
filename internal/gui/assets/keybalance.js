@@ -204,7 +204,7 @@ function keyBalancePill(p, k) {
 
 // keyBalanceFill puts key k's typed balance pill in its row, before the
 // gap, when p's vendor tells no balance of its own
-window.keyBalanceFill = function (row, p, k) {
+magpieCore.keyBalanceFill = function (row, p, k) {
   row.querySelector(":scope > .abal")?.remove();
   if (!p.takesOwnBalance || p.balanceFound) return;
   const pill = keyBalancePill(p, k), gap = row.querySelector(":scope > .grow");

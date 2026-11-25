@@ -4,7 +4,7 @@
 // nothing on the core. The file is written by the server, 0600, into
 // Downloads; its tokens never reach the page.
 
-window.accountExportSheet = function (sub) {
+magpieCore.accountExportSheet = function (sub) {
   const flow = signing;
   const box = el("div", "signing export");
   const tt = el("span", "tt");

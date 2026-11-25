@@ -6,7 +6,7 @@
 
 // davForm: the kind picked shows one set of fields; drafts survive switching.
 // Inactive servers keep their settings for moving sync back.
-window.davForm = function (v) {
+magpieCore.davForm = function (v) {
   const ed = el("div", "editor sync-form");
   const active = v.on ? (v.kind || "webdav") : "";
   let kind = active || "webdav";
@@ -210,7 +210,7 @@ window.davForm = function (v) {
     const f = form();
     if (typeof f === "string") return say(f);
     peek.classList.add("busy");
-    try { askSyncPreview(await api("davsync/preview", { form: f }), () => save.click()); } catch (e) { say(t(e.message)); }
+    try { magpieCore.askSyncPreview(await api("davsync/preview", { form: f }), () => save.click()); } catch (e) { say(t(e.message)); }
     peek.classList.remove("busy");
   };
   save.onclick = async () => {
@@ -232,7 +232,7 @@ window.davForm = function (v) {
   return ed;
 };
 
-window.exportForm = function () {
+magpieCore.exportForm = function () {
   const ed = el("div", "editor sync-form");
   const p1 = input("", t("passphrase"), "password");
   const p2 = input("", t("again"), "password");
@@ -271,14 +271,14 @@ window.exportForm = function () {
 };
 
 // signInsSaid: what putting a backup's sign-ins in did, as lines
-window.signInsSaid = function (r) {
+magpieCore.signInsSaid = function (r) {
   const lines = [t("Sign-ins: {added} added, {updated} updated, {kept} kept as they are here", { added: r.added || 0, updated: r.updated || 0, kept: r.kept || 0 })];
   if (r.kept) lines.push(t("One kept as it is here was renewed later here, or is the account the agent itself is signed in with."));
   if (r.codex) lines.push(t("Codex is signed in with the backup's account."));
   return lines;
 };
 
-window.importForm = function () {
+magpieCore.importForm = function () {
   const ed = el("div", "editor sync-form");
   let data = "";
   const file = el("input");
@@ -320,7 +320,7 @@ window.importForm = function () {
       const r = await api("backup/import", { data, pass: pass.value, agents: agents.checked, library: lib.checked, memory: mem.checked, usage: use.checked, signIns: si.checked });
       const lines = [t("Providers: {added} added, {replaced} replaced; {profiles} profiles; {agents} agent settings changed", { added: r.Added, replaced: r.Replaced, profiles: r.Profiles, agents: r.Agents })];
       if (r.NeedKey?.length) lines.push(t("Needs a key: {names}", { names: r.NeedKey.join(", ") }));
-      if (r.SignIns) lines.push(...signInsSaid(r.SignIns));
+      if (r.SignIns) lines.push(...magpieCore.signInsSaid(r.SignIns));
       // a backup carries a subscription's settings, its sign-in only when
       // made with them
       if (r.SignIn?.length) lines.push(r.SignIns
@@ -343,7 +343,7 @@ window.importForm = function () {
 
 // askRestore asks before the server's setup replaces this computer's
 // (#847); what is here is kept, and the notice it leaves can undo it.
-window.askRestore = function (v, parts) {
+magpieCore.askRestore = function (v, parts) {
   const ed = el("div", "editor restore-ask");
   const head = el("div", "ehead");
   head.append(el("b", "", t("Restore from the server?")));
@@ -384,7 +384,7 @@ window.askRestore = function (v, parts) {
 
 // askUpload asks before this computer's setup replaces a server file that
 // isn't a backup; the server's file is kept in the sync folder first.
-window.askUpload = function (f) {
+magpieCore.askUpload = function (f) {
   const ed = el("div", "editor restore-ask upload-ask");
   const head = el("div", "ehead");
   head.append(el("b", "", t("Replace the file on the server?")));
@@ -424,7 +424,7 @@ window.askUpload = function (f) {
 // nothing done yet: what comes here, what goes to the server, and what
 // stays as it is. go is the form's save, when the preview is of a setup
 // not saved yet; otherwise the sync shown is the one run, or none.
-window.askSyncPreview = function (plan, go) {
+magpieCore.askSyncPreview = function (plan, go) {
   const ed = el("div", "editor restore-ask sync-preview");
   const draw = (plan, note) => {
     ed.replaceChildren();
@@ -447,12 +447,12 @@ window.askSyncPreview = function (plan, go) {
     const mem = plan.memory || { in: 0, up: 0 };
     if (plan.empty) ed.append(el("p", "lib-confirm", t("The server has no backup yet: this computer's setup goes up.")));
     for (const p of ins) {
-      ed.append(el("p", "lib-confirm", t("Comes here from the server: {part}", { part: syncParts([p.part]) })));
+      ed.append(el("p", "lib-confirm", t("Comes here from the server: {part}", { part: magpieCore.syncParts([p.part]) })));
       if (p.replaces) ed.append(el("p", "lib-confirm sub", t("It was changed here too: the server's newer one replaces it, and what is here is kept in the sync folder first.")));
       if (p.items?.length) ed.append(items(p));
     }
     for (const p of ups) {
-      ed.append(el("p", "lib-confirm", t("Goes to the server from here: {part}", { part: syncParts([p.part]) })));
+      ed.append(el("p", "lib-confirm", t("Goes to the server from here: {part}", { part: magpieCore.syncParts([p.part]) })));
       if (!plan.empty && p.items?.length) ed.append(items(p));
     }
     if (mem.in) ed.append(el("p", "lib-confirm", t("Memory: {n} come here", { n: mem.in })));
@@ -462,8 +462,8 @@ window.askSyncPreview = function (plan, go) {
     const nothing = !ins.length && !ups.length && !mem.in && !mem.up && !plan.signIns && !plan.pluginsGone?.length;
     if (nothing) ed.append(el("p", "lib-confirm", t("Nothing to sync: this computer and the server are the same.")));
     const same = by("same").map((p) => p.part), off = by("off").map((p) => p.part);
-    if (same.length && !nothing) ed.append(el("p", "lib-confirm sub", t("Already the same: {parts}", { parts: syncParts(same) })));
-    if (off.length) ed.append(el("p", "lib-confirm sub", t("Stays as it is on each computer: {parts}", { parts: syncParts(off) })));
+    if (same.length && !nothing) ed.append(el("p", "lib-confirm sub", t("Already the same: {parts}", { parts: magpieCore.syncParts(same) })));
+    if (off.length) ed.append(el("p", "lib-confirm sub", t("Stays as it is on each computer: {parts}", { parts: magpieCore.syncParts(off) })));
     const err = el("p", "editor-error", note || "");
     err.setAttribute("role", "alert");
     ed.append(err);
@@ -503,13 +503,13 @@ window.askSyncPreview = function (plan, go) {
 // askUndoSync asks before the parts the last sync brought in go back to
 // how they were on this computer (#6428). A part changed here since is
 // named, and written over only when asked again.
-window.askUndoSync = function (v) {
+magpieCore.askUndoSync = function (v) {
   const ed = el("div", "editor restore-ask sync-undo-ask");
   const head = el("div", "ehead");
   head.append(el("b", "", t("Undo the last sync?")));
   ed.append(head);
   const a = v.applied;
-  ed.append(el("p", "lib-confirm", t("This computer's {parts} go back to how they were before the sync {when}. The server and your other computers keep theirs.", { parts: syncParts(a.parts), when: syncWhen(a.at) })));
+  ed.append(el("p", "lib-confirm", t("This computer's {parts} go back to how they were before the sync {when}. The server and your other computers keep theirs.", { parts: magpieCore.syncParts(a.parts), when: syncWhen(a.at) })));
   ed.append(el("p", "lib-confirm", t("What is here now is kept in the sync folder first.")));
   const err = el("p", "editor-error", "");
   err.setAttribute("role", "alert");
@@ -532,7 +532,7 @@ window.askUndoSync = function (v) {
       if (x.changed?.length) {
         force = true;
         err.classList.add("note");
-        err.textContent = t("{parts} changed here since the sync. Undoing replaces those changes too.", { parts: syncParts(x.changed) });
+        err.textContent = t("{parts} changed here since the sync. Undoing replaces those changes too.", { parts: magpieCore.syncParts(x.changed) });
         go.textContent = t("Undo anyway");
       } else err.textContent = t(x.message);
     }
@@ -551,9 +551,9 @@ window.askUndoSync = function (v) {
 // sync while there is one to undo (#6428), into at: renderSync's place for
 // them, kept here so the core weighs nothing more. Under sub, the sync's
 // line, it says which parts each computer keeps as it is.
-window.askPreviewRows = function (at, v, sub) {
+magpieCore.askPreviewRows = function (at, v, sub) {
   const left = ["providers", "settings", "profiles", "agents", "library", "memory"].filter((p) => v[p] === false);
-  if (left.length) sub.after(el("div", "sub wraps sync-left", t("Stays as it is on each computer: {parts}", { parts: syncParts(left) })));
+  if (left.length) sub.after(el("div", "sub wraps sync-left", t("Stays as it is on each computer: {parts}", { parts: magpieCore.syncParts(left) })));
   // the library's files too big to sync, and skills a sync couldn't fetch
   // from their source here: said, never a silent success (#5715)
   const lib = [v.libraryLeft?.length && t("Files too big to sync stay on this computer only, in: {names}", { names: v.libraryLeft.join(t(", ")) }), ...v.libraryProblems || []].filter(Boolean);
@@ -572,13 +572,13 @@ window.askPreviewRows = function (at, v, sub) {
   const peek = el("button", "text", t("Preview…"));
   peek.onclick = async () => {
     peek.classList.add("busy");
-    try { askSyncPreview(await api("davsync/preview", {})); } catch (x) { status(t(x.message), "err"); }
+    try { magpieCore.askSyncPreview(await api("davsync/preview", {})); } catch (x) { status(t(x.message), "err"); }
     peek.classList.remove("busy");
   };
   row(t("Preview a sync"), t("What syncing now would change, here and on the server. Nothing changes until you sync."), peek, "sync-preview-row");
   if (v.applied?.parts?.length) {
     const undo = el("button", "text", t("Undo…"));
-    undo.onclick = () => askUndoSync(v);
-    row(t("Undo the last sync"), t("It brought {parts} here {when}. Undo puts back what was here before, on this computer only.", { parts: syncParts(v.applied.parts), when: syncWhen(v.applied.at) }), undo, "sync-undo-row");
+    undo.onclick = () => magpieCore.askUndoSync(v);
+    row(t("Undo the last sync"), t("It brought {parts} here {when}. Undo puts back what was here before, on this computer only.", { parts: magpieCore.syncParts(v.applied.parts), when: syncWhen(v.applied.at) }), undo, "sync-undo-row");
   }
 };

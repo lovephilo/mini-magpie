@@ -14,7 +14,7 @@
     c.title = title;
     return c;
   };
-  window.pmCounts = {
+  magpieCore.pmCounts = {
     async load(redraw) {
       let r;
       try { r = await api("plugins/counts"); } catch { return; }

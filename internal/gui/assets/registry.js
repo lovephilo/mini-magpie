@@ -79,7 +79,7 @@
   }
 
   // plugins.js calls this at each redraw; an open field is left as it is
-  window.pmRegistry = (b, m, ask) => {
+  magpieCore.pmRegistry = (b, m, ask) => {
     const fresh = box !== b;
     box = b; mine = m; askNPM = ask;
     if (fresh || !editing) draw();

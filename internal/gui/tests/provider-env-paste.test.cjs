@@ -57,9 +57,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     const page = await (await browser.newContext()).newPage();
     await page.route("**/*", serve("en", []));
     await page.goto("http://magpie.test/?view=providers");
-    await page.waitForFunction(() => typeof envOf === "function");
+    await page.waitForFunction(() => typeof magpieCore.envOf === "function");
     for (const [name, text] of Object.entries(forms)) {
-      const c = await page.evaluate((s) => envOf(s), text);
+      const c = await page.evaluate((s) => magpieCore.envOf(s), text);
       if (name === "tweet") {
         // the page's own stand-in, "example-xxx", is no address
         assert.deepEqual([c.bases, c.key, c.placeholder], [[], "", "sk-xxxxxxxxxxxxxxx"], name);
@@ -71,12 +71,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(c.api, "anthropic", name);
       if (name === "json") assert.equal(c.model, "kimi-k3");
     }
-    const both = await page.evaluate((s) => envOf(s), `export OPENAI_BASE_URL=https://openrouter.ai/api/v1\nexport OPENAI_API_KEY=sk-or-v1-abcdef0123\nexport ANTHROPIC_BASE_URL=https://openrouter.ai/api`);
+    const both = await page.evaluate((s) => magpieCore.envOf(s), `export OPENAI_BASE_URL=https://openrouter.ai/api/v1\nexport OPENAI_API_KEY=sk-or-v1-abcdef0123\nexport ANTHROPIC_BASE_URL=https://openrouter.ai/api`);
     assert.deepEqual(both.bases, [["openai", "https://openrouter.ai/api/v1"], ["anthropic", "https://openrouter.ai/api"]]);
     assert.equal(both.api, "openai");
     assert.equal(both.name, "Openrouter");
     for (const s of ["", "sk-a\nsk-b", "https://api.moonshot.cn/v1", "PATH=/usr/bin\nHOME=/root", "export FOO=bar"]) {
-      assert.equal(await page.evaluate((x) => envOf(x), s), null, JSON.stringify(s));
+      assert.equal(await page.evaluate((x) => magpieCore.envOf(x), s), null, JSON.stringify(s));
     }
     // a vendor's own names, a bare BASE_URL, JSON's snake_case and plain
     // lines (WJaunita45604's XXX_BASE_URL): the URL says the API
@@ -90,13 +90,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       [`https://api.relay.io/claude ${own}`]: ["anthropic", "https://api.relay.io/claude", "Relay"],
     };
     for (const [text, [api, base, name]] of Object.entries(more)) {
-      const c = await page.evaluate((s) => envOf(s), text);
+      const c = await page.evaluate((s) => magpieCore.envOf(s), text);
       assert.deepEqual([c?.api, c?.base, c?.key, c?.name], [api, base, own, name], text);
     }
     // a URL whose name says no API is read only as a web address; another
     // service's token is no provider's key
     for (const s of ["DATABASE_URL=postgres://db/x\nGITHUB_TOKEN=ghp_0123456789abcdef", "HTTPS_PROXY=http://127.0.0.1:7890", "see https://example.com for docs"]) {
-      assert.equal(await page.evaluate((x) => envOf(x), s), null, JSON.stringify(s));
+      assert.equal(await page.evaluate((x) => magpieCore.envOf(x), s), null, JSON.stringify(s));
     }
     // as people paste it (WJaunita45604 on X, v0.1.4044): two exports on
     // one line, a one-line box's run-together lines, Windows' forms, a
@@ -114,12 +114,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       envLines: `"ANTHROPIC_BASE_URL": "https://relay.foo.com/anthropic",\n"ANTHROPIC_AUTH_TOKEN": "${own}"`,
     };
     for (const [name, text] of Object.entries(pasted)) {
-      const c = await page.evaluate((s) => envOf(s), text);
+      const c = await page.evaluate((s) => magpieCore.envOf(s), text);
       assert.deepEqual([c?.api, c?.base, c?.key, c?.name], ["anthropic", "https://relay.foo.com/anthropic", own, "Foo"], name);
     }
-    const openai = await page.evaluate((s) => envOf(s), `export OPENAI_BASE_URL=https://api.relay.io/v1 export OPENAI_API_KEY=${own}`);
+    const openai = await page.evaluate((s) => magpieCore.envOf(s), `export OPENAI_BASE_URL=https://api.relay.io/v1 export OPENAI_API_KEY=${own}`);
     assert.deepEqual([openai.api, openai.base, openai.key], ["openai", "https://api.relay.io/v1", own]);
-    assert.deepEqual(await page.evaluate(() => ["https://open.bigmodel.cn/api/paas/v4", "https://api.example.co.uk/v1", "http://127.0.0.1:8888/v1"].map(siteName)), ["Bigmodel", "Example", "127.0.0.1"]);
+    assert.deepEqual(await page.evaluate(() => ["https://open.bigmodel.cn/api/paas/v4", "https://api.example.co.uk/v1", "http://127.0.0.1:8888/v1"].map(magpieCore.siteName)), ["Bigmodel", "Example", "127.0.0.1"]);
   });
 
   for (const [lang, width] of [["en", 900], ["zh", 900], ["en", 440], ["zh", 440]]) {
@@ -197,7 +197,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         return e.defaultPrevented;
       }, text);
       await page.goto("http://magpie.test/?view=providers");
-      await page.waitForFunction(() => typeof pastedProvider === "function");
+      await page.waitForFunction(() => typeof magpieCore.pastedProvider === "function");
       // the box in sight once there are providers, not the Add sheet's
       assert.equal(await page.locator("#addSheet").isHidden(), true);
       assert.equal(await paste("plain"), false);
@@ -233,7 +233,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const ed = page.locator(".editor");
       await page.goto("http://magpie.test/?view=providers");
       await page.locator("#addProvider").click();
-      await page.waitForFunction(() => typeof pastedProvider === "function");
+      await page.waitForFunction(() => typeof magpieCore.pastedProvider === "function");
       // a one-line box runs the lines together; no paste event text to read
       const flat = `export ANTHROPIC_BASE_URL="https://api.moonshot.cn/anthropic"export ANTHROPIC_AUTH_TOKEN="${own}"`;
       await page.locator("#addSheet .find").evaluate((i, s) => {
@@ -247,7 +247,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // the tweet's own example has no address: it opens, saying so
       await page.goto("http://magpie.test/?view=providers");
       await page.locator("#addProvider").click();
-      await page.waitForFunction(() => typeof pastedProvider === "function");
+      await page.waitForFunction(() => typeof magpieCore.pastedProvider === "function");
       const took = await page.locator("#addSheet .find").evaluate((i, s) => {
         const dt = new DataTransfer();
         dt.setData("text/plain", s);

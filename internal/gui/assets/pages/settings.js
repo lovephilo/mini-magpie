@@ -111,7 +111,7 @@ addEventListener("keydown", (e) => {
 let fontList = null, fontListError = false, fontFlight = null, fontRevision = 0;
 const fontDrafts = {};
 function fontChoices(s) {
-  if (web) return { ...s, ...window.desktopFonts.own() };
+  if (web) return { ...s, ...magpieCore.desktopFonts.own() };
   return { ...s, ...Object.fromEntries(Object.entries(fontDrafts).map(([k, d]) => [k, d.value])) };
 }
 // The native host notifies both existing webviews after a successful save.
@@ -121,7 +121,7 @@ window.receiveFonts = (s) => {
   const fonts = { uiFont: s.uiFont || null, codeFont: s.codeFont || null };
   if (prefs) Object.assign(prefs, fonts);
   if (state?.settings) Object.assign(state.settings, fonts);
-  window.desktopFonts.apply(fonts);
+  magpieCore.desktopFonts.apply(fonts);
   if (prefs && view === "settings") renderFonts(prefs);
 };
 async function loadFonts(refresh = false) {
@@ -131,8 +131,8 @@ async function loadFonts(refresh = false) {
     .then(async (list) => {
       if (!Array.isArray(list)) throw new Error("invalid font collection");
       // a browser tab's own fonts: only a tab loads webfonts.js
-      window.desktopFonts.catalogue(fontList = web ? await loadAsset("webfonts.js").then(() => webFonts.list(list)) : list);
-      window.desktopFonts.apply(fontChoices(prefs || window.bootPrefs));
+      magpieCore.desktopFonts.catalogue(fontList = web ? await loadAsset("webfonts.js").then(() => magpieCore.webFonts.list(list)) : list);
+      magpieCore.desktopFonts.apply(fontChoices(prefs || window.bootPrefs));
     })
     .catch(() => { fontListError = true; })
     .finally(() => { fontFlight = null; if (prefs) renderFonts(prefs); });
@@ -140,14 +140,14 @@ async function loadFonts(refresh = false) {
   return fontFlight;
 }
 function chooseFont(key, value) {
-  if (web) return window.desktopFonts.keep(key, value), renderFonts(prefs);
+  if (web) return magpieCore.desktopFonts.keep(key, value), renderFonts(prefs);
   const revision = ++fontRevision;
   fontDrafts[key] = { value, revision };
-  window.desktopFonts.apply(fontChoices(prefs));
+  magpieCore.desktopFonts.apply(fontChoices(prefs));
   renderFonts(prefs);
   return savePrefs({ ...prefsKeep(prefs), [key]: value }).finally(() => {
     if (fontDrafts[key]?.revision === revision) delete fontDrafts[key];
-    window.desktopFonts.apply(fontChoices(prefs));
+    magpieCore.desktopFonts.apply(fontChoices(prefs));
     renderFonts(prefs);
   });
 }
@@ -166,7 +166,7 @@ function renderFonts(s) {
     const row = $("#" + id);
     row.hidden = false;
     const chosen = current[key], family = fontList?.find((f) => f.name === chosen?.family);
-    const missing = chosen && !window.desktopFonts.available(chosen);
+    const missing = chosen && !magpieCore.desktopFonts.available(chosen);
     const note = row.querySelector(".font-note");
     note.textContent = fontListError ? t("Couldn't read installed fonts") : fontFlight ? t("Loading…")
       : missing ? t("Font unavailable; using system default") : fontList?.length === 0 ? t("No installed fonts found") : "";
@@ -186,7 +186,7 @@ function renderFonts(s) {
     pill.onclick = async (e) => {
       e.stopPropagation();
       if (pill.classList.contains("open")) return closeProtoMenu();
-      if (web) await window.webFonts?.ask();
+      if (web) await magpieCore.webFonts?.ask();
       const options = [{ v: "", name: t("System default"), note: "", literalName: true },
         ...(fontList || []).map((f) => ({ v: "family:" + f.name, name: f.name, note: "", literalName: true })),
         { v: "refresh", name: t("Refresh fonts"), note: fontListError ? t("Couldn't read installed fonts") : "", literalName: true, always: true }];
@@ -196,14 +196,14 @@ function renderFonts(s) {
         const next = fontList.find((f) => "family:" + f.name === v);
         if (next?.styles.length) chooseFont(key, closestFont(next.styles, chosen));
       }, label, "sess-menu font-menu", "right", false, "Search fonts…");
-      if (web) window.webFonts?.typing(key);
+      if (web) magpieCore.webFonts?.typing(key);
     };
     style.onclick = (e) => {
       e.stopPropagation();
       if (style.classList.contains("open")) return closeProtoMenu();
       const styles = family?.styles || [];
       openProtoMenu(style, styles.map((f, i) => ({ v: String(i), name: f.name, note: "", literalName: true })),
-        String(styles.findIndex((f) => window.desktopFonts.same(f, chosen))), (i) => chooseFont(key, styles[Number(i)]),
+        String(styles.findIndex((f) => magpieCore.desktopFonts.same(f, chosen))), (i) => chooseFont(key, styles[Number(i)]),
         "Font style", "sess-menu font-menu", "right");
     };
   }
@@ -214,7 +214,7 @@ function renderFonts(s) {
 // ?theme= or ?locale= in the URL wins, so a forced look stays forced.
 function applyPrefs(s, rate) {
   s = s || {};
-  if (!prefsBusy) window.desktopFonts?.apply(s);
+  if (!prefsBusy) magpieCore.desktopFonts?.apply(s);
   const root = document.documentElement;
   if (!params.get("theme")) {
     const want = !s.theme || s.theme === "system" ? undefined : s.theme;
@@ -228,7 +228,7 @@ function applyPrefs(s, rate) {
       if (applyPrefs.ready) { tintPanel(450); tintTitleBar(460); }
     }
   }
-  if (!!s.reduceMotion !== (root.dataset.motion === "reduce")) window.holdStill(!!s.reduceMotion);
+  if (!!s.reduceMotion !== (root.dataset.motion === "reduce")) magpieCore.holdStill(!!s.reduceMotion);
   if (!!s.noBird !== birdOff()) {
     if (s.noBird) root.dataset.bird = "off"; else delete root.dataset.bird;
     skelWatch();
@@ -242,7 +242,7 @@ function applyPrefs(s, rate) {
   }
   // an accent or picture of the user's own (appearance.go), when not the one drawn
   const look = (s.accent || "") + "," + (s.wallpaper || "");
-  if (look !== (applyPrefs.look ??= window.bootPrefs?.look ?? ",")) applyPrefs.look = look, loadAsset("appearance.js").then(() => lookPaint(), () => {});
+  if (look !== (applyPrefs.look ??= window.bootPrefs?.look ?? ",")) applyPrefs.look = look, loadAsset("appearance.js").then(() => magpieCore.lookPaint(), () => {});
   applyPrefs.ready = true;
   // a browser tab's title names this magpie (Settings' Name, else
   // MAGPIE_NAME; starballl on X), as boot.js did for the first paint; the
@@ -451,7 +451,7 @@ function renderProvPrefLinks() {
 }
 function provLinksDraw() {
   provLinksDrawn = true;
-  loadAsset("provlinks.js").then(() => { window.provPrefLinksDraw(); if (setQuery) findSettings(); }, () => { provLinksDrawn = false; });
+  loadAsset("provlinks.js").then(() => { magpieCore.provPrefLinksDraw(); if (setQuery) findSettings(); }, () => { provLinksDrawn = false; });
 }
 
 // A tab list's keys: the arrows, Home and End move along its shown tabs,
@@ -534,8 +534,8 @@ function setSetTab(tab, remember) {
 // Settings' search, and what it finds on the other pages: finder.js,
 // loaded the first time a search runs or the box is focused
 function findSettings() {
-  if (window.setFind) setFind();
-  else loadAsset("finder.js").then(() => setQuery && setFind(), () => {});
+  if (magpieCore.setFind) magpieCore.setFind();
+  else loadAsset("finder.js").then(() => setQuery && magpieCore.setFind(), () => {});
 }
 function searchSettings(q) {
   setQuery = q.trim().toLowerCase();
@@ -543,10 +543,10 @@ function searchSettings(q) {
   const v = $("#view-settings");
   v.classList.remove("set-searching");
   for (const n of v.querySelectorAll(".set-miss")) n.classList.remove("set-miss");
-  window.setFolds?.(v, 1);
+  magpieCore.setFolds?.(v, 1);
   $("#setNone").hidden = true;
-  window.setFeatsFind?.([]);
-  window.findElse?.([]);
+  magpieCore.setFeatsFind?.([]);
+  magpieCore.findElse?.([]);
   setSetTab(setTab);
 }
 {
@@ -640,12 +640,12 @@ function renderSettings() {
   prefsBase = keep;
   renderFonts(s);
   $("#themeSegs").replaceChildren(segs(THEMES.map(([id, name]) => [id, t(name)]), s.theme, (theme) => savePrefs({ ...keep, theme })));
-  window.drawLook ? drawLook(s, keep) : loadAsset("appearance.js").then(() => drawLook(s, keep), () => {});
+  magpieCore.drawLook ? magpieCore.drawLook(s, keep) : loadAsset("appearance.js").then(() => magpieCore.drawLook(s, keep), () => {});
   renderLangPick(s, keep);
   renderGatewayMode(s);
   // Network and sharing's Advanced: what this magpie is called
-  window.instanceName ? instanceName(s, keep) : loadAsset("instancename.js").then(() => instanceName(s, keep), () => {});
-  window.renderNavPages ? renderNavPages() : loadAsset("navpages.js").then(() => renderNavPages(), () => {});
+  magpieCore.instanceName ? magpieCore.instanceName(s, keep) : loadAsset("instancename.js").then(() => magpieCore.instanceName(s, keep), () => {});
+  magpieCore.renderNavPages ? magpieCore.renderNavPages() : loadAsset("navpages.js").then(() => magpieCore.renderNavPages(), () => {});
   // a browser tab has its own zoom, and magpie leaves it to it
   $("#textSizeRow").hidden = web;
   // the keys that do it too, in the choices' tooltip
@@ -705,11 +705,11 @@ function renderSettings() {
   renderPluginCheckins(s);
   renderTrayUsage(s, keep);
   renderProxy(s, keep);
-  window.renderSavedProxies ? renderSavedProxies(s) : loadAsset("proxies.js").then(() => renderSavedProxies(s), () => {});
+  magpieCore.renderSavedProxies ? magpieCore.renderSavedProxies(s) : loadAsset("proxies.js").then(() => magpieCore.renderSavedProxies(s), () => {});
   renderGitHubToken(s);
   renderImages(s, keep);
   renderSearch(s, keep);
-  window.pipeCheckFill ? pipeCheckFill() : loadAsset("pipecheck.js").then(() => pipeCheckFill(), () => {});
+  magpieCore.pipeCheckFill ? magpieCore.pipeCheckFill() : loadAsset("pipecheck.js").then(() => magpieCore.pipeCheckFill(), () => {});
   renderReplies(s, keep);
   renderDisabledModels(s);
   renderRedact(s, keep);
@@ -797,7 +797,7 @@ function renderSettings() {
   Object.assign(src, { type: "button", id: "updateSourcePick" });
   menuOpener(src);
   row(t("Update source"), "", "", src).id = "updateSourceRow";
-  loadAsset("updatesource.js").then(() => src.isConnected && (renderUpdateMirror(mr, s), updateSourcePick(s, keep)), statusErr);
+  loadAsset("updatesource.js").then(() => src.isConnected && (magpieCore.renderUpdateMirror(mr, s), magpieCore.updateSourcePick(s, keep)), statusErr);
   const open = el("button", "text", t("Open"));
   open.onclick = () => api("settings/reveal", {}).catch(statusErr);
   // portable (a data folder beside magpie, #508): everything is in there
@@ -929,7 +929,7 @@ async function renderSync(v) {
   };
   const btn = (label, fn, cls = "text") => { const b = el("button", cls, label); b.onclick = fn; return b; };
   const toggle = (id) => () => { syncOpen = syncOpen === id ? "" : id; renderSync(); };
-  const parts = window.syncParts = (ps) => ps.map((p) => t({ providers: "providers", settings: "settings", profiles: "profiles", agents: "agents' models", library: "library", memory: "memory", usage: "usage", signins: "sign-ins" }[p])).join(t(", "));
+  const parts = magpieCore.syncParts = (ps) => ps.map((p) => t({ providers: "providers", settings: "settings", profiles: "profiles", agents: "agents' models", library: "library", memory: "memory", usage: "usage", signins: "sign-ins" }[p])).join(t(", "));
 
   // off: what it would keep the same, from the view's toggles (none: all on)
   const goes = ["settings", "profiles", "agents", "library", "memory"].filter((p) => v[p] !== false);
@@ -1029,16 +1029,16 @@ async function renderSync(v) {
   if (syncOpen === "import") box.append(syncFile("importForm"));
   // Back up by itself (jwaitq), in autobackup.js
   const ab = box.appendChild(el("div"));
-  if (window.autoBackupFill) autoBackupFill(ab); else loadAsset("autobackup.js").then(() => autoBackupFill(ab), () => {});
+  if (magpieCore.autoBackupFill) magpieCore.autoBackupFill(ab); else loadAsset("autobackup.js").then(() => magpieCore.autoBackupFill(ab), () => {});
 }
 
 // syncFile draws the server's, Export's or Import's form, or asks before a
 // Restore or Upload, from syncfiles.js once loaded
 function syncFile(f, v, ...more) {
-  if (window[f]) return window[f](v, ...more);
-  if (f.startsWith("ask")) return loadAsset("syncfiles.js").then(() => window[f](v, ...more), statusErr);
+  if (magpieCore[f]) return magpieCore[f](v, ...more);
+  if (f.startsWith("ask")) return loadAsset("syncfiles.js").then(() => magpieCore[f](v, ...more), statusErr);
   const at = el("div");
-  loadAsset("syncfiles.js").then(() => at.replaceWith(window[f](v)), () => {});
+  loadAsset("syncfiles.js").then(() => at.replaceWith(magpieCore[f](v)), () => {});
   return at;
 }
 
@@ -1234,7 +1234,7 @@ function renderTrayUsage(s, keep) {
     writingPrefs(api("settings/quota-reads", { reads: v })).then((ns) => { prefs = state.settings = ns; renderSettings(); })
       .catch(settingsErr)));
   // the currency rows, in currencyprefs.js
-  loadAsset("currencyprefs.js").then(() => currencyPrefs(s, keep), () => {});
+  loadAsset("currencyprefs.js").then(() => magpieCore.currencyPrefs(s, keep), () => {});
   // 万 and 亿 are Chinese's alone: in English a count is always K, M and B
   $("#unitsRow").hidden = locale !== "zh" && locale !== "zh-TW";
   $("#unitsSegs").replaceChildren(segs([[false, t("K / M / B")], [true, t("万 / 亿")]], !!s.chineseUnits,
@@ -1323,7 +1323,7 @@ function renderTrayUsage(s, keep) {
   $("#trayPaceSegs").replaceChildren(segs([["off", t("Off")], ["on", t("On")]], s.trayPace ? "on" : "off",
     (v) => savePrefs({ ...keep, trayPace: v === "on" })));
   // a card's windows, Windows' figure and Claude's logo, each gone with no card (traywindows.js)
-  loadAsset("traywindows.js").then(() => trayWindowsRow(s, keep, ids, mac), () => {});
+  loadAsset("traywindows.js").then(() => magpieCore.trayWindowsRow(s, keep, ids, mac), () => {});
   // and the cost beside magpie's own totals, in their cards and the
   // tooltip, which every OS shows with or without cards (BussanQ)
   $("#trayCostSegs").replaceChildren(segs([["off", t("Off")], ["on", t("On")]], s.trayNoCost ? "off" : "on",
@@ -1658,8 +1658,8 @@ function renderWarmAt(box, sub, ats, onReset, via, save) {
 
 // Codex's auto-use rows and each account's own warm-up time, drawn by autoresetown.js
 function renderAutoResetOwn(s) {
-  if (window.autoResetOwnPaint) return autoResetOwnPaint(s);
-  loadAsset("autoresetown.js").then(() => autoResetOwnPaint(s), statusErr);
+  if (magpieCore.autoResetOwnPaint) return magpieCore.autoResetOwnPaint(s);
+  loadAsset("autoresetown.js").then(() => magpieCore.autoResetOwnPaint(s), statusErr);
 }
 
 // renderWarmNow is Warm up now: the scheduled warm-up's request to one account at once
@@ -1759,7 +1759,7 @@ function renderAlerts(s, keep) {
   const turnOpts = [["0", t("Off")], ...mins.map((m) => [String(m * 60), t("{n} min", { n: m })])];
   if (d && !mins.some((m) => m * 60 === d)) turnOpts.push([String(d), d % 60 ? t("{n} s", { n: d }) : t("{n} min", { n: d / 60 })]);
   $("#turnDoneSegs").replaceChildren(segs(turnOpts, String(d), (v) => savePrefs({ ...keep, turnDoneAlert: Number(v) })));
-  window.barkPaint ? barkPaint(s) : loadAsset("bark.js").then(() => barkPaint(prefs || s), statusErr);
+  magpieCore.barkPaint ? magpieCore.barkPaint(s) : loadAsset("bark.js").then(() => magpieCore.barkPaint(prefs || s), statusErr);
 }
 
 // AGENT_PREFS: an agent's own settings rows, by its id (openAgentPrefs)
@@ -1800,7 +1800,7 @@ function telemetryRow(a) {
 const PREFS_GLYPH = "M2.75 4.75h10.5M2.75 11.25h10.5M5.75 3.25v3M10.25 9.75v3";
 let agentPrefRowEls = null;
 // an agent's own Long conversations, under every agent's (agentcompact.js)
-const agentCompactIn = (list, ids, a) => window.agentCompactFill ? agentCompactFill(list, a, ids) : loadAsset("agentcompact.js").then(() => agentCompactFill(list, a, ids), () => {});
+const agentCompactIn = (list, ids, a) => magpieCore.agentCompactFill ? magpieCore.agentCompactFill(list, a, ids) : loadAsset("agentcompact.js").then(() => magpieCore.agentCompactFill(list, a, ids), () => {});
 // homeAgentPrefRows: the rows a sheet took back in the page
 function homeAgentPrefRows() {
   const box = $("#agentPrefRows");
@@ -1903,7 +1903,7 @@ function renderAgentPrefs() {
   // a Codex here before 0.163, or of no known version (codexAsyncHeld)
   const held = s.codexAsyncCompact && s.codexAsyncHeld || [], box = el("div");
   box.append(asyncRow);
-  if (held.length) box.append(el("div", "hint codex-async-held", codexHeld(held)));
+  if (held.length) box.append(el("div", "hint codex-async-held", magpieCore.codexHeld(held)));
   $("#codexAsyncSegs").replaceChildren(box);
   renderCodexServiceTier(s);
   renderCodexClient(s);
@@ -2206,8 +2206,8 @@ function renderImageGen(s, keep, box) {
   if (v !== "off") {
     const vr = el("div", "row pref");
     box.append(vr);
-    if (window.videoGenFill) videoGenFill(vr, s, keep);
-    else { vr.hidden = true; loadAsset("videogen.js").then(() => videoGenFill(vr, s, keep), () => {}); }
+    if (magpieCore.videoGenFill) magpieCore.videoGenFill(vr, s, keep);
+    else { vr.hidden = true; loadAsset("videogen.js").then(() => magpieCore.videoGenFill(vr, s, keep), () => {}); }
   }
   // how long a vendor is given to draw an image and send it: 5 minutes
   // unless set, as a slow image endpoint needs more (neighbads on X)
@@ -2565,7 +2565,7 @@ function privacyModelRow(box, why) {
       sr.replaceChildren(sw, sv);
       if (!sr.isConnected) r.after(sr);
     } else sr.remove();
-    loadAsset("pmfolder.js").then(() => window.pmFolder(r, sr, m, act), () => {});
+    loadAsset("pmfolder.js").then(() => magpieCore.pmFolder(r, sr, m, act), () => {});
     clearTimeout(pmTimer);
     // a download's progress, and where pf-serve runs once it has started
     const starting = m?.on && m.installed && !m.running && !m.failed && tries++ < 30;
@@ -2809,7 +2809,7 @@ function renderRedactRules(s, row) {
   const same = (a, b) => (a.kind || "") === (b.kind || "") && (a.prefix || "") === (b.prefix || "") && (a.regex || "") === (b.regex || "");
   if (ruleEdit && !(rules[ruleEdit.at] && same(rules[ruleEdit.at], ruleEdit.was))) ruleEdit = null;
   rules.forEach((r, n) => {
-    if (ruleEdit?.at === n) return window.editRedactRule(r, n, row);
+    if (ruleEdit?.at === n) return magpieCore.editRedactRule(r, n, row);
     const ed = el("button", "text rule-edit", t("Edit"));
     ed.onclick = async () => {
       try { await loadAsset("ruleedit.js"); } catch (err) { return statusErr(err); }
@@ -3155,7 +3155,7 @@ async function renderUpdate(r, u) {
       if (u.mirror) {
         sub.textContent = t("Couldn't download {v} through the mirror {mirror}; it may be down or sent a file that doesn't match the release, which isn't installed", { v: u.latest, mirror: u.mirror })
           + (u.error ? " · " + u.error.replace("through the mirror " + u.mirror + ": ", "").replace(/^Get "[^"]*": /, "") : "");
-        btn(t("Download from GitHub"), () => loadAsset("versionrow.js").then(() => fromGitHub(r)));
+        btn(t("Download from GitHub"), () => loadAsset("versionrow.js").then(() => magpieCore.fromGitHub(r)));
       }
       btn(t("Check"), check);
       if (u.latest) page();
@@ -3184,7 +3184,7 @@ async function renderUpdate(r, u) {
   // narrow row's room. Named for what it does: a bare Restart beside
   // Check read as installing an update (realfxw on X restarted again and
   // again on a version newer than Daily's)
-  if (!/^(ready|downloading|found|available|blocked)$/.test(u.state) && !u.newest && !(u.state === "error" && u.latest)) btn(t("Restart only"), () => loadAsset("versionrow.js").then(() => restartSelf(r, u)), u.state === "checking");
+  if (!/^(ready|downloading|found|available|blocked)$/.test(u.state) && !u.newest && !(u.state === "error" && u.latest)) btn(t("Restart only"), () => loadAsset("versionrow.js").then(() => magpieCore.restartSelf(r, u)), u.state === "checking");
   if (kept && !pageShown) kept.remove();
 }
 
@@ -3225,8 +3225,8 @@ function renderPluginCheckins(s) {
 function checkinAtRow(s, on) {
   if (!on) return [];
   const row = el("div", "row pref ci-at-row");
-  if (window.ciAtFill) ciAtFill(row, s);
-  else { row.hidden = true; loadAsset("checkinnow.js").then(() => ciAtFill(row, s), () => {}); }
+  if (magpieCore.ciAtFill) magpieCore.ciAtFill(row, s);
+  else { row.hidden = true; loadAsset("checkinnow.js").then(() => magpieCore.ciAtFill(row, s), () => {}); }
   return [row];
 }
 
@@ -3234,8 +3234,8 @@ function checkinAtRow(s, on) {
 function checkinNowRow(s, by) {
   if (!(s.checkinAccounts || []).some((a) => (a.by || "") === by)) return [];
   const row = el("div", "row pref warm-now ci-now-row");
-  if (window.ciNowFill) ciNowFill(row, s, by);
-  else { row.hidden = true; loadAsset("checkinnow.js").then(() => ciNowFill(row, s, by), () => {}); }
+  if (magpieCore.ciNowFill) magpieCore.ciNowFill(row, s, by);
+  else { row.hidden = true; loadAsset("checkinnow.js").then(() => magpieCore.ciNowFill(row, s, by), () => {}); }
   return [row];
 }
 

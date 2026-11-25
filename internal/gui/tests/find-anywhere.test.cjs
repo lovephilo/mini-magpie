@@ -101,12 +101,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.route("**/*", server(lang, posts, web));
       await page.goto("http://magpie.test/?view=" + at);
       await viewIs(page, at);
-      await page.waitForFunction(() => window.routingFind?.()?.groups.length === 2, null, { timeout: 30000 });
+      await page.waitForFunction(() => magpieCore.routingFind?.()?.groups.length === 2, null, { timeout: 30000 });
       return page;
     };
     const type = async (page, s) => {
       await page.locator("#setQ").fill(s);
-      await page.waitForFunction(() => window.setFind && document.querySelector("#setElse"));
+      await page.waitForFunction(() => magpieCore.setFind && document.querySelector("#setElse"));
       await page.waitForTimeout(60);
     };
 

@@ -111,7 +111,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     // typed, then the search settled: the lazy finder and built-ins in
     const type = async (page, s) => {
       await page.locator("#setQ").fill(s);
-      await page.waitForFunction(() => window.setFind && window.setFeatsFind && document.querySelector("#view-settings").classList.contains("set-searching") === !!document.querySelector("#setQ").value.trim());
+      await page.waitForFunction(() => magpieCore.setFind && magpieCore.setFeatsFind && document.querySelector("#view-settings").classList.contains("set-searching") === !!document.querySelector("#setQ").value.trim());
       await page.waitForTimeout(150);
     };
 

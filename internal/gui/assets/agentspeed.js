@@ -30,7 +30,7 @@ const SPEED_NAME = { "": "Usual", priority: "Fast", ultrafast: "Ultrafast" };
 // model with a fast mode: the speed the requests go at now, what decides
 // it, and the app's menu that sets the agent's own fast pick, the very
 // switch the model's bolt in the picker is (#954, #1954)
-window.speedField = function (a) {
+magpieCore.speedField = function (a) {
   const f = a.fields.find((x) => x.key === "model");
   const o = f?.value && optionFor(f, f.value);
   if (!o?.fastFor || !o.ref) return null;

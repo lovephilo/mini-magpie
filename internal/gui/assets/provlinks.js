@@ -61,13 +61,13 @@ async function openIn(agents, find) {
 }
 // Settings' search: a hit under a folded Advanced is unfolded while the
 // search lasts (findSettings), and folded again when it ends
-window.setFolds = (v, end) => {
+magpieCore.setFolds = (v, end) => {
   for (const d of v.querySelectorAll(end ? "details[data-found]" : "details:not([open]):not([hidden])")) {
     if (end) delete d.dataset.found, d.open = false;
     else if ([...d.querySelectorAll(".row:not(.set-miss)")].some((r) => !r.closest("[hidden]") && !featureHides(r))) d.open = d.dataset.found = true;
   }
 };
-window.provPrefLinksDraw = function () {
+magpieCore.provPrefLinksDraw = function () {
   const box = $("#provPrefLinks");
   box.replaceChildren();
   const ids = [...new Set(Object.values(PROV_PREFS).flat())];

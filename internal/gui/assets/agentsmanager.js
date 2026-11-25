@@ -3,7 +3,7 @@
 // never an agent's config.
 // app.js imports this when Manage is pressed, so it weighs nothing on the
 // core.
-window.openAgentsManager = function () {
+magpieCore.openAgentsManager = function () {
   if (agentsVisibilitySaving) return;
   const selected = new Set();
   const ed = el("div", "editor ag-manager");

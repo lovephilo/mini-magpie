@@ -23,7 +23,7 @@ function navPagesSave(k, list) {
   else if (!sideNav()) slide($("#nav"), "nav");
   navSubsAt = "";
   navSubs();
-  window.renderNavPages();
+  magpieCore.renderNavPages();
 }
 
 const words = (name) => { const w = el("span", "pm-words"); w.append(el("span", "pm-name", name)); return w; };
@@ -38,12 +38,12 @@ function navPagesMenu(anchor) {
   reset.onclick = () => { navPagesSave("Order", null); draw(); list.querySelector(".pm-item")?.focus(NO_SCROLL); };
   hoverFocus(reset);
   box.append(el("div", "pm-head", t("Sidebar pages")), list, reset);
-  const home = () => navHome.flatMap((e) => e.dataset.view || []);
+  const home = () => magpieCore.navHome.flatMap((e) => e.dataset.view || []);
   const movable = () => [...list.querySelectorAll(".pm-item[data-moves]")];
   const focus = (v) => list.querySelector(`[data-v="${CSS.escape(v)}"]`)?.focus(NO_SCROLL);
   // v to place to among the pages this menu lists, the others where they are
   const move = (v, to) => {
-    const ps = movable().map((r) => r.dataset.v), all = navOrder(home());
+    const ps = movable().map((r) => r.dataset.v), all = magpieCore.navOrder(home());
     if (to < 0 || to >= ps.length || ps.indexOf(v) === to) return;
     const s = ps.filter((x) => x !== v);
     s.splice(to, 0, v);
@@ -87,7 +87,7 @@ function navPagesMenu(anchor) {
   const draw = () => {
     const hid = navMine();
     list.replaceChildren(...navPagesOf(nav).map((p) => item(p, hid)));
-    reset.hidden = navOrder(home()).join() === home().join();
+    reset.hidden = magpieCore.navOrder(home()).join() === home().join();
   };
   draw();
   const keys = (e) => {
@@ -108,8 +108,8 @@ function navPagesMenu(anchor) {
   list.querySelector(".pm-item")?.focus(NO_SCROLL);
 }
 
-window.renderNavPages = function () {
-  window.guideBack(); // Get started, beside these (guideback.js)
+magpieCore.renderNavPages = function () {
+  magpieCore.guideBack(); // Get started, beside these (guideback.js)
   const row = $("#navPagesRow"), nav = $("#nav");
   if (!row) return;
   // only a window has a sidebar: the panel has no #nav (#6139)

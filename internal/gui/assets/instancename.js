@@ -5,7 +5,7 @@
 // over it. app.js imports this when Settings is drawn, so it weighs
 // nothing on the core.
 
-window.instanceName = function instanceName(s, keep) {
+magpieCore.instanceName = function instanceName(s, keep) {
   const list = $("#netMoreList");
   if (!list) return;
   // a redraw (another setting saved) never takes the field from under

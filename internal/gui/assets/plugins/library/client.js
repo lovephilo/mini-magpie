@@ -8282,7 +8282,7 @@ magpie.plugin("library", (ctx) => {
   // a skill's file as it reads: Markdown drawn, front matter as rows
   // (name, description), anything else as its text
   function rendered(f) {
-    if (!/\.(md|markdown)$/i.test(f.file) || !window.mdRender) return el("pre", "lib-md", f.text);
+    if (!/\.(md|markdown)$/i.test(f.file) || !magpieCore.mdRender) return el("pre", "lib-md", f.text);
     const text = f.text.replace(/\r\n?/g, "\n");
     const box = el("div", "lib-mdview");
     const m = text.match(/^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
@@ -8297,7 +8297,7 @@ magpie.plugin("library", (ctx) => {
       for (const [k, v] of meta) dl.append(el("dt", "", k), el("dd", "", v.replace(/^[>|][-+]?\s*/, "").trim().replace(/^(["'])(.*)\1$/, "$2")));
       if (meta.length) box.append(dl);
     }
-    box.append(window.mdRender(m ? text.slice(m[0].length) : text));
+    box.append(magpieCore.mdRender(m ? text.slice(m[0].length) : text));
     return box;
   }
 

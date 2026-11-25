@@ -631,7 +631,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(over, []);
         // Long conversations is where Codex runs: it runs at the advice
         own = false;
-        await page.evaluate(() => window.loadContext());
+        await page.evaluate(() => magpieCore.loadContext());
         await page.locator(".ctx-tune-row.done .ctx-chip.good").waitFor();
         assert.equal(await page.locator(".ctx-tune-row .ctx-tune-foot .ctx-chip").innerText(), inUse[lang]);
         await ctx.close();
@@ -734,12 +734,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // the user's own in config.toml, then a Codex too old for a share:
         // each says why, and there's nothing to click
         as = { setting: { locked: "features.async_compaction.enabled" } };
-        await page.evaluate(() => window.loadContext());
+        await page.evaluate(() => magpieCore.loadContext());
         await row.locator(".ctx-tune-caveat.ctx-tune-async").waitFor();
         assert.equal(await row.locator(".ctx-tune-caveat.ctx-tune-async").innerText(), asyncLocked[lang]);
         assert.equal(await go.count(), 0);
         as = { setting: {}, held: [{ kind: "cli", version: "0.162.1" }] };
-        await page.evaluate(() => window.loadContext());
+        await page.evaluate(() => magpieCore.loadContext());
         await row.locator(".ctx-tune-caveat.ctx-tune-async", { hasText: "0.162.1" }).waitFor();
         assert.equal(await go.count(), 0);
         assert.deepEqual(await over(), []);
@@ -800,7 +800,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await btn.count(), 0);
         assert.equal(await row.locator(".ctx-tune-foot button.primary").count(), 0);
         take = true;
-        await page.evaluate(() => window.loadContext());
+        await page.evaluate(() => magpieCore.loadContext());
         await btn.waitFor();
         // one action for both locks
         assert.equal(await btn.count(), 1);

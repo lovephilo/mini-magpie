@@ -115,8 +115,8 @@ function ownFieldsFold(list, a) {
 }
 
 // Its own context windows come in the same sheet, last (agentwindow.js).
-window.agentCompactFill = function (list, a, ids) {
+magpieCore.agentCompactFill = function (list, a, ids) {
   if (ids.includes("fullContextRow")) compactFill(list, a);
   ownFieldsFold(list, a);
-  if (a.fields.length) import("./agentwindow.js").then(() => agentWindowFill(list, a), () => {});
+  if (a.fields.length) import("./agentwindow.js").then(() => magpieCore.agentWindowFill(list, a), () => {});
 };

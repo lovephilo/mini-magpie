@@ -3,7 +3,7 @@
 // so it weighs nothing on the core. Each redraw of the list calls it again.
 const findQs = {};
 let findOpen = false;
-window.modelFind = function (names, head) {
+magpieCore.modelFind = function (names, head) {
   if (!head.isConnected) return;
   const pid = names.dataset.provider;
   const q = input(findQs[pid] || "", t("Search models"), "search");

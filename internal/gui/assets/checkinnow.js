@@ -10,7 +10,7 @@ const checkinNowSaid = {};
 // account checked in once now, picked from the app menu when there are
 // several, its switch and the account's left as they are; what came of it
 // is said in the row.
-window.ciNowFill = function (row, s, by) {
+magpieCore.ciNowFill = function (row, s, by) {
   const accts = (s.checkinAccounts || []).filter((a) => (a.by || "") === by);
   row.dataset.by = by;
   const sub = el("div", "sub");
@@ -37,7 +37,7 @@ window.ciNowFill = function (row, s, by) {
     };
     box.replaceChildren(b);
   };
-  const send = (a) => ciNowSend(a, by, (o) => { checkinNowSaid[by] = o; if (row.isConnected) draw(); });
+  const send = (a) => magpieCore.ciNowSend(a, by, (o) => { checkinNowSaid[by] = o; if (row.isConnected) draw(); });
   draw();
   row.hidden = false;
 };
@@ -46,13 +46,13 @@ window.ciNowFill = function (row, s, by) {
 // the provider editor (xwoffice_91592): q is its reading, which carries
 // its check-in (checkinBy, checkinKey). The press is Settings' one,
 // said the same way, and the row's reading is asked again after.
-window.ciAcctFill = function (slot, q, agent, user) {
+magpieCore.ciAcctFill = function (slot, q, agent, user) {
   const b = el("button", "text ci-acct", t("Check in now"));
   b.type = "button";
   b.title = t("Checks one account in once now; the daily check-in's switches stay as they are");
   b.onclick = (e) => {
     e.stopPropagation();
-    ciNowSend({ key: q.checkinKey, user }, q.checkinBy || "", (o) => {
+    magpieCore.ciNowSend({ key: q.checkinKey, user }, q.checkinBy || "", (o) => {
       b.disabled = !!o.busy;
       b.classList.toggle("busy", !!o.busy);
       if (o.busy) return;
@@ -65,7 +65,7 @@ window.ciAcctFill = function (slot, q, agent, user) {
 
 // ciNowSend checks account a of vendor by in once now and says, through
 // say, how it went; no switch is changed.
-window.ciNowSend = async function (a, by, say) {
+magpieCore.ciNowSend = async function (a, by, say) {
   if (!a) return;
   const name = a.user || a.key;
   say({ busy: true, text: t("Checking in {who}…", { who: name }) });
@@ -111,7 +111,7 @@ function checkinNowLine(r, who) {
 // ciAtFill draws the check-in's time of day into row (checkinAt; times_ang
 // on X), one for every vendor's: Day start asks as each vendor's day starts,
 // Set time at 09:00 or the time typed. Not On/Off: the check-in is its own.
-window.ciAtFill = function (row, s) {
+magpieCore.ciAtFill = function (row, s) {
   const at = s.checkinAt || "";
   const save = (v) => savePrefs({ ...prefsKeep(s), checkinAt: v });
   const who = el("div", "who");

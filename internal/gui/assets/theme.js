@@ -2,6 +2,10 @@
 // A theme requested by the page's address takes precedence. Waiting for
 // app.js at the foot of the page let the header paint in the system theme
 // and default size first, then change as the page loaded.
+//
+// magpieCore holds mini-magpie's private cross-module core/lazy-module exports
+// separately from the frozen public window.magpie plugin SDK (kernel.js).
+var magpieCore = window.magpieCore = window.magpieCore || Object.create(null);
 (function () {
   var asked = new URLSearchParams(location.search).get("theme");
   var prefs = window.bootPrefs;
@@ -18,7 +22,7 @@
 // rules, their media set to all and back; calm() in app.js follows it
 (function () {
   var held = [];
-  window.holdStill = function (on) {
+  magpieCore.holdStill = function (on) {
     var root = document.documentElement;
     if (on) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     held.forEach(function (h) { h[0].media.mediaText = h[1]; });

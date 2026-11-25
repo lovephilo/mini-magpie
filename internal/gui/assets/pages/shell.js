@@ -47,7 +47,7 @@ async function load(again) {
     // the library may have drawn itself before the saved language was known
     if (applyPrefs(state.settings, state.fx) || relang) {
       again = false; // the Usage page too is drawn again, in the new language
-      if (view === "plugins") window.loadPlugins?.();
+      if (view === "plugins") magpieCore.loadPlugins?.();
       magpie.call(view, "relang"); // a plugin's page
     }
     // a Library drawn before the state came counted the hidden agents too
@@ -716,7 +716,7 @@ async function show(v) {
   if (gatewayMode && GATEWAY_HIDES.includes(v)) v = "providers";
   v = offView(v);
   if (v !== view) {
-    if (v === "plugins" && pluginUpdates) window.pluginTabTo?.("installed");
+    if (v === "plugins" && pluginUpdates) magpieCore.pluginTabTo?.("installed");
     if (view === "providers" && (editing !== null || importing)) {
       if (!await cancelEdit(true)) return false;
     } else if (!$("#modal").hidden && !$("#modal").classList.contains("out")) {
@@ -768,7 +768,7 @@ async function show(v) {
   // and Providers' balances (rowBalance, plugins/usage/page.js)
   if ((rtView(v) || v === "providers" && !featuresOff.has("usage")) && (!quotas || Date.now() - quotasAt > 60e3)) loadQuotas();
   if (v === "settings") (settingsLoad = loadSettings()).then(back, settingsUnread);
-  if (v === "plugins") window.loadPlugins?.()?.then(back);
+  if (v === "plugins") magpieCore.loadPlugins?.()?.then(back);
   syncTitle();
   syncURL();
   return true;
@@ -782,7 +782,7 @@ if (mode === "window") for (const b of $("#nav").querySelectorAll("button[data-v
   b.onpointerdown = (e) => { if (e.button === 0) navTopGo(b, true); };
   b.onpointercancel = () => navTopGo(navTopOn(), true);
   b.onpointerleave = (e) => { if (e.buttons & 1) navTopGo(navTopOn(), true); };
-  b.onclick = () => { if (window.navFold?.(b.dataset.view)) return b.blur(); show(b.dataset.view).then((went) => { if (!went) navTopGo(navTopOn(), true); }); b.blur(); };
+  b.onclick = () => { if (magpieCore.navFold?.(b.dataset.view)) return b.blur(); show(b.dataset.view).then((went) => { if (!went) navTopGo(navTopOn(), true); }); b.blur(); };
 }
 // gateway mode's pages' tabs; the page open, one of them, gives way to Providers
 function setGatewayMode(on) {
@@ -808,7 +808,7 @@ const navMine = () => navList("Hidden");
 function navHides() {
   if (mode !== "window") return;
   // the reader's own order (navorder.js), imported only once there is one
-  window.navArrange ? navArrange() : navList("Order").length && loadAsset("navorder.js").then(navHides, () => {});
+  magpieCore.navArrange ? magpieCore.navArrange() : navList("Order").length && loadAsset("navorder.js").then(navHides, () => {});
   for (const b of $("#nav").querySelectorAll("button[data-view]")) b.hidden = (gatewayMode && GATEWAY_HIDES.includes(b.dataset.view)) || featureHides(b) || navMine().includes(b.dataset.view);
 }
 function applyFeatures(list) {
@@ -821,7 +821,7 @@ function applyFeatures(list) {
   if (mode === "panel" && panelTab !== "agents") setPanelTab(panelTab); // its tab may be gone
   if (mode !== "window") return;
   navHides();
-  window.routingGroupsHome?.();
+  magpieCore.routingGroupsHome?.();
   if (offView(view) !== view) show(offView(view));
   else if (!sideNav()) slide($("#nav"), "nav");
   setSetTab(setTab);
@@ -880,7 +880,7 @@ function renderBuiltins(box, list, done) {
   if (broken) out.push(el("p", "feat-say warn", t("plugins.yml can't be read, so every built-in plugin stays as it was: {error}", { error: broken })));
   box.replaceChildren(...out, ...rows);
 }
-window.renderBuiltins = renderBuiltins;
+magpieCore.renderBuiltins = renderBuiltins;
 const featWho = {};
 // featGo: a built-in's row goes to its settings and its page, as their
 // settings and page go back (featOff, Masking's head; netube99 on X)
@@ -976,7 +976,7 @@ async function openSettingsAt(e, tab, row) {
   void row.offsetWidth; // the light goes again on a second click
   row.classList.add("flash");
 }
-$("#prefs").onclick = () => { window.navFold?.("settings") || openSettings(); $("#prefs").blur(); };
+$("#prefs").onclick = () => { magpieCore.navFold?.("settings") || openSettings(); $("#prefs").blur(); };
 // Settings' search from any page (canlee886 on X): it finds the settings of
 // every page, finder.js. Back goes to the page it was brought up from
 async function findAnywhere() {
@@ -1206,7 +1206,7 @@ function layoutNav() {
   sideWidth();
   renderSideToggle();
   fitTop();
-  self.addToolsFloat?.(true);
+  magpieCore.addToolsFloat?.(true);
 }
 // the sidebar's width, the reader's own once dragged (sideDrag), else
 // app.css's; at most ~a third of a narrow window
@@ -1371,7 +1371,7 @@ var NAV_SUBS = {
   settings: () => $("#setTabs"),
 };
 // each tab's mark, from navicons.js (loaded with the first list)
-var NAV_SUB_IC;
+// NAV_SUB_IC is populated lazily by navicons.js on magpieCore.NAV_SUB_IC.
 function navSubItems(v) { return [...(NAV_SUBS[v]?.()?.querySelectorAll(":scope > button") || [])].filter((b) => !b.hidden); }
 var navSubsAt = "";
 function navSubs() {
@@ -1391,12 +1391,12 @@ function navSubs() {
   const sig = [side, view, locale, pluginUpdates, shut, ...items.map((b) => b.textContent.trim() + (b.classList.contains("on") ? "*" : ""))].join("|");
   if (sig === navSubsAt) return;
   navSubsAt = sig;
-  window.navFoldRows?.(at, folds, shut);
+  magpieCore.navFoldRows?.(at, folds, shut);
   let box = document.querySelector(".nav-sub:not(.leaving)");
   const want = folds && !shut;
   const above = at?.id === "prefs";
   if (box && (!want || box.dataset.view !== view || (above ? box.nextElementSibling : box.previousElementSibling) !== at)) { navSubLeave(box); box = null; }
-  if (folds && !NAV_SUB_IC) loadAsset("navicons.js").then(() => { navSubsAt = ""; navSubs(); }, () => {});
+  if (folds && !magpieCore.NAV_SUB_IC) loadAsset("navicons.js").then(() => { navSubsAt = ""; navSubs(); }, () => {});
   if (want) {
     const fresh = !box;
     if (fresh) {
@@ -1416,7 +1416,7 @@ function navSubs() {
     }
     box.setAttribute("aria-label", (at.querySelector("span[data-t]") || at.querySelector("span"))?.textContent || "");
     for (const s of box.querySelectorAll(".nav-s, .nav-sl")) s.remove();
-    (window.navSections?.(view, items, t) || items.map((b, i) => [b, i])).forEach(([b, i, head]) => {
+    (magpieCore.navSections?.(view, items, t) || items.map((b, i) => [b, i])).forEach(([b, i, head]) => {
       if (head) box.append(el("span", "nav-sl", head));
       const [name, n] = b.textContent.trim().split(" · ");
       const s = el("button", "nav-s");
@@ -1427,7 +1427,7 @@ function navSubs() {
       s.classList.toggle("cur", cur);
       s.setAttribute("aria-selected", String(cur));
       s.tabIndex = cur ? 0 : -1;
-      s.append(window.navSubIc?.(view, b) || el("i", "nav-s-ic"), el("span", "", name));
+      s.append(magpieCore.navSubIc?.(view, b) || el("i", "nav-s-ic"), el("span", "", name));
       if (b.dataset.sub === "installed" && pluginUpdates) {
         const up = el("em", "up", t(pluginUpdates === 1 ? "1 update" : "{n} updates", { n: pluginUpdates }));
         s.title = t("Newer versions of your plugins are out: update them under Installed");
@@ -1718,7 +1718,7 @@ if (mode === "window") {
       set("--tools-l", Math.ceil(c.left + max + 16) + "px");
     });
   };
-  self.sideTools = tools;
+  magpieCore.sideTools = tools;
   const ro = new ResizeObserver(tools);
   for (const e of [$(".top"), $("#crumb"), $(".actions")]) ro.observe(e);
   addEventListener("resize", tools);
@@ -1813,7 +1813,7 @@ async function renderPluginDot() {
   else b.removeAttribute("title");
 }
 var pluginUpdates = 0;
-window.renderPluginDot = renderPluginDot;
+magpieCore.renderPluginDot = renderPluginDot;
 renderPluginDot();
 window.addEventListener("focus", renderPluginDot);
 setInterval(renderPluginDot, 15 * 60 * 1000);

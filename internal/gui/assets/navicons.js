@@ -4,7 +4,7 @@
 // its place in line all the same.
 // The sections a page's list is cut into, by tab id: a section none of whose
 // tabs shows has no name (app.js navSubs), as does a list of one section.
-window.NAV_SUB_GROUPS = {
+magpieCore.NAV_SUB_GROUPS = {
   library: {
     instructions: "Every agent", memory: "Every agent", mcp: "Every agent", skills: "Every agent",
     env: "Pi", commands: "Pi", pi: "Pi",
@@ -15,8 +15,8 @@ window.NAV_SUB_GROUPS = {
 // lit by navlamp.js as a glyph is when it is a mask (a colour one keeps
 // its colours, as a plugin page's logo does). The logo's span sits in an
 // <i>: the row's one span is its name (navlamp.js, app.css)
-window.navSubIc = (v, b) => {
-  const ic = window.NAV_SUB_IC[v]?.[b.dataset.seg || b.dataset.set];
+magpieCore.navSubIc = (v, b) => {
+  const ic = magpieCore.NAV_SUB_IC[v]?.[b.dataset.seg || b.dataset.set];
   if (!ic?.icon) return ic && svg(ic, 14, 1.4);
   const e = el("i", "nav-s-ic");
   e.append(icon(ic.icon));
@@ -24,8 +24,8 @@ window.navSubIc = (v, b) => {
 };
 // the tabs [tab, its place in the strip, its section's name where one starts],
 // in sections in order, each in the strip's order
-window.navSections = (view, items, t) => {
-  const gs = window.NAV_SUB_GROUPS[view], grp = (b) => gs?.[b.dataset.seg], ranks = gs ? [...new Set(Object.values(gs))] : [];
+magpieCore.navSections = (view, items, t) => {
+  const gs = magpieCore.NAV_SUB_GROUPS[view], grp = (b) => gs?.[b.dataset.seg], ranks = gs ? [...new Set(Object.values(gs))] : [];
   const named = new Set(items.map(grp)).size > 1;
   let sect;
   return items.map((b, i) => [b, i]).sort(([a], [b]) => ranks.indexOf(grp(a)) - ranks.indexOf(grp(b)))
@@ -35,7 +35,7 @@ window.navSections = (view, items, t) => {
 // disclosure (hkwok06 on X: Settings' list unrolled, and only another page
 // put it away). Its chevron turns to the list while the list shows; a list
 // folded stays folded, per page, until it is opened again.
-window.navFoldRows = (at, folds, shut) => {
+magpieCore.navFoldRows = (at, folds, shut) => {
   for (const r of document.querySelectorAll("#nav button[data-view], #prefs")) {
     const on = !!folds && r === at;
     r.classList.toggle("can-fold", on);
@@ -50,7 +50,7 @@ window.navFoldRows = (at, folds, shut) => {
   }
 };
 // v's row clicked: folded or unfolded when its list is the one there, else false
-window.navFold = (v) => {
+magpieCore.navFold = (v) => {
   const r = v === "settings" ? $("#prefs") : $(`#nav button[data-view="${v}"]`);
   if (v !== view || !r?.classList.contains("can-fold")) return false;
   const f = navList("Folded").filter((x) => x !== v);
@@ -59,7 +59,7 @@ window.navFold = (v) => {
   navSubs();
   return true;
 };
-window.NAV_SUB_IC = {
+magpieCore.NAV_SUB_IC = {
   library: {
     instructions: "M4 2.5h5.5L12 5v8.5H4z M9.5 2.5V5H12 M6 8h4 M6 10.5h3",
     // a brain: Magpie Memory, the same mark its requests carry (agent.others)

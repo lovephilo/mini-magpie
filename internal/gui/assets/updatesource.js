@@ -3,7 +3,7 @@
 // app.js imports this when the page is drawn, so it weighs nothing on the
 // core. "" is automatic; site never goes to GitHub, github never to
 // usemagpie.ai.
-window.updateSourcePick = function updateSourcePick(s, keep) {
+magpieCore.updateSourcePick = function updateSourcePick(s, keep) {
   const names = { "": "Automatic", site: "usemagpie.ai only", github: "GitHub only" };
   const b = $("#updateSourcePick");
   const chosen = s.updateSource in names ? s.updateSource : "";
@@ -21,13 +21,13 @@ window.updateSourcePick = function updateSourcePick(s, keep) {
 
 // Settings' Download source, drawn here with Update source so it weighs
 // nothing on the core; it says what the source picked does
-window.setUpdateMirror = function (mirror) {
+magpieCore.setUpdateMirror = function (mirror) {
   return writingPrefs(api("settings/update-mirror", { mirror }))
     .then((ns) => { prefs = ns; mirrorEditing = false; mirrorDraft = mirrorErr = ""; renderSettings(); status(t("Saved"), "ok", 1500); return ns; });
 };
 // Use a mirror… and Change open the field from mirroredit.js
-const editMirror = (r, s, v) => import("./mirroredit.js").then(() => { mirrorEditing = true; mirrorDraft = v; renderUpdateMirror(r, s); }, statusErr);
-window.renderUpdateMirror = function (r, s) {
+const editMirror = (r, s, v) => import("./mirroredit.js").then(() => { mirrorEditing = true; mirrorDraft = v; magpieCore.renderUpdateMirror(r, s); }, statusErr);
+magpieCore.renderUpdateMirror = function (r, s) {
   r.classList.add("update-mirror-row");
   const who = r.querySelector(".who"), val = r.querySelector(".val");
   who.querySelector(".sub")?.remove();
@@ -47,10 +47,10 @@ window.renderUpdateMirror = function (r, s) {
   sub.classList.toggle("err", !!mirrorErr);
   sub.title = from === "github" ? t("The checksums come signed with the release; a file from the mirror that doesn't match them is not installed.")
     : t("The update and its checksum always come from usemagpie.ai; a file from the mirror that doesn't match it is not installed.");
-  if (mirrorEditing) return mirrorEdit(r, s, sub, val);
+  if (mirrorEditing) return magpieCore.mirrorEdit(r, s, sub, val);
   if (m) {
     const official = el("button", "text", t("Remove mirror"));
-    official.onclick = () => setUpdateMirror("").catch(statusTErr);
+    official.onclick = () => magpieCore.setUpdateMirror("").catch(statusTErr);
     const change = el("button", "text", t("Change"));
     change.onclick = () => editMirror(r, s, m);
     val.append(el("code", "", m), change, official);

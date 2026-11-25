@@ -68,7 +68,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/");
       await page.waitForSelector("#nav button.on");
       await page.locator('#nav button[data-view="library"]').click();
-      await page.waitForFunction(() => window.NAV_SUB_IC && document.querySelectorAll('.nav-sub[data-view="library"]:not(.leaving) .nav-s').length >= 10);
+      await page.waitForFunction(() => magpieCore.NAV_SUB_IC && document.querySelectorAll('.nav-sub[data-view="library"]:not(.leaving) .nav-s').length >= 10);
       await page.waitForFunction(() => [...document.querySelectorAll(".nav-sub, .nav-sub *")].every((e) => e.getAnimations().every((a) => a.playState !== "running")));
       // the logos load before they are measured
       await page.waitForFunction(() => [...document.querySelectorAll(".nav-sub .ic img")].every((i) => i.complete && i.naturalWidth > 0));

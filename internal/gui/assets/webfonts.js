@@ -14,10 +14,10 @@
 //   Safari, Firefox, a plain-http address or a refused permission.
 // "Draws" is a canvas probe: text in the family measures apart from
 // monospace's or serif's.
-window.webFonts = (() => {
+magpieCore.webFonts = (() => {
   let ctx, local = null, asked = false, base = [];
   const extra = [], seen = new Map();
-  const quoted = window.desktopFonts.quoted;
+  const quoted = magpieCore.desktopFonts.quoted;
   // The two generics' widths are measured once: each family then costs one
   // or two measures, not two or four.
   let generic;
@@ -32,7 +32,7 @@ window.webFonts = (() => {
   }
   const face = (family, name = "Regular", weight = 400, style = "normal", stretch = 100) => ({ family, name, weight, style, stretch });
   const regular = (family) => [face(family), face(family, "Bold", 700)];
-  const same = window.desktopFonts.same;
+  const same = magpieCore.desktopFonts.same;
   // a face's CSS traits from the style name the system gives it
   // ("SemiBold Condensed Italic")
   const first = (rules, s, d) => (rules.find(([re]) => re.test(s)) || [, d])[1];
@@ -55,7 +55,7 @@ window.webFonts = (() => {
   function merge() {
     const out = new Map();
     for (const f of [...base, ...(local || []), ...extra]) out.set(f.name, f);
-    const own = window.desktopFonts.own() || {};
+    const own = magpieCore.desktopFonts.own() || {};
     for (const c of [own.uiFont, own.codeFont]) {
       if (typeof c?.family !== "string" || !drawn(c.family)) continue;
       const f = out.get(c.family) || { name: c.family, styles: regular(c.family) };
@@ -86,7 +86,7 @@ window.webFonts = (() => {
   }
   // ask: the first time a family menu opens where the browser can tell
   // this computer's fonts, they join the list (app.js fontList)
-  const catalogue = () => window.desktopFonts.catalogue(fontList = merge());
+  const catalogue = () => magpieCore.desktopFonts.catalogue(fontList = merge());
   function ask() {
     if (asked || !window.queryLocalFonts) return;
     asked = true; // a refusal isn't asked again on this page

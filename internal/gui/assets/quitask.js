@@ -7,7 +7,7 @@
 // them (zhujiu on Discord), which Settings › General › Ask before quitting
 // turns back on. app.js imports this when the
 // question is put, so it weighs nothing on the core.
-window.askQuitSheet = async function () {
+magpieCore.askQuitSheet = async function () {
   let agents;
   try { ({ agents } = await api("quit")); } catch { agents = null; }
   // nothing connected any more (disconnected meanwhile): the Quit goes on

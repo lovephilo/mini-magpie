@@ -30,7 +30,7 @@ function applyHeaderPreset(rows, preset) {
     else if (!(had[1] || "").trim()) had[1] = v;
   }
 }
-window.headerPresetsOpen = function open(b, rows, redraw) {
+magpieCore.headerPresetsOpen = function open(b, rows, redraw) {
   openProtoMenu(b, HEADER_PRESETS.map((p) => ({ v: p.name, name: p.name, literalName: true, note: "" })), "", (v) => {
     applyHeaderPreset(rows, HEADER_PRESETS.find((p) => p.name === v));
     redraw();

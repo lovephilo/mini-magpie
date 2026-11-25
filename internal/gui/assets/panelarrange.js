@@ -5,7 +5,7 @@
 // in the order the Usage page's cards have, its logo the handle to move it
 // (drag, or Alt+arrows) and a pill to hide it from this tab or show it
 // again. Hiding is the panel's alone; routing and the rest still use it.
-window.panelArrange = function panelArrange(subs) {
+magpieCore.panelArrange = function panelArrange(subs) {
   const g = el("div", "pq-group pq-arranging");
   const head = el("div", "pq-gh");
   head.append(el("span", "pq-gn", t("Arrange")));

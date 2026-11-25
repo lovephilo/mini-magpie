@@ -9,7 +9,7 @@
 // (a proxy that signs readers in by cookie turns its frame away,
 // pageinline.go); this request carries the window's cookie. page is the
 // page's own address, want the file's.
-window.pageAsset = async function (page, want) {
+magpieCore.pageAsset = async function (page, want) {
   const dir = new URL(page.replace(/[^/]*$/, ""), location.href).href;
   const u = new URL(String(want || ""), location.href);
   if (!u.href.startsWith(dir) || u.hash) throw new Error(t("No such call: {what}", { what: "asset" }));
@@ -18,7 +18,7 @@ window.pageAsset = async function (page, want) {
   return { type: res.headers.get("content-type") || "", data: await res.arrayBuffer() };
 };
 
-window.pageShare = async function (spec, save, params) {
+magpieCore.pageShare = async function (spec, save, params) {
   const png = params?.png;
   if (!(png instanceof Blob) || png.type !== "image/png" || !png.size || png.size > 16 << 20) throw new Error(t("A picture is a PNG of 16 MB at most"));
   const name = String(params?.name || "").slice(0, 120);

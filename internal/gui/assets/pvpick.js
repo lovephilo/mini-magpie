@@ -17,14 +17,14 @@ function unbar() {
 }
 // a search while picking: the bar's count and all box follow the rows it
 // leaves (findProviders, app.js's own listener, runs first)
-for (const k of ["input", "keydown"]) $("#pvQ").addEventListener(k, () => pvSel && pvSelSync());
+for (const k of ["input", "keydown"]) $("#pvQ").addEventListener(k, () => pvSel && magpieCore.pvSelSync());
 // Escape ends picking, unless a dialog or the search box has it first
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !pvSel || view !== "providers" || confirmationPending || !$("#modal").hidden || e.defaultPrevented) return;
   e.preventDefault();
-  endPicking();
+  magpieCore.endPicking();
 });
-window.pickedProviderRow = function (p) {
+magpieCore.pickedProviderRow = function (p) {
   const row = el("div", "row provider pv-pick" + (p.off ? " off" : ""));
   row.dataset.id = p.id;
   const cb = el("input", "pv-pickbox");
@@ -34,27 +34,27 @@ window.pickedProviderRow = function (p) {
   const n = p.models.filter((m) => m.on).length;
   who.append(el("div", "name", p.name), el("div", "sub", [p.account?.user || p.host, n ? t(n === 1 ? "{n} model" : "{n} models", { n }) : ""].filter(Boolean).join(" · ")));
   row.append(cb, icon(p.icon || "generic"), who);
-  cb.onclick = (e) => { e.stopPropagation(); pickProvider(p.id, cb.checked, e.shiftKey); };
-  row.onclick = (e) => pickProvider(p.id, !pvSel.has(p.id), e.shiftKey);
+  cb.onclick = (e) => { e.stopPropagation(); magpieCore.pickProvider(p.id, cb.checked, e.shiftKey); };
+  row.onclick = (e) => magpieCore.pickProvider(p.id, !pvSel.has(p.id), e.shiftKey);
   return row;
 };
 // the rows shown, in the page's order: the search and the fold hide some
 const pvShownRows = () => [...document.querySelectorAll("#providers > .row.provider, #offProviders > .row.provider")].filter((r) => !r.hidden && !r.parentElement.hidden);
-window.pickProvider = function (id, on, range) {
+magpieCore.pickProvider = function (id, on, range) {
   if (!pvSel) return;
   const ids = pvShownRows().map((r) => r.dataset.id), i = ids.indexOf(id), j = range ? ids.indexOf(pvSelLast) : -1;
   for (const x of i >= 0 && j >= 0 ? ids.slice(Math.min(i, j), Math.max(i, j) + 1) : [id]) on ? pvSel.add(x) : pvSel.delete(x);
   pvSelLast = id;
-  pvSelSync();
+  magpieCore.pvSelSync();
 };
-window.startPicking = function () {
+magpieCore.startPicking = function () {
   pvSel = new Set();
   pvSelLast = null;
   editing = null;
   draft = null;
   renderProviders();
 };
-window.endPicking = function () {
+magpieCore.endPicking = function () {
   pvSel = null;
   pvSelLast = null;
   unbar();
@@ -64,7 +64,7 @@ window.endPicking = function () {
 // longer picked, a list too short to pick from ends picking, and each row
 // drawn is swapped for its picking row, shown or hidden as the search left
 // it, before the bar is drawn
-window.pvSelBar = function () {
+magpieCore.pvSelBar = function () {
   for (const id of pvSel) if (!providers.providers.some((p) => p.id === id)) pvSel.delete(id);
   if (providers.providers.length < 2 && !pvSel.size) {
     pvSel = null;
@@ -74,7 +74,7 @@ window.pvSelBar = function () {
   for (const r of document.querySelectorAll("#providers > .row.provider, #offProviders > .row.provider")) {
     const p = providers.providers.find((x) => x.id === r.dataset.id);
     if (!p) continue;
-    const n = pickedProviderRow(p);
+    const n = magpieCore.pickedProviderRow(p);
     n.hidden = r.hidden;
     const hits = r.querySelector(".pv-hits");
     if (hits) n.querySelector(".who").append(hits);
@@ -88,19 +88,19 @@ window.pvSelBar = function () {
   all.setAttribute("aria-label", t("Select every provider shown"));
   all.onchange = () => {
     for (const r of pvShownRows()) all.checked ? pvSel.add(r.dataset.id) : pvSel.delete(r.dataset.id);
-    pvSelSync();
+    magpieCore.pvSelSync();
   };
   const rm = el("button", "text danger pv-remove", t("Remove"));
   rm.type = "button";
-  rm.onclick = () => removePicked(rm);
+  rm.onclick = () => magpieCore.removePicked(rm);
   const done = el("button", "text pv-done", t("Done"));
   done.type = "button";
-  done.onclick = endPicking;
+  done.onclick = magpieCore.endPicking;
   bar.replaceChildren(all, el("span", "note"), el("span", "grow"), rm, done);
-  pvSelSync();
+  magpieCore.pvSelSync();
 };
 // the boxes, the bar's count and its Remove, as the picks are now
-window.pvSelSync = function () {
+magpieCore.pvSelSync = function () {
   if (!pvSel) return;
   for (const r of document.querySelectorAll("#view-providers .row.pv-pick")) {
     const on = pvSel.has(r.dataset.id);
@@ -118,7 +118,7 @@ window.pvSelSync = function () {
 };
 // removePicked: the ones picked, named in one confirmation, then removed
 // together. One that couldn't be stays picked, and the status says why.
-window.removePicked = async function (b) {
+magpieCore.removePicked = async function (b) {
   const gone = providers.providers.filter((p) => pvSel?.has(p.id));
   if (!gone.length || b.classList.contains("busy")) return;
   const names = el("ul", "confirm-names");

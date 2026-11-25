@@ -74,7 +74,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }, id);
       const choose = async (value) => {
         await click(page, page.locator("#rtPurpose"));
-        const name = await page.evaluate((v) => v ? purposeOptions([v], v)[0].name : t("All purposes"), value);
+        const name = await page.evaluate((v) => v ? magpieCore.purposeOptions([v], v)[0].name : t("All purposes"), value);
         const target = page.locator(".rt-purpose-menu .pm-item").filter({ has: page.locator(".pm-name", { hasText: name }) });
         if (!value || await target.getAttribute("aria-checked") !== "true") await target.click();
         if (value) {
@@ -166,7 +166,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual((await counts()).slice(1), beforeDone.slice(1));
       // Every selected purpose contributes to the live story and counters.
       await click(page, page.locator("#rtPurpose"));
-      const reviewName = await page.evaluate(() => purposeOptions(["kind:review"])[0].name);
+      const reviewName = await page.evaluate(() => magpieCore.purposeOptions(["kind:review"])[0].name);
       await page.locator(".rt-purpose-menu").getByRole("menuitemcheckbox", { name: reviewName, exact: true }).click();
       await page.waitForFunction((name) => document.querySelector("#rtPurpose span").textContent.includes(name), reviewName);
       await page.keyboard.press("Escape");
@@ -189,7 +189,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(await counts(), ["20", "5", "7"], "the menu's All purposes option also clears the routing scope");
       // Browser interpretation uses explicit canonical keys, including unknown
       // values that happen to be Object.prototype property names.
-      assert.deepEqual(await page.evaluate(() => ["guardian_review", "memory", "agent_job", "ambient_suggestion_safety", "constructor", "unmarked", ""].map(window.purposeOf)),
+      assert.deepEqual(await page.evaluate(() => ["guardian_review", "memory", "agent_job", "ambient_suggestion_safety", "constructor", "unmarked", ""].map(magpieCore.purposeOf)),
         ["kind:guardian", "kind:memory_consolidation", "kind:collab_spawn", "kind:ambient_suggestions", "kind:constructor", "kind:unmarked", "unmarked"]);
       assert.deepEqual(errors, []);
     });

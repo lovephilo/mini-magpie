@@ -234,7 +234,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const k = await open([{ json: { repos: REPOS, topic: "magpie-plugin" } }, { json: { repos: [], topic: "magpie-plugin", error: "GitHub's search: 403 rate limit" } }]);
           t.after(() => k.ctx.close());
           await ghCards(k.view).first().waitFor();
-          await k.page.evaluate(() => window.loadPlugins());
+          await k.page.evaluate(() => magpieCore.loadPlugins());
           await k.view.locator(".pm-ghwarn").waitFor();
           assert.match(await k.view.locator(".pm-ghwarn").innerText(), /403 rate limit/);
           assert.equal(await ghCards(k.view).count(), 2);

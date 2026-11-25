@@ -4,7 +4,7 @@
 // alone (settings.AgentSuffix). app.js imports this when it opens an
 // agent's Details, so it weighs nothing on the core.
 const SUFFIX_NAMES = { on: "On", own: "Not on names I set", off: "Off" };
-window.agentSuffixPick = function (a) {
+magpieCore.agentSuffixPick = function (a) {
   // kept by the id its lists are kept by (Agent.ListsFor)
   const id = a.id.split("#")[0].toLowerCase();
   const s = state.settings || {}, own = (s.agentSuffix || {})[id] || "";

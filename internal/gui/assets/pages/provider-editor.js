@@ -365,7 +365,7 @@ function drawEditor(p, presetID) {
       if (ox.error) return outputError(ed, ox.error);
       const cpx = parseContexts(draft.compacts || "");
       if (cpx.error) return compactError(ed, cpx.error);
-      const maxImages = self.maxImagesOf?.(ed);
+      const maxImages = magpieCore.maxImagesOf?.(ed);
       if (maxImages === false) return;
       const proxy = proxyOfDraft();
       if (proxy === null) return proxyError(ed);
@@ -383,8 +383,8 @@ function drawEditor(p, presetID) {
       if (queue.bad) return queueError(ed, queue.bad);
       const priceRate = priceRateOfDraft();
       if (priceRate === undefined) return priceRateError(ed);
-      const rateWindows = self.rateWindowsOfDraft?.();
-      if (rateWindows === false) return rateWindowsError(ed);
+      const rateWindows = magpieCore.rateWindowsOfDraft?.();
+      if (rateWindows === false) return magpieCore.rateWindowsError(ed);
       if (priceTypedError(ed)) return;
       const picked = accountModelsDraft(p);
       if (picked === false) return pickError();
@@ -448,7 +448,7 @@ function drawEditor(p, presetID) {
   // a pasted curl command fills the form (@mark_li21 on X)
   const fromCurl = (e) => {
     const text = e.clipboardData?.getData("text") || "";
-    const c = window.curlOf?.(text) || window.envOf?.(text);
+    const c = magpieCore.curlOf?.(text) || magpieCore.envOf?.(text);
     if (!c) return false;
     const env = !!c.bases;
     e.preventDefault();
@@ -653,12 +653,12 @@ function drawEditor(p, presetID) {
   // an editor closed before the import is in (#6216) has no draft, or
   // another editor's: no rows for it
   const certDraft = draft;
-  loadAsset("tlscerts.js").then(() => draft === certDraft && tlsCertRows({ p, pr, draft, at: certAt, certTakes, onHTTPS, addressOf, asTyped, show: (f) => { const was = showTLS; showTLS = () => { was(); f(); }; showTLS(); }, save: (f) => { pinBody = f; } }), statusErr);
+  loadAsset("tlscerts.js").then(() => draft === certDraft && magpieCore.tlsCertRows({ p, pr, draft, at: certAt, certTakes, onHTTPS, addressOf, asTyped, show: (f) => { const was = showTLS; showTLS = () => { was(); f(); }; showTLS(); }, save: (f) => { pinBody = f; } }), statusErr);
   // Responses over WebSocket (#5781), its row in socketrow.js
   const socketable = () => !p?.account && /^\s*https?:\/\//i.test(addressOf("responses"));
   const sockAt = document.createComment("");
   advIn.append(sockAt);
-  loadAsset("socketrow.js").then(() => draft === certDraft && socketRow({ p, draft, at: sockAt, socketable, addressOf, show: (f) => { showSocket = f; f(); } }), statusErr);
+  loadAsset("socketrow.js").then(() => draft === certDraft && magpieCore.socketRow({ p, draft, at: sockAt, socketable, addressOf, show: (f) => { showSocket = f; f(); } }), statusErr);
   // off, a 429 or quota refusal rests none of its keys (LimitRestOff, zoecats)
   if (custom) {
     const [rtk, rcb] = tick(t("Set it aside when out of quota or rate limited"), !draft.limitRestOff);
@@ -668,7 +668,7 @@ function drawEditor(p, presetID) {
 
   if (p ? p.takesPassErrors : custom) {
     const b = el("button", "sess-pick pass-errors"), d = draft;
-    loadAsset("passerrors.js").then(() => passErrorsFill(b, d), statusErr);
+    loadAsset("passerrors.js").then(() => magpieCore.passErrorsFill(b, d), statusErr);
     advIn.append(...field(t("Errors"), b));
   }
 
@@ -847,7 +847,7 @@ function drawEditor(p, presetID) {
     method.title = t("How the Balance URL is asked: GET, or POST with no body for a vendor that answers only a POST");
     const balAsk = el("div", "pair bal-ask");
     balAsk.append(method, bal);
-    if (p && !draft.balanceURL) loadAsset("balfound.js").then(() => balFound(balAsk, p, draft, bal, () => balPath), () => {});
+    if (p && !draft.balanceURL) loadAsset("balfound.js").then(() => magpieCore.balFound(balAsk, p, draft, bal, () => balPath), () => {});
     balSlot.append(...field(t("Balance URL"), balAsk, t("Where the vendor tells what is left on the key, asked with it like a chat request; {key} in it or in a header is each key's own, for a vendor that takes the key in the URL (…?key={key}); shown on the Usage page")));
     const balPath = input(draft.balancePath, balanceFieldOf(draft.balanceURL));
     balPath.classList.add("bal-path");
@@ -872,7 +872,7 @@ function drawEditor(p, presetID) {
           const r = await api("provider/balance", body);
           res.className = "bal-res " + (r.error ? "bad" : r.ok ? "ok" : "");
           res.textContent = r.error ? balanceError(r.error) || r.error : r.ok ? t("Balance") + " " + r.amount : t(r.looked ? "No balance at /v1/usage or /api/usage/token" : "No Balance URL to ask");
-          if (r.looked) window.balFoundShow?.(r);
+          if (r.looked) magpieCore.balFoundShow?.(r);
           res.title = r.error || "";
         } catch (e) { res.className = "bal-res bad"; res.textContent = e.message; }
         check.classList.remove("busy");
@@ -964,7 +964,7 @@ function drawEditor(p, presetID) {
       const cpx = parseContexts(draft.compacts || "");
       if (cpx.error) return compactError(ed, cpx.error);
       body.compacts = cpx.map;
-      if ((body.maxImages = self.maxImagesOf?.(ed)) === false) return;
+      if ((body.maxImages = magpieCore.maxImagesOf?.(ed)) === false) return;
     }
     body.proxy = proxyOfDraft();
     if (body.proxy === null) return proxyError(ed);
@@ -986,9 +986,9 @@ function drawEditor(p, presetID) {
     Object.assign(body, queue);
     body.priceRate = priceRateOfDraft();
     if (body.priceRate === undefined) return priceRateError(ed);
-    if ((body.keyPriceRates = self.keyPriceRates?.(ed, body)) === null) return;
-    body.rateWindows = self.rateWindowsOfDraft?.();
-    if (body.rateWindows === false) return rateWindowsError(ed);
+    if ((body.keyPriceRates = magpieCore.keyPriceRates?.(ed, body)) === null) return;
+    body.rateWindows = magpieCore.rateWindowsOfDraft?.();
+    if (body.rateWindows === false) return magpieCore.rateWindowsError(ed);
     if (p && priceTypedError(ed)) return;
     if (draft.balanceToken) body.balanceToken = draft.balanceToken;
     else if (draft.clearBalanceToken) body.clearBalanceToken = true;
@@ -1087,7 +1087,7 @@ function outputField(p, at = el("span")) {
   const ox = input(draft.outputs || "", t("e.g. 32k · or gpt-6=128k, comma separated"));
   ox.classList.add("outputs");
   at.hidden = 1;
-  loadAsset("maximages.js").then(() => at.isConnected && at.replaceWith(...maxImagesField(p)), () => {});
+  loadAsset("maximages.js").then(() => at.isConnected && at.replaceWith(...magpieCore.maxImagesField(p)), () => {});
   return [...field(t("Max output"), sizePicks(ox, "outputs", [8e3, 16e3, 32e3, 64e3, 128e3], null, limitsSaid), t("The most a reply may hold, told to the agents as their max tokens and sent as max_tokens on Anthropic's API when the agent names none; empty leaves it to the vendor and models.dev")), at];
 }
 
@@ -1782,7 +1782,7 @@ function renderModels(p) {
       const tell = tellTag(tells.get(m.id));
       if (tell) c.append(tell);
       // which keys list it, when not all do (keysTag, in keyrates.js)
-      if (m.keys) loadAsset("keyrates.js").then(() => c.append(keysTag(p, m)), () => {});
+      if (m.keys) loadAsset("keyrates.js").then(() => c.append(magpieCore.keysTag(p, m)), () => {});
       // one the plan serves at no cost to it (WorkBuddy's x0.00 credits)
       // or one its vendor names free (#185), or lists at $0
       const free = m.free || m.zero || namedFree(m.id, m.name);
@@ -1875,7 +1875,7 @@ function renderModels(p) {
     for (const id of none.slice(0, 4)) {
       const b = el("button", "text action", t("Make a routing group of {model}", { model: id }));
       b.dataset.feature = "routing groups";
-      b.onclick = (ev) => { if (mode !== "window") api("window/main?view=groups&newgroup=" + encodeURIComponent(p.id + "/" + id), {}); else window.newGroupWith?.(p.id + "/" + id, "", ev); };
+      b.onclick = (ev) => { if (mode !== "window") api("window/main?view=groups&newgroup=" + encodeURIComponent(p.id + "/" + id), {}); else magpieCore.newGroupWith?.(p.id + "/" + id, "", ev); };
       lost.append(b);
     }
   };
@@ -1967,7 +1967,7 @@ function renderModels(p) {
       same.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") same.blur(); else if (e.key === "Escape") { same.value = sameNow(); same.blur(); } };
       sameBox.append(el("span", "", t("Same as")), same);
       row.append(sameBox);
-      window.modelSamePick ? modelSamePick(sameBox, same) : loadAsset("modellimits.js").then(() => modelSamePick(sameBox, same), () => {});
+      magpieCore.modelSamePick ? magpieCore.modelSamePick(sameBox, same) : loadAsset("modellimits.js").then(() => magpieCore.modelSamePick(sameBox, same), () => {});
       // the id it is listed by here, asked for by its own (zeewell on X)
       const savedID = m.vendor ? m.id : "";
       const idNow = () => prefs[id]?.id ?? savedID;
@@ -1992,8 +1992,8 @@ function renderModels(p) {
       if (!decideOnly(p)) {
         const at = el("span", "mlimits");
         row.append(at);
-        const fill = () => limits.push(...modelLimitsFill(at, m, p, () => drawReset()));
-        window.modelLimitsFill ? fill() : loadAsset("modellimits.js").then(() => { fill(); limitsAgain(); }, () => {});
+        const fill = () => limits.push(...magpieCore.modelLimitsFill(at, m, p, () => drawReset()));
+        magpieCore.modelLimitsFill ? fill() : loadAsset("modellimits.js").then(() => { fill(); limitsAgain(); }, () => {});
         (draft.onLimits = draft.onLimits || {})[id] = limitsAgain;
       }
       // its cost, $ / 1M tokens (#819); empty: the list's
@@ -2268,7 +2268,7 @@ function renderModels(p) {
       drawReset();
       names.append(row);
     }
-    if (ids.length > 5) window.modelFind ? modelFind(names, head) : loadAsset("modelfind.js").then(() => modelFind(names, head), () => {});
+    if (ids.length > 5) magpieCore.modelFind ? magpieCore.modelFind(names, head) : loadAsset("modelfind.js").then(() => magpieCore.modelFind(names, head), () => {});
     names.style.minHeight = "";
     names.scrollTop = top;
   };
@@ -2577,7 +2577,7 @@ const ROUTINGS = [
 ];
 // drawRotFig shows In turn's figure (rotfig.js, imported when first
 // drawn) in box while on, as Stays has it; off, the box is hidden and empty
-const drawRotFig = (b, on, a) => (b.hidden = !on) ? b.replaceChildren() : (drawRotFig.p ||= loadAsset("rotfig.js")).then(() => b.hidden || b.replaceChildren(rotateFigure(a)));
+const drawRotFig = (b, on, a) => (b.hidden = !on) ? b.replaceChildren() : (drawRotFig.p ||= loadAsset("rotfig.js")).then(() => b.hidden || b.replaceChildren(magpieCore.rotateFigure(a)));
 // the routings besides Smart are the built-in plugin rotation's
 // (plugins/rotation): off, their options leave the page (data-feature),
 // and Smart is left — one in use keeps it on
@@ -3216,7 +3216,7 @@ function codexWay(sub, device, o) {
 function renderSigning(sub) {
   const box = el("div", "signing" + (signing.state === "failed" ? " failed" : ""));
   const tt = el("span", "tt");
-  if (signing.state === "export") return window.accountExportSheet(sub);
+  if (signing.state === "export") return magpieCore.accountExportSheet(sub);
   if (signing.state === "import" || signing.state === "importing" || signing.state === "imported") return renderLoginImport(sub);
   if (signing.state === "method" || signing.state === "prompt" || signing.state === "key") return renderPluginAsk(sub);
   if (signing.state === "failed") {
@@ -3670,9 +3670,9 @@ function renderAccounts(a, p) {
     // Check in now (xwoffice_91592)
     const ci = !l.lapsed && quota?.[l.user];
     if (ci?.checkinKey && checkinDue(ci)) {
-      const s = el("span"), f = () => ciAcctFill(s, ci, a.agent, l.user);
+      const s = el("span"), f = () => magpieCore.ciAcctFill(s, ci, a.agent, l.user);
       aq.append(s);
-      window.ciAcctFill ? f() : loadAsset("checkinnow.js").then(f, () => {});
+      magpieCore.ciAcctFill ? f() : loadAsset("checkinnow.js").then(f, () => {});
     }
     row.append(aq);
     row.classList.add("with-aq"); // not :has(.aq), which Safari 15.0 lacks (#220)
@@ -3706,7 +3706,7 @@ function renderAccounts(a, p) {
     }
     head.append(name, sw);
     box.append(head);
-    loadAsset("autoswitchtip.js").then(() => autoSwitchTip(box, head, p), () => {});
+    loadAsset("autoswitchtip.js").then(() => magpieCore.autoSwitchTip(box, head, p), () => {});
     let keepAs = kept;
     const post = (keepLogin) => {
       const body = { id: p.id, keepLogin };
@@ -4504,8 +4504,8 @@ function laneLimitPill(p, ref, who, name) {
 }
 // a key's spend cap, in keyspend.js
 function keySpend(row, p, k) {
-  if (window.keySpendFill) return keySpendFill(row, p, k);
-  loadAsset("keyspend.js").then(() => keySpendFill(row, p, k), () => {});
+  if (magpieCore.keySpendFill) return magpieCore.keySpendFill(row, p, k);
+  loadAsset("keyspend.js").then(() => magpieCore.keySpendFill(row, p, k), () => {});
 }
 // refreshLanes rewrites the pills in place; with none in sight its tick stops (#3185)
 async function refreshLanes() {
@@ -4676,7 +4676,7 @@ const ringName = (w) => ringParts(w)?.join(" ") || shortWindow(w.name);
 function quotaAllJS() {
   return (quotaAllJS.p ||= loadAsset("quotaall.js").then(() => renderQuotas(), () => {}));
 }
-const quotaAllOf = (...a) => window.quotaAll ? quotaAll(...a) : void quotaAllJS();
+const quotaAllOf = (...a) => magpieCore.quotaAll ? magpieCore.quotaAll(...a) : void quotaAllJS();
 // quotatable.js: the allowances as a table, loaded once chosen. Cards or
 // table is the reader's own pick on this computer, cards until then.
 let quotaView = kept("quotaView", "cards");

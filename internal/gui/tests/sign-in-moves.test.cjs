@@ -168,7 +168,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const mark = page.locator(".editor .accts .auto-switch .as-head .as-tip");
         if (!shown) {
           // the module is in by the time a shown one's mark is drawn
-          await page.waitForFunction(() => !!window.autoSwitchTip);
+          await page.waitForFunction(() => !!magpieCore.autoSwitchTip);
           assert.equal(await mark.count(), 0, JSON.stringify(opts));
           assert.equal(await page.locator(".editor .accts .auto-switch > .hint").count(), 0);
           assert.deepEqual(errors, []);

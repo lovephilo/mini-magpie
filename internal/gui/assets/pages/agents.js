@@ -584,7 +584,7 @@ function profileDetail(p, footed) {
   };
   const rename = el("button", "text pd-rename", t("Rename"));
   rename.type = "button";
-  rename.onclick = () => loadAsset("profilerename.js").then(() => profRename(d, p), statusErr);
+  rename.onclick = () => loadAsset("profilerename.js").then(() => magpieCore.profRename(d, p), statusErr);
   head.append(el("span", "pd-name", p.name));
   if (p.inUse) head.append(el("span", "pd-cur", t("In use")));
   head.append(apply, rename, close);
@@ -958,8 +958,8 @@ function expandLink(a) {
     const request = ++agentExpandRequest;
     const want = open ? null : a.id;
     const own = want && agentPrefsOf(a);
-    const compact = own && own.includes("fullContextRow") && !window.agentCompactFill;
-    const spd = want && speedOf(a) && !window.speedField;
+    const compact = own && own.includes("fullContextRow") && !magpieCore.agentCompactFill;
+    const spd = want && speedOf(a) && !magpieCore.speedField;
     // sheet measures once: its settings are read first (#5360, chiperman)
     if ((own && (!prefs || compact)) || spd) {
       const label = [...b.childNodes];
@@ -1436,7 +1436,7 @@ function connectPanel(a, { fields, fieldBtn }) {
     kv(t("Model list"), chips);
     // its own Provider in model names, over Settings' (KillTry27355 on X);
     // an agent whose list doesn't take magpie's names has none
-    if (!a.noNames) { const v = kv(t("Provider in model names")), put = () => v.append(line(agentSuffixPick(a))); window.agentSuffixPick ? put() : loadAsset("agentsuffix.js").then(put, () => {}); }
+    if (!a.noNames) { const v = kv(t("Provider in model names")), put = () => v.append(line(magpieCore.agentSuffixPick(a))); magpieCore.agentSuffixPick ? put() : loadAsset("agentsuffix.js").then(put, () => {}); }
   }
   // which API magpie's models are asked on, in the app's menu; an api
   // typed in its file by hand shows as it is (xiaomanweiman on X)
@@ -2004,7 +2004,7 @@ function pluginAgentsRow() {
 async function openPluginAgents(e) {
   if (mode !== "window") { api("window/main?view=plugins", {}).catch(() => {}); return; }
   if (!await show("plugins")) return;
-  window.pluginAgentsTo?.(e);
+  magpieCore.pluginAgentsTo?.(e);
 }
 
 // ---------- the agents' order, and the ones put away ----------
@@ -2128,7 +2128,7 @@ function agentsManageButton(list) {
     button.setAttribute("aria-label", t("Manage agents"));
     button.title = t("Manage agents");
     // its dialog, in agentsmanager.js, loaded when it opens
-    button.onclick = () => window.openAgentsManager ? openAgentsManager() : loadAsset("agentsmanager.js").then(() => openAgentsManager(), statusErr);
+    button.onclick = () => magpieCore.openAgentsManager ? magpieCore.openAgentsManager() : loadAsset("agentsmanager.js").then(() => magpieCore.openAgentsManager(), statusErr);
     bar.append(button);
   }
   bar.querySelector(".ag-manage-button").disabled = agentsVisibilitySaving;
@@ -3462,7 +3462,7 @@ function cliBehindOnce() {
 // configBlockedAsk: a folder magpie can't write (a ~/.config sudo made root's,
 // YouWhat); its Repair dialog is in cfgblocked.js, loaded when needed
 let configBlockedAsked = false;
-const configBlockedAsk = (p) => mode !== "panel" && p && loadAsset("cfgblocked.js").then(() => window.cfgBlockedAsk(p));
+const configBlockedAsk = (p) => mode !== "panel" && p && loadAsset("cfgblocked.js").then(() => magpieCore.cfgBlockedAsk(p));
 async function whatsNewOnce() {
   if (whatsNewAsked || mode === "panel" || document.hidden || !$("#modal").hidden) return;
   whatsNewAsked = true;
@@ -3490,11 +3490,11 @@ async function openWhatsNew(b, last = "") {
 // The release notes' dialogs (What's new, the update's ask) are in
 // whatsnew.js, loaded when one opens; the tray's panel restarts as before.
 const notesJS = () => loadAsset("whatsnew.js");
-const showWhatsNew = (...a) => notesJS().then(() => window.wnShow(...a));
+const showWhatsNew = (...a) => notesJS().then(() => magpieCore.wnShow(...a));
 async function confirmUpdate(u, go, b) {
   if (mode === "panel" || !$("#modal").hidden) return go();
   b?.classList.add("busy");
   try { await notesJS(); } catch { b?.classList.remove("busy"); return go(); }
-  return window.wnConfirm(u, go, b);
+  return magpieCore.wnConfirm(u, go, b);
 }
 

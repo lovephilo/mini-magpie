@@ -6,7 +6,7 @@
 // on the core. Repair makes the folder the user's again, after the system's
 // password prompt; asked once a load, and again over whatever save failed,
 // which "Not now" goes back to as it was left.
-window.cfgBlockedAsk = function (path) {
+magpieCore.cfgBlockedAsk = function (path) {
   if (confirmAsk?.classList.contains("cfg-blocked")) return;
   configBlockedAsked = true;
   const m = $("#modal"), under = !m.hidden && !m.classList.contains("out") && !confirmAsk && m.firstElementChild.firstElementChild;

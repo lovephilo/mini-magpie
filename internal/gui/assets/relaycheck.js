@@ -14,7 +14,7 @@
 // chat template; well past that, something was added or counted another way
 const RELAY_PADDED = 300;
 
-window.relayCheck = function (provider, model, providerName, modelName) {
+magpieCore.relayCheck = function (provider, model, providerName, modelName) {
   const ed = el("div", "editor relay-check");
   const head = el("div", "ehead");
   head.append(el("b", "", t("Check {model} on {provider}", { model: modelName, provider: providerName })));

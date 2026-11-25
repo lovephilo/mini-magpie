@@ -3,7 +3,7 @@
 // setting up had no guide left). The row shows only while the card is
 // hidden and would show otherwise, so it is seldom there. navpages.js
 // imports this when Settings draws, so it weighs nothing on the core.
-window.guideBack = function () {
+magpieCore.guideBack = function () {
   const row = $("#guideBackRow");
   if (!row || !state) return;
   const set = ((state.served || 0) > 0 || anyMagpieModels()) && state.agents.some((a) => a.wired);
@@ -22,7 +22,7 @@ window.guideBack = function () {
       statusTErr(err);
     }
     b.disabled = false;
-    window.guideBack();
+    magpieCore.guideBack();
   };
   row.append(b);
 };

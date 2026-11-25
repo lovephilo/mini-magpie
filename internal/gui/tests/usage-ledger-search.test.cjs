@@ -132,7 +132,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await reader.closeRequest(p); // back to the list
           await detail.waitFor({ state: "detached" });
           // the purpose picker names it in the page's language
-          assert.equal(await p.evaluate(() => purposeOptions(["kind:web_search"], "")[0].name), w.purpose);
+          assert.equal(await p.evaluate(() => magpieCore.purposeOptions(["kind:web_search"], "")[0].name), w.purpose);
           // no coloured stripe down its side, and the page doesn't scroll sideways
           assert(parseFloat(await badge.first().evaluate((b) => getComputedStyle(b).borderLeftWidth)) <= 1);
           assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "no sideways scroll");

@@ -12,8 +12,8 @@
 // drawn again when the plugins are read
 let featAt = null, featAtEnd = 0;
 {
-  const draw = window.renderBuiltins;
-  window.renderBuiltins = (box, list, done) => {
+  const draw = magpieCore.renderBuiltins;
+  magpieCore.renderBuiltins = (box, list, done) => {
     draw(box, list, done);
     const row = featAt && box.querySelector(`.feat-row[data-id="${featAt.id}"]`);
     if (!row) return;
@@ -23,7 +23,7 @@ let featAt = null, featAtEnd = 0;
   };
 }
 // fq is finder.js's findQuery; dry counts them and draws nothing
-window.setFeatsFind = function (fq, dry) {
+magpieCore.setFeatsFind = function (fq, dry) {
   const say = (s) => (s ? s + " " + t(s) : "");
   const found = ((fq?.key && prefs?.builtins) || []).filter((f) => {
     const props = Object.values(f.schema?.properties || {});
@@ -58,7 +58,7 @@ window.setFeatsFind = function (fq, dry) {
       featAt = { id: f.id, scrolled: false };
       clearTimeout(featAtEnd);
       featAtEnd = setTimeout(() => { featAt = null; }, 3000);
-      window.pluginTabTo?.("builtin");
+      magpieCore.pluginTabTo?.("builtin");
       show("plugins");
     };
     r.append(who, go);

@@ -3,7 +3,8 @@
 // choice is a separate variable, including on Omarchy's body. A browser
 // tab's choice is its own (it may be on another computer), from the
 // families it draws (webfonts.js).
-window.desktopFonts = (() => {
+var magpieCore = window.magpieCore = window.magpieCore || Object.create(null);
+magpieCore.desktopFonts = (() => {
   let catalogue = null, held = null;
   const web = window.bootPrefs?.web, KEY = "magpie.fonts";
   const own = () => { try { return JSON.parse(localStorage[KEY]); } catch { return held; } };
@@ -39,4 +40,4 @@ window.desktopFonts = (() => {
   }
   return { apply, available, same, own, keep, quoted, catalogue: (list) => { catalogue = list; } };
 })();
-window.desktopFonts.apply(window.bootPrefs);
+magpieCore.desktopFonts.apply(window.bootPrefs);

@@ -62,10 +62,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await jump.waitFor({ state: "visible" });
       assert.equal(await jump.count(), 1);
       assert.equal(await jump.textContent(), words[lang].big);
-      assert.equal(await page.evaluate(() => window.kindName("agent_summary_inferred")), words[lang].summary);
-      assert.equal(await page.evaluate(() => window.kindName("auto_mode_check_inferred")), words[lang].classifier);
+      assert.equal(await page.evaluate(() => magpieCore.kindName("agent_summary_inferred")), words[lang].summary);
+      assert.equal(await page.evaluate(() => magpieCore.kindName("auto_mode_check_inferred")), words[lang].classifier);
       // both spellings are one purpose, the plain kind's
-      assert.equal(await page.evaluate(() => purposeOf("agent_summary_inferred")), "kind:agent_summary");
+      assert.equal(await page.evaluate(() => magpieCore.purposeOf("agent_summary_inferred")), "kind:agent_summary");
       await jump.click();
       await page.locator("#ledRoute").waitFor({ state: "visible" });
       await page.waitForFunction(() => document.querySelectorAll("#ledWrap tbody tr.led-row").length === 1);

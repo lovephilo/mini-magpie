@@ -259,5 +259,5 @@ async function confirmUpdate(u, go, b) {
   ok.focus(NO_SCROLL);
 }
 
-window.wnShow = showWhatsNew;
-window.wnConfirm = confirmUpdate;
+magpieCore.wnShow = showWhatsNew;
+magpieCore.wnConfirm = confirmUpdate;

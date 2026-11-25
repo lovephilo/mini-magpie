@@ -23,11 +23,12 @@ function section(start, end) {
 const merging = fs.readFileSync(path.resolve(__dirname, "../assets/quotaall.js"), "utf8").replace(/\r\n/g, "\n");
 const ctx = vm.createContext({});
 ctx.window = ctx;
+ctx.magpieCore = ctx;
 vm.runInContext(`
   ${section("function to100(", "\n")}
   ${merging}
 `, ctx);
-const merge = (subs, now) => JSON.parse(JSON.stringify(ctx.mergeQuotas(JSON.parse(JSON.stringify(subs)), now)));
+const merge = (subs, now) => JSON.parse(JSON.stringify(ctx.magpieCore.mergeQuotas(JSON.parse(JSON.stringify(subs)), now)));
 const H = 3600e3, now = Date.parse("2026-11-01T12:00:00Z");
 const iso = (ms) => new Date(ms).toISOString();
 const acct = (user, windows, extra) => ({ provider: "workbuddy-ai", name: "WorkBuddy AI", user, plan: "Pro", windows, ...extra });

@@ -54,12 +54,12 @@ function drawPin(pin, draft, peek, seen) {
 // every one of theirs and Remote magpie's, and a preset's pointed at their
 // own server, never the vendor's own hosts; save has the Save body carry
 // the pin. The client certificate's fields are saved by app.js itself.
-window.tlsTyped = (draft, body) => {
+magpieCore.tlsTyped = (draft, body) => {
   for (const k of ["clientCert", "clientKey", "serverCA", "serverPin"]) if (draft[k] != null) body[k] = draft[k].trim();
   if (draft.resolve) body.resolve = draft.resolve;
 };
 
-window.tlsCertRows = function ({ p, pr, draft, at, certTakes, onHTTPS, addressOf, asTyped, show, save }) {
+magpieCore.tlsCertRows = function ({ p, pr, draft, at, certTakes, onHTTPS, addressOf, asTyped, show, save }) {
   if (!at.isConnected) return;
   const rows = [], saves = [];
   const keep = (f) => saves.push(f);

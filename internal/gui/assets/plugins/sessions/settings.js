@@ -6,13 +6,13 @@
 
 // a Mac's, and Windows' and Linux's when a terminal is found there; the
 // Sessions page's Settings › asks it too
-window.sessionTerminalShows = (s) => !web && (document.body.classList.contains("mac") || !!s?.terminalApps?.length);
+magpieCore.sessionTerminalShows = (s) => !web && (document.body.classList.contains("mac") || !!s?.terminalApps?.length);
 
 function renderSessionTerminal(s, keep) {
   const row = $("#sessionTerminalRow");
   const mac = document.body.classList.contains("mac");
   const apps = [...(s.terminalApps || [])];
-  row.hidden = !sessionTerminalShows(s);
+  row.hidden = !magpieCore.sessionTerminalShows(s);
   if (row.hidden) return;
   const select = $("#sessionTerminalSelect");
   if (mac && !apps.some((app) => app.id === "com.apple.Terminal")) apps.unshift({ id: "com.apple.Terminal", name: "Terminal" });

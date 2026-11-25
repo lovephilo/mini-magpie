@@ -113,7 +113,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.deepEqual((await rows.locator(".pipe-test").allTextContents()).map((x) => x.trim()), Array(4).fill(w.test));
           assert.equal(await rows.locator(".pipe-said:visible").count(), 0, "nothing found yet");
           // drawing the page, and drawing it again, checks nothing
-          await page.evaluate(() => window.pipeCheckFill());
+          await page.evaluate(() => magpieCore.pipeCheckFill());
           await page.waitForTimeout(50);
           assert.deepEqual(checks, [], "a check costs money: none without a press");
           assert.equal(await fits(page), 0, "no sideways scroll");

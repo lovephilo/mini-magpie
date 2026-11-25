@@ -1,7 +1,7 @@
 // Settings › About's Open-source licenses: THIRD_PARTY_NOTICES, which
 // every build carries. app.js imports this when View is pressed
 // (showNotices), so it weighs nothing on the core (#5720).
-window.noticesSheet = async function () {
+magpieCore.noticesSheet = async function () {
   let text;
   try { text = (await api("notices")).text; } catch (e) { statusErr(e); return; }
   const ed = el("div", "editor wide notices");

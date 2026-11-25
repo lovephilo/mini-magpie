@@ -216,8 +216,8 @@ const pasteLoad = () => loadAsset("pasteread.js").catch(() => {});
 // (pastedProvider); a paste with no text in its event, or before the reader
 // loaded, is read from what the box took
 const setupPaste = (q) => {
-  q.addEventListener("paste", (e) => window.pastedProvider?.(e.clipboardData?.getData("text") || "") && e.preventDefault());
-  q.addEventListener("input", (e) => /^insertFrom(Paste|Drop)/.test(e.inputType) && pasteLoad().then(() => window.pastedProvider?.(q.value) && (q.value = "", q.dispatchEvent(new Event("input")))));
+  q.addEventListener("paste", (e) => magpieCore.pastedProvider?.(e.clipboardData?.getData("text") || "") && e.preventDefault());
+  q.addEventListener("input", (e) => /^insertFrom(Paste|Drop)/.test(e.inputType) && pasteLoad().then(() => magpieCore.pastedProvider?.(q.value) && (q.value = "", q.dispatchEvent(new Event("input")))));
 };
 function renderProviders(quiet) {
   pasteLoad();
@@ -320,7 +320,7 @@ function renderProviders(quiet) {
   findProviders();
   // while picking (pvpick.js), its rows and bar take the place of these
   $("#pvSelect").hidden = !!pvSel || providers.providers.length < 2;
-  if (pvSel) pvSelBar();
+  if (pvSel) magpieCore.pvSelBar();
   renderExcluded();
   renderFileError();
   renderAccountDiscovery();
@@ -401,7 +401,7 @@ function openProviderMenu(anchor, p, at) {
 // pvpick.js, imported when Select is first clicked, so they weigh nothing
 // on the core. pvSel is the ids picked while picking, null otherwise.
 let pvSel = null, pvSelLast = null;
-$("#pvSelect").onclick = async () => await leaveDraft() && loadAsset("pvpick.js").then(() => startPicking(), statusErr);
+$("#pvSelect").onclick = async () => await leaveDraft() && loadAsset("pvpick.js").then(() => magpieCore.startPicking(), statusErr);
 
 // Providers' search (#1614): the rows saying every word, on and off, by their
 // text, ids, addresses, users and keys; a word they don't say is a model's
@@ -828,7 +828,7 @@ function renderAdd() {
   q.oninput = () => { presetQuery = q.value; drawTiles(); };
   setupPaste(q);
   // its hint never cut off (addfloat.js wholeHint)
-  loadAsset("addfloat.js").then(() => wholeHint(q), () => {});
+  loadAsset("addfloat.js").then(() => magpieCore.wholeHint(q), () => {});
   const c = el("button", "text custom" + (editing?.custom ? " on" : ""));
   c.append(svg(PLUS, 11, 1.8), t("Custom provider"));
   c.dataset.pick = "custom";
@@ -924,7 +924,7 @@ function renderAdd() {
   };
   drawTiles();
   // its tools shown in the title bar once out of sight (addfloat.js)
-  if (self.addToolsFloat) addToolsFloat(true); else loadAsset("addfloat.js").then(() => addToolsFloat(true), () => {});
+  if (magpieCore.addToolsFloat) magpieCore.addToolsFloat(true); else loadAsset("addfloat.js").then(() => magpieCore.addToolsFloat(true), () => {});
   if (hadFocus && $("#modal").hidden) {
     (focusPick && sheet.querySelector(`[data-pick="${CSS.escape(focusPick)}"]`) || q).focus(NO_SCROLL);
     if (selection) q.setSelectionRange(...selection);
@@ -962,7 +962,7 @@ function morePluginsTile(q) {
 async function openPlugins(q) {
   if (mode !== "window") { api("window/main?view=plugins&q=" + encodeURIComponent(q || ""), {}).catch(() => {}); return; }
   if (!await show("plugins")) return;
-  window.pluginQuery?.(q || "");
+  magpieCore.pluginQuery?.(q || "");
 }
 
 // pluginSignIn: a plugin's provider signed in to as every subscription is,
@@ -1310,7 +1310,7 @@ function proxyPicker() {
   row.append(seg, addr, saved);
   box.append(row, login, hint);
   // its Test is in proxies.js (IcyLiqu1d on X)
-  (!prefs || savedProxyList().length) && loadAsset("proxies.js").then(() => proxyPickTest(box, saved, hint), () => {});
+  (!prefs || savedProxyList().length) && loadAsset("proxies.js").then(() => magpieCore.proxyPickTest(box, saved, hint), () => {});
   return box;
 }
 
@@ -1379,7 +1379,7 @@ function billingField() {
 // a provider's hours at its own rate (#2463), drawn by ratewindows.js
 function rateWindowsField() {
   const box = el("div", "stack rate-windows"), d = draft;
-  loadAsset("ratewindows.js").then(() => rateWindowsPaint(box, d), statusErr);
+  loadAsset("ratewindows.js").then(() => magpieCore.rateWindowsPaint(box, d), statusErr);
   return field(t("Rate windows"), box);
 }
 // pluginOptionsField: a plugin's declared switches (auth.options, #2038),
@@ -1517,7 +1517,7 @@ document.addEventListener("click", (e) => {
 // (advgroups.js, fetched as Providers first draws, so an editor opens with
 // them in place)
 const advMod = () => (advMod.p ||= loadAsset("advgroups.js").catch(() => {}).finally(() => advMod.done = true));
-const groupAdvanced = (b) => self.advGroups?.(b);
+const groupAdvanced = (b) => magpieCore.advGroups?.(b);
 // advancedSet says whether a setting under the editor's Advanced is set,
 // which opens it: none hides behind a fold
 function advancedSet(d, p) {
@@ -1602,7 +1602,7 @@ function asTyped() {
   body.insecureTLS = !!draft.insecureTLS;
   body.http1 = !!draft.http1;
   // a client certificate typed (#5596) and connect addresses are tried as they would be saved
-  window.tlsTyped?.(draft, body);
+  magpieCore.tlsTyped?.(draft, body);
   return body;
 }
 const CERT_FIELDS = ["clientCert", "clientKey", "serverCA", "serverPin"];
@@ -1746,7 +1746,7 @@ function keyRateField(p, f = "keyPriceRateField", on = p?.keyList?.length > 1) {
   if (!on) return [];
   const at = el("span"), editorDraft = draft;
   loadAsset("keyrates.js").then(() => {
-    if (at.isConnected && draft === editorDraft) at.replaceWith(...window[f](p));
+    if (at.isConnected && draft === editorDraft) at.replaceWith(...magpieCore[f](p));
   }, () => {});
   return [at];
 }
@@ -1842,7 +1842,7 @@ function headerEditor(hints = []) {
     add.onclick = () => { draft.headers.push(["", "", false]); render(); };
     adds.append(add);
     const pre = el("button", "text hpresets", t("Presets"));
-    pre.onclick = () => { if (pre.classList.contains("open")) return closeProtoMenu(); loadAsset("headerpresets.js").then(() => headerPresetsOpen(pre, draft.headers, render), statusErr); };
+    pre.onclick = () => { if (pre.classList.contains("open")) return closeProtoMenu(); loadAsset("headerpresets.js").then(() => magpieCore.headerPresetsOpen(pre, draft.headers, render), statusErr); };
     adds.append(pre);
     for (const h of hints) {
       if (draft.headers.some((r) => (r[0] || "").trim().toLowerCase() === h.toLowerCase())) continue;

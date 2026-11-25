@@ -139,7 +139,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
       // The model picker's entry protects the same draft as the button.
       await name.fill("Unsaved group");
-      const fromModel = () => page.evaluate(() => { window.newGroupWith("a/m", "Model A"); });
+      const fromModel = () => page.evaluate(() => { magpieCore.newGroupWith("a/m", "Model A"); });
       await fromModel();
       await ask.waitFor();
       await ask.locator("button").first().click();

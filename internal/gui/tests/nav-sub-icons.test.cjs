@@ -65,7 +65,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.ok(await page.evaluate(() => document.body.classList.contains("side-nav")), "a sidebar");
       for (const [view, n] of Object.entries(pages)) {
         await page.locator(view === "settings" ? "#prefs" : `#nav button[data-view="${view}"]`).click();
-        await page.waitForFunction(() => window.NAV_SUB_IC);
+        await page.waitForFunction(() => magpieCore.NAV_SUB_IC);
         await page.waitForFunction(([v, n]) => document.querySelectorAll(`.nav-sub[data-view="${v}"]:not(.leaving) .nav-s`).length >= n, [view, n]);
         await page.waitForFunction(() => [...document.querySelectorAll(".nav-sub, .nav-sub *")].every((e) => e.getAnimations().every((a) => a.playState !== "running")));
         const rows = await page.evaluate((v) => [...document.querySelectorAll(`.nav-sub[data-view="${v}"]:not(.leaving) .nav-s`)].map((s) => {

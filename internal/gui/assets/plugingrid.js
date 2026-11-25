@@ -5,7 +5,7 @@
 // with focus is kept. plugins.js imports this when its page is first drawn,
 // so it weighs nothing on the core; a list shorter than VMIN is drawn
 // whole there. body() is Discover's body, and draw() draws it again.
-window.pmVirtualGrids = function (page, card, body, draw) {
+magpieCore.pmVirtualGrids = function (page, card, body, draw) {
   const VMIN = 48; // the shortest list drawn in part
   const VMORE = 700; // px drawn past each edge of the view
   // a long list drawn whole before this came is drawn again, once the

@@ -141,7 +141,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         // the refresh that brings the same answer keeps the pane
         const before = await page.locator(".ctx-agent").first().elementHandle();
-        await page.evaluate(() => window.loadContext());
+        await page.evaluate(() => magpieCore.loadContext());
         assert.ok(await before.evaluate((e) => e.isConnected), "the same answer redrew the pane");
 
         // a session opened draws its latest request's window

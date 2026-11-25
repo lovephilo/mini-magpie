@@ -236,4 +236,4 @@ function quotaTable(subs) {
   wrap.append(table);
   return wrap;
 }
-window.quotaTable = quotaTable;
+magpieCore.quotaTable = quotaTable;

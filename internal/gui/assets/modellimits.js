@@ -7,7 +7,7 @@
 // imports this when it draws a model's row, so it weighs nothing on the core.
 // Its own system prompt (liucl on X) is staged as modelPrefs[id].system,
 // in a box shown at the row's end (app.css's order), before unsaved.
-window.modelLimitsFill = function (at, m, p, changed) {
+magpieCore.modelLimitsFill = function (at, m, p, changed) {
   const id = m.id;
   return [...[
     ["contexts", "Context window", m.listed || m.context, p.contexts, t("The window agents are told {id} takes; empty: the vendor's or models.dev's", { id }), (v) => t("Context window: {v} is not a length like 128k or 1m", { v })],
@@ -95,7 +95,7 @@ function modelSystemFill(at, m, changed) {
 // the app's menu, filtered by id, name and maker. A pick fills the box, which
 // stages it as a typed one does.
 let catalogModels = null;
-window.modelSamePick = (box, same) => {
+magpieCore.modelSamePick = (box, same) => {
   const label = t("Pick from models.dev"), b = el("button", "text action mpick");
   b.type = "button";
   b.append(svg(CHEV, 12));

@@ -12,7 +12,7 @@
 // what a dollar of the relay cost them; magpie reads each key's group
 // rate from the relay and counts its calls at the two multiplied
 // (provider/key_rate_read.go).
-window.topUpRateField = function (p) {
+magpieCore.topUpRateField = function (p) {
   const box = input(draft.topUpRate ?? (p?.topUpRate ? String(p.topUpRate) : ""), "0.07");
   box.classList.add("top-up-rate");
   box.inputMode = "decimal";
@@ -57,7 +57,7 @@ function keyPriceRateLine(it) {
   line.append(who, box);
   return line;
 }
-window.keyPriceRateField = function (p) {
+magpieCore.keyPriceRateField = function (p) {
   draft.keyPriceRates = draft.keyPriceRates || {};
   const items = (p?.keyList || []).map((k) => ({ k: k.id, name: k.name || k.masked, key: k.id, info: k, g: p?.keyGroupRates?.[k.id], top: p?.topUpRate }));
   return field(t("Price rate per key"), proxyLines(items, "A key left empty bills at the provider's price rate", true,
@@ -80,7 +80,7 @@ document.addEventListener("input", (e) => {
 // editor that drew no lines sends them as they were (undefined). It puts
 // the top-up rate in body too, when the editor drew its box, and gives
 // null when that is typed wrong.
-window.keyPriceRates = function (ed, body) {
+magpieCore.keyPriceRates = function (ed, body) {
   const top = ed.querySelector("input.top-up-rate");
   if (top && (body.topUpRate = topUpRateOf(top)) === undefined) return null;
   if (!ed.querySelector(".key-rates")) return undefined;
@@ -104,7 +104,7 @@ window.keyPriceRates = function (ed, body) {
 // do (cliddO11 on X): the key's name, two named, or how many; none when
 // every key lists it. The server sends keys only for a provider with two
 // or more on, the same providers this file is loaded for.
-window.keysTag = function (p, m) {
+magpieCore.keysTag = function (p, m) {
   const ids = m.keys || [];
   if (!ids.length) return null;
   const n = m.keyCount || ids.length;
@@ -116,7 +116,7 @@ window.keysTag = function (p, m) {
 // Copy all keys (@emilochen on X): every key of the provider, one a line,
 // for Paste several in another magpie; each key's row still copies its
 // own. Not .add: that is the one row that adds.
-window.copyAllKeysRow = function (p) {
+magpieCore.copyAllKeysRow = function (p) {
   const all = addRow(t("Copy all {n} keys", { n: p.keyList.length }), async () => {
     try {
       const r = await api("provider/key", { id: p.id, allKeys: true });

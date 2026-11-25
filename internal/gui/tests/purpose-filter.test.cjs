@@ -98,7 +98,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const choose = async (id, value) => {
         const routing = id === "#rtPurpose";
         await click(page, page.locator(id));
-        const wanted = routing ? await page.evaluate((v) => v ? purposeOptions([v], v)[0].name : t("All purposes"), value) : value;
+        const wanted = routing ? await page.evaluate((v) => v ? magpieCore.purposeOptions([v], v)[0].name : t("All purposes"), value) : value;
         const item = page.locator(".proto-menu .pm-item");
         const matches = await item.evaluateAll((els, { wanted, routing }) => els.map((e, i) =>
           (routing ? e.querySelector(".pm-name").textContent : e.title) === wanted ? i : -1).filter((i) => i >= 0), { wanted, routing });
@@ -144,7 +144,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(exported.get("purpose"), "kind:thread_title");
       assert.equal(exported.get("failed"), "1");
       // A route opened from elsewhere clears the purpose temporarily and restores it.
-      await page.evaluate(() => window.openUsageRoute({ id: 107, time: new Date().toISOString(), model: "example-model" }));
+      await page.evaluate(() => magpieCore.openUsageRoute({ id: 107, time: new Date().toISOString(), model: "example-model" }));
       await page.locator("#ledRoute").waitFor({ state: "visible" });
       await waitRows(1);
       assert.equal(asked.at(-1).has("purpose"), false);
@@ -169,7 +169,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await choose("#rtPurpose", "kind:thread_title");
       assert.equal(await page.locator(".rt-req").count(), 4);
       // Cross-page navigation must reveal a target excluded by the current purpose.
-      await page.evaluate(() => window.openRoute(94, new Date().toISOString()));
+      await page.evaluate(() => magpieCore.openRoute(94, new Date().toISOString()));
       await page.waitForFunction(() => document.querySelectorAll(".rt-req").length === 8);
       assert.equal(await page.locator(".rt-req").count(), 8);
       await choose("#rtPurpose", "kind:thread_title");
@@ -220,7 +220,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.route("**/*", server(lang, []));
       await page.goto("http://magpie.test/?view=routing");
       await page.locator(".rt-req").nth(7).waitFor();
-      const names = await page.evaluate(() => Object.fromEntries(purposeOptions(["kind:thread_title", "unmarked", "kind:review"]).map((o) => [o.v, o.name])));
+      const names = await page.evaluate(() => Object.fromEntries(magpieCore.purposeOptions(["kind:thread_title", "unmarked", "kind:review"]).map((o) => [o.v, o.name])));
       const menu = page.locator(".rt-purpose-menu");
       const title = menu.getByRole("menuitemcheckbox", { name: names["kind:thread_title"], exact: true });
       const unmarked = menu.getByRole("menuitemcheckbox", { name: names.unmarked, exact: true });
@@ -258,7 +258,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator(".rt-days .rt-day").nth(1).click();
       assert.equal(await page.locator(".rt-req").count(), 5, "the same union applies to history and sessions");
       // Cross-page navigation keeps the union if its target already matches.
-      await page.evaluate(() => window.openRoute(95, new Date().toISOString()));
+      await page.evaluate(() => magpieCore.openRoute(95, new Date().toISOString()));
       assert.equal(await page.locator(".rt-req").count(), 5);
       assert.equal(await page.locator("#rtPurpose span").textContent(), label);
       for (const width of [1100, 560, 360]) {

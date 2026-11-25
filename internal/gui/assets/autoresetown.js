@@ -10,7 +10,7 @@
 // Avalon on Discord: it was only on the accounts' cards, not in the
 // window's Settings. The row shows while a Codex
 // account is signed in, or one is still on.
-window.autoResetOwnPaint = function (s) {
+magpieCore.autoResetOwnPaint = function (s) {
   warmAtOwnPaint(s);
   const head = $("#codexAutoResetRow");
   const list = head.parentElement;
@@ -22,7 +22,7 @@ window.autoResetOwnPaint = function (s) {
   // each account's resets, read as the providers' editor reads them,
   // with Use beside them (husky_bobo on X looked for it here)
   const held = users.length ? loginUsageOf("codex") : null;
-  if (users.length && !held) loginUsage.codex?.loading?.then(() => { if (!head.hidden && loginUsage.codex?.data) autoResetOwnPaint(prefs || s); });
+  if (users.length && !held) loginUsage.codex?.loading?.then(() => { if (!head.hidden && loginUsage.codex?.data) magpieCore.autoResetOwnPaint(prefs || s); });
   let after = head;
   for (const user of users) {
     const r = el("div", "row pref ar-own");

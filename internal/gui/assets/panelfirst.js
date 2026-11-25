@@ -5,7 +5,7 @@
 // lists the accounts the provider editor can put first, the first
 // ticked; a pick does what the editor's Make first or Use does
 // (putFirst), and Manage accounts… opens the window's Providers.
-window.panelFirstOpen = async function open(b, qs, f) {
+magpieCore.panelFirstOpen = async function open(b, qs, f) {
   // the kept list drew it: the menu waits for a fresh read, as the
   // Agents row's account menu does (switchEntry)
   const s = panelAccts?.last && await api("providers").catch(() => null);

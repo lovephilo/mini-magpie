@@ -3,7 +3,7 @@
 // its resets is used, and lets the user pick another (01huadalang on
 // Discord). app.js imports this when a reset's Use is pressed, so it
 // weighs nothing on the core.
-window.askResetSheet = function (q) {
+magpieCore.askResetSheet = function (q) {
   const ed = el("div", "editor reset-ask");
   const head = el("div", "ehead");
   head.append(icon(q.icon || "codex"), el("b", "", t("Use a Codex reset?")));
@@ -87,7 +87,7 @@ window.askResetSheet = function (q) {
       closeConfirmAsk();
       status(who + ": " + resetOutcome(out), out.code === "reset" ? "ok" : "err");
       if (editing && view === "providers") renderProviders();
-      if (window.autoResetOwnPaint && $("#codexAutoResetRow")) autoResetOwnPaint(prefs);
+      if (magpieCore.autoResetOwnPaint && $("#codexAutoResetRow")) magpieCore.autoResetOwnPaint(prefs);
       loadQuotas();
     } catch (err) {
       go.disabled = false;

@@ -28,15 +28,15 @@ for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
       assert.equal(defaults[0].weight, "400", "code's authored regular weight must not inherit its bold parent");
       assert.equal(defaults[1].weight, "400", "a UI family override must not discard the key's authored weight");
       assert.equal(defaults[2].weight, "450");
-      await page.evaluate(s => window.desktopFonts.apply(s), { uiFont: choice("Arial", 500, "normal"), codeFont: choice("Consolas", 700, "italic") });
+      await page.evaluate(s => magpieCore.desktopFonts.apply(s), { uiFont: choice("Arial", 500, "normal"), codeFont: choice("Consolas", 700, "italic") });
       const picked = await read();
       assert.equal(picked[0].weight, "700");
       assert.equal(picked[0].style, "italic");
       assert.equal(picked[1].weight, "500");
       assert.equal(picked[2].weight, "450", "component emphasis stays explicit");
-      await page.evaluate(() => window.desktopFonts.apply({}));
+      await page.evaluate(() => magpieCore.desktopFonts.apply({}));
       assert.deepEqual(await read(), defaults, "reset restores every original font trait");
-      await page.evaluate(s => window.desktopFonts.apply(s), { uiFont: choice("Arial", 600, "italic"), codeFont: choice("Consolas", 400, "normal") });
+      await page.evaluate(s => magpieCore.desktopFonts.apply(s), { uiFont: choice("Arial", 600, "italic"), codeFont: choice("Consolas", 400, "normal") });
       const independent = await read();
       assert.equal(independent[3].weight, "400");
       assert.equal(independent[3].style, "normal", "code badges don't inherit the chosen interface slope");
