@@ -2,6 +2,21 @@
 // scripts after app.js are all there, so the first page shown has its
 // code (the Usage page's is a plugin's, run after app.js).
 // the plugins' pages wired up (kernel.js), before the first is shown
+
+// Opened on a magpie://import link: fetch what it describes (once — the
+// id is spent) and ask before adding it.
+if (mode === "window" && params.get("import")) {
+  const id = params.get("import");
+  params.delete("import");
+  history.replaceState(null, "", "?" + params);
+  api("import/" + encodeURIComponent(id)).then((im) => {
+    importing = im;
+    if (providers && view === "providers") renderProviders();
+  }).catch(() => {});
+}
+if (mode === "window" && params.get("ask") === "quit") { params.delete("ask"); history.replaceState(null, "", "?" + params); askQuit(); }
+if (mode === "window" && params.get("view") === "providers" && params.get("edit")) editing = params.get("edit");
+
 magpie.start();
 navHides(); // the pages built-in plugins switched off have, from boot.js
 // The window opens on the page the reader last left, as a Mac app comes back

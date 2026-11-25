@@ -15,14 +15,14 @@ import (
 // save would (#4145): its lists are provider.ReplyHeaderPassable's and
 // RequestHeaderPassable's.
 func TestReplyHeadersNeverAsTheProvidersAre(t *testing.T) {
-	js, err := os.ReadFile("assets/app.js")
+	js, err := os.ReadFile("assets/pages/providers.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	listOf := func(name string) []string {
 		m := regexp.MustCompile(`const ` + name + ` = (\[[^\]]*\]);`).FindSubmatch(js)
 		if m == nil {
-			t.Fatalf("no %s in app.js", name)
+			t.Fatalf("no %s in pages/providers.js", name)
 		}
 		var out []string
 		if err := json.Unmarshal(m[1], &out); err != nil {

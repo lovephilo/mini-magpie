@@ -21,8 +21,9 @@ const { test } = require("node:test");
 // Usage page's code is the Usage plugin's page.js, beside app.js's
 // allowances (quotasOpened).
 const APP = process.env.MAGPIE_APP_JS || path.resolve(__dirname, "../assets/app.js");
+const QUOTAS = process.env.MAGPIE_APP_JS ? null : path.resolve(__dirname, "../assets/pages/panel-quotas.js");
 const PAGE = path.resolve(__dirname, "../assets/plugins/usage/page.js");
-const source = [APP, PAGE].filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, "utf8")).join("\n").replace(/\r\n/g, "\n");
+const source = [APP, QUOTAS, PAGE].filter((f) => f && fs.existsSync(f)).map((f) => fs.readFileSync(f, "utf8")).join("\n").replace(/\r\n/g, "\n");
 
 // lift a top-level function out of app.js whole: from its `function` line to
 // the `}` at the left margin that closes it

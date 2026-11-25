@@ -18,7 +18,7 @@ const { watchSettingsReads, settingsDrawn, provPrefsProviders, openProvPrefs, in
 
 const assets = path.resolve(__dirname, "../assets");
 test("plugin check-in saved choices take precedence over derived defaults", async () => {
-  const source = await fs.readFile(path.join(assets, "app.js"), "utf8");
+  const source = await fs.readFile(path.join(assets, "pages/panel-quotas.js"), "utf8");
   const fn = source.match(/function pluginCheckinOn\(id\) \{[\s\S]*?\n\}/)[0];
   const on = (settings, id = "fakeco") => vm.runInNewContext(`${fn}; pluginCheckinOn(${JSON.stringify(id)})`, { state: { settings } });
   assert.equal(on({ pluginCheckins: { fakeco: true } }), true);

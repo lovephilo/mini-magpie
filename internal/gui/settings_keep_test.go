@@ -92,7 +92,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	t.Setenv("USERPROFILE", h)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))
-	js, err := os.ReadFile("assets/app.js")
+	js, err := os.ReadFile("assets/pages/settings.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		sent[m[1]] = true
 	}
 	if !sent["theme"] || !sent["proxy"] {
-		t.Fatalf("prefsKeep not read from app.js: %v", sent)
+		t.Fatalf("prefsKeep not read from pages/settings.js: %v", sent)
 	}
 	one, two := 1.0, 2.0
 	was := settings.Settings{

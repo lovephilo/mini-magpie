@@ -41,23 +41,29 @@ test("no advice template holds CJK text", () => {
 });
 
 test("no English literal given to t() holds CJK text", () => {
-  const files = [path.join(assets, "app.js")];
-  for (const id of fs.readdirSync(path.join(assets, "plugins"))) {
-    const dir = path.join(assets, "plugins", id);
-    if (!fs.statSync(dir).isDirectory()) continue;
-    for (const f of fs.readdirSync(dir)) if (f.endsWith(".js") && f !== "i18n.js") files.push(path.join(dir, f));
-  }
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".js") && e.name !== "i18n.js" && !e.name.endsWith(".i18n.js")) files.push(p);
+    }
+  };
+  walk(assets);
   const found = [];
+  let coreCalls = 0;
   for (const file of files) {
+    const rel = path.relative(assets, file).split(path.sep).join("/");
     const src = fs.readFileSync(file, "utf8");
     let n = 0;
     for (const m of src.matchAll(/(?<![\w$.])t\(\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g)) {
       n++;
       const s = m[1][0] === '"' ? JSON.parse(m[1]) : m[1].slice(1, -1);
-      if (bad([s]).length) found.push(`${path.relative(assets, file)}: ${s}`);
+      if (bad([s]).length) found.push(`${rel}: ${s}`);
     }
-    if (file.endsWith("app.js")) assert.ok(n > 1000, `app.js's t() literals read (${n})`);
+    if (rel === "app.js" || rel.startsWith("pages/")) coreCalls += n;
   }
+  assert.ok(coreCalls > 1000, `core app/pages t() literals read (${coreCalls})`);
   assert.deepEqual(found, []);
 });
 

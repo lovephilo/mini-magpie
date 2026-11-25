@@ -15,7 +15,8 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 
 const APP = process.env.MAGPIE_APP_JS || path.resolve(__dirname, "../assets/app.js");
-const source = fs.readFileSync(APP, "utf8").replace(/\r\n/g, "\n");
+const PROVIDERS = process.env.MAGPIE_APP_JS ? null : path.resolve(__dirname, "../assets/pages/providers.js");
+const source = [APP, PROVIDERS].filter((f) => f && fs.existsSync(f)).map((f) => fs.readFileSync(f, "utf8")).join("\n").replace(/\r\n/g, "\n");
 
 // lift a top-level function out of app.js whole: from its `function` line to
 // the `}` at the left margin that closes it

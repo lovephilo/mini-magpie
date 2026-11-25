@@ -181,7 +181,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 }
 
 test("quotaEta: said only from a falling run of this cycle, never for one that is over (#2079)", async () => {
-  const source = await fs.readFile(path.join(assets, "app.js"), "utf8");
+  const source = await fs.readFile(path.join(assets, "pages/panel-quotas.js"), "utf8");
   const start = source.indexOf("const quotaEtaSpan");
   const end = source.indexOf("\n}\n", source.indexOf("function quotaEta(l, now) {"));
   const inVm = vm.runInNewContext(source.slice(start, end + 2) + "; quotaEta");
@@ -205,7 +205,7 @@ test("quotaEta: said only from a falling run of this cycle, never for one that i
 });
 
 test("quotaCycle: an early reset starts the cycle though the card's reset has milliseconds history doesn't (steven_4422)", async () => {
-  const source = await fs.readFile(path.join(assets, "app.js"), "utf8");
+  const source = await fs.readFile(path.join(assets, "pages/panel-quotas.js"), "utf8");
   const piece = (from, to) => source.slice(source.indexOf(from), source.indexOf("\n}\n", source.indexOf(to)) + 2);
   const quotaCycle = vm.runInNewContext(piece("function quotaCycleBreak(a, b) {", "function quotaCycleBreak(a, b) {") + "\n" +
     piece("const quotaCyclesRead", "function quotaRecordedCycles(l) {") + "\n" + piece("function quotaCycle(l, now) {", "function quotaCycle(l, now) {") + "; quotaCycle");
@@ -225,7 +225,7 @@ test("quotaCycle: an early reset starts the cycle though the card's reset has mi
 });
 
 test("quota curve distinguishes fixed refills, rolling recovery and clock rounding", async () => {
-  const source = await fs.readFile(path.join(assets, "app.js"), "utf8");
+  const source = await fs.readFile(path.join(assets, "pages/panel-quotas.js"), "utf8");
   const start = source.indexOf("function quotaCycleBreak(a, b) {");
   const end = source.indexOf("\n}\n", start);
   const check = vm.runInNewContext(source.slice(start, end + 2) + "; quotaCycleBreak");

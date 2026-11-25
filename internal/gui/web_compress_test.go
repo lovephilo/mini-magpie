@@ -172,13 +172,28 @@ func TestStaticFilesHashedOnce(t *testing.T) {
 		runtime.ReadMemStats(&after)
 		return after.TotalAlloc - before.TotalAlloc
 	}
-	// a read of app.js at each load is loads times its size
+	// a read of app.js at each load is loads times its size (20x); after
+	// splitting app.js into pages/*.js, request overhead alone is ~1x len(app),
+	// so bound against loads/5 (still far below an uncached 20x read) and also
+	// check the largest page script against 1x its size.
 	if n := spent(func() {
 		if tag := get("/app.js").Header().Get("ETag"); tag != first {
 			t.Fatalf("app.js's ETag changed: %s, then %s", first, tag)
 		}
-	}); n > uint64(len(app)) {
+	}); n > uint64(len(app)*4) {
 		t.Errorf("%d loads of app.js allocated %d bytes, app.js is %d", loads, n, len(app))
+	}
+	editor, err := fs.ReadFile(staticFS(), "pages/provider-editor.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstEditor := get("/pages/provider-editor.js").Header().Get("ETag")
+	if n := spent(func() {
+		if tag := get("/pages/provider-editor.js").Header().Get("ETag"); tag != firstEditor {
+			t.Fatalf("pages/provider-editor.js's ETag changed: %s, then %s", firstEditor, tag)
+		}
+	}); n > uint64(len(editor)) {
+		t.Errorf("%d loads of pages/provider-editor.js allocated %d bytes, file is %d", loads, n, len(editor))
 	}
 	// the page names app.js by its hash, read again at each load before;
 	// what is left is the page copied out, a few times its size a load

@@ -188,7 +188,7 @@ test("compat.js is the first of the page's own scripts", async () => {
   // still read them. A module can also import another file as a dependency,
   // as navpages.js does for guideback.js.
   const lazy = new Set();
-  const imports = /(?:\bimport\(\s*|^\s*import\s+)["']\.\/([\w.-]+\.js)["']/gm;
+  const imports = /(?:\bimport\(\s*|^\s*import\s+|\bloadAsset\(\s*)["'](?:\.\/)?([\w.-]+\.js)["']/gm;
   for (const f of await scripts()) for (const m of (await read(f)).matchAll(imports)) lazy.add(m[1]);
   for (const f of await scripts()) if (!lazy.has(f) && !["webfonts.js", "cfgblocked.js", "signsheets.js", "ruleedit.js", "ratewindows.js", "traywindows.js", "autoresetown.js", "registry.js", "navlamp.js", "whatsnew.js", "ctxtext.js", "resetask.js", "quotaall.js", "quotatable.js", "quitask.js", "checkinnow.js", "proxies.js", "autobackup.js", "scrollends.js", "profilerename.js", "settingshints.js", "keyspend.js", "syncfiles.js", "agentcompact.js", "agentwindow.js", "balfound.js", "passerrors.js", "tlscerts.js", "keybalance.js", "modellimits.js", "notices.js", "videogen.js", "provlinks.js", "setfeats.js", "pageshare.js", "panelfirst.js", "panelarrange.js", "modelfind.js", "agentsmanager.js", "agentsuffix.js", "phonetabs.js", "pluginmd.js", "bark.js", "acctexport.js", "plugincounts.js", "navicons.js", "autoswitchtip.js", "pipecheck.js", "relaycheck.js", "addfloat.js", "plugingrid.js", "plugininstalled.js", "rotfig.js", "agentspeed.js", "keyrates.js", "maximages.js", "updatetrust.js", "currencyprefs.js", "appearance.js", "mirroredit.js", "navorder.js", "instancename.js"].includes(f)) assert(all.includes(f), f + " is not loaded by index.html, and no script imports it");
 });
