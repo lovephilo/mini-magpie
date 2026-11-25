@@ -387,11 +387,21 @@ hard compatibility invariants:
     / `provider.RunWarmups` lifecycle gate instead of unconditional background
     goroutines in `internal/gateway`.
 
-### Phase 5: Progressive Frontend Modularization (Zero Framework Rewrite)
-- Continue migrating remaining pages (`providers`, `agents`, `settings`,
-  `plugins`, `panel`) and their `i18n` shards out of `app.js` / `i18n.js`
-  using the existing `kernel.js` + `i18n-keys.test.cjs` architecture.
-- Consolidate private core globals behind an internal core namespace while
-  keeping the public `window.magpie` plugin SDK (P1/P5/P6) strictly compatible.
-- Audit and clean legacy Playwright test files targeting removed built-in
-  agents while preserving all shared gateway/UI regression coverage.
+### Phase 5: Progressive Frontend Modularization (Completed — Zero Framework Rewrite)
+- Split the `internal/gui/assets/app.js` monolith into the core shell plus
+  focused `pages/*.js` feature modules (`shell`, `picker`, `agents`,
+  `providers`, `provider-editor`, `panel-quotas`, `plugins`, `settings`) while
+  preserving zero-bundler ES5/Safari 15 compatibility and the script budget
+  (`TestCoreScriptBudget`).
+- Sharded page-exclusive translations out of `internal/gui/assets/i18n.js` into
+  `pages/*.i18n.js` verified by `i18n-keys.test.cjs`.
+- Consolidated 155 private cross-module core globals onto the internal
+  `window.magpieCore` namespace while keeping the public `window.magpie` plugin
+  SDK (P1/P5/P6) and Go `ExecJS` bridge hooks strictly untouched, enforced by
+  `TestCoreWindowGlobals` (`internal/gui/core_globals_test.go`).
+- Audited and removed 23 obsolete legacy Playwright test files (plus dead CSS
+  selectors and stale lazy-module allowlist entries) targeting built-in
+  agents/providers retired in `d92e26b8` (`claude-desktop`, JetBrains Air,
+  Codex App menu-cap, unconnected agent switch-accounts pills, built-in Claude
+  tiers/setup-token/risk/import/switch-only, and built-in WorkBuddy risk) while
+  preserving all passing shared gateway/UI/plugin regression tests.

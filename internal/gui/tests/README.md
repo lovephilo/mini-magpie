@@ -495,19 +495,6 @@ model and "unless the lead names another" beside it. Picking a model posts
 unsets it again. A click doesn't scroll the page. Claude Code's subagents
 still say "same as model".
 
-`desktop-subagent-model.test.cjs` checks Claude Desktop's gateway-applied
-subagent model in its row opened from the agent link: one square, hidden
-when unwired with no options or value, opening the app's model picker (no
-native select), translated title and Default note, a model posted as
-`subagent_model` and Default as "". No click scrolls, no square or picker
-row has a coloured left border, and the picker fits at 1100px and 420px.
-The effort square opens the shared effort slider, takes the selected model's levels, posts a level or Default without changing the model, and explains
-that Default keeps Claude Code's requested effort. Desktop routing stories
-with no kind explain the moved or kept model and the configured effort,
-including an effort-only pick with no model replacement. Chromium and WebKit, English,
-Chinese, Traditional Chinese, Japanese and German; all APIs are faked.
-Run with `node --test internal/gui/tests/desktop-subagent-model.test.cjs`.
-
 `claude-subagent-tag.test.cjs` checks the Routing page's tag on a Claude Code
 subagent's turn, Desktop's and a terminal's, which has no kind but a
 `subagentId` in its route. It reads as Codex's subagents do, with Codex's
@@ -519,16 +506,6 @@ Purpose filter keeps the tagged turns under Unmarked. Nothing is cut out of
 its row. Chromium and WebKit, five languages, 1100 and 420 wide; all APIs are
 faked. Run with `node --test internal/gui/tests/claude-subagent-tag.test.cjs`.
 
-`tier-effort.test.cjs` draws Claude Code's per-tier effort (#536) in Chromium
-and WebKit, English and Chinese: no tier's effort is a field of its own; the
-tiers' square lists each tier's model and then its effort (the bars, and "the
-effort Claude Code asks for" / 「跟随 Claude Code 请求的推理强度」 unset); an
-effort entry opens the effort slider without scrolling the page, Default its
-first stop, a level picked is posted for that tier's `<tier>_effort` alone and
-named in the square's title, and the session's effort stays. Its subagents'
-effort is on the Subagents row, not a square, and a Claude Code not through
-magpie has no levels, no square and no effort entries.
-
 `claude-effort-max.test.cjs` checks New sessions' effort in Claude Code's
 Details set to max (@daix91 on X): its title ends with the line that max is
 fixed in Claude Code's environment, so /effort can't change it, and nothing
@@ -536,15 +513,6 @@ new shows on the page; another level picked in the slider takes the line out
 at once and in the row drawn again, and max picked puts it back. Chromium
 and WebKit, five languages, 1100 and 560 wide, no sideways scroll; the API
 is faked. Run with `node --test internal/gui/tests/claude-effort-max.test.cjs`.
-
-`claude-subagent-effort-row.test.cjs` draws Claude Code's subagent effort in
-Chromium and WebKit, English and Chinese, at 1100px and 560px: it is at the
-right of the Subagents row in Tiers, laid out as the tiers' efforts are (same
-class, column and height), and the old square under New sessions is gone.
-With the subagents on Claude Code's pick it reads Default, is disabled and
-says to set a subagent model first (KorenKrita on Discord: magpie writes no
-effort then); with a model it opens the slider without scrolling the page and
-posts `subagent_effort`.
 
 `gateway-fold.test.cjs` folds Connect on the Gateway page with the view
 scrolled: its fields hide, the head keeps the base URL and a copy button, the
@@ -1902,11 +1870,6 @@ page, and nothing has a left-border accent. In English and Chinese.
 reset used by itself: a try out of its week says whose reset was used and
 that the request was asked again, and Codex's own sign-in answering after
 one says so before it answered; English and Chinese, Chromium and WebKit.
-
-`claude-risk.test.cjs` checks starting a Claude sign-in first says Anthropic
-may ban the account, as Command Code's does, and asks nothing of the backend
-until "Sign in anyway"; the click moves nothing, no left-border accent.
-English and Chinese, Chromium and WebKit.
 
 `claude-usage-asked.test.cjs` checks a Claude account's usage is only asked
 for when the reader opens Usage or presses Refresh (the header's, the only
