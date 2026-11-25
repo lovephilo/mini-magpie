@@ -49,7 +49,7 @@ func TestCoreScriptBudget(t *testing.T) {
 	total, n := 0, 0
 	for _, m := range regexp.MustCompile(`<script src="([^"?]+)`).FindAllStringSubmatch(string(page), -1) {
 		name := m[1]
-		if strings.HasPrefix(name, "plugins/") || name == "i18n.js" {
+		if strings.HasPrefix(name, "plugins/") || name == "i18n.js" || strings.HasSuffix(name, ".i18n.js") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join("assets", name))

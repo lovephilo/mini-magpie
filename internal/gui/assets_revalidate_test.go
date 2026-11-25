@@ -98,7 +98,7 @@ func TestPageNamesItsFilesByContent(t *testing.T) {
 		t.Errorf("/: Content-Type %q", ct)
 	}
 	body := page.Body.String()
-	for _, f := range []string{"app.js", "pages/agents.js", "pages/picker.js", "pages/providers.js", "pages/provider-editor.js", "pages/panel-quotas.js", "pages/settings.js", "pages/shell.js", "plugins.js", "plugins/routing/client.js", "plugins/routing/routing.css", "plugins/sessions/client.js", "plugins/sessions/sessions.css", "plugins/library/client.js", "plugins/library/library.css", "context.js", "i18n.js", "compat.js", "app.css", "context.css"} {
+	for _, f := range []string{"app.js", "pages/agents.js", "pages/picker.js", "pages/providers.js", "pages/provider-editor.js", "pages/panel-quotas.js", "pages/settings.js", "pages/shell.js", "pages/agents.i18n.js", "pages/providers.i18n.js", "pages/panel-quotas.i18n.js", "pages/settings.i18n.js", "pages/plugins.i18n.js", "pages/context.i18n.js", "plugins.js", "plugins/routing/client.js", "plugins/routing/routing.css", "plugins/sessions/client.js", "plugins/sessions/sessions.css", "plugins/library/client.js", "plugins/library/library.css", "context.js", "i18n.js", "compat.js", "app.css", "context.css"} {
 		b, err := fs.ReadFile(staticFS(), f)
 		if err != nil {
 			t.Fatal(err)

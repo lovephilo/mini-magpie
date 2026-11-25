@@ -19,10 +19,9 @@ const { chromium, webkit } = require("playwright");
 const assets = path.resolve(__dirname, "../assets");
 const URL_ = "https://relay.example.com/v1";
 
-// the words as i18n.js has them
-const ctx = {};
-vm.runInNewContext(fs.readFileSync(path.join(assets, "i18n.js"), "utf8") + "\nthis.I18N = I18N;", ctx);
-const tr = (lang, s) => (lang === "en" ? s : ctx.I18N[lang][s] || assert.fail(`${lang} has no "${s}"`));
+// the words as i18n.js and its page shards have them
+const { I18N } = require("./strings.cjs").strings();
+const tr = (lang, s) => (lang === "en" ? s : I18N[lang][s] || assert.fail(`${lang} has no "${s}"`));
 
 function serve(lang, posts, answer) {
   const providers = { providers: [{ id: "anthropic", name: "Anthropic", icon: "anthropic", preset: "anthropic", models: [], agents: [], key: { set: true, masked: "sk-…ab12" } }], presets: [], excluded: [], gateway: { running: true, window: true } };

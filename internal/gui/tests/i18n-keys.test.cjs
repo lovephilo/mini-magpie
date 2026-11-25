@@ -47,7 +47,7 @@ test("a plugin's words are its own", () => {
       if (e.isDirectory()) {
         // third_party is vendored code, which says nothing to the window
         if (!["node_modules", ".git", "site", "tests", "testdata", "docs", "third_party"].includes(e.name)) walk(p);
-      } else if (/\.(go|js|html|css)$/.test(e.name) && e.name !== "i18n.js" && !e.name.endsWith("_test.go")) {
+      } else if (/\.(go|js|html|css)$/.test(e.name) && e.name !== "i18n.js" && !e.name.endsWith(".i18n.js") && !e.name.endsWith("_test.go")) {
         // a Go test says nothing to the window: claude_image_budget_test.go's
         // "turn i, with an image" turned this red for a day (#6877)
         let text = fs.readFileSync(p, "utf8");
@@ -71,6 +71,15 @@ test("a plugin's words are its own", () => {
   };
   const shared = [];
   for (const { file, dict } of strings().files.slice(1)) {
+    if (file.startsWith("pages/")) {
+      // A page shard's keys must not be depended on by Go, index.html, or a built-in plugin.
+      const forbidden = texts.filter(([p]) => !p.startsWith(assets + path.sep) || p === path.join(assets, "index.html") || p.startsWith(path.join(assets, "plugins") + path.sep));
+      for (const k of Object.keys(dict.zh)) {
+        const at = forbidden.find(([, s]) => says(s, k) || says(s, JSON.stringify(k).slice(1, -1)));
+        if (at) shared.push(`${file} ${JSON.stringify(k)}: ${path.relative(repo, at[0])} says it too`);
+      }
+      continue;
+    }
     const own = path.join(assets, path.dirname(file)) + path.sep;
     const rest = texts.filter(([p]) => !p.startsWith(own));
     for (const k of Object.keys(dict.zh)) {
@@ -91,7 +100,7 @@ test("every word the window says has a key", () => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.name.endsWith(".js") && e.name !== "i18n.js") files.push(p);
+      else if (e.name.endsWith(".js") && e.name !== "i18n.js" && !e.name.endsWith(".i18n.js")) files.push(p);
     }
   };
   walk(assets);
