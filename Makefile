@@ -38,6 +38,11 @@ ifneq ($(filter release release-cli,$(MAKECMDGOALS)),)
     $(error unsupported CLI release target: $(filter-out $(RELEASE_TARGETS),$(TARGETS)))
   endif
 endif
+ifneq ($(filter docker-push docker-inspect,$(MAKECMDGOALS)),)
+  ifeq ($(strip $(DOCKERHUB_NAMESPACE)),)
+    $(error set DOCKERHUB_NAMESPACE to your Docker Hub user or organization)
+  endif
+endif
 
 # The GUI links the platform webview through cgo, so it is built natively.
 # `nogui` builds the terminal binary, including the web interface.
@@ -52,7 +57,7 @@ ifeq ($(BUILD_OS),linux)
   TAGS += gtk3
 endif
 
-.PHONY: assets-pack build-release build cli install test test-ui app icons release release-cli release-linux clean dev dev-once
+.PHONY: assets-pack build-release build cli install test test-ui app icons release release-cli release-linux docker-build docker-push docker-inspect clean dev dev-once
 
 # Release builds embed a compressed zip of the UI assets. Every release
 # target generates it before building (internal/gui/assets_packed.go).
@@ -141,6 +146,27 @@ release-linux: assets-pack
 	@mkdir -p dist
 	@echo "  linux/$(BUILD_ARCH) (app)"
 	@go build -tags "$(TAGS) packedassets" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-linux-$(BUILD_ARCH) .
+
+# Build one OCI archive containing both Linux image variants.
+# DOCKER_CONTEXT and BUILDX_BUILDER can select the Buildx builder.
+DOCKER_IMAGE ?= mini-magpie:latest
+DOCKER_ARCHIVE ?= dist/mini-magpie-linux-multi.oci.tar
+
+docker-build:
+	@mkdir -p "$$(dirname "$(DOCKER_ARCHIVE)")"
+	docker buildx build --platform linux/arm64,linux/amd64 \
+		--provenance=false --sbom=false -t "$(DOCKER_IMAGE)" \
+		--output "type=oci,dest=$(DOCKER_ARCHIVE)" .
+
+# Install skopeo and run `skopeo login docker.io` before publishing.
+# Publish the existing archive with every architecture under one tag.
+DOCKERHUB_IMAGE = docker.io/$(DOCKERHUB_NAMESPACE)/$(DOCKER_IMAGE)
+
+docker-push:
+	skopeo copy --all "oci-archive:$(DOCKER_ARCHIVE)" "docker://$(DOCKERHUB_IMAGE)"
+
+docker-inspect:
+	skopeo inspect --raw "docker://$(DOCKERHUB_IMAGE)"
 
 clean:
 	rm -rf magpie magpie.app dist .overlay internal/gui/assets.zip
