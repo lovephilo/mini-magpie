@@ -3,6 +3,7 @@ package netproxy
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -215,6 +216,76 @@ func TestCalmIdleConnectionsCloseAndClonesKeepTheirOwn(t *testing.T) {
 	}
 	d.(interface{ CloseIdleConnections() }).CloseIdleConnections()
 	waitFor(t, func() bool { return open.Load() == 0 }, "base's and the clone's idle connections to close")
+}
+
+// Concurrent requests sharing one calmed HTTP/2 connection must never
+// deadlock inside calmPool.GetClientConn / x/net/http2 ReserveNewRequest
+// (Go 1.27's transport_wrap Reserve -> synchronous stateHook self-deadlock
+// in x/net v0.56.0) or while CloseIdleConnections runs beside them.
+func TestCalmConcurrentReuseDoesNotDeadlock(t *testing.T) {
+	srv, _ := slowH2(t, 2*time.Millisecond)
+	u := "https://" + srv.Listener.Addr().String() + "/turn"
+	tr := calmTransport(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 60 {
+					got, err := calmAsk(tr, ctx, u)
+					if err != nil {
+						select {
+						case errCh <- err:
+						default:
+						}
+						cancel()
+						return
+					}
+					if got != "HTTP/2.0" {
+						select {
+						case errCh <- fmt.Errorf("got protocol %q, want HTTP/2.0", got):
+						default:
+						}
+						cancel()
+						return
+					}
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(10 * time.Millisecond):
+					tr.CloseIdleConnections()
+				}
+			}
+		}()
+		wg.Wait()
+	}()
+
+	select {
+	case <-done:
+		select {
+		case err := <-errCh:
+			t.Fatalf("concurrent calm request failed: %v", err)
+		default:
+		}
+	case <-time.After(6 * time.Second):
+		cancel()
+		t.Fatal("concurrent calmed HTTP/2 requests deadlocked")
+	}
 }
 
 func waitFor(t *testing.T, ok func() bool, what string) {
