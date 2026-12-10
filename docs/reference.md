@@ -3517,6 +3517,10 @@ The release targets and `make app` pack the UI's files into one zip first
 which takes about 6 MB off each binary. `make build`, `make cli` and the
 tests embed the tree as it is.
 
+On macOS, `make app` signs the finished `magpie.app` ad hoc by default.
+To sign with a certificate from your keychain, run
+`make app CODESIGN_IDENTITY="Your signing identity"`.
+
 Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` for the app build
 (the Makefile adds the `gtk3` tag; with plain `go build`, pass `-tags gtk3`);
 Windows uses the WebView2 runtime that ships with the OS.

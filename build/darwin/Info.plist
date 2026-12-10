@@ -14,6 +14,8 @@
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Magpie uses your local network to connect to model endpoints and share its gateway when enabled.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
