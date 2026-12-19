@@ -2,6 +2,7 @@ package library
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,8 +17,12 @@ import (
 func TestHubToggleKeepsOpenCodeJSONCValid(t *testing.T) {
 	for _, eol := range []string{"\n", "\r\n"} {
 		t.Run(map[string]string{"\n": "lf", "\r\n": "crlf"}[eol], func(t *testing.T) {
-			hubSandbox(t, "opencode")
-			p := targetByID("opencode").MCP.Path
+			home := hubSandbox(t)
+			p := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
+			write(t, p, "{}\n")
+			if target := targetByID("opencode"); target == nil || target.MCP == nil || target.MCP.Path != p {
+				t.Fatalf("OpenCode v2 MCP must follow %s", p)
+			}
 			ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "fs"}, Agents: []string{"opencode"}}))
 			b, err := os.ReadFile(p)
 			if err != nil {

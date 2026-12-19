@@ -28,6 +28,8 @@ var Vars = []string{
 	"CODEX_HOME",
 	// Pi config and sessions
 	"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+	// OpenCode v2 global config and optional override file
+	"OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG",
 	// Bun install dir
 	"BUN_INSTALL",
 	// the skills CLI's lock ($XDG_STATE_HOME/skills/.skill-lock.json), which

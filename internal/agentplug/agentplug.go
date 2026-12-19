@@ -69,8 +69,10 @@
 // each member is written on its own beside the user's, and taken out
 // again when magpie steps out (agy's customModelsConfig.customModels).
 // effort: true gives its row a field for how hard magpie's models reason,
-// which the gateway asks its requests for. Aliases are other names the
-// agent is typed as.
+// which the gateway asks its requests for. An agent that reads its own
+// session default from config can instead name its key with effortKey:
+// "effort". Its picker offers the selected model's levels and leaves the
+// gateway out of the choice. Aliases are other names the agent is typed as.
 //
 // An agent that reads a settings file of magpie's own only when it is so
 // started (agy's --settings) names it as config, the flag that hands it
@@ -95,6 +97,7 @@ package agentplug
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,16 +136,23 @@ func FormatOf(config string) string {
 
 // Desc is what a module's agent export says.
 type Desc struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Config string   `json:"config"`
-	Format string   `json:"format"`
-	Model  string   `json:"model"`
-	Prefix string   `json:"prefix"`
-	Bin    string   `json:"bin"`
-	Dir    string   `json:"dir"`
-	UA     []string `json:"ua"`
-	Icon   string   `json:"icon"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Config string `json:"config"`
+	// ConfigEnv names an explicit config file override, even for a new file.
+	ConfigEnv string `json:"configEnv"`
+	// PreferConfig names existing files that take precedence over Config,
+	// in order. They must use the same format as Config.
+	PreferConfig []string `json:"preferConfig"`
+	// ModelsFormat selects the /v1/models format given to connect.
+	ModelsFormat string   `json:"modelsFormat"`
+	Format       string   `json:"format"`
+	Model        string   `json:"model"`
+	Prefix       string   `json:"prefix"`
+	Bin          string   `json:"bin"`
+	Dir          string   `json:"dir"`
+	UA           []string `json:"ua"`
+	Icon         string   `json:"icon"`
 	// Notice is advice shown after a change, as a built-in agent's is
 	// (an agent that reads its config at start-up needs a restart)
 	Notice string `json:"notice"`
@@ -165,8 +175,10 @@ type Desc struct {
 	// Merge are key paths whose object connect returns magpie's members
 	// of, each written beside the user's own (json only)
 	Merge []string `json:"merge"`
-	// Effort gives the agent's row magpie's effort field
+	// Effort applies the picked level at the gateway.
 	Effort bool `json:"effort"`
+	// EffortKey stores a session default beside Model in Config.
+	EffortKey string `json:"effortKey"`
 	// Aliases are other names the agent is typed as
 	Aliases []string `json:"aliases"`
 }
@@ -233,7 +245,7 @@ var MCPFormats = []string{
 
 // Agent is one plugin's agent, compiled.
 type Agent struct {
-	Spec string // the plugin's spec in plugins.json
+	Spec string // the plugin's spec in plugins.json or builtin:<name>
 	File string
 	Desc Desc
 
@@ -279,10 +291,9 @@ var (
 	nextCheck atomic.Int64
 )
 
-// List is the agents the plugins switched on add, in plugins.json's
-// order, and why any didn't load, by plugin spec. It is loaded again when
-// plugins.json or a module's file changed, which is looked at once a
-// second.
+// List returns enabled plugins in plugins.json order, then bundled agents
+// whose IDs they didn't supply, and any load errors by spec. Changes to
+// plugins.json and local modules are checked once a second.
 func List() ([]*Agent, map[string]string) {
 	s := current()
 	return s.list, s.errs
@@ -346,21 +357,45 @@ func stamp() string {
 	return b.String()
 }
 
+//go:embed bundled/philo.js
+var philoJS string
+
+//go:embed bundled/opencode.js
+var opencodeJS string
+
 func load(st string) *set {
 	s := &set{stamp: st, errs: map[string]string{}}
 	seen := map[string]string{}
+	add := func(spec string, a *Agent, err error) {
+		if err != nil {
+			s.errs[spec] = err.Error()
+			log.Printf("agent plugin %s didn't load: %v", plugin.Name(spec), err)
+			return
+		}
+		seen[a.Desc.ID] = spec
+		s.list = append(s.list, a)
+	}
 	for _, f := range modules() {
 		a, err := Compile(f.e.Spec, f.file)
 		if err == nil && seen[a.Desc.ID] != "" {
 			err = fmt.Errorf("agent id %q is %s's too", a.Desc.ID, plugin.Name(seen[a.Desc.ID]))
 		}
+		add(f.e.Spec, a, err)
+	}
+	for _, b := range []struct{ spec, source string }{
+		{"builtin:philo", philoJS},
+		{"builtin:opencode", opencodeJS},
+	} {
+		mod, err := moejs.Compile(b.spec, b.source)
 		if err != nil {
-			s.errs[f.e.Spec] = err.Error()
-			log.Printf("agent plugin %s didn't load: %v", plugin.Name(f.e.Spec), err)
+			add(b.spec, nil, err)
 			continue
 		}
-		seen[a.Desc.ID] = f.e.Spec
-		s.list = append(s.list, a)
+		a, err := loadModule(b.spec, mod)
+		if err == nil && seen[a.Desc.ID] != "" {
+			continue
+		}
+		add(b.spec, a, err)
 	}
 	return s
 }
@@ -376,7 +411,11 @@ func Compile(spec, file string) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Agent{Spec: spec, File: file, rt: moejs.NewRuntime(moejs.Options{})}
+	return loadModule(spec, mod)
+}
+
+func loadModule(spec string, mod *moejs.Module) (*Agent, error) {
+	a := &Agent{Spec: spec, File: mod.Name(), rt: moejs.NewRuntime(moejs.Options{})}
 	if err := a.rt.SetGlobal("console", console(a)); err != nil {
 		return nil, err
 	}
@@ -433,7 +472,20 @@ func (d *Desc) check() error {
 	case strings.TrimSpace(d.Config) == "":
 		return errors.New("agent.config names no file")
 	}
+	if d.ModelsFormat != "" && d.ModelsFormat != "opencode2" {
+		return fmt.Errorf("unknown agent.modelsFormat %q", d.ModelsFormat)
+	}
 	d.Model = strings.TrimSpace(d.Model)
+	if d.EffortKey = strings.TrimSpace(d.EffortKey); d.EffortKey != "" {
+		switch {
+		case d.Effort:
+			return errors.New("agent.effort and agent.effortKey both configure effort: say one")
+		case d.Model == "":
+			return errors.New("agent.effortKey requires agent.model in agent.config")
+		case d.EffortKey == d.Model:
+			return errors.New("agent.effortKey is the model's own key")
+		}
+	}
 	if d.Name == "" {
 		d.Name = d.ID
 	}

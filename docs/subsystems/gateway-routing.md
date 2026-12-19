@@ -11,9 +11,10 @@ This page covers how a request is routed. Plugins that change requests and
 replies are in [Gateway middleware](gateway-middleware.md). Subscriptions
 served by a plugin are in [Provider and plugin ownership](provider-plugins.md).
 
-Pi is the only built-in agent, and ChatGPT is the built-in subscription.
-Enabled agent plugins add their own identities; a registered client's
-User-Agent takes precedence over the gateway's older client signatures.
+mini-magpie registers Pi and bundles the Philo and OpenCode v2 agent
+plugins. ChatGPT is the built-in subscription. Enabled agent plugins add
+their own identities. A registered client's User-Agent takes precedence
+over the gateway's older client signatures.
 The gateway also accepts requests from other compatible clients. See
 [Agent wiring](agent-wiring.md).
 The gateway sends provider plugin requests through the plugin host. The

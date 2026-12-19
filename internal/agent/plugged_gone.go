@@ -39,6 +39,11 @@ func UnwirePlugin(spec string) error {
 		a = pluggedOff(spec)
 	}
 	if a != nil {
+		// A disabled override can share the bundled agent's id and file.
+		// Removing it must not disconnect the new owner of that file.
+		if st, ok := savedWiring(pluggedKey(a.ID, a.Path)); ok && st.Spec != "" && st.Spec != spec {
+			return nil
+		}
 		if a.Wired() {
 			return a.Disconnect()
 		}

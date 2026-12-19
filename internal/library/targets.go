@@ -105,6 +105,10 @@ func pluginTarget(a *agent.Agent) *Target {
 	for _, p := range list {
 		if p.Spec == a.Plugin {
 			l = p.Desc.Library
+			if l.MCP == p.Desc.Config {
+				l.MCP = a.Path
+			}
+			break
 		}
 	}
 	at := func(p string) string {

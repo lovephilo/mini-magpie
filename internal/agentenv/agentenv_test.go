@@ -30,15 +30,17 @@ func TestVarsAreRead(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+		bundled := filepath.Base(filepath.Dir(p)) == "bundled" && strings.HasSuffix(p, ".js")
+		if !bundled && (!strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go")) {
 			return nil
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
+		text := string(b)
 		for _, v := range Vars {
-			if !found[v] && strings.Contains(string(b), `"`+v+`"`) {
+			if strings.Contains(text, `"`+v+`"`) || bundled && (strings.Contains(text, `"$`+v+`"`) || strings.Contains(text, `${`+v+`:-`)) {
 				found[v] = true
 			}
 		}

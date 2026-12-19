@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="160 160 704 712" role="img" aria-label="Philo">
+  <title>Philo</title>
+  <defs>
+    <linearGradient id="phiBody" gradientUnits="userSpaceOnUse" x1="280" y1="320" x2="760" y2="730">
+      <stop offset="0" stop-color="#65D8C9"/>
+      <stop offset="0.28" stop-color="#79CBDC"/>
+      <stop offset="0.57" stop-color="#9B99E8"/>
+      <stop offset="1" stop-color="#B897E0"/>
+    </linearGradient>
+    <radialGradient id="phiWarmth" gradientUnits="userSpaceOnUse" fx="542" fy="200" cx="542" cy="200" r="380">
+      <stop offset="0" stop-color="#FFDFB8"/>
+      <stop offset="0.3" stop-color="#FFD0B2"/>
+      <stop offset="0.55" stop-color="#F6BEC3"/>
+      <stop offset="1" stop-color="#F6BEC3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="phiFoot" gradientUnits="userSpaceOnUse" fx="490" fy="862" cx="490" cy="862" r="240">
+      <stop offset="0" stop-color="#FFD0AC"/>
+      <stop offset="0.38" stop-color="#F5BBC5"/>
+      <stop offset="1" stop-color="#F5BBC5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="phiRim" gradientUnits="userSpaceOnUse" x1="350" y1="200" x2="720" y2="800">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"/>
+      <stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.25"/>
+      <stop offset="0.72" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.15"/>
+    </linearGradient>
+  </defs>
+  <g transform="matrix(1 0 -0.065 1 34 0)" fill-rule="evenodd">
+    <path fill="url(#phiBody)" d="M512 192 C549 192 578 219 578 250 L578 258 C578 278 591 290 615 298 C724 331 796 413 796 522 C796 640 716 728 613 755 C591 761 578 773 578 790 L578 794 C578 828 549 852 512 852 C475 852 446 828 446 794 L446 790 C446 773 433 761 411 755 C308 728 228 640 228 522 C228 413 300 331 409 298 C433 290 446 278 446 258 L446 250 C446 219 475 192 512 192 Z M446 428 C446 407 434 401 418 410 C376 434 354 475 354 522 C354 569 376 609 418 633 C434 642 446 636 446 616 Z M578 428 C578 407 590 401 606 410 C648 434 670 475 670 522 C670 569 648 609 606 633 C590 642 578 636 578 616 Z"/>
+    <path fill="url(#phiWarmth)" d="M512 192 C549 192 578 219 578 250 L578 258 C578 278 591 290 615 298 C724 331 796 413 796 522 C796 640 716 728 613 755 C591 761 578 773 578 790 L578 794 C578 828 549 852 512 852 C475 852 446 828 446 794 L446 790 C446 773 433 761 411 755 C308 728 228 640 228 522 C228 413 300 331 409 298 C433 290 446 278 446 258 L446 250 C446 219 475 192 512 192 Z M446 428 C446 407 434 401 418 410 C376 434 354 475 354 522 C354 569 376 609 418 633 C434 642 446 636 446 616 Z M578 428 C578 407 590 401 606 410 C648 434 670 475 670 522 C670 569 648 609 606 633 C590 642 578 636 578 616 Z"/>
+    <path fill="url(#phiFoot)" d="M512 192 C549 192 578 219 578 250 L578 258 C578 278 591 290 615 298 C724 331 796 413 796 522 C796 640 716 728 613 755 C591 761 578 773 578 790 L578 794 C578 828 549 852 512 852 C475 852 446 828 446 794 L446 790 C446 773 433 761 411 755 C308 728 228 640 228 522 C228 413 300 331 409 298 C433 290 446 278 446 258 L446 250 C446 219 475 192 512 192 Z M446 428 C446 407 434 401 418 410 C376 434 354 475 354 522 C354 569 376 609 418 633 C434 642 446 636 446 616 Z M578 428 C578 407 590 401 606 410 C648 434 670 475 670 522 C670 569 648 609 606 633 C590 642 578 636 578 616 Z"/>
+    <path fill="none" stroke="url(#phiRim)" stroke-width="2" d="M512 192 C549 192 578 219 578 250 L578 258 C578 278 591 290 615 298 C724 331 796 413 796 522 C796 640 716 728 613 755 C591 761 578 773 578 790 L578 794 C578 828 549 852 512 852 C475 852 446 828 446 794 L446 790 C446 773 433 761 411 755 C308 728 228 640 228 522 C228 413 300 331 409 298 C433 290 446 278 446 258 L446 250 C446 219 475 192 512 192 Z M446 428 C446 407 434 401 418 410 C376 434 354 475 354 522 C354 569 376 609 418 633 C434 642 446 636 446 616 Z M578 428 C578 407 590 401 606 410 C648 434 670 475 670 522 C670 569 648 609 606 633 C590 642 578 636 578 616 Z"/>
+  </g>
+</svg>

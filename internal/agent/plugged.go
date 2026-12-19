@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/lovephilo/mini-magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/appdir"
 	"github.com/lovephilo/mini-magpie/internal/catalog"
 	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/gateway"
@@ -62,9 +63,8 @@ type pluggedStash struct {
 	// before them has neither, and its file's name says its format
 	Spec   string `json:"spec,omitempty"`
 	Format string `json:"format,omitempty"`
-	// Made are the objects a merge key sits in (and the key itself) that
-	// the file didn't have before magpie's first write, shallowest
-	// first: each is taken out again when it is left empty
+	// Made lists JSON parents absent before the first write, outermost
+	// first. Restore removes each only if it is still empty.
 	Made []string `json:"made,omitempty"`
 }
 
@@ -129,7 +129,7 @@ func PluginPath(p string) string {
 
 // pluggedPath is the file a plugin names, with ~ and $VAR as a shell
 // reads them.
-func pluggedPath(home, p string) string { return pluggedPathEnv(home, p, os.Getenv) }
+func pluggedPath(home, p string) string { return pluggedPathEnv(home, p, appdir.Getenv) }
 
 // pluggedPathEnv is pluggedPath with the variables getenv gives: none in
 // a WSL distro, whose variables magpie can't read.
@@ -137,6 +137,17 @@ func pluggedPathEnv(home, p string, getenv func(string) string) string {
 	p = os.Expand(p, func(k string) string {
 		if k == "HOME" {
 			return home
+		}
+		// A path can name a default for an unset directory, e.g.
+		// ${OPENCODE_CONFIG_DIR:-$XDG_CONFIG_HOME/opencode}.
+		if name, fallback, ok := strings.Cut(k, ":-"); ok {
+			if dir := getenv(name); filepath.IsAbs(dir) {
+				return dir
+			}
+			return pluggedPathEnv(home, fallback, getenv)
+		}
+		if k == "XDG_CONFIG_HOME" && !filepath.IsAbs(getenv(k)) {
+			return filepath.Join(home, ".config")
 		}
 		return getenv(k)
 	})
@@ -225,25 +236,29 @@ func (f pluggedFile) del(keys []string) error {
 	return edit.DelEnvFile(f.path, keys...)
 }
 
-// put writes kvs into f, keeping in st.Had what each key held before
-// magpie's first write, and puts back what the user had under a key
-// magpie wrote before and kvs no longer has.
-func (f pluggedFile) put(st *pluggedStash, kvs []edit.KV) error {
+// remember keeps the original value before the first write to a key.
+func (f pluggedFile) remember(st *pluggedStash, key string) {
+	if _, ok := st.Had[key]; ok {
+		return
+	}
+	if v, ok := f.raw(key); ok {
+		st.Had[key] = v
+	} else {
+		st.Had[key] = "\x00"
+	}
+}
+
+// put writes kvs and restores keys that connect no longer supplies. A
+// separately picked effort stays untouched until disconnect.
+func (f pluggedFile) put(st *pluggedStash, kvs []edit.KV, effortKey string) error {
 	wrote := map[string]bool{}
 	for _, kv := range kvs {
 		wrote[kv.Path] = true
-		if _, ok := st.Had[kv.Path]; ok {
-			continue
-		}
-		if v, ok := f.raw(kv.Path); ok {
-			st.Had[kv.Path] = v
-		} else {
-			st.Had[kv.Path] = "\x00"
-		}
+		f.remember(st, kv.Path)
 	}
 	var del []string
 	for _, k := range sortedKeys(st.Had) {
-		if wrote[k] {
+		if wrote[k] || k == effortKey {
 			continue
 		}
 		if v := st.Had[k]; v == "\x00" {
@@ -333,11 +348,20 @@ func merged(out map[string]any, merge []string) []edit.KV {
 	return kvs
 }
 
-// made are the objects of merge's keys, and those they sit in, that f
-// doesn't have, shallowest first.
-func (f pluggedFile) made(merge []string) []string {
+// made records missing parents of JSON fields and merge keys. Escaped
+// members produced by merged are already covered by the merge key itself.
+func (f pluggedFile) made(merge []string, fields map[string]any) []string {
+	if f.format != "json" {
+		return nil
+	}
+	parents := slices.Clone(merge)
+	for key := range fields {
+		if i := strings.LastIndexByte(key, '.'); i > 0 && !strings.Contains(key, `\`) {
+			parents = append(parents, key[:i])
+		}
+	}
 	var out []string
-	for _, m := range merge {
+	for _, m := range parents {
 		parts := strings.Split(m, ".")
 		for i := range parts {
 			k := strings.Join(parts[:i+1], ".")
@@ -347,6 +371,49 @@ func (f pluggedFile) made(merge []string) []string {
 		}
 	}
 	return out
+}
+
+func pluggedKey(id, path string) string { return "plugin:" + id + ":" + path }
+
+func savedWiring(key string) (pluggedStash, bool) {
+	var st pluggedStash
+	v := stashShared()[key]
+	ok := v != "" && json.Unmarshal([]byte(v), &st) == nil
+	return st, ok
+}
+
+// pluggedConfig keeps an active connection on the file it owns until
+// disconnect, even if the user adds a higher-priority file meanwhile.
+func pluggedConfig(home string, d agentplug.Desc) string {
+	if d.ConfigEnv != "" {
+		if path := appdir.Getenv(d.ConfigEnv); filepath.IsAbs(path) {
+			return filepath.Clean(path)
+		}
+	}
+	path := pluggedPath(home, d.Config)
+	if len(d.PreferConfig) == 0 {
+		return path
+	}
+	stashed := stashShared()
+	if stashed[pluggedKey(d.ID, path)] != "" {
+		return path
+	}
+	chosen := path
+	for _, p := range d.PreferConfig {
+		candidate := pluggedPath(home, p)
+		if !filepath.IsAbs(candidate) {
+			continue
+		}
+		if stashed[pluggedKey(d.ID, candidate)] != "" {
+			return candidate
+		}
+		if chosen == path {
+			if _, err := os.Stat(candidate); !os.IsNotExist(err) {
+				chosen = candidate
+			}
+		}
+	}
+	return chosen
 }
 
 // plugged is the Agent of a plugin's agent at a place: this machine's
@@ -359,8 +426,8 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	// before the port moved, so their previous address is still known.
 	gatewayAtRead := at.gw()
 	ppath := func(s string) string { return pluggedPath(home, s) }
-	f := pluggedFile{ppath(d.Config), d.Format}
-	key := "plugin:" + id + ":" + f.path
+	f := pluggedFile{pluggedConfig(home, d), d.Format}
+	key := pluggedKey(id, f.path)
 	// bf: the agent's own settings file, where config is magpie's alone
 	// (agentplug.Desc.Base): the user's model is there off magpie
 	var bf *pluggedFile
@@ -372,14 +439,6 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	l := newLaunch(d, f.path)
 	gkey := func() string { return agentKeyAt(id, at.gw()) }
 	lsh := launchShell{l: l, home: home}
-	saved := func() (pluggedStash, bool) {
-		var st pluggedStash
-		v := stashShared()[key]
-		if v == "" {
-			return pluggedStash{}, false
-		}
-		return st, json.Unmarshal([]byte(v), &st) == nil
-	}
 	save := func(st pluggedStash) {
 		b, _ := json.Marshal(st)
 		stash(map[string]string{key: string(b)})
@@ -387,7 +446,7 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	// onMagpie: magpie wrote the file, and the gateway's key it wrote is
 	// still there
 	onMagpie := func() (pluggedStash, bool) {
-		st, ok := saved()
+		st, ok := savedWiring(key)
 		return st, ok && f.wired(id, st)
 	}
 	// restore puts back what the user had; magpie's own file (with a
@@ -411,20 +470,17 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	var skey string
 	if d.Startup != nil {
 		sf = &pluggedFile{ppath(d.Startup.Config), d.Startup.Format}
-		skey = "plugin:" + id + ":" + sf.path
-	}
-	// startSaved is what magpie keeps of the startup file
-	startSaved := func() (pluggedStash, bool) {
-		var st pluggedStash
-		v := stashShared()[skey]
-		return st, sf != nil && v != "" && json.Unmarshal([]byte(v), &st) == nil
+		skey = pluggedKey(id, sf.path)
 	}
 	// startOn: the startup file starts on magpie's provider still, as
 	// startup's first key of a string says (PiG's defaultProvider), else
 	// on the model magpie wrote. A model picked in the agent since among
 	// magpie's (PiG's /model, saved) is still magpie's.
 	startOn := func() (pluggedStash, bool) {
-		st, ok := startSaved()
+		if sf == nil {
+			return pluggedStash{}, false
+		}
+		st, ok := savedWiring(skey)
 		return st, ok && sf.wired(id, st)
 	}
 	// startWire writes the startup model ref and startup's keys beside it
@@ -443,7 +499,7 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		if !was {
 			st = pluggedStash{Had: map[string]string{}}
 		}
-		if err := sf.put(&st, kvs); err != nil {
+		if err := sf.put(&st, kvs, ""); err != nil {
 			return err
 		}
 		st.Ref, st.Mark, st.Value, st.Wrote = ref, mark, value, nil
@@ -484,6 +540,9 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		var model map[string]any
 		var models []map[string]any
 		for _, m := range sharedModels(id) {
+			if d.ModelsFormat != "" && m.ID != ref {
+				continue
+			}
 			j := map[string]any{"id": m.ID, "name": m.Name, "context": m.Context, "output": m.Output, "images": m.Images, "efforts": m.Efforts}
 			if j["efforts"] == nil {
 				j["efforts"] = []string{}
@@ -515,6 +574,14 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 			"decisionModels": pluggedDecisionModels(id),
 			"agent":          map[string]any{"id": id, "config": f.path},
 		}
+		if d.ModelsFormat == gateway.OpenCode2Format {
+			// Preserve the ordered variant objects through moejs.FromGo.
+			b, err := json.Marshal(openCodeModels(id, true))
+			if err != nil {
+				return fmt.Errorf("%s models: %w", id, err)
+			}
+			in["models"] = json.RawMessage(b)
+		}
 		if bf != nil {
 			in["agent"].(map[string]any)["base"] = bf.path
 			in["base"] = bf.parsed()
@@ -525,6 +592,9 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		out, err := p.Connect(in)
 		if err != nil {
 			return fmt.Errorf("%s: %w", plugin.Name(p.Spec), err)
+		}
+		if d.EffortKey != "" {
+			delete(out, d.EffortKey)
 		}
 		kvs := merged(out, d.Merge)
 		if only {
@@ -549,11 +619,11 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		}
 		st, was := onMagpie()
 		if !was {
-			st = pluggedStash{Had: map[string]string{}, Made: f.made(d.Merge)}
+			st = pluggedStash{Had: map[string]string{}, Made: f.made(d.Merge, out)}
 		}
 		// a key magpie wrote before that connect no longer returns gets
 		// what the user had back
-		if err := f.put(&st, kvs); err != nil {
+		if err := f.put(&st, kvs, d.EffortKey); err != nil {
 			return err
 		}
 		st.Ref, st.Mark, st.Value, st.Wrote = ref, mark, gk, strs
@@ -814,7 +884,76 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 	if d.Effort {
 		a.Fields = append(a.Fields, effortField(id, func() bool { return strings.HasPrefix(get(), magpieID+"/") }))
 	}
+	if k := d.EffortKey; k != "" {
+		read := func() string {
+			v, _ := f.get(k)
+			return v
+		}
+		write := func(v string) error {
+			st, ok := onMagpie()
+			if !ok {
+				return fmt.Errorf("%s is not connected to magpie", d.Name)
+			}
+			f.remember(&st, k)
+			var err error
+			if v == "" {
+				err = f.del([]string{k})
+			} else {
+				err = f.set([]edit.KV{{Path: k, Value: v}})
+			}
+			if err != nil {
+				return err
+			}
+			save(st)
+			return nil
+		}
+		a.Fields = append(a.Fields, configEffortField(id, get, read, write))
+	}
 	return atomic(a, paths...)
+}
+
+// configEffortField offers the levels given to connect for the selected
+// model. The gateway leaves each session's own choice alone.
+func configEffortField(id string, model, read func() string, write func(string) error) Field {
+	levels := func(value string) []string {
+		ref, ok := strings.CutPrefix(value, magpieID+"/")
+		if !ok {
+			return nil
+		}
+		return catalog.Efforts(sharedModels(id), ref)
+	}
+	return Field{
+		Key: "effort", Label: "effort", ChoicesOnly: true, stored: read, Set: write,
+		Get: func() string {
+			v := read()
+			if v == "" {
+				return ""
+			}
+			return configuredEffort(v, levels(model()))
+		},
+		Options: func(cur map[string]string) []Option {
+			offered := levels(cur["model"])
+			if len(offered) == 0 {
+				return nil
+			}
+			return append([]Option{{Value: ""}}, static(gateway.ByStrength(offered)...)...)
+		},
+	}
+}
+
+// configuredEffort matches a session default to the selected model. An
+// unsupported level stays in the file for models that do offer it.
+func configuredEffort(value string, levels []string) string {
+	value = strings.TrimSpace(value)
+	for _, level := range levels {
+		if strings.EqualFold(value, level) {
+			return level
+		}
+	}
+	if strings.EqualFold(value, "off") && slices.Contains(levels, "none") {
+		return "none"
+	}
+	return ""
 }
 
 func gatewayURLTail(value, base string) (string, bool) {
@@ -876,6 +1015,12 @@ func pluggedOwn(p *agentplug.Agent, f pluggedFile, bf *pluggedFile, cur string) 
 // pluggedIcon is the picture the plugin gives its agent, else the one the
 // plugin market gives the plugin, else magpie's generic one.
 func pluggedIcon(p *agentplug.Agent) string {
+	switch p.Spec {
+	case "builtin:philo":
+		return "philo-color"
+	case "builtin:opencode":
+		return "opencode"
+	}
 	if ic := provider.PluginOwnIcon(p.Desc.Icon); ic != "" {
 		return ic
 	}

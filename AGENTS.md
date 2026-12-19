@@ -32,9 +32,14 @@ work got wrong and the rule that would have caught it.
 
 ## mini-magpie scope
 
-Pi is the only built-in Agent. The Agent registry also reads declarations
-from enabled plugins. Gateway usage and sessions support Pi and plugin
-agents without a built-in list of retired client aliases. See
+mini-magpie includes Pi's Go integration and bundles Agent plugins for
+Philo and OpenCode v2 (Rust). Only Pi is offered for installation.
+An enabled local plugin takes precedence over the bundled plugin with
+the same Agent ID. Edit the two `agent.js` sources in `../magpie-plugins`
+only. Run `make sync-agents` here and keep the generated copies under
+version control. Normal builds need only this checkout. Gateway usage
+and sessions use registered identities without a built-in list of
+retired client aliases. See
 [Agent wiring](docs/subsystems/agent-wiring.md).
 
 ChatGPT (`codex`) is the only built-in Provider. The provider editor also

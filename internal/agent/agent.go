@@ -98,6 +98,10 @@ type Field struct {
 	Get     func() string
 	Set     func(string) error
 	Options func(cur map[string]string) []Option
+	// ChoicesOnly restricts user selections to options offered by the
+	// current model. Its file can retain another model's choice.
+	ChoicesOnly bool
+	stored      func() string
 	// Quiet fields are left out of listings while empty.
 	Quiet bool
 	// Own fields are the user's own settings of the agent's, never
@@ -292,10 +296,18 @@ func (a *Agent) Field(key string) *Field {
 }
 
 // Values reads every field.
-func (a *Agent) Values() map[string]string {
+func (a *Agent) Values() map[string]string { return a.values(false) }
+
+// A reconnect must compare and restore what the file held even when the
+// selected model couldn't use it and the picker showed Default.
+func (a *Agent) values(stored bool) map[string]string {
 	m := make(map[string]string, len(a.Fields))
 	for _, f := range a.Fields {
-		m[f.Key] = f.Get()
+		read := f.Get
+		if stored && f.stored != nil {
+			read = f.stored
+		}
+		m[f.Key] = read()
 	}
 	return m
 }

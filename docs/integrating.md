@@ -8,7 +8,7 @@ your own on the Agents page. The web version is
 | You want                                              | Route                          | Change to magpie |
 | ----------------------------------------------------- | ------------------------------ | ---------------- |
 | Your app's requests served by magpie, counted under its own name in Usage | [Talk to the gateway](#1-talk-to-the-gateway) | none |
-| A row on the Agents page: detected, its model picked there, put back on disconnect | [An agent adapter](#2-a-row-on-the-agents-page) | a pull request |
+| A row on the Agents page: detected, its model picked there, put back on disconnect | [An agent plugin](#2-a-row-on-the-agents-page) | none |
 | A new model source (a subscription, a vendor), or rewriting requests | [A plugin](#3-plugins) | none |
 
 ## 1. Talk to the gateway
@@ -114,12 +114,16 @@ them, so turning magpie off is picking another provider.
 
 ## 2. A row on the Agents page
 
-Pi is built in. An enabled [Agent plugin](reference.md#agent-plugins)
-adds a row for another app. The plugin declares the app's ID, executable,
-configuration path, model key, and optional launch settings. Its
-`connect` hook returns the settings for the gateway URL, key, and
-models. The user can pick a model and disconnect through the same Agents
-page and CLI used for Pi. Disconnect restores the settings Magpie owns.
+mini-magpie includes Pi's integration and two [Agent plugins](reference.md#agent-plugins),
+[Philo](../internal/agentplug/bundled/philo.js) and
+[OpenCode v2](../internal/agentplug/bundled/opencode.js). To add your app,
+declare its ID, executable, configuration path, model key and optional
+launch settings in a plugin. Its `connect` hook returns the settings for
+the gateway URL, key and models.
+
+Once magpie detects the executable or configuration, the Agents page
+shows the controls for your app. The user can pick a model and disconnect
+there or from the CLI. Disconnect restores the settings magpie owns.
 [Agent wiring](subsystems/agent-wiring.md) describes the lifecycle.
 
 ## 3. Plugins

@@ -26,7 +26,8 @@ line; agents connected to magpie lose it when it quits.
   ▸ Claude Code   claude-fable-5-1[1m]                        ~/.claude/settings.json
     Codex         gpt-6-astra   effort medium
     Gemini CLI    gemini-3.1-pro
-    OpenCode      anthropic/claude-sonnet-5   small anthropic/claude-haiku-4-5
+    OpenCode v2   anthropic/claude-sonnet-5
+    Philo         openrouter/z-ai/glm-5.2
     MiMo Code     anthropic/claude-sonnet-5
     Pi            openrouter/z-ai/glm-5.2:batch
     Goose         anthropic/claude-sonnet-5
@@ -90,13 +91,27 @@ line; agents connected to magpie lose it when it quits.
 
 ## Agents
 
-Pi is the built-in Agent on macOS and Linux. It reads `PI_CODING_AGENT_DIR`
-or uses `~/.pi/agent`. Enabled [Agent plugins](#agent-plugins) add other
-clients to the Agents page and CLI. [Agent wiring](subsystems/agent-wiring.md)
+On macOS and Linux, mini-magpie includes Pi, Philo and OpenCode v2
+integrations. The Agents page shows an agent's controls once magpie
+detects its program or configuration. Only Pi is offered for installation.
+Install Philo and OpenCode v2 separately.
+
+- **Pi** reads `PI_CODING_AGENT_DIR` or uses `~/.pi/agent`.
+- **Philo** (`philo`) reads `~/.philo/magpie.json` for the gateway,
+  models and default reasoning effort for new sessions.
+- **OpenCode v2** uses the Rust client `opencode-native`. The
+  [official preview](https://github.com/anomalyco/opencode/releases/tag/cli-rs-v0.1.0-preview.6)
+  includes the `opencode` v2.5.1 server. The client and server share the
+  global config and the agent ID `opencode`. The `opencode-ai` v1 package
+  is for the older client.
+
+Philo and OpenCode v2 ship as [Agent plugins](#agent-plugins). Other
+plugins can add clients to the Agents page and CLI. See
+[Agent wiring](subsystems/agent-wiring.md) for the paths and lifecycle.
 
 Clients that accept a compatible endpoint can connect through the gateway.
 See [Connecting anything else](#connecting-anything-else) for the endpoints
-and keys. Usage and Sessions recognize historical client IDs.
+and keys. Usage and Sessions recognize the registered agent IDs and aliases.
 
 #### DeepSeek Harness: the DeepSeek row by hand
 
@@ -1488,7 +1503,7 @@ entry in the community `registry.json` has
 
 #### Agent plugins
 
-A plugin can add an agent magpie has no setup of its own for. Its
+An agent plugin tells magpie how to configure a client. Its
 `package.json` names the module (`"magpie": { "agent": "./agent.js" }`), or
 it is a single `*.agent.js` file:
 
@@ -1505,11 +1520,25 @@ export function connect({ gateway, model, models, decisionModels }) {
 }
 ```
 
-It is then on the Agents page like magpie's own: picking one of magpie's
-models writes the model and what `connect` returns, and its own model or
-Disconnect puts every key back as it was. It runs in moejs like middleware.
-`connect` gets `gateway` (`url`, `v1`, `key`), `model` and `models` (each
-`id`, `name`, `context`, `output`, `images`, `efforts`), and `agent`
+Once magpie detects the program or its configuration, the Agents page
+shows its controls. Picking one of magpie's models writes the model and
+what `connect` returns. Picking the agent's own model or Disconnect puts
+every key back as it was. The plugin runs in moejs like middleware.
+
+- `agent.configEnv` names a variable whose absolute path overrides both
+  `preferConfig` and `config`, even if the file is new.
+- `agent.preferConfig` is an optional array of paths. After expanding `~` and
+  environment variables, magpie uses the first absolute path to an existing
+  file, falling back to `config`. All candidates use the format of `config`.
+  The selected path reaches `connect` as `agent.config`.
+- Setting `agent.modelsFormat` to `"opencode2"` gives `connect` an ordered
+  `models` array of `{ id, entry }` pairs in the format of
+  `/v1/models?format=opencode2`. The bundled OpenCode plugin writes each
+  `entry` under its ID in `providers.magpie.models`. The selected `model`
+  keeps its usual shape.
+
+By default, `connect` gets `gateway` (`url`, `v1`, `key`), `model` and
+`models` (each `id`, `name`, `context`, `output`, `images`, `efforts`), and `agent`
 (`id`, `config`). Each model also has what `/v1/models` says of it, by the
 same names: `native_endpoints`, the gateway paths a request for it goes on
 untranslated, and `pricing`, USD a token as decimal strings, so an agent
@@ -1560,14 +1589,15 @@ shell profile. Beside `launch`:
   the config away whole;
 - `own({ config, base, model })`: the user's own models for the picker, each
   `{ value, model, direct }`, `direct` naming the vendor it goes to;
-- `effort: true`, the Effort field; `wsl: true`, the agent in WSL
-  distros too; `aliases`, other names `magpie <name>` takes.
+- `effort: true` applies an effort at the gateway. Use `effortKey` instead
+  for a model's session default stored in the agent's own config.
+- `aliases` lists other names `magpie <name>` takes.
 
-An id magpie's own agents use is refused, except a built-in's that moves
-onto a community plugin: with `@magpie-community/agent-agy` installed and
-on, `agy` is the plugin's, and what the built-in had wired is handed over
-as the plugin's, so nothing changes for the user; with it off or removed,
-agy is connected no more and the built-in is back. In the market an agent's entry has
+The ID `pi` is reserved. An enabled local plugin with ID `philo` or
+`opencode` takes precedence over the bundled plugin. Turn it off or
+remove it to use the bundled version again.
+
+In the market an agent's entry has
 `"kind": "agent"` (`@magpie-community/agent-<name>`). An agent that needs a
 runtime (a timer, a file watched) keeps its agent file in moejs and adds a
 Bun module as the package's `main`; a package that declares `magpie.agent`
@@ -3179,7 +3209,10 @@ doesn't count: Codex stays signed in and keeps sending on those. Your
 ChatGPT sign-in is never touched.
 Codex reads its model list at start-up, so restart it after a switch.
 
-**OpenCode, Pi, Crush** get a `magpie` provider entry and `magpie/provider/model`.
+**OpenCode v2, Pi, Crush** get a `magpie` provider entry and `magpie/provider/model`.
+
+**Philo** gets `baseUrl`, `apiKey`, `api`, `models` and the selected `model`
+in `~/.philo/magpie.json`. Changing models leaves its `effort` setting alone.
 
 **Gemini CLI** switches `auth` between API key, Google account and Vertex;
 the API key goes to `~/.gemini/.env`. Picking a catalog model points
@@ -3951,7 +3984,7 @@ magpie claude haiku deepseek/deepseek-v4-flash   # one tier on its own model
 magpie claude haiku ""          # back to the main model
 magpie gemini auth api-key
 magpie opencode anthropic/claude-sonnet-5
-magpie oc small anthropic/claude-haiku-4-5
+magpie philo anthropic/claude-haiku-4-5
 magpie mimo anthropic/claude-sonnet-5
 
 magpie save work                # snapshot everything as a profile

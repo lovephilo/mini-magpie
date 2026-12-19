@@ -201,6 +201,14 @@ func TestAgentThinkingLevel(t *testing.T) {
 			t.Fatalf("magpie %v: %v %q\n%s (%v)", c.args, err, out, b, readErr)
 		}
 	}
+	// An unsupported Philo level must not become a model name.
+	path = writeHomeFile(t, filepath.Join(".philo", "magpie.json"), `{"model":"mine/original"}`)
+	if _, err := runOut(t, "philo", "high"); err == nil {
+		t.Fatal("a model with no effort options accepted high")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != `{"model":"mine/original"}` {
+		t.Fatalf("effort shorthand changed the model: %s, %v", b, err)
+	}
 }
 
 func TestAgentDefaultInAnyCase(t *testing.T) {

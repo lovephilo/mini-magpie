@@ -207,8 +207,14 @@ func TestPluginAgentMCPFormat(t *testing.T) {
 		`export const agent = { id: "a3", config: "~/.a3.json", model: "m", library: { mcpFormat: "claude" } };`,
 		`export const agent = { id: "a4", config: "~/.a4.json", model: "m", library: { mcp: "~/.a4/mcp.json", mcpFormat: "Codex" } };`)
 	list, errs := agentplug.List()
-	if len(list) != 1 || list[0].Desc.ID != "a4" || list[0].Desc.Library.MCPFormat != "codex" {
-		t.Errorf("loaded %d: %+v", len(list), list)
+	var loaded []string
+	for _, a := range list {
+		if !strings.HasPrefix(a.Spec, "builtin:") {
+			loaded = append(loaded, a.Desc.ID+":"+a.Desc.Library.MCPFormat)
+		}
+	}
+	if !slices.Equal(loaded, []string{"a4:codex"}) {
+		t.Errorf("loaded local agents: %v", loaded)
 	}
 	if len(errs) != 3 {
 		t.Errorf("errors: %v", errs)

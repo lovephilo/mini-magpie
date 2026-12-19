@@ -1,8 +1,6 @@
 package agent
 
 import (
-	_ "embed"
-
 	"github.com/lovephilo/mini-magpie/internal/gateway"
 )
 
@@ -18,12 +16,16 @@ func openCodeModelList(block any) []gateway.OpenCodeModel {
 	return out
 }
 
+func openCodeModels(id string, two bool) []gateway.OpenCodeModel {
+	block := magpieProviderJSONAt("opencode", id, gateway.URL())
+	if two {
+		block = openCodeNative(block)
+	}
+	return openCodeModelList(block)
+}
+
 func init() {
 	gateway.SetOpenCodeModels(func(two bool) []gateway.OpenCodeModel {
-		block := magpieProviderJSONAt("opencode", "opencode", gateway.URL())
-		if two {
-			block = openCodeNative(block)
-		}
-		return openCodeModelList(block)
+		return openCodeModels("opencode", two)
 	})
 }

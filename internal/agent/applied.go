@@ -545,8 +545,14 @@ func (a *Agent) Pick(key, v string) error {
 		}
 		return a.Apply(key, value)
 	}
+	f := a.Field(key)
+	if f != nil && f.ChoicesOnly && v != "" {
+		if !slices.ContainsFunc(f.Options(a.Values()), func(o Option) bool { return o.Value == v }) {
+			return fmt.Errorf("%s has no %s option %q", a.Name, f.Label, v)
+		}
+	}
 	// the user's own setting never connects the agent to magpie
-	if f := a.Field(key); f != nil && !f.Own && !a.Wired() {
+	if f != nil && !f.Own && !a.Wired() {
 		vals := a.Values()
 		vals[key] = v
 		if v == magpieID || magpieValue(a, *f, v, vals) {
@@ -683,7 +689,7 @@ func (a *Agent) connect() (Connection, error) {
 	b, _ := json.Marshal(now)
 	stash(map[string]string{a.ID + ".connect.was": string(b)})
 	// switched off and on again: the models it was on, as they were
-	if ok, err := a.reconnect(now); ok || err != nil {
+	if ok, err := a.reconnect(); ok || err != nil {
 		return Connection{How: "again"}, err
 	}
 	// the models the Remote magpie's same agent is on (remote_picks.go)
@@ -856,7 +862,7 @@ func (a *Agent) disconnect() error {
 	// by itself (a start's Sync, Codex's account failover) puts magpie back
 	// in, this Disconnect's own writes included (paynezhuang on Discord)
 	stash(map[string]string{a.ID + disconnectedKey: "1"})
-	before, rec := a.Values(), appliedOf(a.ID)
+	before, rec := a.values(true), appliedOf(a.ID)
 	if a.Unwire != nil {
 		if err := a.Unwire(); err != nil {
 			return err
@@ -908,7 +914,7 @@ func (a *Agent) disconnect() error {
 		}
 	}
 	// what it was on through magpie, for switching it on again
-	back := reconnection{Magpie: map[string]string{}, Left: a.Values()}
+	back := reconnection{Magpie: map[string]string{}, Left: a.values(true)}
 	for _, f := range a.Fields {
 		if v := before[f.Key]; v != back.Left[f.Key] {
 			back.Magpie[f.Key] = v
@@ -948,11 +954,12 @@ type reconnection struct {
 // reconnect puts back the models an agent was on when it was disconnected
 // (the owner: an agent remembers its last pick), if nothing has changed
 // it since and magpie still routes them; false when it doesn't apply.
-func (a *Agent) reconnect(now map[string]string) (bool, error) {
+func (a *Agent) reconnect() (bool, error) {
 	var rec reconnection
 	if json.Unmarshal([]byte(unstash(a.ID+".reconnect")), &rec) != nil || len(rec.Routed) == 0 {
 		return false, nil
 	}
+	now := a.values(true)
 	for k, v := range rec.Left {
 		if now[k] != v {
 			return false, nil
@@ -979,7 +986,7 @@ func (a *Agent) reconnect(now map[string]string) (bool, error) {
 	}
 	for _, k := range keys {
 		v := rec.Magpie[k]
-		if v != a.Values()[k] {
+		if v != a.values(true)[k] {
 			if err := a.Apply(k, v); err != nil {
 				return true, err
 			}

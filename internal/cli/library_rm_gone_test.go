@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/library"
+	"github.com/lovephilo/mini-magpie/internal/testenv"
 )
 
 // magpie library skill rm --gone (スライム on Discord): an update says the
@@ -32,7 +33,14 @@ func TestLibrarySkillRmGone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Library skips Pi when only its settings survive an uninstall.
+	bin := t.TempDir()
+	if err := testenv.StandIns(bin, []string{"pi"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write(filepath.Join(h, ".pi/agent/settings.json"), "")
+	write(filepath.Join(h, ".philo/magpie.json"), "{}")
 	bare, work := filepath.Join(h, "skills.git"), filepath.Join(h, "work")
 	run := func(dir string, args ...string) {
 		t.Helper()
@@ -57,7 +65,7 @@ func TestLibrarySkillRmGone(t *testing.T) {
 	if !strings.HasPrefix(addr, "/") {
 		addr = "/" + addr
 	}
-	if _, err := library.InstallSkills("file://"+addr, []string{"skills/pdf", "skills/docx"}, []string{"pi"}); err != nil {
+	if _, err := library.InstallSkills("file://"+addr, []string{"skills/pdf", "skills/docx"}, []string{"pi", "philo"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(work, "skills", "docx")); err != nil {
@@ -102,11 +110,13 @@ func TestLibrarySkillRmGone(t *testing.T) {
 	if len(v.Skills) != 1 || v.Skills[0].Name != "pdf" {
 		t.Errorf("left: %+v", v.Skills)
 	}
-	if _, err := os.Lstat(filepath.Join(h, ".pi/agent/skills/docx")); !os.IsNotExist(err) {
-		t.Error("Pi still has docx")
-	}
-	if _, err := os.Lstat(filepath.Join(h, ".pi/agent/skills/pdf")); err != nil {
-		t.Errorf("pdf, still in its source, went: %v", err)
+	for _, dir := range []string{".pi/agent/skills", ".philo/skills"} {
+		if _, err := os.Lstat(filepath.Join(h, dir, "docx")); !os.IsNotExist(err) {
+			t.Errorf("%s still has docx", dir)
+		}
+		if _, err := os.Lstat(filepath.Join(h, dir, "pdf")); err != nil {
+			t.Errorf("pdf, still in its source, went from %s: %v", dir, err)
+		}
 	}
 	if err := libraryCmd([]string{"library", "skill", "rm", "--gone", "--yes"}); err != nil {
 		t.Errorf("nothing gone: %v", err)

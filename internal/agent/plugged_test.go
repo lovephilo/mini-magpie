@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lovephilo/mini-magpie/internal/agentplug"
+	"github.com/lovephilo/mini-magpie/internal/edit"
 	"github.com/lovephilo/mini-magpie/internal/gateway"
 	"github.com/lovephilo/mini-magpie/internal/plugin"
 	"github.com/lovephilo/mini-magpie/internal/provider"
@@ -166,10 +168,92 @@ export default {
 	}
 }
 
+// A config effort is the agent's session default. The gateway must still
+// honor a different level sent by an individual session.
+func TestPluggedConfigEffort(t *testing.T) {
+	pluggedHome(t, `
+export const agent = { id: "local", config: "~/.local-agent/magpie.json", model: "model", effortKey: "effort" };
+export function connect({ gateway, models }) { return { apiKey: gateway.key, models }; }
+`)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(provider.SetModelEfforts("deepseek/pro", []string{"low", "high"}))
+	must(provider.SetModelEfforts("deepseek/flash", []string{"medium"}))
+	a, err := Find("local")
+	must(err)
+	must(edit.SetJSON(a.Path, edit.KV{Path: "effort", Value: "low"}))
+	pick := func(key, value string) {
+		t.Helper()
+		must(a.Pick(key, value))
+	}
+	pick("model", "magpie/deepseek/pro")
+	f := a.Field("effort")
+	if f == nil {
+		t.Fatal("plugin's config effort is missing from the agent picker")
+	}
+	check := func(want string, choices ...string) {
+		t.Helper()
+		v, ok := edit.GetJSON(a.Path, "effort")
+		if v != want || ok != (want != "") || f.Get() != want || provider.AgentEffort(a.ID) != "" {
+			t.Fatalf("want config effort %q only, got %q (present %v), picker %q, gateway %q", want, v, ok, f.Get(), provider.AgentEffort(a.ID))
+		}
+		var got []string
+		for _, opt := range f.Options(a.Values()) {
+			got = append(got, opt.Value)
+		}
+		if !slices.Equal(got, choices) {
+			t.Fatalf("effort choices %q, want %q", got, choices)
+		}
+	}
+	check("low", "", "low", "high")
+	pick("effort", "high")
+	must(a.Sync())
+	check("high", "", "low", "high")
+	// Flash cannot use high, but switching back to pro should recover it.
+	pick("model", "magpie/deepseek/flash")
+	must(a.Disconnect())
+	must(a.Connect())
+	if f.Get() != "" || a.Pick("effort", "high") == nil {
+		t.Fatal("flash offered or accepted pro's unsupported high effort")
+	}
+	pick("model", "magpie/deepseek/pro")
+	check("high", "", "low", "high")
+	pick("model", "magpie/deepseek/flash")
+	pick("effort", "medium")
+	check("medium", "", "medium")
+	pick("effort", "")
+	must(a.Sync())
+	check("", "", "medium")
+	must(a.Disconnect())
+	if v, _ := edit.GetJSON(a.Path, "effort"); v != "low" {
+		t.Fatalf("disconnect lost the original effort: %q", v)
+	}
+	must(a.Connect())
+	check("", "", "medium")
+	must(provider.SetModelReasonless("deepseek/flash", true))
+	check("")
+
+	// An edit while disconnected supersedes the previous choice.
+	pick("model", "magpie/deepseek/pro")
+	pick("effort", "high")
+	must(a.Disconnect())
+	must(edit.SetJSON(a.Path, edit.KV{Path: "effort", Value: " Low "}))
+	must(a.Connect())
+	pick("model", "magpie/deepseek/pro")
+	if v, _ := edit.GetJSON(a.Path, "effort"); v != " Low " || f.Get() != "low" {
+		t.Fatalf("manual effort after reconnect: stored %q, picker %q", v, f.Get())
+	}
+}
+
 func TestPluggedRefused(t *testing.T) {
 	pluggedHome(t,
 		`export const agent = { id: "pi", config: "~/x.json", model: "m" };`,
 		`export const agent = { id: "bad", config: "~/x.toml", model: "m" };`,
+		`export const agent = { id: "both", config: "~/x.json", model: "m", effort: true, effortKey: "effort" };`,
 		`export const agent = { id: "boom", config: "~/.boom.json", model: "m" };
 export function connect() { throw new Error("no gateway for me"); }`,
 		`syntax error here (`,
@@ -180,7 +264,7 @@ export function connect() { throw new Error("no gateway for me"); }`,
 		got = append(got, e)
 	}
 	all := strings.Join(got, "\n")
-	if !strings.Contains(all, `"pi" is magpie's own`) || !strings.Contains(all, "agent.format") || len(errs) != 3 {
+	if !strings.Contains(all, `"pi" is magpie's own`) || !strings.Contains(all, "agent.format") || !strings.Contains(all, "agent.effortKey") || len(errs) != 4 {
 		t.Fatalf("errors: %v", errs)
 	}
 	pi, _ := Find("pi")

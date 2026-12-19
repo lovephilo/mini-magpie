@@ -815,9 +815,15 @@ func fieldForValue(a *agent.Agent, v string) *agent.Field {
 		}
 	}
 	for i := 1; i < len(a.Fields); i++ {
-		for _, o := range a.Fields[i].Options(vals) {
+		f := &a.Fields[i]
+		// A known effort can be unavailable on this model. Let Pick
+		// reject it instead of disconnecting to select a model named high.
+		if f.ChoicesOnly && f.Key == "effort" && slices.Contains(catalog.EffortRank, catalog.EffortLevel(strings.ToLower(v))) {
+			return f
+		}
+		for _, o := range f.Options(vals) {
 			if o.Value == v {
-				return &a.Fields[i]
+				return f
 			}
 		}
 	}

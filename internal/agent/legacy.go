@@ -15,6 +15,11 @@ const legacyID = "dial"
 // Pi's old provider entry is removed after its model references move.
 func RenameLegacy() {
 	for _, a := range All() {
+		// Bundled plugins have never written dial/ references. A shared
+		// file may still belong to an older client (e.g. OpenCode 1).
+		if strings.HasPrefix(a.Plugin, "builtin:") {
+			continue
+		}
 		if _, err := os.Stat(a.Path); err != nil {
 			continue
 		}
